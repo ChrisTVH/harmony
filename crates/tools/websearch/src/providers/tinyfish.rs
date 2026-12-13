@@ -1,9 +1,10 @@
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use reqwest::{Client, RequestBuilder, header::HeaderValue};
 use serde::Deserialize;
 use serde_json::Value;
+use time::format_description::{self, BorrowedFormatItem, well_known::Rfc3339};
+use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::{ErrorKind, Hit, MAX_RESULTS, SearchError, http::Http};
 
@@ -98,15 +99,33 @@ fn decode(body: &[u8], key: &str) -> Result<Vec<Hit>, SearchError> {
 
 fn date(value: &str) -> Option<String> {
     if value.len() == 10 {
+        static DATE_FORMAT: OnceLock<Vec<BorrowedFormatItem<'static>>> = OnceLock::new();
+        let format = DATE_FORMAT.get_or_init(|| {
+            format_description::parse_borrowed::<2>("[year]-[month]-[day]")
+                .expect("the literal date format is valid")
+        });
+        let parsed = Date::parse(value, format).ok()?;
         // Keep dates at their original precision and reject noncanonical forms.
-        let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
         return (parsed.to_string() == value).then(|| value.to_owned());
     }
-    DateTime::parse_from_rfc3339(value).ok().map(|timestamp| {
-        timestamp
-            .with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true)
-    })
+    let bytes = value.as_bytes();
+    // Keep the accepted separators. Do not let time coerce leap seconds
+    // into the last nanosecond of the previous second.
+    if !matches!(bytes.get(10), Some(b'T' | b't' | b' ')) || bytes.get(17..19) == Some(b"60") {
+        return None;
+    }
+    let utc = OffsetDateTime::parse(value, &Rfc3339)
+        .ok()?
+        .checked_to_offset(UtcOffset::UTC)?;
+    let mut formatted = utc.format(&Rfc3339).ok()?;
+    // Preserve the former AutoSi output: zero, three, six or nine digits.
+    if let Some(dot) = formatted.find('.') {
+        let zone = formatted.len() - 1; // Formatting UTC ends in Z.
+        let digits = zone - dot - 1;
+        let padding = digits.div_ceil(3) * 3 - digits;
+        formatted.insert_str(zone, &"00"[..padding]);
+    }
+    Some(formatted)
 }
 
 #[cfg(test)]
@@ -209,6 +228,54 @@ mod tests {
                 {"url":"https://example.org/g"}
             ])
         );
+    }
+
+    #[test]
+    fn preserves_publication_date_precision_and_normalizes_offsets() {
+        for (input, expected) in [
+            ("2024-02-29", "2024-02-29"),
+            ("2026-01-01t00:15:00.1+01:00", "2025-12-31T23:15:00.100Z"),
+            (
+                "2026-12-31T23:59:59.1234-03:30",
+                "2027-01-01T03:29:59.123400Z",
+            ),
+            (
+                "2026-12-31T23:59:59.1234567Z",
+                "2026-12-31T23:59:59.123456700Z",
+            ),
+            (
+                "2016-12-31T23:59:59.999999999Z",
+                "2016-12-31T23:59:59.999999999Z",
+            ),
+            ("2026-12-31 10:00:00.000z", "2026-12-31T10:00:00Z"),
+        ] {
+            assert_eq!(date(input).as_deref(), Some(expected), "{input}");
+        }
+    }
+
+    #[test]
+    fn omits_unsupported_dates_without_discarding_the_hit() {
+        let dates = [
+            "2016-12-31T23:59:60Z",
+            "2017-01-01T00:59:60+01:00",
+            "9999-12-31T23:59:59-01:00",
+            "0000-01-01T00:00:00+01:00",
+            "2026-01-01X00:00:00Z",
+            "2026-01-01T00:00:00+02",
+            "2026-01-01T00:00:00Z[UTC]",
+        ];
+        let rows: Vec<_> = dates
+            .iter()
+            .map(|date| {
+                json!({
+                    "url": "https://example.org/",
+                    "date": date,
+                })
+            })
+            .collect();
+        let hits = reply("200 OK", &json!({"results": rows}).to_string()).unwrap();
+        assert_eq!(hits.len(), dates.len());
+        assert!(hits.iter().all(|hit| hit.published_at.is_none()));
     }
 
     #[test]

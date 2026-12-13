@@ -69,6 +69,8 @@ Run one locally permitted search. For example, starting Harmony with `HARMONY_WE
 {"id":"query-1","version":1,"operation":"websearch.query","params":{"query":"Rust standard library release notes"}}
 ```
 
+TinyFish omits `published_at` for unsupported dates, including leap seconds and dates whose UTC year is outside 0000–9999. The rest of the hit is retained.
+
 A confirmed empty search returns `results: []`. Search errors use `invalid_request`, `provider_not_available`, `search_disabled`, `rate_limited`, `quota_exhausted`, `authentication_failed`, `timeout`, `transport_error`, `invalid_provider_response`, or `providers_exhausted`. A rate-limit error can include `error.data.retry_after_seconds` (60 seconds if no valid `Retry-After` was supplied). Errors never include provider response bodies or keys.
 
 The backend allows 12 seconds total, at most 5 seconds per attempt, and reads at most 256 KiB per HTTP body. Pi allows 14 seconds for search, keeps 5 seconds for status, cancels the child on abort, and limits JSONL responses to 64 KiB.
