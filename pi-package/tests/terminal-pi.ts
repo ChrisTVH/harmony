@@ -62,6 +62,36 @@ export default function (pi: ExtensionAPI) {
 			assert.match(quotedReview, /Command \(quoted\): /);
 			assert.match(quotedReview, /\\\\u001b/);
 			assert.match(quotedReview, /;\\n/);
+			assert.match(quotedReview, /Shell: \/bin\/bash/);
+			const bash = await exec({ command: 'values=(one two); [[ ${values[1]} == two ]] && printf BASH_OK', waitMs: 300 });
+			assert.equal((bash.details as { output: string }).output, "BASH_OK");
+			const posix = await exec({ command: "printf SH_OK", shell: "sh", waitMs: 300 });
+			assert.equal((posix.details as { output: string }).output, "SH_OK");
+			assert.match(reviews.at(-1) ?? "", /Shell: \/bin\/sh|quoted/);
+			const paging = await exec({ command: "printf '%020000d' 0", waitMs: 300 });
+			const first = paging.details as { session_id: string; output: string; more_output: boolean };
+			assert.equal(first.more_output, true);
+			let length = first.output.length;
+			let more: boolean = first.more_output;
+			while (more) {
+				const page = (await input({ sessionId: first.session_id, waitMs: 300 })).details as typeof first;
+				length += page.output.length;
+				more = page.more_output;
+			}
+			assert.equal(length, 20_000);
+			async function settle(snapshot: unknown, desired: string) {
+				let state = snapshot as { state: string; session_id: string };
+				for (let i = 0; i < 12 && state.state !== desired; i++) {
+					state = (await input({ sessionId: state.session_id, waitMs: 100 })).details as typeof state;
+				}
+				assert.equal(state.state, desired);
+			}
+			const timed = await exec({ command: "sleep 20", timeoutMs: 150, waitMs: 10 });
+			await settle(timed.details, "timed_out");
+			const cancellable = await exec({ command: "sleep 20", waitMs: 10 });
+			const cancelled = await input({ sessionId: (cancellable.details as { session_id: string }).session_id, action: "cancel", waitMs: 100 });
+			await settle(cancelled.details, "cancelled");
+
 			const processResult = await exec({ command: "IFS= read -r line; printf 'received:%s' \"$line\"; exit 7", tty: true });
 			const result = processResult.details as { session_id: string; state: string };
 			assert.equal(result.state, "running");

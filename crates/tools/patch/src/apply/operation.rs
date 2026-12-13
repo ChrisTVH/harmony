@@ -1,6 +1,6 @@
 //! Translate the operator's trust decision and the public operation.
 
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use harmony_core::{Capability, Error};
 use serde::Deserialize;
@@ -42,6 +42,10 @@ impl TrustedWorkspace {
             root,
             formatter: None,
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Optional absolute rustfmt executable, from operator configuration only.

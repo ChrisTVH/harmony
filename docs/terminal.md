@@ -23,7 +23,8 @@ assumes the caller already obtained authorization. Pi uses the prepared route be
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `command` | string | yes | — | Nonblank shell command passed to `/bin/sh -c`; at most 8192 UTF-8 bytes and no NUL. |
+| `command` | string | yes | — | Nonblank shell command passed to the selected interpreter; at most 8192 UTF-8 bytes and no NUL. |
+| `shell` | string | no | `"sh"` | `sh` uses `/bin/sh`; `bash` uses `/bin/bash` without startup scripts. Pi explicitly defaults to Bash. |
 | `workdir` | string | no | Workspace root | Relative to the trusted root or an absolute directory within it. Symlinks and mount crossings below the root are rejected. Pi resolves paths relative to its current directory first. |
 | `tty` | boolean | no | `false` | Use a real 80×24 PTY instead of writable pipes. |
 | `wait_ms` | integer | no | `100` | Initial output collection window, 0–1000 milliseconds. Expiry does not stop the command. |
@@ -37,7 +38,7 @@ assumes the caller already obtained authorization. Pi uses the prepared route be
 
 `terminal.prepare` accepts the same arguments as `terminal.exec_command`.
 It opens and pins the selected directory beneath the configured root and
-returns a `ticket`, the exact `command` and `cwd`, `tty` and `timeout_ms`.
+returns a `ticket`, the exact `command`, `cwd` and `shell`, plus `tty` and `timeout_ms`.
 It does not start a process. Pi quotes those values for review; displayed
 wraps are not shell newlines.
 

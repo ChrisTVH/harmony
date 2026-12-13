@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     DISCARD, EXEC, EXEC_PREPARED, PREPARE,
-    process::Process,
+    process::{Process, Shell},
     workdir::{WorkingDir, Workspace},
 };
 
@@ -27,6 +27,8 @@ const REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 #[serde(deny_unknown_fields)]
 struct Exec {
     command: String,
+    #[serde(default)]
+    shell: Shell,
     workdir: Option<PathBuf>,
     #[serde(default)]
     tty: bool,
@@ -62,6 +64,7 @@ struct Ticket {
 
 struct Prepared {
     command: String,
+    shell: Shell,
     cwd: WorkingDir,
     wait: Duration,
     timeout: Duration,
@@ -227,6 +230,14 @@ impl State {
                 "Command must contain 1–8192 UTF-8 bytes without NUL; timeout_ms must be 1–600000.",
             ));
         }
+        if request.shell == Shell::Bash
+            && !std::path::Path::new(request.shell.executable()).is_file()
+        {
+            return Err(Error::new(
+                "terminal_shell_unavailable",
+                "Bash is not installed at /bin/bash.",
+            ));
+        }
         let workdir = request
             .workdir
             .as_deref()
@@ -234,6 +245,7 @@ impl State {
         let cwd = self.root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))?;
         Ok(Prepared {
             command: request.command,
+            shell: request.shell,
             cwd,
             wait,
             timeout: Duration::from_millis(timeout),
@@ -256,6 +268,7 @@ impl State {
             "ticket": ticket,
             "cwd": review.cwd.display,
             "command": review.command,
+            "shell": review.shell,
             "tty": review.tty,
             "timeout_ms": review.timeout.as_millis(),
         });
@@ -285,13 +298,19 @@ impl State {
                 "Too many terminal sessions; close a running session or wait for retained results to expire.",
             ));
         }
-        let process = Process::spawn(&review.command, &review.cwd, review.timeout, review.tty)
-            .map_err(|_| {
-                Error::new(
-                    "terminal_spawn_failed",
-                    "The local shell or PTY could not be started.",
-                )
-            })?;
+        let process = Process::spawn(
+            &review.command,
+            review.shell,
+            &review.cwd,
+            review.timeout,
+            review.tty,
+        )
+        .map_err(|_| {
+            Error::new(
+                "terminal_spawn_failed",
+                "The local shell or PTY could not be started.",
+            )
+        })?;
         self.next += 1;
         let id = format!("{}-{}", self.prefix, self.next);
         self.sessions.insert(id.clone(), process);

@@ -20,10 +20,18 @@ pub(super) fn open_file<P: AsRef<Path>>(path: P) -> Result<File, Error> {
         || !path
             .components()
             .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        || path.components().any(|part| part.as_os_str() == ".git")
+        || path
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
     {
         return Err(super::invalid(
             "Use a relative workspace path without parent components or .git.",
+        ));
+    }
+    if harmony_core::workspace::sensitive_path(path) {
+        return Err(Error::new(
+            "sensitive_path",
+            "Workspace policy blocks this file.",
         ));
     }
     let root = open(
@@ -54,6 +62,12 @@ pub(super) fn open_file<P: AsRef<Path>>(path: P) -> Result<File, Error> {
         return Err(Error::new(
             "not_regular_file",
             "The path is not a regular file. Read does not list directories.",
+        ));
+    }
+    if stat.st_nlink != 1 {
+        return Err(Error::new(
+            "unsafe_path",
+            "Workspace read does not open hard-linked files.",
         ));
     }
     harmony_generic::io::descriptor::reopen_readable(&inode, false)

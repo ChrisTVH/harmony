@@ -25,7 +25,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 13] = [
+    const OPERATIONS: [Operation<P>; 16] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -91,6 +91,18 @@ impl<P: Provider> Router<P> {
             capability: harmony_read::CAPABILITY,
             handler: |router, params| router.reader.read(params),
         },
+        Operation {
+            capability: harmony_discovery::LIST,
+            handler: |_, params| harmony_discovery::list(params),
+        },
+        Operation {
+            capability: harmony_discovery::FIND,
+            handler: |_, params| harmony_discovery::find(params),
+        },
+        Operation {
+            capability: harmony_discovery::GREP,
+            handler: |_, params| harmony_discovery::grep(params),
+        },
     ];
 
     pub(crate) fn new(
@@ -127,6 +139,14 @@ impl<P: Provider> Router<P> {
                 "invalid_request",
                 "Read IDs must be at most 256 UTF-8 bytes.",
             ))
+        } else if !project_read_allowed(
+            &request.operation,
+            self.workspace.as_ref().map(TrustedWorkspace::root),
+        ) {
+            Err(Error::new(
+                "workspace_required",
+                "Launch Pi inside a Git project or set HARMONY_READ_ROOT to the specific project directory.",
+            ))
         } else if let Some(operation) = Self::OPERATIONS
             .into_iter()
             .find(|operation| operation.capability.operation == request.operation)
@@ -146,4 +166,43 @@ impl<P: Provider> Router<P> {
             },
         }
     }
+}
+
+fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -> bool {
+    let patch = matches!(operation, "patch.preview" | "apply_patch");
+    let read = matches!(operation, "read.file" | "fs.list" | "fs.find" | "fs.grep");
+    if !(patch || read) || std::env::var("HARMONY_REQUIRE_READ_ROOT").as_deref() != Ok("1") {
+        return true;
+    }
+    // Leave authorization errors to the patch backend when it is not opted in.
+    if patch && patch_root.is_none() {
+        return true;
+    }
+    let Some(root) = std::env::var_os("HARMONY_READ_ROOT").map(std::path::PathBuf::from) else {
+        return false;
+    };
+    if !root.is_absolute() {
+        return false;
+    }
+    let (Ok(root), Ok(cwd)) = (root.canonicalize(), std::env::current_dir()) else {
+        return false;
+    };
+    let Some(home) = std::env::var_os("HOME").and_then(|path| std::fs::canonicalize(path).ok())
+    else {
+        return false;
+    };
+    let public = |path: &std::path::Path| {
+        !harmony_core::workspace::sensitive_path(path)
+            && !path
+                .components()
+                .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+    };
+    let within = |path: &std::path::Path| path.starts_with(&root) && public(path);
+    root.parent().is_some()
+        && !home.starts_with(&root)
+        && within(&cwd)
+        && (!patch
+            || patch_root
+                .and_then(|path| path.canonicalize().ok())
+                .is_some_and(|path| within(&path)))
 }

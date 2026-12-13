@@ -31,7 +31,8 @@ pub(crate) enum FsError {
 }
 
 pub(crate) fn validate_path(path: &str) -> Result<(), FsError> {
-    if matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+    if harmony_core::workspace::sensitive_path(std::path::Path::new(path))
+        || matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
         || path.chars().any(|c| c == '\\' || c.is_control())
         || path.split('/').any(|part| {
             matches!(part, "" | "." | "..")
@@ -112,6 +113,7 @@ impl Ownership {
 pub(crate) struct FileImage {
     pub(crate) bytes: Vec<u8>,
     pub(crate) mode: u32,
+    pub(crate) label: Option<Vec<u8>>,
     identity: FileIdentity,
 }
 
@@ -269,7 +271,7 @@ fn read_image(parent: &OwnedFd, leaf: &str, limit: usize) -> Result<Option<FileI
         return Err(FsError::Limit);
     }
     let file = File::from(reopen(&checked)?);
-    metadata::check_source(&file)?;
+    let label = metadata::source_label(&file)?;
     let stat = || {
         fs::fstat(&file)
             .map_err(fs_error)
@@ -292,6 +294,7 @@ fn read_image(parent: &OwnedFd, leaf: &str, limit: usize) -> Result<Option<FileI
     Ok(Some(FileImage {
         bytes,
         mode: identity.mode & ORDINARY_MODE,
+        label,
         identity,
     }))
 }
@@ -472,7 +475,7 @@ mod tests {
         fs::rename(workspace.join("replace"), workspace.join("saved")).unwrap();
         symlink("../outside", workspace.join("replace")).unwrap();
         assert_eq!(
-            root.write("replace", &before, b"changed", 0o600, None),
+            root.write("replace", &before, b"changed", 0o600, None, None),
             Err(FsError::Outside)
         );
         assert_eq!(root.delete("replace", &before), Err(FsError::Outside));
@@ -526,10 +529,10 @@ mod tests {
         let scratch = Scratch::new();
         let root = Root::open(&scratch.0).unwrap();
         let missing = root.read("file", 0).unwrap();
-        root.write("file", &missing, b"first", 0o7651, None)
+        root.write("file", &missing, b"first", 0o7651, None, None)
             .unwrap();
         assert_eq!(
-            root.write("file", &missing, b"clobber", 0o600, None),
+            root.write("file", &missing, b"clobber", 0o600, None, None),
             Err(FsError::Conflict)
         );
         assert_eq!(root.delete("file", &missing), Err(FsError::Conflict));
@@ -545,7 +548,7 @@ mod tests {
                 & 0o7777,
             0o651
         );
-        root.write("file", &first, b"second", image.mode, None)
+        root.write("file", &first, b"second", image.mode, None, None)
             .unwrap();
         assert_eq!(root.delete("file", &first), Err(FsError::Conflict));
         let second = root.read("file", 10).unwrap();
@@ -566,7 +569,7 @@ mod tests {
         let missing = root.read("dir/new", 0).unwrap();
         fs::write(scratch.0.join("dir/file"), b"else").unwrap();
         assert_eq!(
-            root.write("dir/file", &snapshot, b"changed", 0o600, None),
+            root.write("dir/file", &snapshot, b"changed", 0o600, None, None),
             Err(FsError::Conflict)
         );
         assert_eq!(root.delete("dir/file", &snapshot), Err(FsError::Conflict));
@@ -574,14 +577,14 @@ mod tests {
         fs::rename(scratch.0.join("dir/file"), scratch.0.join("dir/original")).unwrap();
         fs::write(scratch.0.join("dir/file"), b"same").unwrap();
         assert_eq!(
-            root.write("dir/file", &snapshot, b"changed", 0o600, None),
+            root.write("dir/file", &snapshot, b"changed", 0o600, None, None),
             Err(FsError::Conflict)
         );
         assert_eq!(root.delete("dir/file", &snapshot), Err(FsError::Conflict));
         fs::rename(scratch.0.join("dir"), scratch.0.join("old")).unwrap();
         fs::create_dir(scratch.0.join("dir")).unwrap();
         assert_eq!(
-            root.write("dir/new", &missing, b"changed", 0o600, None),
+            root.write("dir/new", &missing, b"changed", 0o600, None, None),
             Err(FsError::Conflict)
         );
         assert!(!scratch.0.join("dir/new").exists());

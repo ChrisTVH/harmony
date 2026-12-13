@@ -1,6 +1,6 @@
 // Run only as an explicit test extension in a clean base Pi RPC session.
 import assert from "node:assert/strict";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import websearch from "../extensions/websearch.ts";
 import status from "../extensions/status.ts";
 import { HarmonyError } from "../src/client.ts";
@@ -19,9 +19,22 @@ export default function (pi: ExtensionAPI) {
 		try {
 			const ready = await tools.get("harmony_status")!.execute("status", {}, undefined, undefined, ctx);
 			assert.equal((ready.details as { ready: boolean }).ready, true);
-			const run = (query: string, signal?: AbortSignal) =>
-				tools.get("harmony_websearch")!.execute("test-call", { query }, signal, undefined, ctx);
-			const response = await run("Rust 🦀");
+			let approve = false;
+			const pages: string[] = [];
+			const operator = {
+				...ctx, hasUI: true,
+				ui: { ...ctx.ui, async select(title: string, options: string[]) {
+					pages.push(title);
+					return approve ? options.at(-1) : options[0];
+				} },
+			} as ExtensionContext;
+			const run = (query: string, signal?: AbortSignal, context = operator) =>
+				tools.get("harmony_websearch")!.execute("test-call", { query }, signal, undefined, context);
+			await assert.rejects(run("must not leave Pi", undefined, { ...operator, hasUI: false }), /requires an interactive/);
+			await assert.rejects(run("must not leave Pi"), /No query was sent/);
+			approve = true;
+			const response = await run("  Rust 🦀  ");
+			assert.match(pages.at(-1) ?? "", /firecrawl[\s\S]*Query: "Rust 🦀"/u);
 			assert.equal(response.content[0].type, "text");
 			assert.match((response.content[0] as { text: string }).text, /<https:\/\/example.org\/rust>/);
 			assert.deepEqual(response.details, { provider: "firecrawl", results: [{

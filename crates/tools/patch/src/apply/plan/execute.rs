@@ -166,7 +166,14 @@ impl Plan {
             before_step(step).map_err(fs_error).map_err(wrap)?;
             let expected = self.snapshot(root, path, image, created).map_err(wrap)?;
             match content {
-                Some(after) => root.write(path, &expected, &after.bytes, after.mode, after.owner),
+                Some(after) => root.write(
+                    path,
+                    &expected,
+                    &after.bytes,
+                    after.mode,
+                    after.owner,
+                    after.label.as_deref(),
+                ),
                 None => root.delete(path, &expected),
             }
             .map_err(fs_error)

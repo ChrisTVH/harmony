@@ -230,3 +230,23 @@ fn directory_creation_is_part_of_the_reported_applied_prefix() {
     assert!(workspace.0.join("a/b").is_dir());
     assert!(!workspace.0.join("a/b/file").exists());
 }
+
+#[test]
+fn refuses_to_plan_a_replacement_that_would_discard_an_xattr() {
+    use rustix::fs::{XattrFlags, setxattr};
+    let workspace = Workspace::new();
+    let file = workspace.0.join("notebook");
+    fs::write(&file, b"original\n").unwrap();
+    setxattr(&file, "user.harmony_test", b"keep", XattrFlags::empty()).unwrap();
+    let root = Root::open(&workspace.0).ok().unwrap();
+    let result = prepare(
+        &root.reader(),
+        "*** Begin Patch\n*** Add File: untouched\n+first\n*** Update File: notebook\n@@\n-original\n+revised\n*** End Patch",
+    );
+    let Err(error) = result else {
+        panic!("xattr must be preserved or rejected");
+    };
+    assert_eq!(error.code, "permission_denied");
+    assert!(!workspace.0.join("untouched").exists());
+    assert_eq!(fs::read(file).unwrap(), b"original\n");
+}

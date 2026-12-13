@@ -19,7 +19,7 @@ HARMONY_WEBSEARCH_MODE=firecrawl HARMONY_BIN="$PWD/target/debug/harmony" \
   pi -e ./pi-package/extensions/websearch.ts
 ```
 
-Loading the extension does not send a search. Invoking `harmony_websearch` sends only its `query` to the permitted provider; the tool returns source links and excerpts as external data. It does not open the returned URLs. The `harmony_status` extension remains independently loadable from `pi-package/extensions/status.ts`.
+Loading the extension does not send a search. Pi shows the exact query and possible configured providers for approval before every submission. Headless Pi cannot send queries through this adapter. After approval, `harmony_websearch` sends only its `query` to the permitted provider; the tool returns source links and excerpts as external data. It does not open the returned URLs. The `harmony_status` extension remains independently loadable from `pi-package/extensions/status.ts`.
 
 ## Web search settings
 
@@ -74,6 +74,11 @@ TinyFish omits `published_at` for unsupported dates, including leap seconds and 
 A confirmed empty search returns `results: []`. Search errors use `invalid_request`, `provider_not_available`, `search_disabled`, `rate_limited`, `quota_exhausted`, `authentication_failed`, `timeout`, `transport_error`, `invalid_provider_response`, or `providers_exhausted`. A rate-limit error can include `error.data.retry_after_seconds` (60 seconds if no valid `Retry-After` was supplied). Errors never include provider response bodies or keys.
 
 The backend allows 12 seconds total, at most 5 seconds per attempt, and reads at most 256 KiB per HTTP body. Pi allows 14 seconds for search, keeps 5 seconds for status, cancels the child on abort, and limits JSONL responses to 64 KiB.
+
+### `fs.list`, `fs.find` and `fs.grep`
+
+See the [workspace discovery reference](docs/discovery.md) for path scope,
+parameters, ignore rules and limits.
 
 ### `patch.check_syntax`
 
@@ -157,8 +162,7 @@ commands. Any formatting failure prevents writes.
 - `*** Add File: path` uses `+` lines and requires a new path. `*** Delete File: path` requires existing regular text. `*** Update File: path` uses `@@` hunks; an optional `*** Move to: path` directly after the update header can move with or without hunks. Add and move destinations can create missing parent directories. Preview lists them in the same approval, and apply creates them before the file operations. New directories use mode `0700` subject to umask; existing directories are left untouched. Moves never overwrite their destinations.
 - Prefix unchanged, removed and added hunk lines with a space, `-` and `+`, respectively. `@@ exact anchor` starts searching after a unique anchor. Matching is exact and unique over the remaining original lines in that update. `*** End of File` makes the preimage a strict suffix; insertion-only hunks need this marker. Subsequent file operations see earlier planned changes.
 - Existing UTF-8 text keeps BOM, LF/CRLF style and its final-newline convention where representable. Removing every line leaves an empty body. Mixed endings, binary content and an unrepresentable unterminated empty final line are rejected. New files use LF and mode `0600`; edits and moves preserve ordinary permission bits, owner, and group, not privileged bits. If required ownership cannot be set, the replacement is not installed.
-- Limits: 24 file operations, 64 new parent directories, 512 UTF-8 bytes per relative path, 1 MiB per file, 8 MiB of retained preimages and postimages, and 32 MiB of context-scan budget (charged per hunk using the preimage size). The 64 KiB JSONL frame limit applies in both directions. Direct `apply_patch` request IDs are limited to 256 UTF-8 bytes before any mutation. Linux needs `openat2`, `/proc/self/fd` and filesystem support for confined, no-replace operations. Symlinks, hard links, special files, mount traversal and administrative paths such as `.git` are rejected. POSIX access ACLs and inherited default ACLs are refused rather
-  than silently changed. The backend rejects unknown filesystems, case-folded
+- Limits: 24 file operations, 64 new parent directories, 512 UTF-8 bytes per relative path, 1 MiB per file, 8 MiB of retained preimages and postimages, and 32 MiB of context-scan budget (charged per hunk using the preimage size). The 64 KiB JSONL frame limit applies in both directions. Direct `apply_patch` request IDs are limited to 256 UTF-8 bytes before any mutation. Linux needs `openat2`, `/proc/self/fd` and filesystem support for confined, no-replace operations. Symlinks, hard links, special files, mount traversal and administrative paths such as `.git` are rejected. POSIX access ACLs, inherited default ACLs, and visible extended file attributes other than SELinux labels are refused rather than silently changed. A staged replacement must already have an identical SELinux label, or the original is left in place. The backend rejects unknown filesystems, case-folded
   parents, and directories whose flags it cannot query. Bytewise names such as
   `Note` and `note` remain distinct on supported directories.
 

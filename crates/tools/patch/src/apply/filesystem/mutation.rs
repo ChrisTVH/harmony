@@ -19,6 +19,7 @@ impl Root {
         bytes: &[u8],
         mode: u32,
         owner: Option<Ownership>,
+        label: Option<&[u8]>,
     ) -> Result<(), FsError> {
         let (parent_path, leaf) = split(path)?;
         let (parent, identity) = self.parent(parent_path)?;
@@ -29,7 +30,7 @@ impl Root {
         self.check_parent(parent_path, &identity)?;
         metadata::check_parent(&parent)?;
         let mut temp = Temp::create(&parent, leaf)?;
-        metadata::check_source(&temp.file)?;
+        metadata::source_label(&temp.file)?;
         temp.file.write_all(bytes).map_err(std_io_error)?;
         self.revalidate(&parent, parent_path, leaf, expected)?;
         let wanted = owner.or_else(|| expected.file.as_ref().map(|image| image.owner()));
@@ -44,7 +45,15 @@ impl Root {
         }
         fs::fchmod(&temp.file, Mode::from_bits_truncate(mode & ORDINARY_MODE)).map_err(fs_error)?;
         metadata::check_parent(&parent)?;
-        metadata::check_source(&temp.file)?;
+        let staged_label = metadata::source_label(&temp.file)?;
+        let wanted_label = if owner.is_some() {
+            Some(label)
+        } else {
+            expected.file.as_ref().map(|image| image.label.as_deref())
+        };
+        if wanted_label.is_some_and(|wanted| wanted != staged_label.as_deref()) {
+            return Err(FsError::Unsupported);
+        }
         let stamp = FileIdentity::regular(&fs::fstat(&temp.file).map_err(fs_error)?)?;
         if wanted.is_some_and(|wanted| wanted != stamp.owner)
             || entry(&parent, &temp.name)?.as_ref() != Some(&stamp)

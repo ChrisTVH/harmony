@@ -17,7 +17,7 @@ pub(super) enum Program {
 }
 
 impl Program {
-    const fn path(self) -> &'static str {
+    const fn path(&self) -> &'static str {
         match self {
             Self::Info => "/usr/bin/pdfinfo",
             Self::Text => "/usr/bin/pdftotext",
@@ -43,7 +43,13 @@ impl Reader {
         input.rewind().map_err(|_| output_failed())?;
         let input = input.try_clone().map_err(|_| output_failed())?;
         let parent = std::process::id() as libc::pid_t;
-        let mut command = Command::new(program.path());
+        if !std::path::Path::new(program.path()).is_file() {
+            return Err(Error::new(
+                "pdf_unavailable",
+                "PDF support requires Poppler utilities in /usr/bin.",
+            ));
+        }
+        let mut command = sandbox(program);
         command
             .args(args)
             .env_clear()
@@ -79,13 +85,56 @@ impl Reader {
         self.0.capture(command, Input::File(input), cap, Duration::from_millis(1_800))
             .map_err(|error| match error {
                 CaptureError::Spawn(error) if error.kind() == io::ErrorKind::NotFound =>
-                    Error::new("pdf_unavailable", "PDF support requires Poppler utilities in /usr/bin."),
+                    Error::new("pdf_unavailable", "PDF support requires sandbox-capable Bubblewrap in /usr/bin."),
                 CaptureError::OutputLimit => Error::new("pdf_output_limit", "PDF page or metadata exceeds its output limit."),
                 CaptureError::Timeout => Error::new("pdf_timeout", "PDF processing exceeded its time limit."),
-                CaptureError::Exit(_) => Error::new("pdf_read_failed", "Poppler could not read the PDF; it may be damaged, encrypted or exceed resource limits."),
+                CaptureError::Exit(_) => Error::new("pdf_read_failed", "PDF could not be read inside the sandbox. Check namespace support, PDF validity and resource limits."),
                 _ => output_failed(),
             })
     }
+}
+
+fn sandbox(program: Program) -> Command {
+    let mut command = Command::new("/usr/bin/bwrap");
+    command.args([
+        "--unshare-all",
+        "--unshare-user",
+        "--disable-userns",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--setenv",
+        "LC_ALL",
+        "C",
+        "--setenv",
+        "HOME",
+        "/nonexistent",
+        "--cap-drop",
+        "ALL",
+        "--chdir",
+        "/",
+        "--ro-bind",
+        program.path(),
+        program.path(),
+        "--dev",
+        "/dev",
+    ]);
+    // Host libraries, fonts and Poppler data only. No workspace, home, /proc,
+    // sockets or host networking. The sealed PDF arrives on the existing stdin.
+    for path in [
+        "/usr/lib",
+        "/usr/lib64",
+        "/lib",
+        "/lib64",
+        "/usr/share/poppler",
+        "/usr/share/fonts",
+        "/usr/share/fontconfig",
+        "/etc/fonts",
+    ] {
+        command.args(["--ro-bind-try", path, path]);
+    }
+    command.args(["--remount-ro", "/", "--", program.path()]);
+    command
 }
 
 fn output_failed() -> Error {

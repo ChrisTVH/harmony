@@ -1,0 +1,95 @@
+use crate::linux::{Workspace, bad_params, denied, normalize};
+use harmony_core::Error;
+use rustix::fs::FileType;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+const MAX_ENTRIES_SCANNED: usize = 100_000;
+const MAX_PAGE: usize = 500;
+const MAX_PAGE_BYTES: usize = 48 * 1024;
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Params {
+    path: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
+    let request: Params = params
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| bad_params())?
+        .unwrap_or_default();
+    let path = normalize(request.path.as_deref().unwrap_or("."))?;
+    let limit = request.limit.unwrap_or(100);
+    if !(1..=MAX_PAGE).contains(&limit)
+        || request.after.as_deref().is_some_and(|name| {
+            name.len() > 255
+                || name.is_empty()
+                || name.contains(['/', '\0'])
+                || matches!(name, "." | "..")
+        })
+    {
+        return Err(bad_params());
+    }
+    let workspace = Workspace::open()?;
+    let mut kept = BTreeMap::new();
+    let mut skipped_non_utf8 = 0;
+    for (index, entry) in workspace.directory(&path)?.enumerate() {
+        if index == MAX_ENTRIES_SCANNED {
+            return Err(Error::new(
+                "limit_exceeded",
+                "Directory exceeds the listing scan limit.",
+            ));
+        }
+        let entry = entry.map_err(denied)?;
+        let Ok(name) = entry.file_name().to_str() else {
+            skipped_non_utf8 += 1;
+            continue;
+        };
+        if matches!(name, "." | "..")
+            || name.eq_ignore_ascii_case(".git")
+            || harmony_core::workspace::sensitive_component(name)
+            || request
+                .after
+                .as_deref()
+                .is_some_and(|cursor| name <= cursor)
+        {
+            continue;
+        }
+        let kind = match entry.file_type() {
+            FileType::Directory => "directory",
+            FileType::RegularFile => "file",
+            FileType::Symlink => "symlink",
+            _ => "other",
+        };
+        kept.insert(name.to_owned(), kind);
+        if kept.len() > limit + 1 {
+            kept.pop_last();
+        }
+    }
+    let mut entries = Vec::new();
+    let mut after = None;
+    let mut truncated = false;
+    // Include room for the envelope, root path and cursor even with JSON escapes.
+    let mut budget =
+        MAX_PAGE_BYTES.saturating_sub(serde_json::to_vec(&path).expect("path serializes").len());
+    for (name, kind) in kept {
+        let item = json!({"name": name, "kind": kind});
+        let len = serde_json::to_vec(&item).expect("entry serializes").len() + 1;
+        if entries.len() == limit || len > budget {
+            truncated = true;
+            break;
+        }
+        budget -= len;
+        after = Some(name);
+        entries.push(item);
+    }
+    Ok(
+        json!({"path":path,"entries":entries,"next_after":after.filter(|_| truncated),
+        "skipped_non_utf8":skipped_non_utf8}),
+    )
+}

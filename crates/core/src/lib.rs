@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub mod workspace;
+
 pub const PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Deserialize)]

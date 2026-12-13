@@ -1,0 +1,122 @@
+use harmony_core::Error;
+use rustix::{
+    fd::OwnedFd,
+    fs::{self, Mode, OFlags, ResolveFlags},
+    io::Errno,
+};
+use std::path::{Component, Path};
+
+pub(crate) const MAX_PATH: usize = 4096;
+
+pub(crate) fn invalid() -> Error {
+    Error::new(
+        "invalid_request",
+        "Use a relative workspace path without parent components or .git.",
+    )
+}
+
+pub(crate) fn bad_params() -> Error {
+    Error::new("invalid_request", "Invalid workspace discovery parameters.")
+}
+
+pub(crate) fn denied(error: Errno) -> Error {
+    match error {
+        Errno::LOOP | Errno::XDEV | Errno::AGAIN => Error::new(
+            "unsafe_path",
+            "Discovery does not follow symlinks or cross mounts.",
+        ),
+        Errno::NOSYS => Error::new(
+            "discovery_unavailable",
+            "Workspace discovery requires openat2.",
+        ),
+        Errno::NOENT | Errno::NOTDIR => Error::new("path_not_found", "Workspace path not found."),
+        _ => Error::new(
+            "discovery_failed",
+            "The workspace entry could not be opened.",
+        ),
+    }
+}
+
+pub(crate) fn normalize(path: &str) -> Result<String, Error> {
+    if path.is_empty() || path.len() > MAX_PATH || path.as_bytes().contains(&0) {
+        return Err(invalid());
+    }
+    if harmony_core::workspace::sensitive_path(Path::new(path)) {
+        return Err(Error::new(
+            "sensitive_path",
+            "Workspace policy blocks this path.",
+        ));
+    }
+    let mut parts = Vec::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::Normal(part) if !part.eq_ignore_ascii_case(".git") => {
+                parts.push(part.to_str().ok_or_else(invalid)?)
+            }
+            Component::CurDir => {}
+            _ => return Err(invalid()),
+        }
+    }
+    if parts.is_empty() {
+        Ok(".".into())
+    } else {
+        Ok(parts.join("/"))
+    }
+}
+
+pub(crate) struct Workspace(OwnedFd);
+
+impl Workspace {
+    pub(crate) fn open() -> Result<Self, Error> {
+        fs::open(
+            ".",
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map(Self)
+        .map_err(denied)
+    }
+
+    pub(crate) fn directory(&self, path: &str) -> Result<fs::Dir, Error> {
+        let fd = self.open_entry(path, OFlags::RDONLY | OFlags::DIRECTORY)?;
+        fs::Dir::new(fd).map_err(denied)
+    }
+
+    pub(crate) fn open_entry(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
+        fs::openat2(
+            &self.0,
+            path,
+            flags | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        )
+        .map_err(denied)
+    }
+}
+
+impl Workspace {
+    pub(crate) fn regular(&self, path: &str) -> Result<std::fs::File, Error> {
+        let fd = self.open_entry(path, OFlags::PATH)?;
+        let metadata = fs::fstat(&fd).map_err(denied)?;
+        if fs::FileType::from_raw_mode(metadata.st_mode) != fs::FileType::RegularFile {
+            return Err(Error::new(
+                "not_regular_file",
+                "Expected a regular workspace file.",
+            ));
+        }
+        if metadata.st_nlink != 1 {
+            return Err(Error::new(
+                "unsafe_path",
+                "Discovery does not open hard-linked files.",
+            ));
+        }
+        harmony_generic::io::descriptor::reopen_readable(&fd, false)
+            .map(std::fs::File::from)
+            .map_err(|_| {
+                Error::new(
+                    "discovery_failed",
+                    "The checked workspace file could not be read.",
+                )
+            })
+    }
+}

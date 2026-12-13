@@ -35,7 +35,10 @@ struct Content {
     bytes: Vec<u8>,
     mode: u32,
     owner: Option<Ownership>,
+    label: Option<Vec<u8>>,
 }
+
+type Current<'a> = (&'a [u8], u32, Option<Ownership>, Option<&'a [u8]>);
 
 struct Entry {
     original: Option<Snapshot>,
@@ -43,15 +46,27 @@ struct Entry {
 }
 
 impl Entry {
-    fn current(&self) -> Option<(&[u8], u32, Option<Ownership>)> {
+    fn current(&self) -> Option<Current<'_>> {
         match &self.current {
             Image::Original => self
                 .original
                 .as_ref()
                 .and_then(|snapshot| snapshot.file.as_ref())
-                .map(|file| (file.bytes.as_slice(), file.mode, Some(file.owner()))),
+                .map(|file| {
+                    (
+                        file.bytes.as_slice(),
+                        file.mode,
+                        Some(file.owner()),
+                        file.label.as_deref(),
+                    )
+                }),
             Image::Missing => None,
-            Image::Written(content) => Some((&content.bytes, content.mode, content.owner)),
+            Image::Written(content) => Some((
+                &content.bytes,
+                content.mode,
+                content.owner,
+                content.label.as_deref(),
+            )),
         }
     }
 
@@ -68,7 +83,9 @@ impl Entry {
             Image::Written(content) => actual.file.as_ref().is_some_and(|file| {
                 file.bytes == content.bytes
                     && file.mode == content.mode
-                    && content.owner.is_none_or(|owner| owner == file.owner())
+                    && content
+                        .owner
+                        .is_none_or(|owner| owner == file.owner() && content.label == file.label)
             }),
         }
     }
@@ -194,7 +211,7 @@ impl Plan {
                     text.push('\n');
                 }
                 let bytes = edit(text.as_bytes(), &[], &mut self.scan_remaining)?;
-                let after = self.content(bytes, NEW_FILE_MODE, None)?;
+                let after = self.content(bytes, NEW_FILE_MODE, None, None)?;
                 self.set(path, Image::Written(after.clone()));
                 Planned::Write {
                     path: path.into(),
@@ -204,7 +221,7 @@ impl Plan {
                 }
             }
             Action::Delete => {
-                let (bytes, _, _) = entry.current().ok_or_else(conflict)?;
+                let (bytes, _, _, _) = entry.current().ok_or_else(conflict)?;
                 edit(bytes, &[], &mut self.scan_remaining)?; // A delete must still target a regular UTF-8 text file.
                 self.set(path, Image::Missing);
                 Planned::Delete {
@@ -213,9 +230,9 @@ impl Plan {
                 }
             }
             Action::Update { to, hunks } => {
-                let (bytes, mode, owner) = entry.current().ok_or_else(conflict)?;
+                let (bytes, mode, owner, label) = entry.current().ok_or_else(conflict)?;
                 let edited = edit(bytes, &hunks, &mut self.scan_remaining)?;
-                let after = self.content(edited, mode, owner)?;
+                let after = self.content(edited, mode, owner, label.map(<[u8]>::to_vec))?;
                 if let Some(to) = to {
                     if path == to {
                         return Err(conflict());
@@ -338,12 +355,18 @@ impl Plan {
         bytes: Vec<u8>,
         mode: u32,
         owner: Option<Ownership>,
+        label: Option<Vec<u8>>,
     ) -> Result<Rc<Content>, Error> {
         if bytes.len() > MAX_FILE_BYTES {
             return Err(limit());
         }
         self.charge(bytes.len())?;
-        Ok(Rc::new(Content { bytes, mode, owner }))
+        Ok(Rc::new(Content {
+            bytes,
+            mode,
+            owner,
+            label,
+        }))
     }
 
     fn charge(&mut self, bytes: usize) -> Result<(), Error> {

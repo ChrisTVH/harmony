@@ -62,7 +62,7 @@ impl Plan {
             if bytes == after.bytes {
                 continue;
             }
-            let updated = self.content(bytes, after.mode, after.owner)?;
+            let updated = self.content(bytes, after.mode, after.owner, after.label.clone())?;
             match &mut self.operations[index] {
                 Planned::Write { after, .. } | Planned::Move { after, .. } => {
                     *after = updated.clone()
@@ -133,6 +133,10 @@ impl Plan {
                     &serde_json::to_vec(&file.fingerprint_metadata())
                         .expect("file identity serializes"),
                 );
+                field(
+                    &mut digest,
+                    &serde_json::to_vec(&file.label).expect("label serializes"),
+                );
                 field(&mut digest, &file.bytes);
             } else {
                 field(&mut digest, b"absent");
@@ -177,11 +181,20 @@ impl Plan {
             };
             if let Some(content) = metadata {
                 field(&mut digest, b"postimage");
-                let Content { bytes, mode, owner } = content.as_ref();
+                let Content {
+                    bytes,
+                    mode,
+                    owner,
+                    label,
+                } = content.as_ref();
                 field(&mut digest, &mode.to_be_bytes());
                 field(
                     &mut digest,
                     &serde_json::to_vec(owner).expect("ownership serializes"),
+                );
+                field(
+                    &mut digest,
+                    &serde_json::to_vec(label).expect("label serializes"),
                 );
                 field(&mut digest, bytes);
             } else {

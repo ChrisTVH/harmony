@@ -6,8 +6,24 @@ use rustix::io::Errno;
 
 use super::{FsError, fs_error};
 
-pub(super) fn check_source(file: impl AsFd) -> Result<(), FsError> {
-    require_absent(file, "system.posix_acl_access")
+/// Existing files may only carry a SELinux label, which must match the
+/// staged inode's label exactly before replacement. Other xattrs fail closed.
+pub(super) fn source_label(file: impl AsFd) -> Result<Option<Vec<u8>>, FsError> {
+    let mut names = [0; 4096];
+    let count = fs::flistxattr(&file, &mut names[..]).map_err(fs_error)?;
+    let mut label = None;
+    for name in names[..count]
+        .split(|&byte| byte == 0)
+        .filter(|name| !name.is_empty())
+    {
+        if name != b"security.selinux" {
+            return Err(FsError::Unsupported);
+        }
+        let mut value = [0; 1024];
+        let count = fs::fgetxattr(&file, "security.selinux", &mut value[..]).map_err(fs_error)?;
+        label = Some(value[..count].to_vec());
+    }
+    Ok(label)
 }
 
 pub(super) fn check_parent(parent: &rustix::fd::OwnedFd) -> Result<(), FsError> {

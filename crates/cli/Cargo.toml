@@ -12,3 +12,4 @@ serde_json.workspace = true
 harmony-patch.workspace = true
 harmony-terminal.workspace = true
 harmony-read.workspace = true
+harmony-discovery.workspace = true

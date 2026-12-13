@@ -12,14 +12,16 @@ function quoted(text: string): string {
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 }
 
-type Preview = { ticket: string; cwd: string; command: string; tty: boolean; timeout_ms: number };
+type Shell = "sh" | "bash";
 
-function validatePreview(value: unknown, command: string, tty: boolean, timeout: number): Preview {
+type Preview = { shell: Shell; ticket: string; cwd: string; command: string; tty: boolean; timeout_ms: number };
+
+function validatePreview(value: unknown, command: string, shell: Shell, tty: boolean, timeout: number): Preview {
 	if (!value || typeof value !== "object") throw new Error("Invalid terminal review.");
 	const preview = value as Preview;
 	if (typeof preview.ticket !== "string" || !/^[0-9a-f-]+-review-[0-9]+$/u.test(preview.ticket) ||
 		typeof preview.cwd !== "string" || !isAbsolute(preview.cwd) || preview.command !== command ||
-		preview.tty !== tty || preview.timeout_ms !== timeout) throw new Error("Invalid terminal review.");
+		preview.shell !== shell || preview.tty !== tty || preview.timeout_ms !== timeout) throw new Error("Invalid terminal review.");
 	return preview;
 }
 
@@ -68,7 +70,8 @@ export default function (pi: ExtensionAPI) {
 		label: "Harmony Terminal",
 		description: "Run a command in the trusted local project after operator approval. Use harmony_write_stdin with the returned session ID to continue the same process.",
 		parameters: Type.Object({
-			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to /bin/sh -c." }),
+			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to the selected shell." }),
+			shell: Type.Optional(Type.Union([Type.Literal("bash"), Type.Literal("sh")], { description: "Interpreter (default bash in Pi)." })),
 			workdir: Type.Optional(Type.String({ description: "Working directory relative to Pi's current directory, or an absolute path inside the trusted workspace." })),
 			tty: Type.Optional(Type.Boolean({ description: "Allocate a real terminal (PTY) instead of writable pipes." })),
 			waitMs: wait,
@@ -80,16 +83,18 @@ export default function (pi: ExtensionAPI) {
 			const cwd = resolve(ctx.cwd, params.workdir ?? ".");
 			if (!contained(root, cwd)) throw new Error("Working directory must be accessible inside the opted-in workspace without symlinks.");
 			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
+			const shell = params.shell ?? "bash";
 			const connection = client ??= new TerminalClient(ctx.cwd, root);
 			const preview = validatePreview(await connection.request("terminal.prepare", {
-				command: params.command, workdir: relative(root, cwd) || ".", tty: params.tty,
+				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
 				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
-			}, signal), params.command, params.tty ?? false, params.timeoutMs ?? 120000);
+			}, signal), params.command, shell, params.tty ?? false, params.timeoutMs ?? 120000);
 			const ticket = { ticket: preview.ticket };
 			let approved = false;
 			try {
 				await ask(ctx, "Allow this local command?", [
 					`Directory: ${quoted(preview.cwd)}`,
+					`Shell: /bin/${preview.shell}`,
 					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
 					`Timeout: ${preview.timeout_ms} ms`,
 					`Command (quoted): ${quoted(preview.command)}`,

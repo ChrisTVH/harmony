@@ -120,12 +120,28 @@ Each result reports `page`, `page_count`, and `next_page` (null at the last page
   continuations. The result marks `source_mime: "application/pdf"`; Pi
   reassembles it as one attachment for a vision-capable model.
 
-This feature requires the existing Poppler utilities `pdfinfo`,
-`pdftotext` and `pdftoppm` in `/usr/bin`. The backend supplies a sealed
-in-memory file rather than the original path, uses fixed commands without a
-shell, and limits each process's time (1.8 seconds wall time), address space
-(512 MiB) and captured output. It creates no output files in the workspace.
+This feature requires `/usr/bin/bwrap`, Linux user namespaces, and the Poppler
+utilities `pdfinfo`, `pdftotext`, and `pdftoppm` in `/usr/bin`. Bubblewrap starts
+Poppler with an isolated network and no home or workspace mounts. Only the
+selected binary, system libraries, fonts, and Poppler runtime data are mounted
+read-only. The PDF arrives as a sealed in-memory file on stdin. There is no
+unsandboxed fallback. Each process is limited to 1.8 seconds wall time,
+512 MiB of address space, and bounded output.
 Encrypted PDFs that require a password are not supported.
+
+## Project and sensitive-file policy
+
+The Harmony-only Pi launcher sets `HARMONY_REQUIRE_READ_ROOT=1` and selects
+the enclosing Git worktree. For a project without Git, set
+`HARMONY_READ_ROOT` to its absolute directory before launching Pi from inside
+it. Home, its ancestors, sensitive directories, and working directories
+outside that root are refused. Paths still resolve relative to Pi's working
+directory. An opted-in patch must also be inside the selected root in this mode.
+
+The shared path policy blocks common credential locations and names, including
+`.ssh`, `.env`, and `.env.*`. Discovery omits protected entries and both text
+and visual reading refuse hard-linked files. This is a filename policy; it
+does not recognize private content saved under an ordinary name.
 
 ## Relationship to OpenCode
 
@@ -133,8 +149,7 @@ OpenCode's `packages/core/src/tool/read-filesystem.ts` at `d98c6c1`
 establishes the reference behavior for ranges, negative offsets, long-line
 previews, header sniffing and native attachments. Harmony intentionally chooses
 smaller pages to fit the existing JSONL envelope and reports invalid UTF-8 or
-an offset past EOF rather than substituting content. Directory listing belongs
-to the future `ls` tool. Path correction, remote and `skill://` reads, and
+an offset past EOF rather than substituting content. Use [workspace discovery](discovery.md) for directory listing. Path correction, remote and `skill://` reads, and
 instruction discovery are not part of this operation.
 
 OpenCode recognizes PDF by its header and attaches the original document (up to

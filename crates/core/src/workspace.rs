@@ -1,0 +1,43 @@
+//! Common path policy for tools that expose workspace contents.
+
+use std::path::Path;
+
+/// Known credential filenames and directories. This is not a content scanner.
+pub fn sensitive_component(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        ".ssh"
+            | ".gnupg"
+            | ".aws"
+            | ".azure"
+            | ".kube"
+            | ".docker"
+            | ".pi"
+            | ".netrc"
+            | "_netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".git-credentials"
+            | ".envrc"
+            | "credentials.json"
+            | "auth.json"
+            | "secrets.yml"
+            | "secrets.yaml"
+            | "secrets.json"
+            | "secrets.toml"
+            | "id_rsa"
+            | "id_ed25519"
+            | "id_ecdsa"
+            | "id_dsa"
+    ) || name == ".env"
+        || name.starts_with(".env.")
+        || [".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
+pub fn sensitive_path(path: &Path) -> bool {
+    path.components()
+        .any(|part| part.as_os_str().to_str().is_some_and(sensitive_component))
+}

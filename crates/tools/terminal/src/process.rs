@@ -13,6 +13,23 @@ use std::{
 const RETAIN: usize = 64 * 1024;
 const PAGE: usize = 8 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Shell {
+    #[default]
+    Sh,
+    Bash,
+}
+
+impl Shell {
+    pub(super) fn executable(self) -> &'static str {
+        match self {
+            Self::Sh => "/bin/sh",
+            Self::Bash => "/bin/bash",
+        }
+    }
+}
+
 enum Input {
     Pipe(std::process::ChildStdin),
     Pty(File),
@@ -51,11 +68,15 @@ pub(super) struct Process {
 impl Process {
     pub(super) fn spawn(
         command: &str,
+        shell: Shell,
         cwd: &impl AsFd,
         timeout: Duration,
         tty: bool,
     ) -> io::Result<Self> {
-        let mut builder = Command::new("/bin/sh");
+        let mut builder = Command::new(shell.executable());
+        if shell == Shell::Bash {
+            builder.args(["--noprofile", "--norc"]);
+        }
         builder.args(["-c", command]).env_clear();
         let cwd_fd = cwd.as_fd().as_raw_fd();
         let parent = std::process::id() as libc::pid_t;
