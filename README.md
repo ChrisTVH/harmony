@@ -191,7 +191,7 @@ for the remaining native Pi tools.
 
 ## Read workspace files
 
-See the [read reference](docs/read.md) for text ranges, image attachments,
+See the [read reference](docs/read.md) for text ranges, DOCX and PDF, image attachments,
 workspace boundaries and Pi compatibility. Native Pi tools remain enabled
 unless you explicitly exclude them.
 
@@ -202,6 +202,8 @@ cargo fmt --all -- --check
 cargo test --workspace --locked
 cargo build --workspace --locked --examples
 bun test pi-package/tests/apply-patch-client.test.ts
+# Optional: verify the model-facing tool list against a local mock provider.
+HARMONY_PI_CLI="$(command -v pi)" bun test pi-package/tests/vision-loadout.test.ts
 ```
 
 For the Pi end-to-end test, point `PI_CLI` at a base Pi `dist/cli.js`. This loads the real extension in Pi with Bun and invokes it directly, using the Rust fixture executable instead of live providers or model inference:

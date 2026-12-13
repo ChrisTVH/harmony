@@ -27,7 +27,7 @@ Other clients ──────────────────────
 | `crates/tools/terminal/` | Linux process and PTY I/O, bounded output, and session lifecycle | Pi operator dialogs or model selection |
 | `pi-package/src/jsonl-session.ts` | Shared sequential JSONL connection, unique wire IDs and bounded frames | Terminal approvals or read pagination |
 | `crates/tools/read/` | Workspace-confined file opening, text pagination, local PDF extraction, SVG rasterization and bounded image pages | Pi rendering, file edits or directory listing |
-| `pi-package/extensions/read.ts` and `pi-package/src/read/` | Numbered text presentation, image assembly and the model capability check | Opening workspace files |
+| `pi-package/extensions/read.ts` and `pi-package/src/read/` | Numbered text presentation, image assembly and model-aware declaration of the visual tool | Opening workspace files |
 | `crates/tools/status/` | Local status operation | Network probes |
 | `crates/tools/websearch/src/config.rs` | Environment configuration and provider eligibility | Dispatch or network calls |
 | `crates/tools/websearch/src/search.rs` | Query validation, provider selection, time budgets, and fallback | HTTP details or client UX |

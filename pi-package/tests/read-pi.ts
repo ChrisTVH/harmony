@@ -1,24 +1,65 @@
 import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import read from "../extensions/read.ts";
+import { testDocx } from "./fixtures/read-docx.ts";
 import { testPdf } from "./fixtures/read-pdf.ts";
 import { testPng } from "./fixtures/read-png.ts";
 
 export default function (pi: ExtensionAPI) {
-	let tool: ToolDefinition | undefined;
+	const tools = new Map<string, ToolDefinition>();
+	const models = [
+		{ id: "text-only", name: "Fixture Text", input: ["text"] as ("text" | "image")[] },
+		{ id: "vision", name: "Fixture Vision", input: ["text", "image"] as ("text" | "image")[] },
+	].map(model => ({
+		...model, reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 8192, maxTokens: 1024,
+	}));
+	pi.registerProvider("harmony-fixture", {
+		baseUrl: "http://127.0.0.1:1", apiKey: "offline-fixture", api: "openai-completions", models,
+	});
 	read({
+		...pi,
 		registerTool(definition: ToolDefinition) {
-			tool = definition;
+			tools.set(definition.name, definition);
 			pi.registerTool(definition);
 		},
 	} as ExtensionAPI);
 	pi.on("session_start", async (_event, ctx) => {
 		try {
-			assert.ok(tool);
-			assert.deepEqual(pi.getActiveTools(), ["harmony_read"]);
-			const call = (params: object, context = ctx) => tool!.execute("read-fixture", params, undefined, undefined, context);
+			const textTool = tools.get("harmony_read");
+			const viewTool = tools.get("harmony_view");
+			assert.ok(textTool && viewTool);
+			assert.equal(ctx.model?.id, "text-only");
+			const excluded = process.env.HARMONY_TEST_VIEW_EXCLUDED === "1";
+			assert.deepEqual(new Set(pi.getActiveTools()), new Set(excluded ? ["harmony_read"] : ["harmony_read", "harmony_view"]));
+			const hidden = () => viewTool.prepareLoadout!({} as ToolLoadout)?.hiddenDeclarations ?? [];
+			assert.deepEqual(hidden(), ["harmony_view"]);
+			const visionModel = ctx.modelRegistry.find("harmony-fixture", "vision");
+			const textModel = ctx.modelRegistry.find("harmony-fixture", "text-only");
+			assert.ok(visionModel && textModel);
+			assert.equal(await pi.setModel(visionModel), true);
+			if (excluded) {
+				assert.deepEqual(pi.getActiveTools(), ["harmony_read"]);
+				console.log("Base Pi → Harmony: vision tool stays excluded by the CLI");
+				process.exit(0);
+			}
+			assert.deepEqual(new Set(pi.getActiveTools()), new Set(["harmony_read", "harmony_view"]));
+			assert.deepEqual(hidden(), []);
+			assert.equal(await pi.setModel(textModel), true);
+			assert.deepEqual(hidden(), ["harmony_view"]);
+			assert.deepEqual(new Set(pi.getActiveTools()), new Set(["harmony_read", "harmony_view"]));
+			assert.equal(await pi.setModel(visionModel), true);
+			assert.deepEqual(hidden(), []);
+			assert.deepEqual(new Set(pi.getActiveTools()), new Set(["harmony_read", "harmony_view"]));
+			pi.setActiveTools(["harmony_read"]);
+			assert.equal(await pi.setModel(textModel), true);
+			assert.equal(await pi.setModel(visionModel), true);
+			assert.deepEqual(pi.getActiveTools(), ["harmony_read"], "manual exclusion must survive model changes");
+			console.log("Base Pi → Harmony: vision → text → vision updates tool exposure");
+			const call = (params: object, context = ctx) => textTool.execute("read-fixture", params, undefined, undefined, context);
+			const view = (params: object, context = ctx) => viewTool.execute("view-fixture", params, undefined, undefined, context);
 			const first = await call({ path: "note.txt", limit: 1 });
 			assert.deepEqual(first.content, [{ type: "text", text: "1: first\n[Continue reading with offset: 2]" }]);
 			const tail = await call({ path: "note.txt", offset: -1 });
@@ -59,12 +100,19 @@ export default function (pi: ExtensionAPI) {
 			writeFileSync(imagePath, png, { flag: "wx" });
 			try {
 				const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
-				const image = await call({ path: "fixture-image.txt" }, vision);
+				const image = await view({ path: "fixture-image.txt" }, vision);
 				assert.deepEqual(image.content[1], { type: "image", data: png.toString("base64"), mimeType: "image/png" });
 				assert.deepEqual(image.details, { kind: "image", mime: "image/png", bytes: png.length });
 				const textOnly = { ...ctx, model: { ...ctx.model, input: ["text"] } } as ExtensionContext;
-				await assert.rejects(call({ path: "fixture-image.txt" }, textOnly), /does not accept image input/);
-				await assert.rejects(call({ path: "fixture-image.txt", limit: 1 }), /only available for text/);
+				await assert.rejects(view({ path: "fixture-image.txt" }, textOnly), /does not accept image input/);
+				let modelReads = 0;
+				const switching = { ...ctx, get model() {
+					return ++modelReads === 1 ? visionModel : textModel;
+				} } as ExtensionContext;
+				await assert.rejects(view({ path: "fixture-image.txt" }, switching), /selected model changed/);
+				const virtual = { ...ctx, model: { ...visionModel, api: "pi-virtual" } } as ExtensionContext;
+				await assert.rejects(view({ path: "fixture-image.txt" }, virtual), /does not accept image input/);
+				await assert.rejects(call({ path: "fixture-image.txt", limit: 1 }), /image_requires_view/);
 			} finally {
 				unlinkSync(imagePath);
 			}
@@ -73,8 +121,8 @@ export default function (pi: ExtensionAPI) {
 			writeFileSync(svgPath, svg, { flag: "wx" });
 			try {
 				const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
-				const rendered = await call({ path: "fixture.SVG" }, vision);
-				const source = await call({ path: "fixture.SVG", limit: 1 });
+				const rendered = await view({ path: "fixture.SVG" }, vision);
+				const source = await call({ path: "fixture.SVG" });
 				assert.deepEqual(rendered.content[0], { type: "text", text: "Rendered SVG as PNG." });
 				assert.equal((rendered.details as { source_mime?: string }).source_mime, "image/svg+xml");
 				const attachment = rendered.content[1];
@@ -87,6 +135,25 @@ export default function (pi: ExtensionAPI) {
 			} finally {
 				unlinkSync(svgPath);
 			}
+			const docx = join(ctx.cwd, "fixture.DOCX");
+			const brokenDocx = join(ctx.cwd, "malformed.docx");
+			writeFileSync(docx, testDocx(), { flag: "wx" });
+			writeFileSync(brokenDocx, "not an archive", { flag: "wx" });
+			try {
+				const first = await call({ path: "fixture.DOCX", limit: 2 });
+				assert.match(JSON.stringify(first.content), /El faro abre los martes/);
+				assert.match(JSON.stringify(first.content), /Plazas\\t37/);
+				assert.equal((first.details as { kind: string }).kind, "docx_text");
+				assert.equal((first.details as { next: number }).next, 3);
+				const tail = await call({ path: "fixture.DOCX", offset: -1 });
+				assert.match(JSON.stringify(tail.content), /Reserva por adelantado 🦀/);
+				await assert.rejects(call({ path: "fixture.DOCX", page: 1 }), /only to PDF/);
+				await assert.rejects(call({ path: "malformed.docx" }), /invalid_docx/);
+				console.log("Base Pi → Harmony: DOCX paragraphs, table cells, pagination and error contracts OK");
+			} finally {
+				unlinkSync(docx);
+				unlinkSync(brokenDocx);
+			}
 			if (process.env.HARMONY_TEST_PDF === "1") {
 				const pdf = join(ctx.cwd, "fixture-pdf.bin");
 				writeFileSync(pdf, testPdf(true), { flag: "wx" });
@@ -97,7 +164,7 @@ export default function (pi: ExtensionAPI) {
 					const blank = await call({ path: "fixture-pdf.bin", page: 2 });
 					assert.match(JSON.stringify(blank.content), /No extractable text/);
 					const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
-					const image = await call({ path: "fixture-pdf.bin", page: 2, pdf_mode: "image" }, vision);
+					const image = await view({ path: "fixture-pdf.bin", page: 2 }, vision);
 					assert.match(JSON.stringify(image.content[0]), /PDF page 2\/2/);
 					const attachment = image.content[1];
 					assert.ok(attachment?.type === "image");
@@ -107,7 +174,7 @@ export default function (pi: ExtensionAPI) {
 					assert.equal(png.readUInt32BE(16), 768);
 					assert.equal(png.readUInt32BE(20), 512);
 					await assert.rejects(call({ path: "fixture-pdf.bin", page: 3 }), /pdf_page_out_of_range/);
-					await assert.rejects(call({ path: "fixture-pdf.bin", page: 2, pdf_mode: "image", offset: 1 }), /only available in PDF text mode/);
+					await assert.rejects(view({ path: "note.txt" }, vision), /no_visual_view/);
 					await assert.rejects(call({ path: "note.txt", page: 2 }), /only to PDF/);
 					console.log("Base Pi → Harmony: PDF text, visual page, next page, and error contracts OK");
 				} finally {

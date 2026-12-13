@@ -4,6 +4,8 @@ use harmony_core::{Capability, Error};
 use serde_json::Value;
 
 #[cfg(target_os = "linux")]
+mod docx;
+#[cfg(target_os = "linux")]
 mod filesystem;
 #[cfg(target_os = "linux")]
 mod media;
@@ -32,8 +34,20 @@ impl Reader {
     pub fn read(&mut self, params: Option<Value>) -> Result<Value, Error> {
         #[cfg(target_os = "linux")]
         {
-            let params: Params = serde_json::from_value(params.unwrap_or(Value::Null))
+            let mut params: Params = serde_json::from_value(params.unwrap_or(Value::Null))
                 .map_err(|_| invalid("Expected a path and optional offset and limit."))?;
+            if params.view == Some(View::Image)
+                && (params.offset.is_some()
+                    || params.limit.is_some()
+                    || params.line_byte_offset.is_some())
+            {
+                return Err(invalid(
+                    "Line offsets and limits are only available for text.",
+                ));
+            }
+            if params.view.is_some() && params.pdf_mode.is_some() {
+                return Err(invalid("Specify either view or pdf_mode, not both."));
+            }
             let limit = params.limit.unwrap_or(2_000);
             let offset = params.offset.unwrap_or(1);
             if !(1..=2_000).contains(&limit) || offset == 0 || offset.unsigned_abs() > 16_777_216 {
@@ -62,15 +76,33 @@ impl Reader {
                 .fill_buf()
                 .map_err(|_| filesystem::open_file_error())?;
             if pdf::header(head) {
+                if params.view == Some(View::Image) {
+                    params.pdf_mode = Some(pdf::Mode::Image);
+                }
                 return pdf::read(reader, &metadata, params, offset, limit, &mut self.cache);
             }
             if params.page.is_some() || params.pdf_mode.is_some() {
                 return Err(invalid("page and pdf_mode apply only to PDF files."));
             }
+            if docx::requested(&params) {
+                if params.view == Some(View::Image) {
+                    return Err(Error::new(
+                        "no_visual_view",
+                        "DOCX currently supports text extraction only.",
+                    ));
+                }
+                return docx::read(reader, &metadata, params, offset, limit);
+            }
             if let Some(mime) = media::sniff(head) {
+                if params.view == Some(View::Text) {
+                    return Err(Error::new(
+                        "image_requires_view",
+                        "Image files require the visual reader and a vision-capable model.",
+                    ));
+                }
                 return media::read(reader.into_inner(), metadata, mime, params);
             }
-            if svg::requested(&params) {
+            if params.view != Some(View::Text) && svg::requested(&params) {
                 return self.cache.page(
                     &params,
                     media::revision(&metadata),
@@ -80,6 +112,12 @@ impl Reader {
             }
             if params.revision.is_some() {
                 return Err(media::changed());
+            }
+            if params.view == Some(View::Image) {
+                return Err(Error::new(
+                    "no_visual_view",
+                    "File has no supported visual view.",
+                ));
             }
             text::read(reader, &metadata, offset, limit, params.line_byte_offset)
         }
@@ -110,8 +148,17 @@ struct Params {
     line_byte_offset: Option<usize>,
     page: Option<u32>,
     pdf_mode: Option<pdf::Mode>,
+    view: Option<View>,
     byte_offset: Option<u64>,
     revision: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum View {
+    Text,
+    Image,
 }
 
 #[cfg(target_os = "linux")]

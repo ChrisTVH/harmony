@@ -1,9 +1,21 @@
 # Read reference
 
 `read.file` reads a regular file beneath the Harmony process working
-directory on Linux. In Pi, `harmony_read` uses the session's working directory
-and returns numbered text, a PDF page, or an image attachment. It does not list directories
-or write files.
+directory on Linux. It does not list directories or write files. Pi uses the
+session's working directory and exposes two tools:
+
+- `harmony_read` reads plain text, SVG source, DOCX body text, and PDF page text.
+- `harmony_view` attaches an image, a rendered SVG, or one rendered PDF page.
+  Harmony declares it to physical models with image input, without modifying
+  Pi's configured tool selection or the tools remembered by a branch. Virtual
+  selections are not used for visual reads, because the physical destination
+  can change on the next request. Harmony rechecks the selected model after
+  closing the read process and before returning the image.
+
+Visual capability filtering is not a privacy rule. Pi can retain image
+results in the session and reuse them when resuming or switching to another
+vision-capable provider. Use a fresh session before switching providers if
+previous attachments should not be carried over.
 
 ## `read.file`
 
@@ -14,6 +26,7 @@ or write files.
 | `limit` | integer | no | `2000` | Text only. Maximum lines per page, from 1 to 2000. The byte limit may end a page sooner. |
 | `line_byte_offset` | integer | for same-line continuation | — | Zero-based UTF-8 byte index within the line named by a positive `offset`. Use the previous result’s `next_line_byte_offset`. |
 | `page` | integer | no | `1` | PDF only: one-based page number, between 1 and 1,000,000 and within the document. |
+| `view` | string | no | — | Require `"text"` or `"image"`. Pi supplies this automatically through its two tools. Do not combine with `pdf_mode`. |
 | `pdf_mode` | string | no | `"text"` | PDF only: `"text"` extracts searchable text; `"image"` renders the selected page as PNG. |
 | `byte_offset` | integer | for image continuation | — | Use `next_byte_offset` from the previous image result, not an arbitrary position. |
 | `revision` | string | for image continuation | — | Copy the previous image result's revision so replacement or ordinary concurrent edits are detected. |
@@ -39,6 +52,28 @@ or write files.
 - A positive offset beyond EOF is reported rather than silently changing the
   request. Negative offsets before the first line clamp to the first line.
 
+### DOCX
+
+```json
+{"id":"outline","version":1,"operation":"read.file","params":{"path":"proposal.docx","offset":1,"limit":20}}
+```
+
+- `.docx` files are read locally. Harmony opens only the package manifest,
+  root relationships and the main Word document part. It never extracts
+  members to disk or follows external relationships.
+- Body paragraphs, inline links' visible text, explicit breaks, tabs and
+  table cells in reading order become numbered text lines. Adjacent cells in
+  a row are separated by tabs when possible. These are extracted text lines,
+  not Word page or layout coordinates. Use `offset`, `limit` and
+  `line_byte_offset` as for plain text; the result kind is `docx_text`.
+- Maximum 16 MiB compressed, 2048 ZIP entries and 4 MiB for the
+  decompressed main XML. The count is checked before traversing the archive's
+  members. Runs directly marked hidden are omitted; inherited style visibility
+  is not evaluated, so this reader is not a redaction tool. The tool does not render pages, read images,
+  headers, footers, comments or footnotes, execute embedded content, or open
+  files requiring a password. Other Word formats such as DOC and DOCM are
+  not supported. Convert to PDF separately when visual layout matters.
+
 ### Images
 
 ```json
@@ -47,7 +82,7 @@ or write files.
 
 - PNG, JPEG, GIF and WebP are selected using file headers, not filenames.
   These raster images are sent unchanged, up to 2 MiB. Audio, video and other binary formats are not supported.
-- By default a `.svg` file is rasterized locally to PNG. UTF-8 SVG source may
+- Pi renders a `.svg` file to PNG through `harmony_view` and returns its XML through `harmony_read`. Direct JSONL calls without a view still rasterize SVG by default. UTF-8 SVG source may
   be up to 256 KiB; rendered images keep their aspect ratio and are at most
   1024 pixels on either axis and 2 MiB. Scripts and external or embedded
   image references are not loaded; document types are rejected. Text uses
@@ -79,7 +114,7 @@ Each result reports `page`, `page_count`, and `next_page` (null at the last page
 
 - **Text:** the result is `pdf_text` with the regular text-page fields. `offset`
   and `limit` select lines within the extracted page. A page without searchable
-  text returns no text; use image mode to inspect a scan. There is no local OCR.
+  text returns no text; use `harmony_view` (or image mode in direct JSONL) to inspect a scan. There is no local OCR.
 - **Image:** the requested page renders to PNG at up to 768 pixels on the
   longest side. Keep `page` and `pdf_mode: "image"` unchanged for byte
   continuations. The result marks `source_mime: "application/pdf"`; Pi
