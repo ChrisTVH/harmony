@@ -128,8 +128,8 @@ opt in for workspaces shared with untrusted processes or users.
 | --- | --- | --- |
 | `params.patchText` | string | Required; a complete `*** Begin Patch` / `*** End Patch` patch with relative paths. Extra parameters are rejected. |
 | `params.approval` | string | Required only for `apply_patch`; copy the exact `patch.preview` response's `result.approval` after operator approval. |
-| `result.diffs[]` | object | Per-operation `change` and unified diff text. Returned by preview and successful application. |
-| `result.changes[]` | object | Apply only: changes in order with `kind` (`added`, `updated`, `deleted`, `moved`) and `path`. For moves, `from` is the source. |
+| `result.diffs[]` | object | Per-operation `change` and unified diff text (or a directory creation description). Returned by preview and successful application. |
+| `result.changes[]` | object | Apply only: changes in order with `kind` (`created_directory`, `added`, `updated`, `deleted`, `moved`) and `path`. For moves, `from` is the source. |
 
 ```jsonl
 {"id":"preview-1","version":1,"operation":"patch.preview","params":{"patchText":"*** Begin Patch\n*** Update File: src/main.rs\n@@\n-const LIMIT: usize = 8;\n+const LIMIT: usize = 12;\n*** End Patch"}}
@@ -152,10 +152,10 @@ It runs on the planned bytes before preview, not as an unchecked write after
 approval. Repository configuration and model arguments cannot supply formatter
 commands. Any formatting failure prevents writes.
 
-- `*** Add File: path` uses `+` lines and requires a new path. `*** Delete File: path` requires existing regular text. `*** Update File: path` uses `@@` hunks; an optional `*** Move to: path` directly after the update header can move with or without hunks. Parent directories must already exist; moves never overwrite their destinations.
+- `*** Add File: path` uses `+` lines and requires a new path. `*** Delete File: path` requires existing regular text. `*** Update File: path` uses `@@` hunks; an optional `*** Move to: path` directly after the update header can move with or without hunks. Add and move destinations can create missing parent directories. Preview lists them in the same approval, and apply creates them before the file operations. New directories use mode `0700` subject to umask; existing directories are left untouched. Moves never overwrite their destinations.
 - Prefix unchanged, removed and added hunk lines with a space, `-` and `+`, respectively. `@@ exact anchor` starts searching after a unique anchor. Matching is exact and unique over the remaining original lines in that update. `*** End of File` makes the preimage a strict suffix; insertion-only hunks need this marker. Subsequent file operations see earlier planned changes.
 - Existing UTF-8 text keeps BOM, LF/CRLF style and its final-newline convention where representable. Removing every line leaves an empty body. Mixed endings, binary content and an unrepresentable unterminated empty final line are rejected. New files use LF and mode `0600`; edits and moves preserve ordinary permission bits, owner, and group, not privileged bits. If required ownership cannot be set, the replacement is not installed.
-- Limits: 24 operations, 512 UTF-8 bytes per relative path, 1 MiB per file, 8 MiB of retained preimages and postimages, and 32 MiB of context-scan budget (charged per hunk using the preimage size). The 64 KiB JSONL frame limit applies in both directions. Direct `apply_patch` request IDs are limited to 256 UTF-8 bytes before any mutation. Linux needs `openat2`, `/proc/self/fd` and filesystem support for confined, no-replace operations. Symlinks, hard links, special files, mount traversal and administrative paths such as `.git` are rejected. POSIX access ACLs and inherited default ACLs are refused rather
+- Limits: 24 file operations, 64 new parent directories, 512 UTF-8 bytes per relative path, 1 MiB per file, 8 MiB of retained preimages and postimages, and 32 MiB of context-scan budget (charged per hunk using the preimage size). The 64 KiB JSONL frame limit applies in both directions. Direct `apply_patch` request IDs are limited to 256 UTF-8 bytes before any mutation. Linux needs `openat2`, `/proc/self/fd` and filesystem support for confined, no-replace operations. Symlinks, hard links, special files, mount traversal and administrative paths such as `.git` are rejected. POSIX access ACLs and inherited default ACLs are refused rather
   than silently changed. The backend rejects unknown filesystems, case-folded
   parents, and directories whose flags it cannot query. Bytewise names such as
   `Note` and `note` remain distinct on supported directories.
@@ -172,7 +172,7 @@ commands. Any formatting failure prevents writes.
 | `stale_plan` | The regenerated plan differs from the approved one; preview again. |
 | `formatter_failed` | The optional Rust formatter failed; nothing was written. |
 | `io_error` | Filesystem failure without a reported applied change. |
-| `partial_apply` | Writes started and left changes: `error.data.completed` is the completed prefix; `error.data.failed` identifies the operation, `step`, underlying `code`, and whether its move destination was already written. |
+| `partial_apply` | Writes started and left changes: `error.data.completed` is the completed prefix, including any directories already created; `error.data.failed` identifies the operation, `step`, underlying `code`, and whether its move destination was already written. |
 
 Every operation is planned before any write; a late context failure changes no
 file. A per-root process lock serializes Harmony writers, and preimages are

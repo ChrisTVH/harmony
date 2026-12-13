@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 use harmony_core::Error;
 use ring::digest::{Context, SHA256};
 
-use crate::apply::{Preview, formatter, report::FileDiff};
+use crate::apply::{
+    Preview, formatter,
+    report::{Change, FileDiff},
+};
 
 use super::{Content, Entry, Image, Plan, Planned, Root, fs_error};
 
@@ -19,8 +22,8 @@ impl Entry {
         match image {
             Image::Original => self
                 .original
-                .file
                 .as_ref()
+                .and_then(|snapshot| snapshot.file.as_ref())
                 .map(|file| file.bytes.as_slice()),
             Image::Missing => None,
             Image::Written(content) => Some(&content.bytes),
@@ -78,7 +81,7 @@ impl Plan {
         text: &str,
     ) -> Result<Preview, Error> {
         let mut digest = Context::new(&SHA256);
-        field(&mut digest, b"harmony-patch-review-v1");
+        field(&mut digest, b"harmony-patch-review-v2");
         field(&mut digest, workspace.as_os_str().as_encoded_bytes());
         field(&mut digest, text.as_bytes());
         field(
@@ -86,14 +89,44 @@ impl Plan {
             &serde_json::to_vec(&root.fingerprint_identity().map_err(fs_error)?)
                 .expect("root identity serializes"),
         );
-        field(&mut digest, &(self.entries.len() as u64).to_be_bytes());
-        for (path, entry) in &self.entries {
+        let mut diffs = Vec::new();
+        let mut budget = MAX_REVIEW_BYTES;
+        field(&mut digest, &(self.directories.len() as u64).to_be_bytes());
+        for (path, identity) in &self.directories {
             field(&mut digest, path.as_bytes());
             field(
                 &mut digest,
-                &serde_json::to_vec(&entry.original.parent).expect("parent identity serializes"),
+                &serde_json::to_vec(identity).expect("directory identity serializes"),
             );
-            if let Some(file) = &entry.original.file {
+            if identity.is_none() {
+                let mut diff = String::new();
+                append(
+                    &mut diff,
+                    "Create directory (mode 0700, restricted by umask).",
+                    &mut budget,
+                )?;
+                diffs.push(FileDiff {
+                    change: Change::CreatedDirectory { path: path.clone() },
+                    diff,
+                });
+            }
+        }
+        field(&mut digest, &(self.entries.len() as u64).to_be_bytes());
+        for (path, entry) in &self.entries {
+            field(&mut digest, path.as_bytes());
+            if let Some(original) = &entry.original {
+                field(
+                    &mut digest,
+                    &serde_json::to_vec(&original.parent).expect("parent identity serializes"),
+                );
+            } else {
+                field(&mut digest, b"planned-parent");
+            }
+            if let Some(file) = entry
+                .original
+                .as_ref()
+                .and_then(|snapshot| snapshot.file.as_ref())
+            {
                 field(&mut digest, b"present");
                 field(
                     &mut digest,
@@ -105,8 +138,6 @@ impl Plan {
                 field(&mut digest, b"absent");
             }
         }
-        let mut diffs = Vec::with_capacity(self.operations.len());
-        let mut budget = MAX_REVIEW_BYTES;
         field(&mut digest, &(self.operations.len() as u64).to_be_bytes());
         for op in &self.operations {
             let change = op.change();
@@ -176,7 +207,7 @@ impl Plan {
         // Also bound the eventual success response (diffs plus the changes
         // list). Leave room for the bounded apply ID and JSONL envelope.
         let applied = serde_json::json!({
-            "changes": self.operations.iter().map(Planned::change).collect::<Vec<_>>(),
+            "changes": result.diffs.iter().map(|item| &item.change).collect::<Vec<_>>(),
             "diffs": &result.diffs,
         });
         if applied.to_string().len() > MAX_RESULT_BYTES {

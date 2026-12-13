@@ -11,12 +11,13 @@ use harmony_core::Error;
 use serde_json::{Value, json};
 
 use crate::apply::filesystem::{
-    FsError, Ownership, Root, Snapshot, WorkspaceReader, validate_path,
+    FsError, Ownership, ParentIdentity, Root, Snapshot, WorkspaceReader, validate_path,
 };
 use crate::apply::text::{self, TextErrorKind};
 use crate::grammar::{self as parser, Action, Operation};
 
 const MAX_OPERATIONS: usize = 24;
+const MAX_DIRECTORIES: usize = 64;
 const MAX_PATH_BYTES: usize = 512;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_PLAN_BYTES: usize = 8 * 1024 * 1024;
@@ -37,7 +38,7 @@ struct Content {
 }
 
 struct Entry {
-    original: Snapshot,
+    original: Option<Snapshot>,
     current: Image,
 }
 
@@ -46,20 +47,23 @@ impl Entry {
         match &self.current {
             Image::Original => self
                 .original
-                .file
                 .as_ref()
+                .and_then(|snapshot| snapshot.file.as_ref())
                 .map(|file| (file.bytes.as_slice(), file.mode, Some(file.owner()))),
             Image::Missing => None,
             Image::Written(content) => Some((&content.bytes, content.mode, content.owner)),
         }
     }
 
-    fn matches(&self, image: &Image, actual: &Snapshot) -> bool {
-        if self.original.parent != actual.parent {
+    fn matches(&self, image: &Image, actual: &Snapshot, parent: &ParentIdentity) -> bool {
+        if parent != &actual.parent {
             return false;
         }
         match image {
-            Image::Original => self.original == *actual,
+            Image::Original => self
+                .original
+                .as_ref()
+                .map_or_else(|| actual.file.is_none(), |original| original == actual),
             Image::Missing => actual.file.is_none(),
             Image::Written(content) => actual.file.as_ref().is_some_and(|file| {
                 file.bytes == content.bytes
@@ -92,9 +96,14 @@ enum Planned {
 
 struct Plan {
     entries: BTreeMap<String, Entry>,
+    directories: BTreeMap<String, Option<ParentIdentity>>,
     operations: Vec<Planned>,
     bytes: usize,
     scan_remaining: usize,
+}
+
+fn parent_leaf(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or((".", path))
 }
 
 fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, Error> {
@@ -152,6 +161,7 @@ impl Plan {
     fn build(reader: &WorkspaceReader<'_>, operations: Vec<Operation>) -> Result<Self, Error> {
         let mut plan = Self {
             entries: BTreeMap::new(),
+            directories: BTreeMap::new(),
             operations: Vec::new(),
             bytes: 0,
             scan_remaining: MAX_CONTEXT_SCAN_BYTES,
@@ -171,7 +181,7 @@ impl Plan {
         path: &str,
         action: Action,
     ) -> Result<Planned, Error> {
-        self.load(reader, path)?;
+        self.load(reader, path, matches!(&action, Action::Add(_)))?;
         let entry = &self.entries[path];
         let before = entry.current.clone();
         let operation = match action {
@@ -210,7 +220,7 @@ impl Plan {
                     if path == to {
                         return Err(conflict());
                     }
-                    self.load(reader, &to)
+                    self.load(reader, &to, true)
                         .map_err(|error| error_at(error, Some(&to), None))?;
                     let dest = &self.entries[&to];
                     if dest.current().is_some() {
@@ -240,7 +250,42 @@ impl Plan {
         Ok(operation)
     }
 
-    fn load(&mut self, reader: &WorkspaceReader<'_>, path: &str) -> Result<(), Error> {
+    fn parent_plan(&mut self, reader: &WorkspaceReader<'_>, path: &str) -> Result<bool, Error> {
+        let mut missing = false;
+        // Verify every ancestor for destinations, not just the last existing
+        // one: a name in a case-folded ancestor is not a bytewise plan key.
+        for parent in std::iter::once(".").chain(path.match_indices('/').map(|(i, _)| &path[..i])) {
+            if self.entries.contains_key(parent) {
+                return Err(conflict());
+            }
+            if !self.directories.contains_key(parent) {
+                let identity = if missing {
+                    None
+                } else {
+                    reader.directory(parent).map_err(fs_error)?
+                };
+                self.directories.insert(parent.into(), identity);
+                if self
+                    .directories
+                    .values()
+                    .filter(|identity| identity.is_none())
+                    .count()
+                    > MAX_DIRECTORIES
+                {
+                    return Err(limit());
+                }
+            }
+            missing = self.directories[parent].is_none();
+        }
+        Ok(missing)
+    }
+
+    fn load(
+        &mut self,
+        reader: &WorkspaceReader<'_>,
+        path: &str,
+        create_parents: bool,
+    ) -> Result<(), Error> {
         if self.entries.contains_key(path) {
             return Ok(());
         }
@@ -248,16 +293,29 @@ impl Plan {
             return Err(limit());
         }
         validate_path(path).map_err(fs_error)?;
-        let original = reader.read(path, MAX_FILE_BYTES).map_err(fs_error)?;
-        // Different spellings of an ancestor can still lead to one parent.
-        // For a verified bytewise directory, its identity and leaf are the key.
-        let leaf = path.rsplit('/').next().expect("nonempty validated path");
-        if self.entries.iter().any(|(other, entry)| {
-            entry.original.parent == original.parent && other.rsplit('/').next() == Some(leaf)
-        }) {
+        if self.directories.contains_key(path) {
             return Err(conflict());
         }
-        self.charge(original.file.as_ref().map_or(0, |file| file.bytes.len()))?;
+        let original = if create_parents && self.parent_plan(reader, path)? {
+            None
+        } else {
+            Some(reader.read(path, MAX_FILE_BYTES).map_err(fs_error)?)
+        };
+        // Different spellings of an ancestor can still lead to one parent.
+        // For a verified bytewise directory, its identity and leaf are the key.
+        if let Some(original) = &original {
+            let (_, leaf) = parent_leaf(path);
+            if self.entries.iter().any(|(other, entry)| {
+                entry
+                    .original
+                    .as_ref()
+                    .is_some_and(|before| before.parent == original.parent)
+                    && parent_leaf(other).1 == leaf
+            }) {
+                return Err(conflict());
+            }
+            self.charge(original.file.as_ref().map_or(0, |file| file.bytes.len()))?;
+        }
         self.entries.insert(
             path.into(),
             Entry {

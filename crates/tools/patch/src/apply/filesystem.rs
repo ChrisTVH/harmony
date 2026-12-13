@@ -1,5 +1,6 @@
 //! Descriptor-backed snapshots and workspace identity for candidate tests.
 
+mod directories;
 mod metadata;
 mod mutation;
 
@@ -9,6 +10,7 @@ use rustix::io::Errno;
 use serde::Serialize;
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
@@ -132,6 +134,10 @@ pub(crate) struct Root {
 pub(crate) struct WorkspaceReader<'a>(&'a Root);
 
 impl WorkspaceReader<'_> {
+    pub(crate) fn directory(&self, path: &str) -> Result<Option<ParentIdentity>, FsError> {
+        self.0.directory(path)
+    }
+
     pub(crate) fn read(&self, path: &str, limit: usize) -> Result<Snapshot, FsError> {
         self.0.read(path, limit)
     }
@@ -288,6 +294,12 @@ fn read_image(parent: &OwnedFd, leaf: &str, limit: usize) -> Result<Option<FileI
         mode: identity.mode & ORDINARY_MODE,
         identity,
     }))
+}
+
+fn temporary_name() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!(".harmony-patch-{}-{serial:x}", std::process::id())
 }
 
 fn open_error(err: Errno) -> FsError {

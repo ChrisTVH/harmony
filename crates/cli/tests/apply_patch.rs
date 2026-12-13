@@ -371,3 +371,82 @@ fn formatter_output_is_reviewed_and_required_for_the_approved_plan() {
         b"fn formatted() {}\n"
     );
 }
+
+#[test]
+fn reviews_and_creates_shared_nested_parents_for_add_and_move() {
+    let root = Workspace::new();
+    fs::create_dir(root.0.join("existing")).unwrap();
+    fs::write(root.0.join("source"), b"hello\r\n").unwrap();
+    let text = concat!(
+        "*** Begin Patch\n",
+        "*** Add File: existing/docs/examples/new.txt\n+v1\n",
+        "*** Update File: existing/docs/examples/new.txt\n@@\n-v1\n+v2\n",
+        "*** Update File: source\n*** Move to: existing/docs/archive/old.txt\n",
+        "*** End Patch"
+    );
+    let preview = &run(Some(&root.0), vec![review("review", text)])[0];
+    let reviewed: Vec<_> = preview["result"]["diffs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["change"].clone())
+        .collect();
+    assert_eq!(
+        reviewed,
+        [
+            json!({"kind":"created_directory","path":"existing/docs"}),
+            json!({"kind":"created_directory","path":"existing/docs/archive"}),
+            json!({"kind":"created_directory","path":"existing/docs/examples"}),
+            json!({"kind":"added","path":"existing/docs/examples/new.txt"}),
+            json!({"kind":"updated","path":"existing/docs/examples/new.txt"}),
+            json!({"kind":"moved","from":"source","path":"existing/docs/archive/old.txt"}),
+        ]
+    );
+    assert!(!root.0.join("existing/docs").exists());
+    let rejected = &run(Some(&root.0), vec![patch("unapproved", text)])[0];
+    assert_eq!(rejected["error"]["code"], "approval_required");
+    assert!(!root.0.join("existing/docs").exists());
+    let applied = &run(Some(&root.0), vec![approved("apply", text, preview)])[0];
+    assert_eq!(applied["result"]["changes"], json!(reviewed), "{applied}");
+    assert_eq!(
+        fs::read(root.0.join("existing/docs/examples/new.txt")).unwrap(),
+        b"v2\n"
+    );
+    assert_eq!(
+        fs::read(root.0.join("existing/docs/archive/old.txt")).unwrap(),
+        b"hello\r\n"
+    );
+    assert!(!root.0.join("source").exists());
+}
+
+#[test]
+fn a_newly_existing_parent_invalidates_approval_without_writing_files() {
+    let root = Workspace::new();
+    let text = "*** Begin Patch\n*** Add File: docs/examples/file.txt\n+content\n*** End Patch";
+    let preview = &run(Some(&root.0), vec![review("review", text)])[0];
+    fs::create_dir(root.0.join("docs")).unwrap();
+    let applied = &run(Some(&root.0), vec![approved("apply", text, preview)])[0];
+    assert_eq!(applied["error"]["code"], "stale_plan", "{applied}");
+    assert!(!root.0.join("docs/examples").exists());
+}
+
+#[test]
+fn nested_targets_reject_invalid_parents_and_conflicting_planned_names() {
+    let root = Workspace::new();
+    fs::write(root.0.join("file"), b"original\n").unwrap();
+    for variant in [
+        "*** Add File: file/sub\n+x\n",
+        "*** Add File: .git/sub/path\n+x\n",
+        "*** Add File: new/leaf\n+x\n*** Add File: new\n+y\n",
+        "*** Add File: new\n+x\n*** Add File: new/leaf\n+y\n",
+        "*** Update File: missing/path\n@@\n-x\n+y\n",
+    ] {
+        let text =
+            format!("*** Begin Patch\n*** Add File: absent/first\n+valid\n{variant}*** End Patch");
+        let response = &run(Some(&root.0), vec![review("review", &text)])[0];
+        assert_eq!(response["status"], "error", "{response}");
+        assert!(!root.0.join("absent").exists());
+        assert!(!root.0.join("new").exists());
+    }
+    assert_eq!(fs::read(root.0.join("file")).unwrap(), b"original\n");
+}

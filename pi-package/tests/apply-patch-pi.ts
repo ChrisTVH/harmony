@@ -55,6 +55,23 @@ export default function (pi: ExtensionAPI) {
 			assert.match(pages.join("\n"), /\+new/);
 			assert.deepEqual(await readdir(workspace), ["note.txt"]);
 			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "new\r\n");
+			const nested = "*** Begin Patch\n*** Add File: docs/examples/intro.txt\n+hello\n*** End Patch";
+			const nestedPreview = await tools.get("harmony_preview_patch")!.execute("review", { patchText: nested }, undefined, undefined, ctx);
+			assert.match((nestedPreview.content[0] as { text: string }).text, /create directory "docs\/examples"/);
+			assert.deepEqual(await readdir(workspace), ["note.txt"]);
+			answer = "Cancel";
+			await assert.rejects(run(nested), /not approved/);
+			assert.deepEqual(await readdir(workspace), ["note.txt"]);
+			answer = "Apply exactly this plan";
+			pages.length = 0;
+			const nestedResult = (await run(nested)).details as { changes: unknown[] };
+			assert.deepEqual(nestedResult.changes, [
+				{ kind: "created_directory", path: "docs" },
+				{ kind: "created_directory", path: "docs/examples" },
+				{ kind: "added", path: "docs/examples/intro.txt" },
+			]);
+			assert.match(pages.join("\n"), /create directory "docs\/examples"/);
+			assert.equal(await readFile(join(workspace, "docs/examples/intro.txt"), "utf8"), "hello\n");
 			const ready = await tools.get("harmony_status")!.execute("status", {}, undefined, undefined, ctx);
 			assert.equal((ready.details as { ready: boolean }).ready, true);
 			await assert.rejects(tools.get("harmony_websearch")!.execute("search", { query: "fixture" }, undefined, undefined, ctx),

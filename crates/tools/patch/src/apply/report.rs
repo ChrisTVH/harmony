@@ -3,6 +3,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Change {
+    CreatedDirectory { path: String },
     Added { path: String },
     Updated { path: String },
     Deleted { path: String },

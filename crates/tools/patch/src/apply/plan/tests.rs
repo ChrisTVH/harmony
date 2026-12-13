@@ -200,3 +200,33 @@ fn preserves_distinct_case_variants_on_a_bytewise_directory() {
     assert_eq!(fs::read(workspace.0.join("Note")).unwrap(), b"upper\n");
     assert_eq!(fs::read(workspace.0.join("note")).unwrap(), b"lower\n");
 }
+
+#[test]
+fn directory_creation_is_part_of_the_reported_applied_prefix() {
+    let workspace = Workspace::new();
+    let root = Root::open(&workspace.0).ok().unwrap();
+    let plan = prepare(
+        &root.reader(),
+        "*** Begin Patch\n*** Add File: a/b/file\n+text\n*** End Patch",
+    )
+    .ok()
+    .unwrap();
+    let error = plan
+        .commit(&root, |step| {
+            if step == Step::Write {
+                Err(FsError::Io)
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+    assert_eq!(error.code, "partial_apply");
+    assert_eq!(
+        error.data.unwrap()["completed"],
+        json!([
+            {"kind":"created_directory","path":"a"}, {"kind":"created_directory","path":"a/b"}
+        ])
+    );
+    assert!(workspace.0.join("a/b").is_dir());
+    assert!(!workspace.0.join("a/b/file").exists());
+}

@@ -1,14 +1,13 @@
 //! Linux mutation primitives for explicitly trusted workspaces.
 
 use std::io::Write;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustix::fs::{AtFlags, RenameFlags};
 
 use super::{
     CONFINED, File, FileIdentity, FsError, Mode, OFlags, ORDINARY_MODE, OwnedFd, Ownership,
     ParentIdentity, Root, Snapshot, check_entry, entry, fs, fs_error, metadata, open_error,
-    read_image, split, std_io_error,
+    read_image, split, std_io_error, temporary_name,
 };
 use rustix::io::Errno;
 
@@ -105,10 +104,8 @@ struct Temp<'a> {
 
 impl<'a> Temp<'a> {
     fn create(parent: &'a OwnedFd, target: &str) -> Result<Self, FsError> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         for _ in 0..64 {
-            let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".harmony-patch-{}-{serial:x}", std::process::id());
+            let name = temporary_name();
             if name == target {
                 continue;
             }
