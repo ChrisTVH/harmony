@@ -39,6 +39,11 @@ Pi does not silently return HTML source. The extractor skips script, style,
 and explicitly hidden content without evaluating CSS or loading resources.
 Text extraction and the provenance label do not eliminate prompt injection.
 External content never confers approval to write, execute, or send data.
+When Pi builds context, Harmony re-labels old web results and warns that
+compaction and branch summaries may contain untrusted external evidence.
+This works on resumed sessions even when fetching is disabled and does not
+rewrite session files. It is a model-facing precaution, not an enforced
+isolation boundary.
 
 All operations require local opt-in. Direct JSONL callers must obtain
 operator approval themselves; `prepare` is not an authorization token.
