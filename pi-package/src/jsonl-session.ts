@@ -23,7 +23,7 @@ export class JsonlSessionClient {
 	private tail: Promise<unknown> = Promise.resolve();
 	private exit?: Promise<void>;
 
-	constructor(private readonly cwd: string, private readonly envOverrides: NodeJS.ProcessEnv = {}, private readonly label = "Harmony", private readonly abortInFlight = false) {}
+	constructor(private readonly cwd: string, private readonly envOverrides: NodeJS.ProcessEnv = {}, private readonly label = "Harmony", private readonly abortInFlight = false, private readonly timeoutMs = 5000) {}
 
 	request(operation: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
 		const result = this.tail.then(() => this.exchange(operation, params, signal));
@@ -39,7 +39,7 @@ export class JsonlSessionClient {
 		if (Buffer.byteLength(frame) > LIMIT) throw new HarmonyError(id, "limit_exceeded", `${this.label} request exceeds 65536 bytes.`);
 		const child = this.child ?? this.start();
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => this.fail(`${this.label} response timed out.`), 5000);
+			const timer = setTimeout(() => this.fail(`${this.label} response timed out.`), this.timeoutMs);
 			const onAbort = this.abortInFlight && signal ? () => {
 				this.fail(`${this.label} request cancelled.`);
 				child.kill("SIGKILL");

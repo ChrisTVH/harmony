@@ -400,6 +400,7 @@ dependencies = [
  "harmony-read",
  "harmony-status",
  "harmony-terminal",
+ "harmony-webfetch",
  "harmony-websearch",
  "serde_json",
 ]
@@ -482,6 +483,17 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "harmony-webfetch"
+version = "0.0.0"
+dependencies = [
+ "harmony-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

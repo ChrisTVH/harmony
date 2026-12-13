@@ -21,11 +21,12 @@ pub(crate) struct Router<P> {
     workspace: Option<TrustedWorkspace>,
     terminal: harmony_terminal::Terminal,
     reader: harmony_read::Reader,
+    fetcher: harmony_webfetch::Fetcher,
 }
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 16] = [
+    const OPERATIONS: [Operation<P>; 19] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -44,6 +45,18 @@ impl<P: Provider> Router<P> {
         Operation {
             capability: harmony_websearch::QUERY,
             handler: |router, params| Ok(json!(router.search.query(params).map_err(Error::from)?)),
+        },
+        Operation {
+            capability: harmony_webfetch::PREPARE,
+            handler: |_, params| harmony_webfetch::prepare(params),
+        },
+        Operation {
+            capability: harmony_webfetch::FETCH,
+            handler: |router, params| router.fetcher.fetch(params),
+        },
+        Operation {
+            capability: harmony_webfetch::NEXT,
+            handler: |router, params| router.fetcher.next(params),
         },
         Operation {
             capability: harmony_patch::syntax::CAPABILITY,
@@ -115,6 +128,7 @@ impl<P: Provider> Router<P> {
             workspace,
             terminal,
             reader: harmony_read::Reader::default(),
+            fetcher: harmony_webfetch::Fetcher::default(),
         }
     }
 
@@ -133,11 +147,13 @@ impl<P: Provider> Router<P> {
                 "invalid_request",
                 "Mutation and terminal IDs must be at most 256 UTF-8 bytes.",
             ))
-        } else if request.operation == harmony_read::CAPABILITY.operation && request.id.len() > 256
+        } else if (request.operation == harmony_read::CAPABILITY.operation
+            || request.operation.starts_with("webfetch."))
+            && request.id.len() > 256
         {
             Err(Error::new(
                 "invalid_request",
-                "Read IDs must be at most 256 UTF-8 bytes.",
+                "Read and web fetch IDs must be at most 256 UTF-8 bytes.",
             ))
         } else if !project_read_allowed(
             &request.operation,

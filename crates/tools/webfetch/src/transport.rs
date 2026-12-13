@@ -1,0 +1,184 @@
+use harmony_core::Error;
+use reqwest::{Client, Url, header, redirect::Policy};
+use std::time::Duration;
+
+use super::{content, target};
+
+const TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_BODY: usize = 256 * 1024;
+
+pub(super) fn fetch(url: Url) -> Result<content::Document, Error> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| transport_failed())?;
+    let result = runtime.block_on(async {
+        tokio::time::timeout(TIMEOUT, download(url))
+            .await
+            .map_err(|_| Error::new("fetch_timeout", "The web fetch exceeded its deadline."))?
+    });
+    // System DNS can finish after the deadline; don't wait for a blocking
+    // resolver on timeout. No HTTP request can start after this future is dropped.
+    runtime.shutdown_background();
+    result
+}
+
+async fn download(url: Url) -> Result<content::Document, Error> {
+    let host = url.domain().ok_or_else(transport_failed)?;
+    let absolute_host = format!("{host}.");
+    let records = tokio::net::lookup_host((absolute_host.as_str(), 443))
+        .await
+        .map_err(|_| Error::new("dns_failed", "The public host could not be resolved."))?;
+    let checked = target::addresses(records)?;
+    let client = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .http1_only()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
+        // Only these already-checked addresses are available to the connector.
+        // The original DNS name still controls SNI and TLS verification.
+        .resolve_to_addrs(host, &checked)
+        .build()
+        .map_err(|_| transport_failed())?;
+    let response = client
+        .get(url.clone())
+        .header(header::USER_AGENT, "Harmony-WebFetch/1")
+        .header(
+            header::ACCEPT,
+            "text/markdown, text/plain, text/html, application/xhtml+xml",
+        )
+        .header(header::ACCEPT_ENCODING, "identity")
+        .send()
+        .await
+        .map_err(|_| transport_failed())?;
+    if !response
+        .remote_addr()
+        .is_some_and(|address| checked.contains(&address))
+    {
+        return Err(Error::new(
+            "destination_denied",
+            "The response peer did not match the validated DNS addresses.",
+        ));
+    }
+    read_response(&url, response).await
+}
+
+async fn read_response(
+    url: &Url,
+    mut response: reqwest::Response,
+) -> Result<content::Document, Error> {
+    if response.status().is_redirection() {
+        return Err(Error::new(
+            "redirect_blocked",
+            "Redirects are not followed. Supply the final public HTTPS URL.",
+        ));
+    }
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(Error::new(
+            "http_status",
+            "The server did not return a full successful response.",
+        ));
+    }
+    for encoding in response.headers().get_all(header::CONTENT_ENCODING) {
+        if !encoding.as_bytes().eq_ignore_ascii_case(b"identity") {
+            return Err(Error::new(
+                "unsupported_content",
+                "Compressed responses are not accepted.",
+            ));
+        }
+    }
+    let kind = content::content_type(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|header| header.to_str().ok())
+            .unwrap_or(""),
+    )?;
+    let too_large = || {
+        Error::new(
+            "fetch_too_large",
+            "The response exceeds the 256 KiB download limit.",
+        )
+    };
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_BODY as u64)
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| transport_failed())? {
+        if chunk.len() > MAX_BODY - bytes.len() {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    content::Document::new(url.as_str().into(), kind, bytes)
+}
+
+fn transport_failed() -> Error {
+    Error::new("fetch_failed", "The HTTPS request could not be completed.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
+    fn fixture(reply: Vec<u8>) -> Result<content::Document, Error> {
+        // This isolated fixture tests the response reader, not destination
+        // policy. The production transport cannot be pointed at this listener.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = BufReader::new(&socket);
+            let mut line = String::new();
+            while request.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            socket.write_all(&reply).unwrap();
+        });
+        let url = Url::parse(&format!("http://{address}/")).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(async {
+            let response = Client::builder()
+                .no_proxy()
+                .redirect(Policy::none())
+                .timeout(Duration::from_secs(3))
+                .build()
+                .unwrap()
+                .get(url.clone())
+                .send()
+                .await
+                .unwrap();
+            read_response(&url, response).await
+        });
+        worker.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn reads_utf8_and_refuses_redirects_or_oversized_bodies() {
+        let ok = fixture(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 7\r\nConnection: close\r\n\r\nExample".to_vec()).ok().unwrap();
+        assert_eq!(ok.preview()["text"], "Example");
+        let redirect = fixture(b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec());
+        assert_eq!(redirect.err().unwrap().code, "redirect_blocked");
+        let size = fixture(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", MAX_BODY + 1).into_bytes());
+        assert_eq!(size.err().unwrap().code, "fetch_too_large");
+    }
+}

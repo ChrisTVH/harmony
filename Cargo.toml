@@ -13,6 +13,7 @@ serde_json = "1.0.157"
 harmony-core = { path = "crates/core" }
 harmony-status = { path = "crates/tools/status" }
 harmony-websearch = { path = "crates/tools/websearch" }
+harmony-webfetch = { path = "crates/tools/webfetch" }
 harmony-patch = { path = "crates/tools/patch" }
 harmony-terminal = { path = "crates/tools/terminal" }
 harmony-read = { path = "crates/tools/read" }

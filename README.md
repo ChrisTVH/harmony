@@ -56,6 +56,8 @@ List providers and local availability without making network requests.
 
 ### `websearch.query`
 
+To read a known URL instead of searching, use [web fetch](docs/webfetch.md).
+
 Run one locally permitted search. For example, starting Harmony with `HARMONY_WEBSEARCH_MODE=firecrawl` permits this direct request:
 
 | Field | Type | Meaning |

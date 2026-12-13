@@ -29,3 +29,9 @@ with the installed Harmony package. The denylist also filters a resumed
 session's tool selection. Keep a separate native launch for rollback. Parity
 is for the Linux workflows described above, not all Pi features. This is
 a tool selection, not sandboxing; keep trusted-workspace opt-ins explicit.
+
+## Beyond native-tool replacement
+
+[Web fetch](webfetch.md) is an opt-in companion to web search. Pi must
+approve the exact HTTPS URL before network activity. HTML text reading does
+not run code or load resources.
