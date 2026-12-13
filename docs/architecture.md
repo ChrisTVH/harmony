@@ -9,7 +9,7 @@ Pi extensions ──> shared process client ── JSONL ──> harmony binary
 Other clients ──────────────────────────── JSONL ──>       │
                                                     framing + router
                                                           │
-                                                status / websearch crates
+                                                status / websearch / patch syntax
                                                           │
                                                policy ──> REST providers
 ```
@@ -22,6 +22,7 @@ Other clients ──────────────────────
 | `crates/cli/src/main.rs` | Process setup and wiring of stdin, stdout, and the production search service | Tool behavior |
 | `crates/cli/src/jsonl.rs` | Bounded framing, envelope decoding, response serialization, and flushing | Operation names or provider decisions |
 | `crates/cli/src/router.rs` | Version checks and a single table for dispatch and discovery | Search configuration, HTTP, and rendering |
+| `crates/tools/patch/` | Shared grammar, syntax inspection, and opt-in patch application | Pi or model integration and JSONL framing |
 | `crates/tools/status/` | Local status operation | Network probes |
 | `crates/tools/websearch/src/config.rs` | Environment configuration and provider eligibility | Dispatch or network calls |
 | `crates/tools/websearch/src/search.rs` | Query validation, provider selection, time budgets, and fallback | HTTP details or client UX |
@@ -59,3 +60,50 @@ when more than one tool needs the same contract or behavior.
    as the production binary, with only the search provider replaced.
 4. Add a thin adapter in `pi-package/extensions/` if Pi should expose it.
    Keep Pi-specific labels, schemas and rendering there.
+
+
+## Patch syntax versus application
+
+In OpenCode v2.5.1 (`d98c6c183c72d0f9aa66108721b2a27c04936df2`),
+`packages/core/src/tool/plugin/patch.ts` calls the pure `Patch.parse` in
+`packages/util/src/patch.ts` as the first step of the mutating `patch` tool.
+The parser is independently testable, but that tool does not offer a
+syntax-only operation. Resolving files, matching against their contents,
+asking for edit permission, and writing are later steps.
+
+Harmony reuses the stricter grammar from the patch candidate and stops
+before the filesystem boundary:
+
+| Layer | Responsibility |
+| --- | --- |
+| `crates/tools/patch/src/grammar.rs` | Shared, dependency-free grammar, parsed directives and source lines. |
+| `crates/tools/patch/src/syntax/inspection.rs` | Typed report, operation count limit, and syntax errors. Rust callers can use `harmony_patch::syntax::inspect(&str)` without building a JSONL request. |
+| `crates/tools/patch/src/syntax/operation.rs` | Decode `patchText`, publish the capability, and map domain errors into the public contract. |
+| `crates/cli/src/jsonl.rs` and Pi's shared process client | Enforce the frame limit for the full request or response, independently of patch syntax. |
+| `pi-package/extensions/patch.ts` | Register the tool and present the report or the error line. |
+
+A valid report is not a dry run: paths are raw text and may be absolute,
+nonexistent, or otherwise unusable. No workspace, filesystem or write
+implementation is wired into this operation.
+
+
+## Trusted patch application
+
+`crates/tools/patch/src/apply/` shares the grammar with syntax inspection.
+`operation.rs` requires a trusted workspace value constructed from backend
+startup configuration. The single Pi extension loads the syntax tool by
+default and only registers the write tool under the explicit opt-in. The JSONL and Pi boundaries do not accept a workspace path from the
+request.
+
+`text.rs` works in memory. `plan.rs` reads bounded snapshots through a
+read-only interface. `plan/execute.rs` revalidates preimages, applies the
+plan, and reports partial outcomes. Descriptor access and workspace identity
+live in `filesystem.rs`, the Linux mutation primitives in
+`filesystem/mutation.rs`, and metadata and directory rules in
+`filesystem/metadata.rs`.
+
+The implementation refuses POSIX access and default ACLs, unknown filesystem
+name rules, and case-folded parents. Distinct bytewise names remain distinct.
+These are independent of the trust decision: enabling the route does not
+bypass them. Workspace opt-in is not a security boundary against a process
+that can relocate an already opened directory or race the final revalidation.

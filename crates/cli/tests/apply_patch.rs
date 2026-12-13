@@ -1,0 +1,256 @@
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{Value, json};
+
+struct Workspace(PathBuf);
+impl Workspace {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "harmony-patch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn patch(id: &str, patch_text: &str) -> Value {
+    json!({"id":id,"version":1,"operation":"apply_patch","params":{"patchText":patch_text}})
+}
+
+fn run(root: Option<&Path>, requests: Vec<Value>) -> Vec<Value> {
+    run_with_opt_in(root, true, requests)
+}
+
+fn run_with_opt_in(root: Option<&Path>, trusted: bool, requests: Vec<Value>) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .env_clear()
+        .envs(root.map(|root| ("HARMONY_APPLY_PATCH_ROOT", root)))
+        .envs(trusted.then_some(("HARMONY_APPLY_PATCH_TRUSTED", "1")))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for value in requests {
+        writeln!(input, "{value}").unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn announces_write_but_requires_operator_root_and_keeps_existing_operations() {
+    let result = run(
+        None,
+        vec![
+            json!({"id":"catalog","version":1,"operation":"capabilities"}),
+            patch(
+                "denied",
+                "*** Begin Patch\n*** Add File: a\n+x\n*** End Patch",
+            ),
+            json!({"id":"status","version":1,"operation":"status"}),
+            json!({"id":"providers","version":1,"operation":"websearch.providers"}),
+            json!({"id":"query","version":1,"operation":"websearch.query","params":{"query":"rust"}}),
+        ],
+    );
+    assert_eq!(result.len(), 5);
+    assert_eq!(result[0]["id"], "catalog");
+    assert_eq!(
+        result[0]["result"]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["operation"] == "apply_patch")
+            .unwrap()["permissions"],
+        json!(["write"])
+    );
+    assert_eq!(result[1]["id"], "denied");
+    assert_eq!(result[1]["error"]["code"], "permission_denied");
+    assert_eq!(result[2]["result"]["ready"], true);
+    assert_eq!(
+        result[3]["result"]["providers"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(result[4]["error"]["code"], "search_disabled");
+}
+
+#[test]
+fn late_mismatch_leaves_the_complete_tree_unchanged() {
+    let root = Workspace::new();
+    fs::create_dir(root.0.join("sub")).unwrap();
+    fs::write(root.0.join("a"), "old\n").unwrap();
+    fs::write(root.0.join("sub/b"), "original\n").unwrap();
+    let before = inventory(&root.0);
+    let result = run(
+        Some(&root.0),
+        vec![patch(
+            "late",
+            "*** Begin Patch\n*** Add File: new\n+new\n*** Update File: a\n@@\n-old\n+changed\n*** Update File: sub/b\n@@\n-missing\n+wrong\n*** End Patch",
+        )],
+    );
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0]["id"], "late");
+    assert_eq!(result[0]["error"]["code"], "context_mismatch");
+    assert_eq!(inventory(&root.0), before);
+}
+
+#[test]
+fn applies_chained_actions_to_virtual_state_and_reports_in_order() {
+    let root = Workspace::new();
+    fs::write(root.0.join("old"), b"original\n").unwrap();
+    let result = run(
+        Some(&root.0),
+        vec![patch(
+            "ok",
+            "*** Begin Patch\n*** Add File: input\n+old\n*** Update File: input\n@@\n-old\n+new\n*** Update File: input\n*** Move to: output\n*** Delete File: old\n*** End Patch",
+        )],
+    );
+    assert_eq!(
+        result,
+        vec![json!({"id":"ok","status":"ok","result":{"changes":[
+            {"kind":"added","path":"input"},{"kind":"updated","path":"input"},
+            {"kind":"moved","from":"input","path":"output"},{"kind":"deleted","path":"old"}
+        ]}})]
+    );
+    assert_eq!(
+        inventory(&root.0),
+        vec![("output".into(), Some(b"new\n".to_vec()))]
+    );
+}
+
+#[test]
+fn refuses_paths_collisions_and_model_supplied_roots_without_changes() {
+    use std::os::unix::fs::symlink;
+    let root = Workspace::new();
+    let outside = Workspace::new();
+    fs::write(outside.0.join("victim"), b"external\n").unwrap();
+    fs::write(root.0.join("repeat"), b"same\nsame\n").unwrap();
+    symlink(&outside.0, root.0.join("external")).unwrap();
+    symlink(outside.0.join("victim"), root.0.join("redirect")).unwrap();
+    let result = run(
+        Some(&root.0),
+        vec![
+            patch(
+                "link-parent",
+                "*** Begin Patch\n*** Add File: external/new\n+x\n*** End Patch",
+            ),
+            patch(
+                "link-leaf",
+                "*** Begin Patch\n*** Delete File: redirect\n*** End Patch",
+            ),
+            patch(
+                "outside",
+                "*** Begin Patch\n*** Add File: ../escape\n+x\n*** End Patch",
+            ),
+            patch(
+                "prefix",
+                "*** Begin Patch\n*** Add File: /escape\n+x\n*** End Patch",
+            ),
+            patch(
+                "admin",
+                "*** Begin Patch\n*** Add File: .git/config\n+x\n*** End Patch",
+            ),
+            patch(
+                "collision",
+                "*** Begin Patch\n*** Add File: new\n+x\n*** Update File: new\n*** Move to: repeat\n*** End Patch",
+            ),
+            patch(
+                "ambiguous",
+                "*** Begin Patch\n*** Update File: repeat\n@@\n-same\n+new\n*** End Patch",
+            ),
+            json!({"id":"root", "version":1,"operation":"apply_patch","params":{
+            "root":outside.0, "patchText":"*** Begin Patch\n*** Add File: new\n+x\n*** End Patch"}}),
+        ],
+    );
+    assert_eq!(result.len(), 8);
+    let expected = [
+        ("link-parent", "path_outside_workspace"),
+        ("link-leaf", "path_outside_workspace"),
+        ("outside", "path_outside_workspace"),
+        ("prefix", "path_outside_workspace"),
+        ("admin", "path_outside_workspace"),
+        ("collision", "conflict"),
+        ("ambiguous", "ambiguous_context"),
+        ("root", "invalid_patch"),
+    ];
+    for (reply, (id, code)) in result.iter().zip(expected) {
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["status"], "error");
+        assert_eq!(reply["error"]["code"], code);
+    }
+    assert_eq!(fs::read_dir(&root.0).unwrap().count(), 3);
+    assert_eq!(fs::read_link(root.0.join("external")).unwrap(), outside.0);
+    assert_eq!(
+        fs::read_link(root.0.join("redirect")).unwrap(),
+        outside.0.join("victim")
+    );
+    assert_eq!(fs::read(root.0.join("repeat")).unwrap(), b"same\nsame\n");
+    assert_eq!(
+        inventory(&outside.0),
+        vec![("victim".into(), Some(b"external\n".to_vec()))]
+    );
+}
+
+fn inventory(path: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    fn visit(root: &Path, path: &Path, items: &mut Vec<(String, Option<Vec<u8>>)>) {
+        for entry in fs::read_dir(path).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+            if entry.file_type().unwrap().is_dir() {
+                items.push((relative, None));
+                visit(root, &path, items);
+            } else {
+                items.push((relative, Some(fs::read(path).unwrap())));
+            }
+        }
+    }
+    let mut items = Vec::new();
+    visit(path, path, &mut items);
+    items.sort();
+    items
+}
+
+#[test]
+fn explicit_trust_and_bounded_id_are_required_before_writing() {
+    let root = Workspace::new();
+    let add = "*** Begin Patch\n*** Add File: must-not-exist\n+body\n*** End Patch";
+    for (workspace, trusted) in [
+        (root.0.as_path(), false),
+        (Path::new("/"), true),
+        (Path::new("relative"), true),
+    ] {
+        let reply = run_with_opt_in(Some(workspace), trusted, vec![patch("denied", add)]);
+        assert_eq!(reply[0]["error"]["code"], "permission_denied");
+    }
+    let reply = run(Some(&root.0), vec![patch(&"á".repeat(129), add)]);
+    assert_eq!(reply[0]["error"]["code"], "invalid_request");
+    assert!(inventory(&root.0).is_empty());
+}

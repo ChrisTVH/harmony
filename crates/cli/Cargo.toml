@@ -9,3 +9,4 @@ harmony-core.workspace = true
 harmony-status.workspace = true
 harmony-websearch.workspace = true
 serde_json.workspace = true
+harmony-patch.workspace = true

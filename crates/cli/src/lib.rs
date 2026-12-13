@@ -5,6 +5,7 @@ mod router;
 
 use std::io::{self, BufRead, Write};
 
+use harmony_patch::apply::TrustedWorkspace;
 use harmony_websearch::{Provider, Search};
 
 /// Serve sequential JSONL requests using the supplied search implementation.
@@ -13,5 +14,15 @@ pub fn serve(
     output: impl Write,
     search: Search<impl Provider>,
 ) -> io::Result<()> {
-    jsonl::serve(input, output, router::Router::new(search))
+    serve_with_workspace(input, output, search, None)
+}
+
+/// Serve JSONL with optional operator-supplied workspace authorization.
+pub fn serve_with_workspace(
+    input: impl BufRead,
+    output: impl Write,
+    search: Search<impl Provider>,
+    workspace: Option<TrustedWorkspace>,
+) -> io::Result<()> {
+    jsonl::serve(input, output, router::Router::new(search, workspace))
 }

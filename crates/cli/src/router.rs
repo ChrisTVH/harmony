@@ -1,4 +1,5 @@
 use harmony_core::{Capability, Error, Outcome, PROTOCOL_VERSION, Request, Response};
+use harmony_patch::apply::TrustedWorkspace;
 use harmony_websearch::{Provider, Search};
 use serde_json::{Value, json};
 
@@ -17,11 +18,12 @@ struct Operation<P> {
 
 pub(crate) struct Router<P> {
     search: Search<P>,
+    workspace: Option<TrustedWorkspace>,
 }
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 4] = [
+    const OPERATIONS: [Operation<P>; 6] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -41,10 +43,23 @@ impl<P: Provider> Router<P> {
             capability: harmony_websearch::QUERY,
             handler: |router, params| Ok(json!(router.search.query(params).map_err(Error::from)?)),
         },
+        Operation {
+            capability: harmony_patch::syntax::CAPABILITY,
+            handler: |_, params| Ok(json!(harmony_patch::syntax::check(params)?)),
+        },
+        Operation {
+            capability: harmony_patch::apply::CAPABILITY,
+            handler: |router, params| {
+                Ok(json!(harmony_patch::apply::apply(
+                    router.workspace.as_ref(),
+                    params
+                )?))
+            },
+        },
     ];
 
-    pub(crate) fn new(search: Search<P>) -> Self {
-        Self { search }
+    pub(crate) fn new(search: Search<P>, workspace: Option<TrustedWorkspace>) -> Self {
+        Self { search, workspace }
     }
 
     pub(crate) fn dispatch(&mut self, request: Request) -> Response<Value> {
@@ -52,6 +67,14 @@ impl<P: Provider> Router<P> {
             Err(Error::new(
                 "unsupported_version",
                 "Unsupported protocol version.",
+            ))
+        } else if request.operation == harmony_patch::apply::CAPABILITY.operation
+            && request.id.len() > 256
+        {
+            // Bound response IDs before writing so the result fits the frame.
+            Err(Error::new(
+                "invalid_request",
+                "Apply patch IDs must be at most 256 UTF-8 bytes.",
             ))
         } else if let Some(operation) = Self::OPERATIONS
             .into_iter()

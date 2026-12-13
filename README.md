@@ -38,7 +38,9 @@ Auto mode skips unavailable providers and tries others **only** after a rate-lim
 
 ## JSONL v1 reference
 
-Each request has `id` (string), `version` (`1`), `operation` (string), and optional `params`. Each input line produces one response, with the same `id` when the envelope parses. Results use `status: "ok"` and `result`; errors use `status: "error"` and `error`. A malformed line or a line over 64 KiB (excluding the trailing LF) reports `invalid_request` with `id: null` and does not end the stream. `status` and `capabilities` still work without `params`.
+Each request has `id` (string), `version` (`1`), `operation` (string), and optional `params`. Each input line produces one response. Results use `status: "ok"` and `result`; errors use `status: "error"` and `error`.
+
+Both directions allow up to 64 KiB of UTF-8 per complete JSON object, including its envelope but excluding the trailing LF. A malformed or oversized request returns `invalid_request` with `id: null`. An oversized response is replaced by a `limit_exceeded` error and keeps the request ID if the error fits, otherwise it sends `id: null`. Neither case ends the stream. Pi checks the serialized request before launching the backend and uses a short wire ID because each process handles only one call. `status` and `capabilities` still work without `params`.
 
 ### `websearch.providers`
 
@@ -71,12 +73,96 @@ A confirmed empty search returns `results: []`. Search errors use `invalid_reque
 
 The backend allows 12 seconds total, at most 5 seconds per attempt, and reads at most 256 KiB per HTTP body. Pi allows 14 seconds for search, keeps 5 seconds for status, cancels the child on abort, and limits JSONL responses to 64 KiB.
 
+### `patch.check_syntax`
+
+Parse the patch text and report the operations in input order. This does not
+open files, check paths or context, assess permissions, or apply anything.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `params.patchText` | string | Full text in Harmony's patch dialect. |
+| `result.operations[]` | object | `kind` (`add`, `update`, `delete`, or `move`), unverified `path`, and one-based `line`. Moves include `to`; updates and moves include `hunks`. |
+
+```jsonl
+{"id":"patch-1","version":1,"operation":"patch.check_syntax","params":{"patchText":"*** Begin Patch\n*** Add File: notes.txt\n+Example\n*** End Patch"}}
+```
+
+Use `*** Begin Patch` and `*** End Patch` around one or more file directives:
+`*** Add File: path` with `+` lines, `*** Delete File: path` without a body,
+or `*** Update File: path` with explicit `@@` hunks and space, `-`, or `+`
+prefixed lines. An update may begin with `*** Move to: path`; a move can
+omit hunks. An insertion-only hunk requires `*** End of File`. LF and CRLF
+patches work; shell wrappers and environment headers are not supported.
+
+Grammar errors return `invalid_patch` with `error.data.line`. The check also
+rejects more than 128 file operations. The complete response is subject to the JSONL limit. In Pi, load
+`pi-package/extensions/patch.ts` to use `harmony_check_patch_syntax`.
+
+### `apply_patch`
+
+Apply an exact text patch in a trusted Linux project directory. Writes are
+disabled by default: the operator must set `HARMONY_APPLY_PATCH_TRUSTED=1`
+and set `HARMONY_APPLY_PATCH_ROOT` to an absolute project path other than
+`/`. Neither JSONL nor a model tool argument can select or authorize a root.
+Capability discovery lists the operation even when it is disabled; Pi only
+registers `harmony_apply_patch` when launched with the opt-in and root.
+
+```sh
+HARMONY_APPLY_PATCH_TRUSTED=1 HARMONY_APPLY_PATCH_ROOT="/absolute/project/path" \
+  HARMONY_BIN="$PWD/target/debug/harmony" \
+  pi -e ./pi-package/extensions/patch.ts
+```
+
+Use this only for a repository you trust and control. It is **not a sandbox
+against other processes**: the operator must prevent concurrent directory
+relocation outside the authorized root. Harmony serializes only its own
+writers, and a non-cooperating editor can race a final preimage check. Do not
+opt in for workspaces shared with untrusted processes or users.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `params.patchText` | string | Required; a complete `*** Begin Patch` / `*** End Patch` patch with relative paths. Extra parameters are rejected. |
+| `result.changes[]` | object | Changes in apply order: `kind` (`added`, `updated`, `deleted`, `moved`) and `path`. For `moved`, `from` is the source. No file contents are returned. |
+
+```jsonl
+{"id":"edit-1","version":1,"operation":"apply_patch","params":{"patchText":"*** Begin Patch\n*** Update File: src/main.rs\n@@\n-const LIMIT: usize = 8;\n+const LIMIT: usize = 12;\n*** End Patch"}}
+```
+
+- `*** Add File: path` uses `+` lines and requires a new path. `*** Delete File: path` requires existing regular text. `*** Update File: path` uses `@@` hunks; an optional `*** Move to: path` directly after the update header can move with or without hunks. Parent directories must already exist; moves never overwrite their destinations.
+- Prefix unchanged, removed and added hunk lines with a space, `-` and `+`, respectively. `@@ exact anchor` starts searching after a unique anchor. Matching is exact and unique over the remaining original lines in that update. `*** End of File` makes the preimage a strict suffix; insertion-only hunks need this marker. Subsequent file operations see earlier planned changes.
+- Existing UTF-8 text keeps BOM, LF/CRLF style and its final-newline convention where representable. Removing every line leaves an empty body. Mixed endings, binary content and an unrepresentable unterminated empty final line are rejected. New files use LF and mode `0600`; edits and moves preserve ordinary permission bits, owner, and group, not privileged bits. If required ownership cannot be set, the replacement is not installed.
+- Limits: 24 operations, 512 UTF-8 bytes per relative path, 1 MiB per file, 8 MiB of retained preimages and postimages, and 32 MiB of context-scan budget (charged per hunk using the preimage size). The 64 KiB JSONL frame limit applies in both directions. Direct `apply_patch` request IDs are limited to 256 UTF-8 bytes before any mutation. Linux needs `openat2`, `/proc/self/fd` and filesystem support for confined, no-replace operations. Symlinks, hard links, special files, mount traversal and administrative paths such as `.git` are rejected. POSIX access ACLs and inherited default ACLs are refused rather
+  than silently changed. The backend rejects unknown filesystems, case-folded
+  parents, and directories whose flags it cannot query. Bytewise names such as
+  `Note` and `note` remain distinct on supported directories.
+
+| Error | Meaning |
+| --- | --- |
+| `invalid_patch` | Invalid argument, dialect, or text encoding/line endings. |
+| `permission_denied` | No authorized absolute root, denied access, or unsupported safe filesystem operations. |
+| `path_outside_workspace` | A forbidden path, link, mount traversal, or invalid file type. |
+| `context_mismatch` / `ambiguous_context` | Hunk context was missing or matched more than once. |
+| `conflict` | Path collision, stale preimage, missing expected file or directory, or a busy root. |
+| `limit_exceeded` | A patch planning limit was reached. |
+| `io_error` | Filesystem failure without a reported applied change. |
+| `partial_apply` | Writes started and left changes: `error.data.completed` is the completed prefix; `error.data.failed` identifies the operation, `step`, underlying `code`, and whether its move destination was already written. |
+
+Every operation is planned before any write; a late context failure changes no
+file. A per-root process lock serializes Harmony writers, and preimages are
+rechecked before applying. External editors do not take that lock. Replacements
+are atomic per file, not across the batch; a move creates its destination before
+removing its source. Pi can cancel before spawning the process but does not kill
+an in-flight mutation on abort, timeout, or response overflow. After partial or
+unknown completion (including an externally killed process), inspect the workspace
+before retrying. There is no global rollback or automatic retry.
+
 ## Verify offline
 
 ```sh
 cargo fmt --all -- --check
 cargo test --workspace --locked
 cargo build --workspace --locked --examples
+bun test pi-package/tests/apply-patch-client.test.ts
 ```
 
 For the Pi end-to-end test, point `PI_CLI` at a base Pi `dist/cli.js`. This loads the real extension in Pi with Bun and invokes it directly, using the Rust fixture executable instead of live providers or model inference:
@@ -88,6 +174,11 @@ env -i PATH="$PATH" HOME="$sandbox" TERM=dumb PI_OFFLINE=1 \
   bun "$PI_CLI" --no-session --no-extensions --mode rpc \
   -e "$PWD/pi-package/tests/websearch-pi.ts"
 ```
+
+The patch integration fixture exercises both disabled and enabled writes
+against a temporary workspace on Linux. Use the same base Pi invocation with
+`HARMONY_BIN="$PWD/target/debug/harmony"` and
+`-e "$PWD/pi-package/tests/apply-patch-pi.ts"`; no global opt-in is needed.
 
 ## Architecture
 
