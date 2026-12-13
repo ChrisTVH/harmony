@@ -35,3 +35,11 @@ a tool selection, not sandboxing; keep trusted-workspace opt-ins explicit.
 [Web fetch](webfetch.md) is an opt-in companion to web search. Pi must
 approve the exact HTTPS URL before network activity. HTML text reading does
 not run code or load resources.
+
+[Operator questions](question.md) use Pi's selection and input UI and are
+separate from security approvals.
+
+Next, add a visible plan scoped to the current session branch, restoring it
+from Pi session entries rather than from a global file. Set enforceable
+working-directory and capability boundaries before adding subagents. Keep
+persistent goals and automation separate from the plan and agent lifecycle.
