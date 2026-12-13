@@ -7,6 +7,7 @@ export async function reviewPages(
 	body: string,
 	accept: string,
 	signal?: AbortSignal,
+	timeoutMs = 90_000,
 ): Promise<boolean> {
 	const rows = body.split("\n").flatMap((line) => {
 		const chars = Array.from(line);
@@ -18,19 +19,38 @@ export async function reviewPages(
 	});
 	const perPage = 7;
 	const pageCount = Math.max(1, Math.ceil(rows.length / perPage));
+	const deadline = performance.now() + timeoutMs;
+	const expiry = AbortSignal.timeout(timeoutMs);
+	const review = signal ? AbortSignal.any([signal, expiry]) : expiry;
 	let page = 0;
 	for (;;) {
-		if (signal?.aborted) return false;
+		const remaining = Math.ceil(deadline - performance.now());
+		if (review.aborted || remaining <= 0) return false;
 		const last = page === pageCount - 1;
 		const next = last ? accept : "Next page";
 		const options = ["Cancel", ...(page > 0 ? ["Previous page"] : []), next];
-		const choice = await ctx.ui.select(
+		const choice = await cancellable(() => ctx.ui.select(
 			`${title} (${page + 1}/${pageCount})\n${rows.slice(page * perPage, (page + 1) * perPage).join("\n")}`,
 			options,
-			{ signal, blockedKind: "permission" },
-		);
+			{ signal: review, timeout: remaining, blockedKind: "permission" },
+		), review);
 		if (choice === "Previous page" && page > 0) page--;
 		else if (choice === next && !last) page++;
-		else return last && choice === next && !signal?.aborted;
+		else return last && choice === next && !review.aborted && performance.now() < deadline;
+	}
+}
+
+async function cancellable(
+	choose: () => Promise<string | undefined>,
+	signal: AbortSignal,
+): Promise<string | undefined> {
+	if (signal.aborted) return undefined;
+	let cancel!: () => void;
+	const stopped = new Promise<undefined>(resolve => { cancel = () => resolve(undefined); });
+	signal.addEventListener("abort", cancel, { once: true });
+	try {
+		return await Promise.race([stopped, choose()]);
+	} finally {
+		signal.removeEventListener("abort", cancel);
 	}
 }

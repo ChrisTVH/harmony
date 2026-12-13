@@ -19,7 +19,7 @@ HARMONY_WEBSEARCH_MODE=firecrawl HARMONY_BIN="$PWD/target/debug/harmony" \
   pi -e ./pi-package/extensions/websearch.ts
 ```
 
-Loading the extension does not send a search. Pi shows the exact query and possible configured providers for approval before every submission. Headless Pi cannot send queries through this adapter. After approval, `harmony_websearch` sends only its `query` to the permitted provider; the tool returns source links and excerpts as external data. It does not open the returned URLs. The `harmony_status` extension remains independently loadable from `pi-package/extensions/status.ts`.
+Loading the extension does not send a search. Pi shows the exact query and possible configured providers for approval before every submission. Headless Pi cannot send queries through this adapter. Approval expires after 90 seconds. Both web tools label their outputs as untrusted external evidence. After approval, `harmony_websearch` sends only its `query` to the permitted provider; the tool returns source links and excerpts as external data. It does not open the returned URLs. The `harmony_status` extension remains independently loadable from `pi-package/extensions/status.ts`.
 
 ## Web search settings
 

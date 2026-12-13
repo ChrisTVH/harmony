@@ -37,10 +37,10 @@ export default function (pi: ExtensionAPI) {
 			assert.match(pages.at(-1) ?? "", /firecrawl[\s\S]*Query: "Rust 🦀"/u);
 			assert.equal(response.content[0].type, "text");
 			assert.match((response.content[0] as { text: string }).text, /<https:\/\/example.org\/rust>/);
-			assert.deepEqual(response.details, { provider: "firecrawl", results: [{
+			assert.deepEqual(response.details, { provider: "firecrawl", trust: "untrusted_external", truncated: false, results: [{
 				url: "https://example.org/rust", title: "Rust [notes]", snippet: "Fixture excerpt",
 			}] });
-			assert.deepEqual((await run("empty")).details, { provider: "firecrawl", results: [] });
+			assert.deepEqual((await run("empty")).details, { provider: "firecrawl", trust: "untrusted_external", truncated: false, results: [] });
 			await assert.rejects(run("limit"), (error) => error instanceof HarmonyError &&
 				error.code === "rate_limited" && error.id === "test-call" && error.retryAfterSeconds === 23);
 			await assert.rejects(run("cancel", AbortSignal.abort()), (error: Error) => error.name === "AbortError");
