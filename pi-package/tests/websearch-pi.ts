@@ -1,0 +1,50 @@
+// Run only as an explicit test extension in a clean base Pi RPC session.
+import assert from "node:assert/strict";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import websearch from "../extensions/websearch.ts";
+import status from "../extensions/status.ts";
+import { HarmonyError } from "../src/client.ts";
+
+export default function (pi: ExtensionAPI) {
+	const tools = new Map<string, ToolDefinition>();
+	const testApi = {
+		registerTool(tool: ToolDefinition) {
+			tools.set(tool.name, tool);
+			pi.registerTool(tool);
+		},
+	} as ExtensionAPI;
+	websearch(testApi);
+	status(testApi);
+	pi.on("session_start", async (_event, ctx) => {
+		try {
+			const ready = await tools.get("harmony_status")!.execute("status", {}, undefined, undefined, ctx);
+			assert.equal((ready.details as { ready: boolean }).ready, true);
+			const run = (query: string, signal?: AbortSignal) =>
+				tools.get("harmony_websearch")!.execute("test-call", { query }, signal, undefined, ctx);
+			const response = await run("Rust 🦀");
+			assert.equal(response.content[0].type, "text");
+			assert.match((response.content[0] as { text: string }).text, /<https:\/\/example.org\/rust>/);
+			assert.deepEqual(response.details, { provider: "firecrawl", results: [{
+				url: "https://example.org/rust", title: "Rust [notes]", snippet: "Fixture excerpt",
+			}] });
+			assert.deepEqual((await run("empty")).details, { provider: "firecrawl", results: [] });
+			await assert.rejects(run("limit"), (error) => error instanceof HarmonyError &&
+				error.code === "rate_limited" && error.id === "test-call" && error.retryAfterSeconds === 23);
+			await assert.rejects(run("cancel", AbortSignal.abort()), (error: Error) => error.name === "AbortError");
+			const controller = new AbortController();
+			const waiting = run("wait", controller.signal);
+			const timer = setTimeout(() => controller.abort(), 150);
+			try {
+				await assert.rejects(waiting, (error: Error) => error.name === "AbortError");
+			} finally {
+				clearTimeout(timer);
+			}
+			await assert.rejects(run("oversize"), /exceeds 65536 bytes/);
+			console.log("Base Pi → Harmony JSONL fixture: status, sources, empty, structured error, cancellation and byte cap OK");
+			process.exit(0);
+		} catch (error) {
+			console.error(error);
+			process.exit(1);
+		}
+	});
+}
