@@ -39,7 +39,19 @@ not run code or load resources.
 [Operator questions](question.md) use Pi's selection and input UI and are
 separate from security approvals.
 
-Next, add a visible plan scoped to the current session branch, restoring it
-from Pi session entries rather than from a global file. Set enforceable
-working-directory and capability boundaries before adding subagents. Keep
+The [session plan](plan.md) follows Pi's active branch. It restores from
+session entries when reopening or navigating, and is separate from operator
+questions and persistent goals.
+
+Prototype terminal isolation before adding subagents. Start with a read-only
+project, private scratch space and home, and no network. Make any writable
+build directory or network exception an explicit operator decision. Verify
+what is visible inside the process and that descendants are cleaned up, rather
+than relying on the Pi tool catalogue.
+
+Keep patch execution under its existing trusted-project restriction while
+evaluating a kernel-enforced boundary for mutable targets. The terminal
+sandbox will not make the patch backend safe against concurrent external
+relocation. The initial subagent profile should be read-only with a restricted
+tool list, and should not inherit parent credentials or approvals. Keep
 persistent goals and automation separate from the plan and agent lifecycle.
