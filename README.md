@@ -40,7 +40,7 @@ Auto mode skips unavailable providers and tries others **only** after a rate-lim
 
 Each request has `id` (string), `version` (`1`), `operation` (string), and optional `params`. Each input line produces one response. Results use `status: "ok"` and `result`; errors use `status: "error"` and `error`.
 
-Both directions allow up to 64 KiB of UTF-8 per complete JSON object, including its envelope but excluding the trailing LF. A malformed or oversized request returns `invalid_request` with `id: null`. An oversized response is replaced by a `limit_exceeded` error and keeps the request ID if the error fits, otherwise it sends `id: null`. Neither case ends the stream. Pi checks the serialized request before launching the backend and uses a short wire ID because each process handles only one call. `status` and `capabilities` still work without `params`.
+Both directions allow up to 64 KiB of UTF-8 per complete JSON object, including its envelope but excluding the trailing LF. A malformed or oversized request returns `invalid_request` with `id: null`. An oversized response is replaced by a `limit_exceeded` error and keeps the request ID if the error fits, otherwise it sends `id: null`. Neither case ends the stream. Pi checks the serialized request before launching the backend and uses short wire IDs; terminal keeps one stream open for its Pi session. `status` and `capabilities` still work without `params`.
 
 ### `websearch.providers`
 
@@ -183,6 +183,12 @@ an in-flight mutation on abort, timeout, or response overflow. After partial or
 unknown completion (including an externally killed process), inspect the workspace
 before retrying. There is no global rollback or automatic retry.
 
+## Terminal and replacement queue
+
+The [terminal reference](docs/terminal.md) covers opt-in, the JSONL operations,
+pipes, PTYs and session cleanup. See the [replacement queue](docs/roadmap.md)
+for the remaining native Pi tools.
+
 ## Verify offline
 
 ```sh
@@ -206,6 +212,12 @@ The patch integration fixture exercises both disabled and enabled writes
 against a temporary workspace on Linux. Use the same base Pi invocation with
 `HARMONY_BIN="$PWD/target/debug/harmony"` and
 `-e "$PWD/pi-package/tests/apply-patch-pi.ts"`; no global opt-in is needed.
+
+For the terminal fixture, run base Pi from a temporary project directory
+with `HARMONY_TERMINAL_TRUSTED=1`, `HARMONY_TERMINAL_ROOT="$PWD"`,
+`HARMONY_BIN` pointing to the built Harmony binary, and
+`-e /absolute/path/to/pi-package/tests/terminal-pi.ts`. The fixture checks
+approval, PTY input, exit status and session cleanup without a model.
 
 ## Architecture
 

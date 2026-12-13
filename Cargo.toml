@@ -14,3 +14,4 @@ harmony-core = { path = "crates/core" }
 harmony-status = { path = "crates/tools/status" }
 harmony-websearch = { path = "crates/tools/websearch" }
 harmony-patch = { path = "crates/tools/patch" }
+harmony-terminal = { path = "crates/tools/terminal" }

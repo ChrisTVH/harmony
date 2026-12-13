@@ -1,0 +1,168 @@
+#![cfg(target_os = "linux")]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+
+struct Fixture {
+    root: std::path::PathBuf,
+    child: Child,
+    output: BufReader<ChildStdout>,
+}
+
+impl Fixture {
+    fn new(enabled: bool) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "harmony-terminal-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .env("HARMONY_TERMINAL_TRUSTED", if enabled { "1" } else { "0" })
+            .env("HARMONY_TERMINAL_ROOT", &root)
+            .env("HARMONY_TEST_SECRET", "do-not-inherit")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            root,
+            child,
+            output,
+        }
+    }
+
+    fn call(&mut self, op: &str, params: Value) -> Value {
+        let input = self.child.stdin.as_mut().unwrap();
+        writeln!(
+            input,
+            "{}",
+            json!({"id":"test","version":1,"operation":op,"params":params})
+        )
+        .unwrap();
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        assert!(line.len() <= 65537);
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], "test");
+        if response["status"] == "ok" {
+            response["result"].clone()
+        } else {
+            response
+        }
+    }
+
+    fn exec(&mut self, params: Value) -> Value {
+        self.call("terminal.exec_command", params)
+    }
+
+    fn input(&mut self, params: Value) -> Value {
+        self.call("terminal.write_stdin", params)
+    }
+
+    fn shutdown(&mut self) {
+        self.child.stdin.take();
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.shutdown();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn opt_in_and_workdir_are_enforced() {
+    let outside = Fixture::new(false);
+    let mut disabled = Fixture::new(false);
+    assert_eq!(
+        disabled.exec(json!({"command":"true"}))["error"]["code"],
+        "terminal_disabled"
+    );
+    let mut enabled = Fixture::new(true);
+    for dir in [outside.root.clone(), "../".into()] {
+        assert_eq!(
+            enabled.exec(json!({"command":"true","workdir":dir}))["error"]["code"],
+            "invalid_request"
+        );
+    }
+    assert_eq!(
+        enabled.exec(json!({"command":"printf '%s' \"${HARMONY_TEST_SECRET-unset}\""}))["output"],
+        "unset"
+    );
+}
+
+#[test]
+fn reuses_the_process_with_pipes_and_with_a_real_pty() {
+    for tty in [false, true] {
+        let mut client = Fixture::new(true);
+        let result = client.exec(json!({
+            "command": "if test -t 0; then echo PTY; else echo PIPE; fi; IFS= read -r line; printf 'received:%s' \"$line\"; exit 7",
+            "tty":tty, "wait_ms":150
+        }));
+        assert_eq!(result["state"], "running");
+        assert!(
+            result["output"]
+                .as_str()
+                .unwrap()
+                .contains(if tty { "PTY" } else { "PIPE" })
+        );
+        let id = &result["session_id"];
+        assert_eq!(
+            client.input(json!({"session_id":id,"wait_ms":0}))["output"],
+            ""
+        );
+        let done = client.input(json!({"session_id":id,"chars":"héllo\n","wait_ms":500}));
+        assert_eq!(done["session_id"], *id);
+        assert_eq!(done["state"], "exited");
+        assert_eq!(done["bytes_written"], 7);
+        assert_eq!(done["exit_code"], 7);
+        assert!(done["output"].as_str().unwrap().contains("received:héllo"));
+        assert_eq!(client.input(json!({"session_id":id}))["output"], "");
+    }
+}
+
+#[test]
+fn supports_eof_cancel_and_timeout_without_another_request() {
+    let mut client = Fixture::new(true);
+    let cat = client.exec(json!({"command":"cat; echo eof"}));
+    let done = client.input(json!({"session_id":cat["session_id"], "action":"eof", "wait_ms":500}));
+    assert_eq!(done["output"], "eof\n");
+    let sleep = client.exec(json!({"command":"sleep 30","wait_ms":0}));
+    let done = client.input(json!({"session_id":sleep["session_id"],"action":"cancel"}));
+    assert_eq!(done["state"], "cancelled");
+    assert_eq!(done["signal"], 9);
+    let sleep = client.exec(json!({"command":"sleep 30","wait_ms":0,"timeout_ms":50}));
+    std::thread::sleep(Duration::from_millis(150));
+    let done = client.input(json!({"session_id":sleep["session_id"]}));
+    assert_eq!(done["state"], "timed_out");
+    assert_eq!(done["signal"], 9);
+}
+
+#[test]
+fn output_is_bounded_and_shutdown_cancels_commands() {
+    let mut client = Fixture::new(true);
+    let result = client.exec(json!({"command":"head -c 120000 /dev/zero","wait_ms":1000}));
+    assert_eq!(result["state"], "exited");
+    assert!(result["more_output"].as_bool().unwrap());
+    assert!(result["dropped_bytes"].as_u64().unwrap() > 0);
+    let running = client.exec(json!({"command":"echo $$; sleep 30","wait_ms":200}));
+    let pid = running["output"]
+        .as_str()
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    client.shutdown();
+    assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+}

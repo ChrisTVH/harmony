@@ -1,0 +1,106 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { Type } from "typebox";
+
+import { reviewPages } from "../src/review.ts";
+import { TerminalClient } from "../src/terminal/client.ts";
+
+function visible(text: string, multiline = false): string {
+	return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char => {
+		if (multiline && (char === "\n" || char === "\t")) return char;
+		return `\\u{${char.codePointAt(0)!.toString(16)}}`;
+	});
+}
+
+function asToolResult(result: unknown) {
+	const text = JSON.stringify(result).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
+	return { content: [{ type: "text" as const, text }], details: result };
+}
+
+function bytes(value: string, limit: number, field: string) {
+	if (Buffer.byteLength(value, "utf8") > limit) throw new Error(`${field} exceeds ${limit} UTF-8 bytes.`);
+}
+
+async function ask(ctx: ExtensionContext, title: string, message: string, signal?: AbortSignal) {
+	if (!ctx.hasUI) throw new Error("Terminal action requires operator approval in an interactive Pi session.");
+	if (!await reviewPages(ctx, title, message, "Allow exactly this action", signal)) throw new Error("Terminal action declined.");
+}
+
+function contained(root: string, cwd: string): boolean {
+	const path = relative(root, cwd);
+	return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
+}
+
+const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: 1000, description: "Milliseconds to collect output before returning (default: 100)." }));
+
+export default function (pi: ExtensionAPI) {
+	const configured = process.env.HARMONY_TERMINAL_ROOT;
+	if (process.platform !== "linux" || process.env.HARMONY_TERMINAL_TRUSTED !== "1" || !configured || !isAbsolute(configured)) return;
+	let root: string;
+	try {
+		root = realpathSync(configured);
+		if (root === "/" || !statSync(root).isDirectory()) return;
+	} catch {
+		return;
+	}
+
+	let client: TerminalClient | undefined;
+	pi.on("session_shutdown", async () => {
+		const current = client;
+		client = undefined;
+		await current?.close();
+	});
+
+	pi.registerTool({
+		name: "harmony_exec_command",
+		label: "Harmony Terminal",
+		description: "Run a command in the trusted local project after operator approval. Use harmony_write_stdin with the returned session ID to continue the same process.",
+		parameters: Type.Object({
+			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to /bin/sh -c." }),
+			workdir: Type.Optional(Type.String({ description: "Working directory relative to Pi's current directory, or an absolute path inside the trusted workspace." })),
+			tty: Type.Optional(Type.Boolean({ description: "Allocate a real terminal (PTY) instead of writable pipes." })),
+			waitMs: wait,
+			timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 600000, description: "Maximum process lifetime in milliseconds (default: 120000)." })),
+		}),
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			bytes(params.command, 8192, "command");
+			const cwd = realpathSync(resolve(ctx.cwd, params.workdir ?? "."));
+			if (!contained(root, cwd) || !statSync(cwd).isDirectory()) throw new Error("Working directory must be inside the opted-in workspace.");
+			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
+			await ask(ctx, "Allow this local command?", `Directory: ${visible(cwd)}\nMode: ${params.tty ? "PTY" : "pipes"}\nTimeout: ${params.timeoutMs ?? 120000} ms\n\n${visible(params.command, true)}`, signal);
+			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
+			client ??= new TerminalClient(ctx.cwd, root);
+			return asToolResult(await client.request("terminal.exec_command", {
+				command: params.command, workdir: cwd, tty: params.tty,
+				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
+			}, signal));
+		},
+	});
+
+	pi.registerTool({
+		name: "harmony_write_stdin",
+		label: "Harmony Terminal Input",
+		description: "Interact with a running Harmony command. Omit chars to poll; send chars (including newline when needed), close pipe input with eof, or stop it with cancel. Poll again if more_output is true.",
+		parameters: Type.Object({
+			sessionId: Type.String({ minLength: 1, maxLength: 128 }),
+			chars: Type.Optional(Type.String({ maxLength: 4096 })),
+			action: Type.Optional(Type.Union([Type.Literal("send"), Type.Literal("eof"), Type.Literal("cancel")])),
+			waitMs: wait,
+		}),
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			if (!client) throw new Error("No Harmony terminal has been started in this Pi session.");
+			const chars = params.chars ?? "";
+			bytes(chars, 4096, "chars");
+			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");
+			if (signal?.aborted) throw new DOMException("Terminal input cancelled.", "AbortError");
+			if (chars || params.action === "eof") {
+				await ask(ctx, "Allow this terminal input?", `Session: ${visible(params.sessionId)}\n${chars ? visible(JSON.stringify(chars)) : "Close stdin (EOF)"}`, signal);
+			}
+			return asToolResult(await client.request("terminal.write_stdin", {
+				session_id: params.sessionId, chars, action: params.action, wait_ms: params.waitMs,
+			}, signal));
+		},
+	});
+}

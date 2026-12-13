@@ -9,7 +9,7 @@ Pi extensions ──> shared process client ── JSONL ──> harmony binary
 Other clients ──────────────────────────── JSONL ──>       │
                                                     framing + router
                                                           │
-                                                status / websearch / patch syntax
+                                                status / websearch / patch / terminal
                                                           │
                                                policy ──> REST providers
 ```
@@ -23,6 +23,8 @@ Other clients ──────────────────────
 | `crates/cli/src/jsonl.rs` | Bounded framing, envelope decoding, response serialization, and flushing | Operation names or provider decisions |
 | `crates/cli/src/router.rs` | Version checks and a single table for dispatch and discovery | Search configuration, HTTP, and rendering |
 | `crates/tools/patch/` | Shared grammar, syntax inspection, and opt-in patch application | Pi or model integration and JSONL framing |
+| `crates/tools/terminal/` | Linux process and PTY I/O, bounded output, and session lifecycle | Pi operator dialogs or model selection |
+| `pi-package/src/terminal/client.ts` | A lazy, session-scoped JSONL connection with unique wire IDs | Command execution and permission policy |
 | `crates/tools/status/` | Local status operation | Network probes |
 | `crates/tools/websearch/src/config.rs` | Environment configuration and provider eligibility | Dispatch or network calls |
 | `crates/tools/websearch/src/search.rs` | Query validation, provider selection, time budgets, and fallback | HTTP details or client UX |
@@ -46,9 +48,10 @@ when more than one tool needs the same contract or behavior.
 - JSONL v1 is the client boundary. Keep operation names, response shapes and
   error codes stable within v1. New tools add operations, not changes to
   existing ones. See the [JSONL reference](../README.md#jsonl-v1-reference).
-- The backend processes requests sequentially. Pi currently starts one process
-  per call. No persistent service, global registry, or cross-call state is
-  required for status or search.
+- The backend processes JSONL requests sequentially. Pi starts one process
+  per stateless call. Terminal instead keeps one backend for the Pi session,
+  drains output even between requests, and shuts it down on session end.
+  There is no global daemon or cross-session reconnect.
 
 ## Add a tool
 

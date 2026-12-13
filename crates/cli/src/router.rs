@@ -19,11 +19,12 @@ struct Operation<P> {
 pub(crate) struct Router<P> {
     search: Search<P>,
     workspace: Option<TrustedWorkspace>,
+    terminal: harmony_terminal::Terminal,
 }
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 7] = [
+    const OPERATIONS: [Operation<P>; 9] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -65,10 +66,26 @@ impl<P: Provider> Router<P> {
                 )?))
             },
         },
+        Operation {
+            capability: harmony_terminal::EXEC,
+            handler: |router, params| router.terminal.exec(params),
+        },
+        Operation {
+            capability: harmony_terminal::INPUT,
+            handler: |router, params| router.terminal.input(params),
+        },
     ];
 
-    pub(crate) fn new(search: Search<P>, workspace: Option<TrustedWorkspace>) -> Self {
-        Self { search, workspace }
+    pub(crate) fn new(
+        search: Search<P>,
+        workspace: Option<TrustedWorkspace>,
+        terminal: harmony_terminal::Terminal,
+    ) -> Self {
+        Self {
+            search,
+            workspace,
+            terminal,
+        }
     }
 
     pub(crate) fn dispatch(&mut self, request: Request) -> Response<Value> {
@@ -77,13 +94,14 @@ impl<P: Provider> Router<P> {
                 "unsupported_version",
                 "Unsupported protocol version.",
             ))
-        } else if request.operation == harmony_patch::apply::CAPABILITY.operation
+        } else if (request.operation == harmony_patch::apply::CAPABILITY.operation
+            || request.operation.starts_with("terminal."))
             && request.id.len() > 256
         {
             // Bound response IDs before writing so the result fits the frame.
             Err(Error::new(
                 "invalid_request",
-                "Apply patch IDs must be at most 256 UTF-8 bytes.",
+                "Mutation and terminal IDs must be at most 256 UTF-8 bytes.",
             ))
         } else if let Some(operation) = Self::OPERATIONS
             .into_iter()

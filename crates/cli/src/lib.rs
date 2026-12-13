@@ -24,5 +24,26 @@ pub fn serve_with_workspace(
     search: Search<impl Provider>,
     workspace: Option<TrustedWorkspace>,
 ) -> io::Result<()> {
-    jsonl::serve(input, output, router::Router::new(search, workspace))
+    serve_with_tools(
+        input,
+        output,
+        search,
+        workspace,
+        harmony_terminal::Terminal::default(),
+    )
+}
+
+/// Serve a single client stream with an optional command supervisor.
+pub fn serve_with_tools(
+    input: impl BufRead,
+    output: impl Write,
+    search: Search<impl Provider>,
+    workspace: Option<TrustedWorkspace>,
+    terminal: harmony_terminal::Terminal,
+) -> io::Result<()> {
+    jsonl::serve(
+        input,
+        output,
+        router::Router::new(search, workspace, terminal),
+    )
 }

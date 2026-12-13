@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { HarmonyError, request } from "../client.ts";
+import { reviewPages } from "../review.ts";
 
 type Change = { kind: "added" | "updated" | "deleted"; path: string }
 	| { kind: "moved"; from: string; path: string };
@@ -47,31 +48,7 @@ async function approve(review: Review, ctx: ExtensionContext, signal?: AbortSign
 		`Workspace: ${JSON.stringify(review.workspace)}`,
 		...review.diffs.map(({ change, diff }) => `${summarize(change)}\n${diff}`),
 	].join("\n"));
-	const rows = body.split("\n").flatMap((line) => {
-		const chars = Array.from(line);
-		const pieces: string[] = [];
-		for (let start = 0; start < chars.length; start += 64) {
-			pieces.push(chars.slice(start, start + 64).join(""));
-		}
-		return pieces.length ? pieces : [""];
-	});
-	const perPage = 7;
-	const pageCount = Math.max(1, Math.ceil(rows.length / perPage));
-	let page = 0;
-	for (;;) {
-		if (signal?.aborted) return false;
-		const last = page === pageCount - 1;
-		const next = last ? "Apply exactly this plan" : "Next page";
-		const options = ["Cancel", ...(page > 0 ? ["Previous page"] : []), next];
-		const choice = await ctx.ui.select(
-			`Patch preview (${page + 1}/${pageCount})\n${rows.slice(page * perPage, (page + 1) * perPage).join("\n")}`,
-			options,
-			{ signal, blockedKind: "permission" },
-		);
-		if (choice === "Previous page" && page > 0) page--;
-		else if (choice === next && !last) page++;
-		else return last && choice === next && !signal?.aborted;
-	}
+	return reviewPages(ctx, "Patch preview", body, "Apply exactly this plan", signal);
 }
 
 const input = Type.Object({ patchText: Type.String({ description: "Full Harmony patch; paths must be relative to the authorized workspace." }) }, { additionalProperties: false });

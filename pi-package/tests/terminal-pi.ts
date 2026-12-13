@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import terminal from "../extensions/terminal.ts";
+
+export default function (pi: ExtensionAPI) {
+	const tools = new Map<string, ToolDefinition>();
+	const cleanup: (() => Promise<void>)[] = [];
+	terminal({
+		registerTool(tool: ToolDefinition) {
+			tools.set(tool.name, tool);
+			pi.registerTool(tool);
+		},
+		on(event: string, callback: () => Promise<void>) {
+			assert.equal(event, "session_shutdown");
+			cleanup.push(callback);
+			pi.on("session_shutdown", callback);
+		},
+	} as ExtensionAPI);
+	pi.on("session_start", async (_event, ctx) => {
+		try {
+			if (process.env.HARMONY_TERMINAL_TRUSTED !== "1") {
+				assert.equal(tools.size, 0);
+				console.log("Base Pi → Harmony: terminal disabled by default");
+				process.exit(0);
+			}
+			assert.deepEqual([...tools.keys()], ["harmony_exec_command", "harmony_write_stdin"]);
+			let approve = false;
+			const reviews: string[] = [];
+			const operator = {
+				...ctx, hasUI: true,
+				ui: { ...ctx.ui, async select(title: string, options: string[]) {
+					reviews.push(title);
+					return approve ? options.at(-1) : options[0];
+				} },
+			} as ExtensionContext;
+			const exec = (params: object, context = operator) => tools.get("harmony_exec_command")!.execute("test", params, undefined, undefined, context);
+			const input = (params: object) => tools.get("harmony_write_stdin")!.execute("input", params, undefined, undefined, operator);
+			await assert.rejects(exec({ command: "exit 1" }, { ...operator, hasUI: false }), /operator approval/);
+			await assert.rejects(exec({ command: "exit 1" }), /declined/);
+			await assert.rejects(input({ sessionId: "missing" }), /No Harmony terminal/);
+			approve = true;
+			const processResult = await exec({ command: "IFS= read -r line; printf 'received:%s' \"$line\"; exit 7", tty: true });
+			const result = processResult.details as { session_id: string; state: string };
+			assert.equal(result.state, "running");
+			const reviewCount = reviews.length;
+			await input({ sessionId: result.session_id, waitMs: 0 });
+			assert.equal(reviews.length, reviewCount, "polling must not prompt");
+			approve = false;
+			await assert.rejects(input({ sessionId: result.session_id, chars: "blocked\n" }), /declined/);
+			approve = true;
+			const done = await input({ sessionId: result.session_id, chars: "from Pi\n", waitMs: 500 });
+			assert.match(JSON.stringify(done.details), /received:from Pi/);
+			assert.equal((done.details as { exit_code: number }).exit_code, 7);
+			await assert.rejects(input({ sessionId: "wrong-session" }), /terminal_session_not_found/);
+			const running = await exec({ command: "echo $$; sleep 30", waitMs: 200 });
+			const pid = Number((running.details as { output: string }).output.trim());
+			assert.ok(pid > 1);
+			await Promise.all(cleanup.map(close => close()));
+			assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+			console.log("Base Pi → Harmony: approval, PTY input, result and session cleanup OK");
+			process.exit(0);
+		} catch (error) {
+			await Promise.all(cleanup.map(close => close()));
+			console.error(error);
+			process.exit(1);
+		}
+	});
+}
