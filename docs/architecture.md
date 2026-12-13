@@ -107,3 +107,10 @@ name rules, and case-folded parents. Distinct bytewise names remain distinct.
 These are independent of the trust decision: enabling the route does not
 bypass them. Workspace opt-in is not a security boundary against a process
 that can relocate an already opened directory or race the final revalidation.
+
+Patch review projects the prepared plan into bounded per-operation diffs and
+computes a SHA-256 identifier of the root, original snapshots, and postimages.
+Application rebuilds the plan and compares the identifier while holding the
+workspace lock, then revalidates original files before writing. Pi owns the
+operator dialog; the backend owns the plan and enforcement. Optional rustfmt
+runs on the final Rust postimages before they are displayed and approved.

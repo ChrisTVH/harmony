@@ -98,14 +98,19 @@ Grammar errors return `invalid_patch` with `error.data.line`. The check also
 rejects more than 128 file operations. The complete response is subject to the JSONL limit. In Pi, load
 `pi-package/extensions/patch.ts` to use `harmony_check_patch_syntax`.
 
-### `apply_patch`
+### `patch.preview` and `apply_patch`
 
-Apply an exact text patch in a trusted Linux project directory. Writes are
+Review and apply an exact text patch in a trusted Linux project directory.
+The preview checks file contents and emits a diff for every planned operation
+without writing. It is separate from `patch.check_syntax`, which opens no files. Writes are
 disabled by default: the operator must set `HARMONY_APPLY_PATCH_TRUSTED=1`
 and set `HARMONY_APPLY_PATCH_ROOT` to an absolute project path other than
 `/`. Neither JSONL nor a model tool argument can select or authorize a root.
 Capability discovery lists the operation even when it is disabled; Pi only
-registers `harmony_apply_patch` when launched with the opt-in and root.
+registers `harmony_preview_patch` and `harmony_apply_patch` when launched
+with the opt-in and root. The apply tool displays the entire preview in
+pages and requires the operator's explicit approval before spawning a write.
+Without a dialog-capable Pi session it cannot write.
 
 ```sh
 HARMONY_APPLY_PATCH_TRUSTED=1 HARMONY_APPLY_PATCH_ROOT="/absolute/project/path" \
@@ -122,11 +127,30 @@ opt in for workspaces shared with untrusted processes or users.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `params.patchText` | string | Required; a complete `*** Begin Patch` / `*** End Patch` patch with relative paths. Extra parameters are rejected. |
-| `result.changes[]` | object | Changes in apply order: `kind` (`added`, `updated`, `deleted`, `moved`) and `path`. For `moved`, `from` is the source. No file contents are returned. |
+| `params.approval` | string | Required only for `apply_patch`; copy the exact `patch.preview` response's `result.approval` after operator approval. |
+| `result.diffs[]` | object | Per-operation `change` and unified diff text. Returned by preview and successful application. |
+| `result.changes[]` | object | Apply only: changes in order with `kind` (`added`, `updated`, `deleted`, `moved`) and `path`. For moves, `from` is the source. |
 
 ```jsonl
-{"id":"edit-1","version":1,"operation":"apply_patch","params":{"patchText":"*** Begin Patch\n*** Update File: src/main.rs\n@@\n-const LIMIT: usize = 8;\n+const LIMIT: usize = 12;\n*** End Patch"}}
+{"id":"preview-1","version":1,"operation":"patch.preview","params":{"patchText":"*** Begin Patch\n*** Update File: src/main.rs\n@@\n-const LIMIT: usize = 8;\n+const LIMIT: usize = 12;\n*** End Patch"}}
 ```
+
+For a direct JSONL client, present `result.workspace` and all `result.diffs`
+to the operator first. Then send the same `patchText` with operation
+`apply_patch` and `params.approval` set to the identifier from the preview.
+The identifier binds the patch, workspace, file identities and planned bytes;
+it is not an authentication credential. A direct client is responsible for
+obtaining genuine human approval. Oversized diffs must be split, not truncated.
+
+#### Optional Rust formatting
+
+Set `HARMONY_PATCH_RUSTFMT` to an absolute path to a trusted rustfmt executable
+(for example, the result of `rustup which rustfmt`). Only surviving `.rs` files
+touched by the patch are formatted. Formatting uses stdin/stdout, Rust edition
+2024, and the default configuration, with per-file and batch time limits.
+It runs on the planned bytes before preview, not as an unchecked write after
+approval. Repository configuration and model arguments cannot supply formatter
+commands. Any formatting failure prevents writes.
 
 - `*** Add File: path` uses `+` lines and requires a new path. `*** Delete File: path` requires existing regular text. `*** Update File: path` uses `@@` hunks; an optional `*** Move to: path` directly after the update header can move with or without hunks. Parent directories must already exist; moves never overwrite their destinations.
 - Prefix unchanged, removed and added hunk lines with a space, `-` and `+`, respectively. `@@ exact anchor` starts searching after a unique anchor. Matching is exact and unique over the remaining original lines in that update. `*** End of File` makes the preimage a strict suffix; insertion-only hunks need this marker. Subsequent file operations see earlier planned changes.
@@ -144,6 +168,9 @@ opt in for workspaces shared with untrusted processes or users.
 | `context_mismatch` / `ambiguous_context` | Hunk context was missing or matched more than once. |
 | `conflict` | Path collision, stale preimage, missing expected file or directory, or a busy root. |
 | `limit_exceeded` | A patch planning limit was reached. |
+| `approval_required` | No valid preview identifier was supplied. |
+| `stale_plan` | The regenerated plan differs from the approved one; preview again. |
+| `formatter_failed` | The optional Rust formatter failed; nothing was written. |
 | `io_error` | Filesystem failure without a reported applied change. |
 | `partial_apply` | Writes started and left changes: `error.data.completed` is the completed prefix; `error.data.failed` identifies the operation, `step`, underlying `code`, and whether its move destination was already written. |
 

@@ -25,7 +25,17 @@ export default function (pi: ExtensionAPI) {
 			patch(register);
 			assert.equal(tools.has("harmony_check_patch_syntax"), true);
 			assert.equal(tools.has("harmony_apply_patch"), true);
-			const run = (patchText: string) => tools.get("harmony_apply_patch")!.execute("patch", { patchText }, undefined, undefined, ctx);
+			let answer = "Cancel";
+			const pages: string[] = [];
+			const interactive = {
+				...ctx, hasUI: true,
+				ui: { ...ctx.ui, async select(title: string, options: string[]) {
+					pages.push(title);
+					if (answer === "Cancel") return answer;
+					return options.includes("Next page") ? "Next page" : answer;
+				} },
+			};
+			const run = (patchText: string) => tools.get("harmony_apply_patch")!.execute("patch", { patchText }, undefined, undefined, interactive);
 			const config = await request("capabilities", ctx.cwd) as { operations: Array<{operation: string; permissions: string[]}> };
 			assert.deepEqual(config.operations.find((item) => item.operation === "apply_patch")?.permissions, ["write"]);
 			const plan = "*** Begin Patch\n*** Update File: note.txt\n@@\n-old\n+new\n*** End Patch";
@@ -34,7 +44,15 @@ export default function (pi: ExtensionAPI) {
 			await assert.rejects(run(plan), (error) => error instanceof HarmonyError && error.code === "permission_denied");
 			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "old\r\n");
 			process.env.HARMONY_APPLY_PATCH_TRUSTED = "1";
-			assert.deepEqual((await run(plan)).details, { changes: [{ kind: "updated", path: "note.txt" }] });
+			const preview = await tools.get("harmony_preview_patch")!.execute("review", { patchText: plan }, undefined, undefined, ctx);
+			assert.match((preview.content[0] as {text:string}).text, /-old/);
+			await assert.rejects(run(plan), /not approved/);
+			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "old\r\n");
+			answer = "Apply exactly this plan";
+			const applied = (await run(plan)).details as { changes: unknown[]; diffs: Array<{diff:string}> };
+			assert.deepEqual(applied.changes, [{ kind: "updated", path: "note.txt" }]);
+			assert.equal(applied.diffs.length, 1);
+			assert.match(pages.join("\n"), /\+new/);
 			assert.deepEqual(await readdir(workspace), ["note.txt"]);
 			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "new\r\n");
 			const ready = await tools.get("harmony_status")!.execute("status", {}, undefined, undefined, ctx);

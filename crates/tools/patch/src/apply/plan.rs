@@ -1,6 +1,7 @@
 //! Build a bounded plan from read-only workspace snapshots.
 
 mod execute;
+mod review;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -110,11 +111,36 @@ fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, Error> {
     Ok(operations)
 }
 
-pub(crate) fn run(workspace: &Path, patch_text: &str) -> Result<crate::apply::Applied, Error> {
+pub(crate) fn review_or_apply(
+    workspace: &Path,
+    patch_text: &str,
+    formatter: Option<&Path>,
+    approval: Option<&str>,
+) -> Result<Outcome, Error> {
     let operations = parse_patch(patch_text)?;
     let root = Root::open(workspace).map_err(fs_error)?;
-    let plan = Plan::build(&root.reader(), operations)?;
-    plan.commit(&root, |_| Ok(()))
+    let mut plan = Plan::build(&root.reader(), operations)?;
+    if let Some(formatter) = formatter {
+        plan.format_final_files(formatter)?;
+    }
+    let review = plan.review(&root, workspace, patch_text)?;
+    let Some(approval) = approval else {
+        return Ok(Outcome::Preview(review));
+    };
+    if approval != review.approval {
+        return Err(Error::new(
+            "stale_plan",
+            "The approved plan no longer matches. Preview it again before writing.",
+        ));
+    }
+    let mut result = plan.commit(&root, |_| Ok(()))?;
+    result.diffs = review.diffs;
+    Ok(Outcome::Applied(result))
+}
+
+pub(crate) enum Outcome {
+    Preview(crate::apply::Preview),
+    Applied(crate::apply::Applied),
 }
 
 #[cfg(test)]

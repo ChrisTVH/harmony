@@ -12,4 +12,18 @@ pub(crate) enum Change {
 #[derive(Debug, Serialize)]
 pub struct Applied {
     pub(crate) changes: Vec<Change>,
+    pub(crate) diffs: Vec<FileDiff>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct FileDiff {
+    pub(crate) change: Change,
+    pub(crate) diff: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Preview {
+    pub(crate) workspace: String,
+    pub(crate) approval: String,
+    pub(crate) diffs: Vec<FileDiff>,
 }

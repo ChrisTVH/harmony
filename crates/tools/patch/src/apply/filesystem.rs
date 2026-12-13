@@ -6,6 +6,7 @@ mod mutation;
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self, FileType, FlockOperation, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
+use serde::Serialize;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -50,7 +51,7 @@ pub(crate) struct Snapshot {
     pub(crate) file: Option<FileImage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ParentIdentity {
     device: u64,
     inode: u64,
@@ -65,7 +66,7 @@ impl ParentIdentity {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct FileIdentity {
     inode: ParentIdentity,
     mode: u32,
@@ -91,7 +92,7 @@ impl FileIdentity {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Ownership {
     uid: u32,
     gid: u32,
@@ -114,6 +115,10 @@ pub(crate) struct FileImage {
 }
 
 impl FileImage {
+    pub(crate) fn fingerprint_metadata(&self) -> impl Serialize + '_ {
+        &self.identity
+    }
+
     pub(crate) fn owner(&self) -> Ownership {
         self.identity.owner
     }
@@ -134,6 +139,12 @@ impl WorkspaceReader<'_> {
 }
 
 impl Root {
+    pub(crate) fn fingerprint_identity(&self) -> Result<ParentIdentity, FsError> {
+        fs::fstat(&self.fd)
+            .map(|stat| ParentIdentity::of(&stat))
+            .map_err(fs_error)
+    }
+
     pub(crate) fn reader(&self) -> WorkspaceReader<'_> {
         WorkspaceReader(self)
     }

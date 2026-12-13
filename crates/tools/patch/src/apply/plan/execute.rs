@@ -9,7 +9,7 @@ use crate::apply::report::{Applied, Change};
 use super::{Content, Image, MAX_FILE_BYTES, Plan, Planned, conflict, error_at, fs_error};
 
 impl Planned {
-    fn change(&self) -> Change {
+    pub(super) fn change(&self) -> Change {
         match self {
             Self::Write {
                 path, new: true, ..
@@ -93,7 +93,10 @@ impl Plan {
             }
             completed.push(change);
         }
-        Ok(Applied { changes: completed })
+        Ok(Applied {
+            changes: completed,
+            diffs: Vec::new(),
+        })
     }
 
     fn commit_operation(

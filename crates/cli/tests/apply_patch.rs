@@ -31,15 +31,36 @@ fn patch(id: &str, patch_text: &str) -> Value {
     json!({"id":id,"version":1,"operation":"apply_patch","params":{"patchText":patch_text}})
 }
 
+fn review(id: &str, text: &str) -> Value {
+    json!({"id":id,"version":1,"operation":"patch.preview","params":{"patchText":text}})
+}
+
+fn approved(id: &str, text: &str, review: &Value) -> Value {
+    let mut request = patch(id, text);
+    request["params"]["approval"] = review["result"]["approval"].clone();
+    assert!(request["params"]["approval"].is_string(), "{review}");
+    request
+}
+
 fn run(root: Option<&Path>, requests: Vec<Value>) -> Vec<Value> {
     run_with_opt_in(root, true, requests)
 }
 
 fn run_with_opt_in(root: Option<&Path>, trusted: bool, requests: Vec<Value>) -> Vec<Value> {
+    run_with_formatter(root, trusted, None, requests)
+}
+
+fn run_with_formatter(
+    root: Option<&Path>,
+    trusted: bool,
+    formatter: Option<&Path>,
+    requests: Vec<Value>,
+) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
         .env_clear()
         .envs(root.map(|root| ("HARMONY_APPLY_PATCH_ROOT", root)))
         .envs(trusted.then_some(("HARMONY_APPLY_PATCH_TRUSTED", "1")))
+        .envs(formatter.map(|formatter| ("HARMONY_PATCH_RUSTFMT", formatter)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -105,7 +126,7 @@ fn late_mismatch_leaves_the_complete_tree_unchanged() {
     let before = inventory(&root.0);
     let result = run(
         Some(&root.0),
-        vec![patch(
+        vec![review(
             "late",
             "*** Begin Patch\n*** Add File: new\n+new\n*** Update File: a\n@@\n-old\n+changed\n*** Update File: sub/b\n@@\n-missing\n+wrong\n*** End Patch",
         )],
@@ -120,19 +141,27 @@ fn late_mismatch_leaves_the_complete_tree_unchanged() {
 fn applies_chained_actions_to_virtual_state_and_reports_in_order() {
     let root = Workspace::new();
     fs::write(root.0.join("old"), b"original\n").unwrap();
-    let result = run(
-        Some(&root.0),
-        vec![patch(
-            "ok",
-            "*** Begin Patch\n*** Add File: input\n+old\n*** Update File: input\n@@\n-old\n+new\n*** Update File: input\n*** Move to: output\n*** Delete File: old\n*** End Patch",
-        )],
-    );
+    let text = "*** Begin Patch\n*** Add File: input\n+old\n*** Update File: input\n@@\n-old\n+new\n*** Update File: input\n*** Move to: output\n*** Delete File: old\n*** End Patch";
+    let prepared = run(Some(&root.0), vec![review("preview", text)]);
     assert_eq!(
-        result,
-        vec![json!({"id":"ok","status":"ok","result":{"changes":[
-            {"kind":"added","path":"input"},{"kind":"updated","path":"input"},
-            {"kind":"moved","from":"input","path":"output"},{"kind":"deleted","path":"old"}
-        ]}})]
+        inventory(&root.0),
+        vec![("old".into(), Some(b"original\n".to_vec()))]
+    );
+    let result = run(Some(&root.0), vec![approved("ok", text, &prepared[0])]);
+    assert_eq!(
+        result[0]["result"]["changes"],
+        json!([
+                {"kind":"added","path":"input"},{"kind":"updated","path":"input"},
+                {"kind":"moved","from":"input","path":"output"},{"kind":"deleted","path":"old"}
+        ])
+    );
+    assert_eq!(result[0]["result"]["diffs"], prepared[0]["result"]["diffs"]);
+    assert_eq!(result[0]["result"]["diffs"].as_array().unwrap().len(), 4);
+    assert!(
+        result[0]["result"]["diffs"][1]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("-old\n+new")
     );
     assert_eq!(
         inventory(&root.0),
@@ -152,31 +181,31 @@ fn refuses_paths_collisions_and_model_supplied_roots_without_changes() {
     let result = run(
         Some(&root.0),
         vec![
-            patch(
+            review(
                 "link-parent",
                 "*** Begin Patch\n*** Add File: external/new\n+x\n*** End Patch",
             ),
-            patch(
+            review(
                 "link-leaf",
                 "*** Begin Patch\n*** Delete File: redirect\n*** End Patch",
             ),
-            patch(
+            review(
                 "outside",
                 "*** Begin Patch\n*** Add File: ../escape\n+x\n*** End Patch",
             ),
-            patch(
+            review(
                 "prefix",
                 "*** Begin Patch\n*** Add File: /escape\n+x\n*** End Patch",
             ),
-            patch(
+            review(
                 "admin",
                 "*** Begin Patch\n*** Add File: .git/config\n+x\n*** End Patch",
             ),
-            patch(
+            review(
                 "collision",
                 "*** Begin Patch\n*** Add File: new\n+x\n*** Update File: new\n*** Move to: repeat\n*** End Patch",
             ),
-            patch(
+            review(
                 "ambiguous",
                 "*** Begin Patch\n*** Update File: repeat\n@@\n-same\n+new\n*** End Patch",
             ),
@@ -253,4 +282,92 @@ fn explicit_trust_and_bounded_id_are_required_before_writing() {
     let reply = run(Some(&root.0), vec![patch(&"á".repeat(129), add)]);
     assert_eq!(reply[0]["error"]["code"], "invalid_request");
     assert!(inventory(&root.0).is_empty());
+}
+
+#[test]
+fn approval_binds_patch_preimages_and_workspace() {
+    let root = Workspace::new();
+    let other = Workspace::new();
+    for workspace in [&root, &other] {
+        fs::write(workspace.0.join("file"), b"old\n").unwrap();
+    }
+    let text = "*** Begin Patch\n*** Update File: file\n@@\n-old\n+new\n*** End Patch";
+    let different = text.replace("+new", "+another");
+    let reply = run(
+        Some(&root.0),
+        vec![patch("no-approval", text), review("review", text)],
+    );
+    assert_eq!(reply[0]["error"]["code"], "approval_required");
+    let preview = &reply[1];
+    let request = approved("write", text, preview);
+    assert_eq!(
+        run(Some(&other.0), vec![request.clone()])[0]["error"]["code"],
+        "stale_plan"
+    );
+    assert_eq!(
+        run(
+            Some(&root.0),
+            vec![approved("different", &different, preview)]
+        )[0]["error"]["code"],
+        "stale_plan"
+    );
+    let file = root.0.join("file");
+    let replacement = root.0.join("replacement");
+    fs::write(&replacement, b"old\n").unwrap();
+    fs::rename(replacement, &file).unwrap();
+    assert_eq!(
+        run(Some(&root.0), vec![request])[0]["error"]["code"],
+        "stale_plan"
+    );
+    assert_eq!(fs::read(file).unwrap(), b"old\n");
+    assert_eq!(fs::read(other.0.join("file")).unwrap(), b"old\n");
+}
+
+#[test]
+fn oversized_diff_returns_no_approval_or_write() {
+    let root = Workspace::new();
+    fs::write(root.0.join("file"), "data\n".repeat(16_000)).unwrap();
+    let text = "*** Begin Patch\n*** Delete File: file\n*** End Patch";
+    let reply = run(Some(&root.0), vec![review("large", text)]);
+    assert_eq!(reply[0]["error"]["code"], "limit_exceeded");
+    assert!(reply[0].get("result").is_none());
+    assert!(root.0.join("file").exists());
+}
+
+#[test]
+fn formatter_output_is_reviewed_and_required_for_the_approved_plan() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Workspace::new();
+    let formatters = Workspace::new();
+    let formatter = formatters.0.join("fixture-rustfmt");
+    fs::write(
+        &formatter,
+        b"#!/bin/sh\nIFS= read -r line || exit 9\nprintf '%s\\n' 'fn formatted() {}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&formatter, fs::Permissions::from_mode(0o700)).unwrap();
+    let text = "*** Begin Patch\n*** Add File: test.rs\n+fn  unformatted() {}\n*** End Patch";
+    let shown = run_with_formatter(
+        Some(&root.0),
+        true,
+        Some(&formatter),
+        vec![review("review", text)],
+    );
+    assert!(
+        shown[0]["result"]["diffs"][0]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+fn formatted() {}")
+    );
+    assert!(inventory(&root.0).is_empty());
+    let request = approved("apply", text, &shown[0]);
+    let changed = run(Some(&root.0), vec![request.clone()]);
+    assert_eq!(changed[0]["error"]["code"], "stale_plan");
+    assert!(inventory(&root.0).is_empty());
+    let applied = run_with_formatter(Some(&root.0), true, Some(&formatter), vec![request]);
+    assert_eq!(applied[0]["result"]["diffs"], shown[0]["result"]["diffs"]);
+    assert_eq!(
+        fs::read(root.0.join("test.rs")).unwrap(),
+        b"fn formatted() {}\n"
+    );
 }
