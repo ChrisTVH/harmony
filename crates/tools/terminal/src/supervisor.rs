@@ -1,6 +1,6 @@
 use harmony_core::Error;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io,
@@ -10,12 +10,18 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{EXEC, process::Process};
+use crate::{
+    DISCARD, EXEC, EXEC_PREPARED, PREPARE,
+    process::Process,
+    workdir::{WorkingDir, Workspace},
+};
 
 const TICK: Duration = Duration::from_millis(10);
 const RETENTION: Duration = Duration::from_secs(60);
 const MAX_PROCESSES: usize = 8;
 const MAX_RETAINED: usize = 32;
+const MAX_PREPARED: usize = 8;
+const REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,8 +54,26 @@ enum Action {
     Cancel,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ticket {
+    ticket: String,
+}
+
+struct Prepared {
+    command: String,
+    cwd: WorkingDir,
+    wait: Duration,
+    timeout: Duration,
+    tty: bool,
+    expires: Instant,
+}
+
 enum Call {
     Exec(Exec),
+    Prepare(Exec),
+    ExecPrepared(Ticket),
+    Discard(Ticket),
     Input(Input),
 }
 
@@ -63,6 +87,7 @@ pub(super) struct Supervisor {
 
 impl Supervisor {
     pub(super) fn new(root: PathBuf) -> io::Result<Self> {
+        let root = Workspace::open(root)?;
         let (sender, receiver) = mpsc::sync_channel::<Message>(1);
         let worker = thread::Builder::new()
             .name("harmony-terminal".into())
@@ -87,10 +112,14 @@ impl Supervisor {
 
     pub(super) fn invoke(&self, operation: &str, params: Option<Value>) -> Result {
         let params = params.unwrap_or(Value::Null);
-        let call = if operation == EXEC.operation {
-            serde_json::from_value(params).map(Call::Exec)
-        } else {
-            serde_json::from_value(params).map(Call::Input)
+        let call = match operation {
+            op if op == EXEC.operation => serde_json::from_value(params).map(Call::Exec),
+            op if op == PREPARE.operation => serde_json::from_value(params).map(Call::Prepare),
+            op if op == EXEC_PREPARED.operation => {
+                serde_json::from_value(params).map(Call::ExecPrepared)
+            }
+            op if op == DISCARD.operation => serde_json::from_value(params).map(Call::Discard),
+            _ => serde_json::from_value(params).map(Call::Input),
         }
         .map_err(|_| invalid("Invalid terminal parameters."))?;
         let (send, receive) = mpsc::sync_channel(1);
@@ -118,15 +147,18 @@ impl Drop for Supervisor {
     }
 }
 
+type InputResult = (String, Duration, usize, u64, &'static str);
+
 struct State {
-    root: PathBuf,
+    root: Workspace,
     prefix: String,
     next: u64,
     sessions: BTreeMap<String, Process>,
+    prepared: BTreeMap<String, Prepared>,
 }
 
 impl State {
-    fn new(root: PathBuf) -> Self {
+    fn new(root: Workspace) -> Self {
         let epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -136,10 +168,13 @@ impl State {
             prefix: format!("{:x}-{epoch:x}", std::process::id()),
             next: 0,
             sessions: BTreeMap::new(),
+            prepared: BTreeMap::new(),
         }
     }
 
     fn tick(&mut self) {
+        let now = Instant::now();
+        self.prepared.retain(|_, review| now < review.expires);
         for process in self.sessions.values_mut() {
             process.tick();
         }
@@ -148,8 +183,25 @@ impl State {
     }
 
     fn handle(&mut self, call: Call) -> Result {
-        let (id, wait, written, input_status) = match call {
-            Call::Exec(request) => self.start(request)?,
+        let (id, wait, accepted, before, input_status) = match call {
+            Call::Prepare(request) => return self.prepare(request),
+            Call::Discard(ticket) => {
+                return Ok(json!({"discarded": self.prepared.remove(&ticket.ticket).is_some()}));
+            }
+            Call::ExecPrepared(ticket) => {
+                let review = self.prepared.remove(&ticket.ticket).ok_or_else(stale)?;
+                if Instant::now() >= review.expires {
+                    return Err(stale());
+                }
+                let (id, wait) = self.start(review)?;
+                (id, wait, 0, 0, "none")
+            }
+            Call::Exec(request) => {
+                // Direct protocol clients are responsible for operator consent.
+                let review = self.validated(request)?;
+                let (id, wait) = self.start(review)?;
+                (id, wait, 0, 0, "none")
+            }
             Call::Input(request) => self.input(request)?,
         };
         let until = Instant::now() + wait;
@@ -157,16 +209,13 @@ impl State {
             self.tick();
             let session = self.sessions.get_mut(&id).ok_or_else(unknown)?;
             if session.finished.is_some() || Instant::now() >= until {
-                return Ok(session.snapshot(&id, written, input_status));
+                return Ok(session.snapshot(&id, accepted, before, input_status));
             }
             thread::sleep(TICK.min(until.saturating_duration_since(Instant::now())));
         }
     }
 
-    fn start(
-        &mut self,
-        request: Exec,
-    ) -> std::result::Result<(String, Duration, usize, &'static str), Error> {
+    fn validated(&self, request: Exec) -> std::result::Result<Prepared, Error> {
         let wait = wait(request.wait_ms)?;
         let timeout = request.timeout_ms.unwrap_or(120_000);
         if !(1..=600_000).contains(&timeout)
@@ -178,15 +227,50 @@ impl State {
                 "Command must contain 1–8192 UTF-8 bytes without NUL; timeout_ms must be 1–600000.",
             ));
         }
-        let cwd = self
-            .root
-            .join(request.workdir.unwrap_or_default())
-            .canonicalize()
-            .map_err(|_| invalid("Working directory does not exist."))?;
-        if !cwd.is_dir() || !cwd.starts_with(&self.root) {
-            return Err(invalid(
-                "Working directory must be inside the opted-in workspace.",
+        let workdir = request
+            .workdir
+            .as_deref()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let cwd = self.root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))?;
+        Ok(Prepared {
+            command: request.command,
+            cwd,
+            wait,
+            timeout: Duration::from_millis(timeout),
+            tty: request.tty,
+            expires: Instant::now() + REVIEW_LIFETIME,
+        })
+    }
+
+    fn prepare(&mut self, request: Exec) -> Result {
+        if self.prepared.len() >= MAX_PREPARED {
+            return Err(Error::new(
+                "terminal_review_limit",
+                "Too many pending command reviews.",
             ));
+        }
+        let review = self.validated(request)?;
+        self.next += 1;
+        let ticket = format!("{}-review-{}", self.prefix, self.next);
+        let response = json!({
+            "ticket": ticket,
+            "cwd": review.cwd.display,
+            "command": review.command,
+            "tty": review.tty,
+            "timeout_ms": review.timeout.as_millis(),
+        });
+        if response.to_string().len() > 60 * 1024 {
+            return Err(invalid(
+                "The command review exceeds the response size limit.",
+            ));
+        }
+        self.prepared.insert(ticket, review);
+        Ok(response)
+    }
+
+    fn start(&mut self, review: Prepared) -> std::result::Result<(String, Duration), Error> {
+        if !self.root.still_current(&review.cwd) {
+            return Err(stale());
         }
         if self
             .sessions
@@ -201,28 +285,20 @@ impl State {
                 "Too many terminal sessions; close a running session or wait for retained results to expire.",
             ));
         }
-        let process = Process::spawn(
-            &request.command,
-            &cwd,
-            Duration::from_millis(timeout),
-            request.tty,
-        )
-        .map_err(|_| {
-            Error::new(
-                "terminal_spawn_failed",
-                "The local shell or PTY could not be started.",
-            )
-        })?;
+        let process = Process::spawn(&review.command, &review.cwd, review.timeout, review.tty)
+            .map_err(|_| {
+                Error::new(
+                    "terminal_spawn_failed",
+                    "The local shell or PTY could not be started.",
+                )
+            })?;
         self.next += 1;
         let id = format!("{}-{}", self.prefix, self.next);
         self.sessions.insert(id.clone(), process);
-        Ok((id, wait, 0, "none"))
+        Ok((id, review.wait))
     }
 
-    fn input(
-        &mut self,
-        request: Input,
-    ) -> std::result::Result<(String, Duration, usize, &'static str), Error> {
+    fn input(&mut self, request: Input) -> std::result::Result<InputResult, Error> {
         let wait = wait(request.wait_ms)?;
         if request.chars.len() > 4096
             || (request.action != Action::Send && !request.chars.is_empty())
@@ -235,7 +311,8 @@ impl State {
             .sessions
             .get_mut(&request.session_id)
             .ok_or_else(unknown)?;
-        let (written, input_status) = match request.action {
+        let before = session.input_total();
+        let (accepted, input_status) = match request.action {
             Action::Cancel => {
                 session.finish("cancelled");
                 (0, "none")
@@ -243,43 +320,26 @@ impl State {
             Action::Eof if session.tty => {
                 return Err(invalid("EOF by closing stdin is only available for pipes."));
             }
-            Action::Eof => {
-                session.close_input();
-                (0, "closed")
-            }
+            Action::Eof => (0, session.request_eof()),
             Action::Send if request.chars.is_empty() => (0, "none"),
-            Action::Send => match session.send(request.chars.as_bytes()) {
-                Ok(written) => (
-                    written,
-                    if written == request.chars.len() {
-                        "sent"
-                    } else {
-                        "partial"
-                    },
-                ),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    (0, "would_block")
-                }
-                Err(e)
-                    if e.kind() == io::ErrorKind::BrokenPipe
-                        || e.raw_os_error() == Some(libc::EIO) =>
-                {
-                    (0, "closed")
-                }
-                Err(_) => {
-                    return Err(Error::new(
-                        "terminal_input_failed",
-                        "Could not write to command input.",
-                    ));
-                }
-            },
+            Action::Send => session.enqueue(request.chars.into_bytes()),
         };
-        Ok((request.session_id, wait, written, input_status))
+        Ok((request.session_id, wait, accepted, before, input_status))
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        for process in self.sessions.values_mut() {
+            process.finish("cancelled");
+        }
+        // Give ordinary children time to be reaped without letting kernel I/O
+        // stalls hold up the session shutdown indefinitely.
+        let until = Instant::now() + Duration::from_millis(250);
+        while self.sessions.values().any(|p| p.finished.is_none()) && Instant::now() < until {
+            self.tick();
+            thread::sleep(TICK);
+        }
     }
 }
 
@@ -299,5 +359,12 @@ fn unknown() -> Error {
     Error::new(
         "terminal_session_not_found",
         "Terminal session does not exist or has expired.",
+    )
+}
+
+fn stale() -> Error {
+    Error::new(
+        "terminal_stale_review",
+        "The approved working directory or review changed or expired; review again before starting.",
     )
 }

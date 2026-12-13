@@ -12,7 +12,7 @@ export async function reviewPages(
 		const chars = Array.from(line);
 		const pieces: string[] = [];
 		for (let start = 0; start < chars.length; start += 64) {
-			pieces.push(chars.slice(start, start + 64).join(""));
+			pieces.push((start > 0 ? "↪ " : "") + chars.slice(start, start + 64).join(""));
 		}
 		return pieces.length ? pieces : [""];
 	});

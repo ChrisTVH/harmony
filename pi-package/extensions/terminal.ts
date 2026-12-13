@@ -6,11 +6,21 @@ import { Type } from "typebox";
 import { reviewPages } from "../src/review.ts";
 import { TerminalClient } from "../src/terminal/client.ts";
 
-function visible(text: string, multiline = false): string {
-	return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char => {
-		if (multiline && (char === "\n" || char === "\t")) return char;
-		return `\\u{${char.codePointAt(0)!.toString(16)}}`;
-	});
+// JSON quoting distinguishes literal backslashes, spaces, tabs and newlines.
+function quoted(text: string): string {
+	return JSON.stringify(text).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
+}
+
+type Preview = { ticket: string; cwd: string; command: string; tty: boolean; timeout_ms: number };
+
+function validatePreview(value: unknown, command: string, tty: boolean, timeout: number): Preview {
+	if (!value || typeof value !== "object") throw new Error("Invalid terminal review.");
+	const preview = value as Preview;
+	if (typeof preview.ticket !== "string" || !/^[0-9a-f-]+-review-[0-9]+$/u.test(preview.ticket) ||
+		typeof preview.cwd !== "string" || !isAbsolute(preview.cwd) || preview.command !== command ||
+		preview.tty !== tty || preview.timeout_ms !== timeout) throw new Error("Invalid terminal review.");
+	return preview;
 }
 
 function asToolResult(result: unknown) {
@@ -66,23 +76,37 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			bytes(params.command, 8192, "command");
-			const cwd = realpathSync(resolve(ctx.cwd, params.workdir ?? "."));
-			if (!contained(root, cwd) || !statSync(cwd).isDirectory()) throw new Error("Working directory must be inside the opted-in workspace.");
+			if (!ctx.hasUI) throw new Error("Terminal action requires operator approval in an interactive Pi session.");
+			const cwd = resolve(ctx.cwd, params.workdir ?? ".");
+			if (!contained(root, cwd)) throw new Error("Working directory must be accessible inside the opted-in workspace without symlinks.");
 			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
-			await ask(ctx, "Allow this local command?", `Directory: ${visible(cwd)}\nMode: ${params.tty ? "PTY" : "pipes"}\nTimeout: ${params.timeoutMs ?? 120000} ms\n\n${visible(params.command, true)}`, signal);
-			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
-			client ??= new TerminalClient(ctx.cwd, root);
-			return asToolResult(await client.request("terminal.exec_command", {
-				command: params.command, workdir: cwd, tty: params.tty,
+			const connection = client ??= new TerminalClient(ctx.cwd, root);
+			const preview = validatePreview(await connection.request("terminal.prepare", {
+				command: params.command, workdir: relative(root, cwd) || ".", tty: params.tty,
 				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
-			}, signal));
+			}, signal), params.command, params.tty ?? false, params.timeoutMs ?? 120000);
+			const ticket = { ticket: preview.ticket };
+			let approved = false;
+			try {
+				await ask(ctx, "Allow this local command?", [
+					`Directory: ${quoted(preview.cwd)}`,
+					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
+					`Timeout: ${preview.timeout_ms} ms`,
+					`Command (quoted): ${quoted(preview.command)}`,
+				].join("\n"), signal);
+				if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
+				approved = true;
+				return asToolResult(await connection.request("terminal.exec_prepared", ticket, signal));
+			} finally {
+				if (!approved) await connection.request("terminal.discard_prepared", ticket).catch(() => {});
+			}
 		},
 	});
 
 	pi.registerTool({
 		name: "harmony_write_stdin",
 		label: "Harmony Terminal Input",
-		description: "Interact with a running Harmony command. Omit chars to poll; send chars (including newline when needed), close pipe input with eof, or stop it with cancel. Poll again if more_output is true.",
+		description: "Interact with a running Harmony command. Omit chars to poll; send chars (including newline when needed), close pipe input with eof, or stop it with cancel. Poll again if more_output is true. If bytes_accepted is nonzero, do not resend those bytes even while pending.",
 		parameters: Type.Object({
 			sessionId: Type.String({ minLength: 1, maxLength: 128 }),
 			chars: Type.Optional(Type.String({ maxLength: 4096 })),
@@ -96,7 +120,7 @@ export default function (pi: ExtensionAPI) {
 			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");
 			if (signal?.aborted) throw new DOMException("Terminal input cancelled.", "AbortError");
 			if (chars || params.action === "eof") {
-				await ask(ctx, "Allow this terminal input?", `Session: ${visible(params.sessionId)}\n${chars ? visible(JSON.stringify(chars)) : "Close stdin (EOF)"}`, signal);
+				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, signal);
 			}
 			return asToolResult(await client.request("terminal.write_stdin", {
 				session_id: params.sessionId, chars, action: params.action, wait_ms: params.waitMs,

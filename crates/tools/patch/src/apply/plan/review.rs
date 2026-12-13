@@ -1,7 +1,6 @@
 //! Build a bounded review and bind it to the exact workspace and plan.
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -160,10 +159,7 @@ impl Plan {
             let diff = render(old_path, new_path, before, after, &mut budget)?;
             diffs.push(FileDiff { change, diff });
         }
-        let mut approval = String::with_capacity(64);
-        for byte in digest.finish().as_ref() {
-            write!(&mut approval, "{byte:02x}").expect("string writes do not fail");
-        }
+        let approval = harmony_generic::encoding::hex_lower(digest.finish().as_ref());
         let result = Preview {
             workspace: workspace.display().to_string(),
             approval,

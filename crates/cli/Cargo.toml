@@ -11,3 +11,4 @@ harmony-websearch.workspace = true
 serde_json.workspace = true
 harmony-patch.workspace = true
 harmony-terminal.workspace = true
+harmony-read.workspace = true

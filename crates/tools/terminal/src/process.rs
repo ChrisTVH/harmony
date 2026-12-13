@@ -3,10 +3,9 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsFd, AsRawFd, FromRawFd},
         unix::process::{CommandExt, ExitStatusExt},
     },
-    path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
@@ -35,6 +34,10 @@ impl Write for Input {
 pub(super) struct Process {
     child: Child,
     inputs: Option<Input>,
+    pending_input: VecDeque<u8>,
+    written_input: u64,
+    discarded_input: u64,
+    eof_pending: bool,
     outputs: [Option<Box<dyn Read + Send>>; 2],
     buffered: VecDeque<u8>,
     dropped: u64,
@@ -48,12 +51,14 @@ pub(super) struct Process {
 impl Process {
     pub(super) fn spawn(
         command: &str,
-        cwd: &Path,
+        cwd: &impl AsFd,
         timeout: Duration,
         tty: bool,
     ) -> io::Result<Self> {
         let mut builder = Command::new("/bin/sh");
-        builder.args(["-c", command]).current_dir(cwd).env_clear();
+        builder.args(["-c", command]).env_clear();
+        let cwd_fd = cwd.as_fd().as_raw_fd();
+        let parent = std::process::id() as libc::pid_t;
         for key in ["PATH", "HOME", "LANG", "LC_ALL", "TZ"] {
             if let Some(value) = std::env::var_os(key) {
                 builder.env(key, value);
@@ -67,15 +72,6 @@ impl Process {
                 .stdin(slave.try_clone()?)
                 .stdout(slave.try_clone()?)
                 .stderr(slave);
-            // SAFETY: only async-signal-safe syscalls between fork and exec.
-            unsafe {
-                builder.pre_exec(|| {
-                    if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
             Some((master.try_clone()?, master))
         } else {
             builder
@@ -85,6 +81,25 @@ impl Process {
                 .process_group(0);
             None
         };
+        // SAFETY: cwd_fd stays open through spawn; only async-signal-safe syscalls run here.
+        unsafe {
+            builder.pre_exec(move || {
+                if libc::prctl(
+                    libc::PR_SET_PDEATHSIG,
+                    libc::SIGKILL as libc::c_ulong,
+                    0 as libc::c_ulong,
+                    0 as libc::c_ulong,
+                    0 as libc::c_ulong,
+                ) < 0
+                    || libc::getppid() != parent
+                    || libc::fchdir(cwd_fd) < 0
+                    || (tty && (libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0))
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         let mut child = builder.spawn()?;
         drop(builder);
         let (inputs, outputs): (_, [Option<Box<dyn Read + Send>>; 2]) =
@@ -110,6 +125,10 @@ impl Process {
         Ok(Self {
             child,
             inputs: Some(inputs),
+            pending_input: VecDeque::new(),
+            written_input: 0,
+            discarded_input: 0,
+            eof_pending: false,
             outputs,
             buffered: VecDeque::new(),
             dropped: 0,
@@ -126,23 +145,36 @@ impl Process {
         if self.finished.is_some() {
             return;
         }
-        if leader_exited(&self.child) {
+        if self.reason.is_some() {
+            self.reap_if_exited();
+        } else if leader_exited(&self.child) {
             self.finish("exited");
         } else if Instant::now() >= self.deadline {
             self.finish("timed_out");
+        } else {
+            self.flush_input();
         }
     }
 
     pub(super) fn finish(&mut self, reason: &'static str) {
-        if self.finished.is_some() {
+        if self.reason.is_some() {
             return;
         }
         // The unreaped leader pins its PID until the process group is signalled.
         signal_group(&self.child);
-        self.exit = self.child.wait().ok();
         self.reason = Some(reason);
+        self.drop_input();
+        self.reap_if_exited();
+    }
+
+    fn reap_if_exited(&mut self) {
+        // waitid does not reap. Only call the blocking wait on a known-dead
+        // leader so one stalled process cannot stop all terminal sessions.
+        if !leader_exited(&self.child) {
+            return;
+        }
+        self.exit = self.child.wait().ok();
         self.finished = Some(Instant::now());
-        self.inputs.take();
         self.drain(128);
         self.outputs = [None, None];
     }
@@ -177,22 +209,64 @@ impl Process {
         }
     }
 
-    pub(super) fn send(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let Some(input) = &mut self.inputs else {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        };
-        // One nonblocking write. The response identifies the accepted byte prefix.
-        input.write(bytes)
+    pub(super) fn input_total(&self) -> u64 {
+        self.written_input
     }
 
-    pub(super) fn close_input(&mut self) {
+    pub(super) fn enqueue(&mut self, bytes: Vec<u8>) -> (usize, &'static str) {
+        if self.inputs.is_none() || self.eof_pending {
+            return (0, "closed");
+        }
+        if !self.pending_input.is_empty() {
+            return (0, "would_block");
+        }
+        // Accept the whole UTF-8 request or none of it. The worker retains a
+        // byte-exact suffix after partial kernel writes, even mid-codepoint.
+        let accepted = bytes.len();
+        self.pending_input.extend(bytes);
+        (accepted, "queued")
+    }
+
+    pub(super) fn request_eof(&mut self) -> &'static str {
+        self.eof_pending = true;
+        if self.pending_input.is_empty() {
+            self.inputs.take();
+            "closed"
+        } else {
+            "eof_queued"
+        }
+    }
+
+    fn flush_input(&mut self) {
+        if let Some(input) = &mut self.inputs
+            && !self.pending_input.is_empty()
+        {
+            match flush_once(&mut self.pending_input, input) {
+                Ok(n) => self.written_input += n as u64,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => self.drop_input(),
+            }
+        }
+        if self.eof_pending && self.pending_input.is_empty() {
+            self.inputs.take();
+        }
+    }
+
+    fn drop_input(&mut self) {
         self.inputs.take();
+        self.discarded_input += self.pending_input.len() as u64;
+        self.pending_input.clear();
     }
 
     pub(super) fn snapshot(
         &mut self,
         session_id: &str,
-        written: usize,
+        accepted: usize,
+        before: u64,
         input_status: &str,
     ) -> serde_json::Value {
         let count = self.buffered.len().min(PAGE);
@@ -212,16 +286,35 @@ impl Process {
                 }
             }
         }
+        let written = if accepted == 0 {
+            0
+        } else {
+            (self.written_input - before).min(accepted as u64)
+        };
+        let status = if accepted > 0 && written == accepted as u64 {
+            "sent"
+        } else if (accepted > 0 || input_status == "eof_queued") && self.inputs.is_none() {
+            "closed"
+        } else {
+            input_status
+        };
         serde_json::json!({
             "session_id": session_id,
-            "state": self.reason.unwrap_or("running"),
+            "state": match (self.reason, self.finished) {
+                (Some(reason), Some(_)) => reason,
+                (Some(_), None) => "stopping",
+                _ => "running",
+            },
             "exit_code": self.exit.as_ref().and_then(ExitStatus::code),
             "signal": self.exit.as_ref().and_then(ExitStatusExt::signal),
             "output": String::from_utf8_lossy(&output),
             "more_output": !self.buffered.is_empty(),
             "dropped_bytes": std::mem::take(&mut self.dropped),
             "bytes_written": written,
-            "input_status": input_status,
+            "input_status": status,
+            "bytes_accepted": accepted,
+            "pending_input_bytes": self.pending_input.len(),
+            "discarded_input_bytes": self.discarded_input,
         })
     }
 }
@@ -293,5 +386,41 @@ fn signal_group(child: &Child) {
     // reserved until wait(), including when the leader has already exited.
     unsafe {
         libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+}
+
+fn flush_once(queue: &mut VecDeque<u8>, writer: &mut impl Write) -> io::Result<usize> {
+    let accepted = writer.write(queue.as_slices().0)?;
+    queue.drain(..accepted);
+    Ok(accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ShortWriter(Vec<u8>);
+    impl Write for ShortWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let n = bytes.len().min(1);
+            self.0.extend(&bytes[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn retains_the_byte_suffix_of_utf8_after_a_short_write() {
+        let data = "🦀 café\n".as_bytes();
+        let mut queue = VecDeque::from(data.to_vec());
+        let mut writer = ShortWriter(Vec::new());
+        assert_eq!(flush_once(&mut queue, &mut writer).unwrap(), 1);
+        assert_eq!(writer.0, data[..1]);
+        while !queue.is_empty() {
+            flush_once(&mut queue, &mut writer).unwrap();
+        }
+        assert_eq!(writer.0, data);
     }
 }

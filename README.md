@@ -189,6 +189,12 @@ The [terminal reference](docs/terminal.md) covers opt-in, the JSONL operations,
 pipes, PTYs and session cleanup. See the [replacement queue](docs/roadmap.md)
 for the remaining native Pi tools.
 
+## Read workspace files
+
+See the [read reference](docs/read.md) for text ranges, image attachments,
+workspace boundaries and Pi compatibility. Native Pi tools remain enabled
+unless you explicitly exclude them.
+
 ## Verify offline
 
 ```sh

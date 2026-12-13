@@ -166,3 +166,38 @@ fn output_is_bounded_and_shutdown_cancels_commands() {
     client.shutdown();
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
 }
+
+#[test]
+fn prepared_terminal_commands_run_once_in_the_reviewed_directory() {
+    let mut client = Fixture::new(true);
+    let child_dir = client.root.join("nested");
+    fs::create_dir(&child_dir).unwrap();
+    let review = client.call(
+        "terminal.prepare",
+        json!({
+            "command": "pwd; printf done > marker",
+            "workdir": "nested",
+            "wait_ms": 500
+        }),
+    );
+    assert!(!child_dir.join("marker").exists());
+    assert_eq!(review["cwd"], child_dir.to_str().unwrap());
+    let ticket = &review["ticket"];
+    let done = client.call("terminal.exec_prepared", json!({"ticket":ticket}));
+    assert_eq!(done["output"], format!("{}\n", child_dir.display()));
+    assert_eq!(fs::read(child_dir.join("marker")).unwrap(), b"done");
+    let reused = client.call("terminal.exec_prepared", json!({"ticket":ticket}));
+    assert_eq!(reused["error"]["code"], "terminal_stale_review");
+
+    let review = client.call(
+        "terminal.prepare",
+        json!({"command":"true","workdir":"nested"}),
+    );
+    let discarded = client.call(
+        "terminal.discard_prepared",
+        json!({"ticket":review["ticket"]}),
+    );
+    assert_eq!(discarded["discarded"], true);
+    let result = client.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+    assert_eq!(result["error"]["code"], "terminal_stale_review");
+}

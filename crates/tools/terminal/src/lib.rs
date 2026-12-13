@@ -4,6 +4,8 @@
 mod process;
 #[cfg(target_os = "linux")]
 mod supervisor;
+#[cfg(target_os = "linux")]
+mod workdir;
 
 use harmony_core::{Capability, Error};
 use serde_json::Value;
@@ -12,6 +14,21 @@ use std::path::PathBuf;
 pub const EXEC: Capability = Capability {
     operation: "terminal.exec_command",
     summary: "Start a command in an opted-in local workspace.",
+    permissions: &["process"],
+};
+pub const PREPARE: Capability = Capability {
+    operation: "terminal.prepare",
+    summary: "Pin and preview an exact command and working directory without running it.",
+    permissions: &["process"],
+};
+pub const EXEC_PREPARED: Capability = Capability {
+    operation: "terminal.exec_prepared",
+    summary: "Start an exact, previously prepared terminal command once.",
+    permissions: &["process"],
+};
+pub const DISCARD: Capability = Capability {
+    operation: "terminal.discard_prepared",
+    summary: "Release a prepared command without executing it.",
     permissions: &["process"],
 };
 pub const INPUT: Capability = Capability {
@@ -47,6 +64,18 @@ impl Terminal {
 
     pub fn exec(&self, params: Option<Value>) -> Result<Value, Error> {
         self.invoke(EXEC.operation, params)
+    }
+
+    pub fn prepare(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(PREPARE.operation, params)
+    }
+
+    pub fn exec_prepared(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(EXEC_PREPARED.operation, params)
+    }
+
+    pub fn discard_prepared(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(DISCARD.operation, params)
     }
 
     pub fn input(&self, params: Option<Value>) -> Result<Value, Error> {

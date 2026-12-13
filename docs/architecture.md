@@ -9,7 +9,7 @@ Pi extensions ──> shared process client ── JSONL ──> harmony binary
 Other clients ──────────────────────────── JSONL ──>       │
                                                     framing + router
                                                           │
-                                                status / websearch / patch / terminal
+                                                status / websearch / patch / terminal / read
                                                           │
                                                policy ──> REST providers
 ```
@@ -18,13 +18,16 @@ Other clients ──────────────────────
 
 | Location | Owns | Does not own |
 | --- | --- | --- |
+| `crates/generic/` | Protocol-independent bounded I/O, descriptor reopening, byte encoding and short-lived subprocess capture | File authorization, tool-specific limits, user-facing errors or business logic |
 | `crates/core/src/lib.rs` | JSONL v1 envelope types, capability metadata, and shared error shape | Stdio, provider policy, model integration |
 | `crates/cli/src/main.rs` | Process setup and wiring of stdin, stdout, and the production search service | Tool behavior |
 | `crates/cli/src/jsonl.rs` | Bounded framing, envelope decoding, response serialization, and flushing | Operation names or provider decisions |
 | `crates/cli/src/router.rs` | Version checks and a single table for dispatch and discovery | Search configuration, HTTP, and rendering |
 | `crates/tools/patch/` | Shared grammar, syntax inspection, and opt-in patch application | Pi or model integration and JSONL framing |
 | `crates/tools/terminal/` | Linux process and PTY I/O, bounded output, and session lifecycle | Pi operator dialogs or model selection |
-| `pi-package/src/terminal/client.ts` | A lazy, session-scoped JSONL connection with unique wire IDs | Command execution and permission policy |
+| `pi-package/src/jsonl-session.ts` | Shared sequential JSONL connection, unique wire IDs and bounded frames | Terminal approvals or read pagination |
+| `crates/tools/read/` | Workspace-confined file opening, text pagination, local PDF extraction, SVG rasterization and bounded image pages | Pi rendering, file edits or directory listing |
+| `pi-package/extensions/read.ts` and `pi-package/src/read/` | Numbered text presentation, image assembly and the model capability check | Opening workspace files |
 | `crates/tools/status/` | Local status operation | Network probes |
 | `crates/tools/websearch/src/config.rs` | Environment configuration and provider eligibility | Dispatch or network calls |
 | `crates/tools/websearch/src/search.rs` | Query validation, provider selection, time budgets, and fallback | HTTP details or client UX |
@@ -33,10 +36,40 @@ Other clients ──────────────────────
 | `pi-package/src/client.ts` | Child lifecycle, cancellation and response envelope validation | Provider selection or tool-specific rendering |
 | `pi-package/extensions/` | Pi schemas, tool registration, result validation and rendering | Policy or HTTP |
 
-Rust dependencies point from the CLI to the tool crates and the shared
-contract. Tools never depend on the CLI, Pi, or each other. The core crate is
-not a home for tool-specific behavior. Share further infrastructure only
-when more than one tool needs the same contract or behavior.
+Rust dependencies point from the CLI to tool crates. Tools may depend on the
+`core` wire types and on `generic` infrastructure, but not on the CLI, Pi, or
+one another. `generic` does not depend on `core`: it returns bytes, OS handles
+and typed infrastructure failures; the caller decides how those map to its
+public operation and error codes.
+
+## Shared infrastructure
+
+```text
+crates/generic/
+├── Cargo.toml                 # Optional process feature
+└── src/
+    ├── lib.rs                 # Public module boundaries
+    ├── encoding.rs            # Lowercase hexadecimal, not digest semantics
+    ├── io/
+    │   ├── mod.rs
+    │   ├── bounded.rs         # Size-limited read and overflow signal
+    │   └── descriptor.rs      # Reopen an already inspected Linux descriptor
+    └── process/
+        ├── mod.rs
+        └── capture.rs         # Deadline, capped stdout and child cleanup
+```
+
+- `read` and `patch` share bounded reads and descriptor reopening. They retain
+  separate path rules, inode checks, mutation requirements and error mapping.
+- Poppler and rustfmt share one-shot subprocess capture. Each still chooses
+  its own executable, arguments, environment and resource limits. The
+  terminal keeps its persistent sessions, PTYs and cancellation semantics.
+- Encoding shares only byte-to-hex conversion. Patch approval hashes and image
+  revision hashes are defined by their respective tools.
+- JSONL framing remains at the transport boundary. The two session-based adapters share a TypeScript frame codec, not a Rust crate
+  or identical subprocess cleanup rules.
+- Require two concrete callers with the same contract before moving another
+  utility into `generic`; do not add a catch-all module.
 
 ## Trust and compatibility
 
@@ -49,7 +82,8 @@ when more than one tool needs the same contract or behavior.
   error codes stable within v1. New tools add operations, not changes to
   existing ones. See the [JSONL reference](../README.md#jsonl-v1-reference).
 - The backend processes JSONL requests sequentially. Pi starts one process
-  per stateless call. Terminal instead keeps one backend for the Pi session,
+  per stateless call. Read keeps a backend for one tool call to fetch image
+  chunks from the same render. Terminal keeps one backend for the Pi session,
   drains output even between requests, and shuts it down on session end.
   There is no global daemon or cross-session reconnect.
 

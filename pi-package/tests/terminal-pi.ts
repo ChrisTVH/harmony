@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import terminal from "../extensions/terminal.ts";
 
@@ -25,20 +27,41 @@ export default function (pi: ExtensionAPI) {
 			}
 			assert.deepEqual([...tools.keys()], ["harmony_exec_command", "harmony_write_stdin"]);
 			let approve = false;
+			let beforeAccept: (() => void) | undefined;
 			const reviews: string[] = [];
 			const operator = {
 				...ctx, hasUI: true,
 				ui: { ...ctx.ui, async select(title: string, options: string[]) {
 					reviews.push(title);
-					return approve ? options.at(-1) : options[0];
+					const choice = approve ? options.at(-1) : options[0];
+					if (choice === "Allow exactly this action") beforeAccept?.();
+					return choice;
 				} },
 			} as ExtensionContext;
 			const exec = (params: object, context = operator) => tools.get("harmony_exec_command")!.execute("test", params, undefined, undefined, context);
 			const input = (params: object) => tools.get("harmony_write_stdin")!.execute("input", params, undefined, undefined, operator);
 			await assert.rejects(exec({ command: "exit 1" }, { ...operator, hasUI: false }), /operator approval/);
 			await assert.rejects(exec({ command: "exit 1" }), /declined/);
-			await assert.rejects(input({ sessionId: "missing" }), /No Harmony terminal/);
+			await assert.rejects(input({ sessionId: "missing" }), /terminal_session_not_found/);
 			approve = true;
+			const sample = join(ctx.cwd, "terminal-approval-fixture");
+			const old = sample + "-reviewed";
+			mkdirSync(sample);
+			try {
+				beforeAccept = () => { renameSync(sample, old); mkdirSync(sample); };
+				await assert.rejects(exec({ command: "printf ok > marker", workdir: "terminal-approval-fixture" }), /terminal_stale_review/);
+				assert.equal(existsSync(join(sample, "marker")), false);
+				assert.equal(existsSync(join(old, "marker")), false);
+			} finally {
+				beforeAccept = undefined;
+				rmSync(sample, { recursive: true, force: true });
+				rmSync(old, { recursive: true, force: true });
+			}
+			await exec({ command: "printf '%s' '\\u001b';\nprintf done" });
+			const quotedReview = reviews.join("\n");
+			assert.match(quotedReview, /Command \(quoted\): /);
+			assert.match(quotedReview, /\\\\u001b/);
+			assert.match(quotedReview, /;\\n/);
 			const processResult = await exec({ command: "IFS= read -r line; printf 'received:%s' \"$line\"; exit 7", tty: true });
 			const result = processResult.details as { session_id: string; state: string };
 			assert.equal(result.state, "running");

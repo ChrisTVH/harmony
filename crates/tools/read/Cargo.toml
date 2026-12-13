@@ -1,0 +1,19 @@
+[package]
+name = "harmony-read"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22.1"
+harmony-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+resvg = { version = "0.48.1", default-features = false, features = ["text", "system-fonts"] }
+ring = "0.17"
+rustix = { version = "1.1.6", features = ["fs"] }
+tokio = { version = "1", features = ["process"] }
+harmony-generic = { workspace = true, features = ["process"] }
+libc = "0.2"

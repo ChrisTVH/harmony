@@ -3,12 +3,11 @@
 mod metadata;
 mod mutation;
 
-use rustix::fd::{AsRawFd, OwnedFd};
+use rustix::fd::OwnedFd;
 use rustix::fs::{self, FileType, FlockOperation, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 use serde::Serialize;
 use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -240,25 +239,12 @@ fn entry(parent: &OwnedFd, leaf: &str) -> Result<Option<FileIdentity>, FsError> 
 }
 
 fn reopen(checked: &OwnedFd) -> Result<OwnedFd, FsError> {
-    // Upgrade the already inspected O_PATH descriptor, not its mutable name.
-    // This kernel-provided link cannot turn a checked file into a substituted
-    // device. No path component supplied in the patch is followed here.
-    let proc_fds = fs::open(
-        "/proc/self/fd",
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::empty(),
-    )
-    .map_err(|_| FsError::Unsupported)?;
-    if fs::fstatfs(&proc_fds).map_err(fs_error)?.f_type != fs::PROC_SUPER_MAGIC {
-        return Err(FsError::Unsupported);
-    }
-    fs::openat(
-        &proc_fds,
-        checked.as_raw_fd().to_string(),
-        OFlags::RDONLY | OFlags::NOATIME | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(open_error)
+    use harmony_generic::io::descriptor::{ReopenError, reopen_readable};
+    reopen_readable(checked, true).map_err(|error| match error {
+        ReopenError::ProcUnavailable => FsError::Unsupported,
+        ReopenError::InspectProc(error) => fs_error(error),
+        ReopenError::Open(error) => open_error(error),
+    })
 }
 
 fn check_entry(parent: &OwnedFd, leaf: &str, expected: Option<&FileImage>) -> Result<(), FsError> {
@@ -286,15 +272,12 @@ fn read_image(parent: &OwnedFd, leaf: &str, limit: usize) -> Result<Option<FileI
     if stat()? != identity {
         return Err(FsError::Conflict);
     }
-    let mut bytes = Vec::new();
-    (&file)
-        .take((limit as u64).saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(std_io_error)?;
+    let bounded = harmony_generic::io::read_bounded(&file, limit).map_err(std_io_error)?;
+    let bytes = bounded.bytes;
     if stat()? != identity || entry(parent, leaf)?.as_ref() != Some(&identity) {
         return Err(FsError::Conflict);
     }
-    if bytes.len() > limit {
+    if bounded.exceeded {
         return Err(FsError::Limit);
     }
     if bytes.len() as u64 != size {
@@ -337,6 +320,7 @@ fn std_io_error(err: std::io::Error) -> FsError {
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::Read;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
     use std::process::Command;

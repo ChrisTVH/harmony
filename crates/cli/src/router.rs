@@ -20,11 +20,12 @@ pub(crate) struct Router<P> {
     search: Search<P>,
     workspace: Option<TrustedWorkspace>,
     terminal: harmony_terminal::Terminal,
+    reader: harmony_read::Reader,
 }
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 9] = [
+    const OPERATIONS: [Operation<P>; 13] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -71,8 +72,24 @@ impl<P: Provider> Router<P> {
             handler: |router, params| router.terminal.exec(params),
         },
         Operation {
+            capability: harmony_terminal::PREPARE,
+            handler: |router, params| router.terminal.prepare(params),
+        },
+        Operation {
+            capability: harmony_terminal::EXEC_PREPARED,
+            handler: |router, params| router.terminal.exec_prepared(params),
+        },
+        Operation {
+            capability: harmony_terminal::DISCARD,
+            handler: |router, params| router.terminal.discard_prepared(params),
+        },
+        Operation {
             capability: harmony_terminal::INPUT,
             handler: |router, params| router.terminal.input(params),
+        },
+        Operation {
+            capability: harmony_read::CAPABILITY,
+            handler: |router, params| router.reader.read(params),
         },
     ];
 
@@ -85,6 +102,7 @@ impl<P: Provider> Router<P> {
             search,
             workspace,
             terminal,
+            reader: harmony_read::Reader::default(),
         }
     }
 
@@ -102,6 +120,12 @@ impl<P: Provider> Router<P> {
             Err(Error::new(
                 "invalid_request",
                 "Mutation and terminal IDs must be at most 256 UTF-8 bytes.",
+            ))
+        } else if request.operation == harmony_read::CAPABILITY.operation && request.id.len() > 256
+        {
+            Err(Error::new(
+                "invalid_request",
+                "Read IDs must be at most 256 UTF-8 bytes.",
             ))
         } else if let Some(operation) = Self::OPERATIONS
             .into_iter()
