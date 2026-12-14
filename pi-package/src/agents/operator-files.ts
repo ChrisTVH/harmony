@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
+import { mkdir, open, type FileHandle } from "node:fs/promises";
 
 function isMissing(error: unknown): boolean {
 	return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
@@ -10,7 +10,7 @@ function trusted(uid: bigint, mode: bigint): boolean {
 	return operator !== undefined && uid === BigInt(operator) && (mode & 0o022n) === 0n;
 }
 
-function anchored(dir: FileHandle, name: string): string {
+export function anchored(dir: FileHandle, name: string): string {
 	if (!name || name === "." || name === ".." || /[\/\0]/u.test(name)) throw new Error("Invalid operator path component.");
 	return `/proc/self/fd/${dir.fd}/${name}`;
 }
@@ -34,7 +34,7 @@ async function directory(path: string, optional: boolean, allowHomeSymlink = fal
 	}
 }
 
-export async function readOperatorFile(dir: FileHandle, name: string, limit: number, optional: boolean): Promise<string | undefined> {
+export async function readOperatorFile(dir: FileHandle, name: string, limit: number, optional: boolean, privateFile = false): Promise<string | undefined> {
 	let fd: FileHandle;
 	try {
 		fd = await open(anchored(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -44,7 +44,8 @@ export async function readOperatorFile(dir: FileHandle, name: string, limit: num
 	}
 	try {
 		const before = await fd.stat({ bigint: true });
-		if (!before.isFile() || !trusted(before.uid, before.mode) || before.nlink !== 1n || before.size > BigInt(limit)) {
+		if (!before.isFile() || !trusted(before.uid, before.mode) || before.nlink !== 1n ||
+			(privateFile && (before.mode & 0o777n) !== 0o600n) || before.size > BigInt(limit)) {
 			throw new Error("Unsafe operator file: expected a bounded regular file owned by the operator.");
 		}
 		const bytes = Buffer.alloc(limit + 1);
@@ -68,14 +69,24 @@ export async function readOperatorFile(dir: FileHandle, name: string, limit: num
 }
 
 export async function withOperatorDirectory<T>(home: string, parts: readonly string[], optional: boolean,
-	use: (dir: FileHandle) => Promise<T>): Promise<T | undefined> {
+	use: (dir: FileHandle) => Promise<T>, create = false): Promise<T | undefined> {
 	const handles: FileHandle[] = [];
 	try {
 		let current = await directory(home, false, true);
 		if (!current) throw new Error("Missing operator home.");
 		handles.push(current);
 		for (const name of parts) {
-			current = await directory(anchored(current, name), optional);
+			const path = anchored(current, name);
+			if (create) {
+				try {
+					await mkdir(path, { mode: 0o700 });
+					await current.sync();
+				}
+				catch (error) {
+					if (!(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")) throw error;
+				}
+			}
+			current = await directory(path, optional);
 			if (!current) return undefined;
 			handles.push(current);
 		}

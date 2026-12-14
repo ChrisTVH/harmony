@@ -8,7 +8,7 @@ import type { Selection } from "./config.ts";
 export interface SecondaryCatalogEntry {
 	id: string;
 	name: string;
-	description: string | null;
+	description: string;
 }
 
 interface SecondaryCatalog {
@@ -18,7 +18,7 @@ interface SecondaryCatalog {
 
 export async function secondaryCatalog(ctx: Pick<ExtensionContext, "cwd">, selection: Selection,
 	home: string, signal: AbortSignal, assertCurrent: () => void, verifyGeneration: (definition: SecondaryDefinition) => () => void): Promise<SecondaryCatalog> {
-	const candidates = selection.kind === "legacy" ? [{ id: selection.id, permission_profile: undefined }] : selection.profiles;
+	const candidates = selection.profiles;
 	const entries: SecondaryCatalogEntry[] = [];
 	const revalidate: Array<() => Promise<void>> = [];
 	for (const { id, permission_profile } of candidates) {
@@ -29,7 +29,7 @@ export async function secondaryCatalog(ctx: Pick<ExtensionContext, "cwd">, selec
 		let authority;
 		let verifyRun;
 		try {
-			definition = requireSecondary(await loadAgentDefinition(id, home, "secondary-compatibility"));
+			definition = requireSecondary(await loadAgentDefinition(id, home));
 			authority = secondaryAuthority(ctx, definition, permission_profile, home);
 			verifyRun = verifyGeneration(definition);
 		} catch {

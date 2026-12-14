@@ -1,6 +1,6 @@
 # Read-only secondary agents
 
-A secondary analyzes approved snapshots in an independent, in-memory conversation.
+By default, a secondary analyzes approved snapshots in an independent, in-memory conversation.
 The Pi extension owns the provider request and the two available operations:
 reading one sealed input snapshot and asking the operator a question. The
 secondary cannot open live paths, run Shell, use other network tools, edit the
@@ -20,7 +20,6 @@ retired if that directory identity changes. The capability is off by default.
 | Setting | Meaning |
 | --- | --- |
 | HARMONY_SECONDARY_ENABLED | Set to 1 to register the tool. |
-| HARMONY_SECONDARY_AGENT | Single-agent mode: ID of the local Markdown definition. Cannot be combined with HARMONY_SECONDARY_PROFILES. |
 | HARMONY_SECONDARY_PROFILES | JSON array of selectable profiles. Each entry declares an ID, exact permitted relative paths, and whether an operator question is allowed. |
 | HARMONY_SECONDARY_ENDPOINT | Trusted OpenAI-compatible chat completions URL supporting `parallel_tool_calls: false`, HTTPS or HTTP at literal 127.0.0.1. Redirects are not followed. |
 | HARMONY_SECONDARY_MODEL | Model ID for that endpoint. |
@@ -54,14 +53,13 @@ description: Review approved snapshots and cite the source of each finding.
 Summarize what is supported by the provided snapshots. Cite each source.
 ~~~
 
-The file name determines the ID. See [legacy definitions](agents.md#update-a-legacy-secondary-definition)
-if your file does not yet have a description. No extension code or skills are loaded
+The file name determines the ID. A description is required. No extension code or skills are loaded
 into the secondary. The launcher always chooses the endpoint, optional credential, and default
 model. Use a dedicated credential if the endpoint requires one.
 
 ### Allow selection among profiles
 
-Instead of setting HARMONY_SECONDARY_AGENT, set HARMONY_SECONDARY_PROFILES:
+Set HARMONY_SECONDARY_PROFILES, even for one secondary:
 
 ~~~sh
 export HARMONY_SECONDARY_PROFILES='[
@@ -85,7 +83,7 @@ no globs, absolute paths, empty components, `.` or `..`. A path must
 also pass the primary's ordinary Read policy and appear in that job's
 approved snapshots. An empty list permits no file access. A question
 requires both the profile flag and the primary Questions policy.
-Markdown is guidance, not authority. Neither mode offers secondary writes,
+Markdown is guidance, not authority. Secondaries are not offered writes,
 shell execution, or subdelegation. Malformed or conflicting launcher
 configuration does not enable the tool.
 
@@ -120,15 +118,63 @@ cannot enforce their upstream provider selection.
 Pi displays the effective destination, model, optional settings, and step
 limit before operator approval. An unsupported combination is refused
 before dispatch. If the definition or effective settings change, approve a
-new job. Legacy secondary files without a description still use the
-launcher model and original generation defaults.
+new job. Definitions without generation settings use the launcher model
+and provider defaults.
+
+## Reuse a completed secondary
+
+To opt into local persistence, use `start` with an eligible `agent`,
+`task` and `session_title`. Approve the exact assignment and storage in
+Pi. `start` returns an ID for the reusable session and a separate job ID
+for the current assignment. Use the job ID with `wait`; opening Pi or
+selecting a session ID does not dispatch work.
+
+For another assignment, call `start` with the same `agent` and
+`session_id`, plus a new `task`. An optional `session_title` updates the
+title after the assignment completes. Review the exact previous task and
+report plus the new task and recipient before accepting. The operation
+is not `resume`, which still answers a pending operator question in an
+ordinary in-memory job.
+
+Reusable assignments support analysis with approved text snapshots, not
+operator questions, proposals, textual reviews or check receipts. Submit
+the same ordered snapshot paths on a follow-up. Harmony verifies the read
+policy again, captures fresh bytes, and refuses to disclose the previous
+report if the evidence differs. Start a new session for changed evidence.
+
+Private records under `~/.pi/harmony/sessions/secondary/` store the task,
+report, title, dates and an evidence digest, not the snapshots or their
+tool responses. A report may quote approved material. Do not include
+secrets in saved work. Raw worker tokens are not stored. Harmony binds a reusable session to
+the worker credential with a keyed digest and refuses reuse after
+credential rotation. It cannot verify whether a provider changed the
+account behind an unchanged credential. The primary transcript stores
+an opaque checkpoint instead of the direct tool report. The primary
+can still quote or summarize that report in a regular message, which Pi
+can save in its transcript. The previous task and report are shared
+again only after new approval.
+
+Reuse requires the same persistent primary session and an unforked
+descendant of the saved checkpoint, the same project, policies, secondary
+definition, guidance, and both model destinations. Changing any of these
+requires a new session. Use one writer per primary journal. Harmony
+rejects a stale journal before review, dispatch and publication; Pi does
+not lock the journal against a separate writer racing those checks.
+
+Cancelling before `wait` does not claim a round. A claim is recorded
+immediately before the first worker call. After admission, an
+interruption or an incomplete checkpoint requires starting a new
+secondary session rather than retrying that round. Harmony syncs the
+primary checkpoint before publishing the private report; a checkpoint
+missing its private record cannot be resumed. The first version caps
+each session at 32 rounds and does not delete or archive them automatically.
 
 ## Use a secondary
 
 | Action | Input | Behavior |
 | --- | --- | --- |
 | catalog | None | List eligible launcher-configured IDs, names, and descriptions for the current primary. No worker call or permission grant. |
-| start | task; agent (required in selectable mode); optional files, json_check_snapshots and json_read_snapshots; either proposal_targets or candidate_id | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
+| start | task and agent; optional files; session_title or session_id for reusable analysis; json_check_snapshots, json_read_snapshots, proposal_targets and candidate_id are for ordinary jobs | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
 | wait | job_id | Run the job until completion or a question. It requests an approved snapshot by index, not by a live path. |
 | resume | job_id | Open the pending question in Pi. Pi shows the approved profile, endpoint and model receiving the answer. Only the operator can supply it; it stays in memory and grants no permissions. Use wait to continue. |
 | cancel | job_id | Discard the job and its private context. Aborting a running turn also cancels the model request. |

@@ -17,7 +17,6 @@ const Frontmatter = Type.Object({
 }, { additionalProperties: false });
 
 type AgentRole = Static<typeof Roles>;
-export type AgentDefinitionMode = "strict" | "secondary-compatibility";
 
 interface AgentText {
 	id: string;
@@ -28,18 +27,14 @@ interface AgentText {
 	generation?: GenerationOptions;
 }
 
-type DescribedAgentDefinition = AgentText & { role: AgentRole; description: string };
-type LegacySecondaryDefinition = AgentText & { role: "secondary"; description: null };
-export type AgentDefinition = DescribedAgentDefinition | LegacySecondaryDefinition;
+export type AgentDefinition = AgentText & { role: AgentRole; description: string };
 export type SecondaryDefinition = AgentDefinition & { role: "secondary" };
 
 export function isAgentId(id: string): boolean {
 	return ID_PATTERN.test(id);
 }
 
-export function parseAgentDefinition(id: string, text: string): DescribedAgentDefinition;
-export function parseAgentDefinition(id: string, text: string, mode: AgentDefinitionMode): AgentDefinition;
-export function parseAgentDefinition(id: string, text: string, mode: AgentDefinitionMode = "strict"): AgentDefinition {
+export function parseAgentDefinition(id: string, text: string): AgentDefinition {
 	if (!isAgentId(id) || Buffer.byteLength(text) > MAX_AGENT_DEFINITION_BYTES || text.includes("\0")) {
 		throw new Error("Invalid agent definition.");
 	}
@@ -66,12 +61,7 @@ export function parseAgentDefinition(id: string, text: string, mode: AgentDefini
 		}
 		deny = parsed;
 	}
-	if (description === undefined) {
-		if (mode === "secondary-compatibility" && role === "secondary" && permission_profile === undefined && deny === undefined && generation === undefined) {
-			return { id, role, name, description: null, instructions };
-		}
-		throw new Error("Agent definitions require a description.");
-	}
+	if (description === undefined) throw new Error("Agent definitions require a description.");
 	if (description.length > MAX_DESCRIPTION_LENGTH || unsafeLabel.test(description)) {
 		throw new Error("Invalid agent description.");
 	}

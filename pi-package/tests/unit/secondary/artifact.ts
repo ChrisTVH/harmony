@@ -26,20 +26,17 @@ test("candidate and textual review identities change when evidence bytes or job 
 	assert.notEqual(reviewRevision(candidate, first), reviewRevision(candidate, second));
 });
 
-test("secondary proposal and review require separate profile grants; legacy cannot opt in", () => {
+test("secondary proposal and review require separate profile grants", () => {
 	const selection = secondarySelection(JSON.stringify([
 		{ id: "implementer", files: [], question: false, proposal_targets: targets },
 		{ id: "reviewer", files: [], question: false, review: true },
-	]), undefined);
+	]));
 	assert.ok(selection);
 	assert.throws(() => selectSecondary(selection, "reviewer", [], { kind: "propose", targets }));
 	assert.throws(() => selectSecondary(selection, "implementer", [], { kind: "review" }));
 	assert.throws(() => selectSecondary(selection, "implementer", [], { kind: "propose", targets: [] }));
 	assert.equal(selectSecondary(selection, "reviewer", [], { kind: "review" }).id, "reviewer");
 	assert.equal(selectSecondary(selection, "implementer", [], { kind: "propose", targets }).id, "implementer");
-	const legacy = secondarySelection(undefined, "legacy");
-	assert.ok(legacy);
-	assert.throws(() => selectSecondary(legacy, undefined, [], { kind: "review" }));
 });
 
 test("numbered evidence cannot keep the same revision when snapshot indices change", () => {

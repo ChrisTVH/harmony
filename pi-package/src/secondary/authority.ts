@@ -29,7 +29,7 @@ export function secondaryAuthority(ctx: Pick<ExtensionContext, "cwd">, agent: Se
 		},
 		async verify(signal) {
 			signal.throwIfAborted();
-			const latest = await loadAgentDefinition(agent.id, home, "secondary-compatibility");
+			const latest = await loadAgentDefinition(agent.id, home);
 			if (JSON.stringify(latest) !== approved) throw new Error("The secondary definition changed. Approve a new job.");
 			signal.throwIfAborted();
 		},

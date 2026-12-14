@@ -12,7 +12,7 @@ const secondary = header("secondary", "Evidence Reviewer") + "Review only approv
 const legacy = secondary.replace("description: Summarize the approved evidence.\n", "");
 const primary = header("primary", "Project Coordinator", "Coordinate reviewed project work.") + "Plan and review.\n\n- Confirm the outcome.";
 
-test("common agent frontmatter validates both roles and preserves legacy secondary instructions", () => {
+test("common agent frontmatter validates both roles and preserves their Markdown instructions", () => {
 	assert.deepEqual(parseAgentDefinition("evidence-review", secondary.replaceAll("\n", "\r\n")), {
 		id: "evidence-review", role: "secondary", name: "Evidence Reviewer", description: "Summarize the approved evidence.", instructions: "Review only approved snapshots.",
 	});
@@ -40,16 +40,13 @@ test("common agent frontmatter rejects unsupported fields, ambiguous roles and e
 	}
 });
 
-test("description is required in strict mode and only old secondaries can use compatibility mode", () => {
+test("description is required for both roles", () => {
 	assert.throws(() => parseAgentDefinition("reviewer", legacy), /require a description/);
-	assert.equal(parseAgentDefinition("reviewer", legacy, "secondary-compatibility").description, null);
-	assert.throws(() => parseAgentDefinition("coordinator", legacy.replace("role: secondary", "role: primary"),
-		"secondary-compatibility"), /require a description/);
+	assert.throws(() => parseAgentDefinition("coordinator", legacy.replace("role: secondary", "role: primary")), /require a description/);
 	for (const description of ["", "   ", "x".repeat(161), "Bidi\u202e", "Next\nline", "Tab\tlabel",
 		"First\ndescription: Second"]) {
 		const input = header("secondary", "Reviewer", description) + "Review.";
 		assert.throws(() => parseAgentDefinition("reviewer", input));
-		assert.throws(() => parseAgentDefinition("reviewer", input, "secondary-compatibility"));
 	}
 	assert.equal(parseAgentDefinition("reviewer", header("secondary", "Reviewer", "x".repeat(160)) + "Review.").description.length, 160);
 });
@@ -81,7 +78,7 @@ test("agent permission metadata references profiles and only secondaries may add
 		extend(secondary, "permission_profile: reviewer\npermission_profile: other"),
 		extend(legacy, "permission_profile: reviewer"),
 	]) {
-		assert.throws(() => parseAgentDefinition("fixture", input, "secondary-compatibility"), /agent/i);
+		assert.throws(() => parseAgentDefinition("fixture", input), /agent/i);
 	}
 });
 
@@ -98,7 +95,7 @@ test("Markdown cannot select a different or unassigned permission profile", () =
 	assert.doesNotThrow(() => secondaryAuthority(ctx, agent, "documented", "/fixture"));
 });
 
-test("both strict roles accept bounded generation fields but legacy files do not", () => {
+test("both roles accept bounded generation fields and still require a description", () => {
 	const extend = (base: string, fields: string): string => base.replace("\n---\n", "\n" + fields + "\n---\n");
 	const settings = "model: fixture/local\nthinking: low\ntemperature: 0\ntop_p: 0.8\nmax_steps: 2";
 	assert.deepEqual(parseAgentDefinition("primary", extend(primary, settings)).generation, {
@@ -107,7 +104,7 @@ test("both strict roles accept bounded generation fields but legacy files do not
 	assert.equal(parseAgentDefinition("primary", primary).generation, undefined);
 	assert.deepEqual(parseAgentDefinition("secondary", extend(secondary, settings)).generation,
 		parseAgentDefinition("primary", extend(primary, settings)).generation);
-	assert.throws(() => parseAgentDefinition("secondary", extend(legacy, settings), "secondary-compatibility"),
+	assert.throws(() => parseAgentDefinition("secondary", extend(legacy, settings)),
 		/require a description/);
 	for (const fields of ["model: model-only", "model: scheme://site", "thinking: default", "thinking: high\nthinking: low",
 		"top_p: 0", "top_p: 1.2", "temperature: -0.1", "temperature: Infinity", "temperature: 2.01",

@@ -20,7 +20,7 @@ const Request = Type.Object({
 	reasoning_effort: Type.Optional(Type.String()),
 });
 const Status = Type.Object({ job_id: Type.String(), status: Type.String() });
-const Catalogue = Type.Object({ agents: Type.Array(Type.Object({ id: Type.String(), description: Type.Union([Type.String(), Type.Null()]) })) });
+const Catalogue = Type.Object({ agents: Type.Array(Type.Object({ id: Type.String(), description: Type.String() })) });
 const NativeState = Type.Object({ data: Type.Object({ model: Type.Object({ id: Type.String() }) }) });
 const objective = "PRIVATE-ROLES-GOAL";
 const criterion = "PRIVATE-ROLES-CRITERION";
@@ -29,7 +29,7 @@ const operatorAnswer = "PRIVATE-WORKER-ANSWER";
 const sealedText = "SEALED-ROLES-SNAPSHOT";
 const deniedText = "DENIED-ROLES-SNAPSHOT";
 const answer = "WORKER-FINDING-ONLY";
-const legacyAnswer = "LEGACY-FINDING-ONLY";
+const defaultAnswer = "DEFAULT-FINDING-ONLY";
 
 function reply(res: ServerResponse, model: string, id: number, next?: object): void {
 	const frame = (delta: object, finish_reason: string | null): string => "data: " + JSON.stringify({
@@ -91,7 +91,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					assert.equal(body.temperature, undefined);
 					assert.equal(body.top_p, undefined);
 					assert.equal(body.reasoning_effort, undefined);
-					assert.match(raw, /LEGACY-ROLE-FIXTURE/u);
+					assert.match(raw, /DEFAULT-ROLE-FIXTURE/u);
 					assert.doesNotMatch(raw, /PRIVATE-WORKER-ANSWER|WORKER-FINDING-ONLY/u);
 				}
 				if (step === 0) {
@@ -105,7 +105,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					assert.deepEqual(tools, []);
 					if (step === 1) assert.match(raw, /PRIVATE-WORKER-ANSWER/u);
 					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [{ finish_reason: "stop", message: {
-						role: "assistant", content: step === 1 ? answer : legacyAnswer,
+						role: "assistant", content: step === 1 ? answer : defaultAnswer,
 					} }] }));
 				}
 				return;
@@ -113,7 +113,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 			assert.equal(req.url, "/primary/chat/completions");
 			assert.equal(req.headers.authorization, "Bearer fixture-primary-key");
 			assert.match(raw, /PRIMARY-ROLE-FIXTURE/u);
-			assert.doesNotMatch(raw, /WORKER-ROLE-FIXTURE|LEGACY-ROLE-FIXTURE|PRIVATE-WORKER-ANSWER|SEALED-ROLES-SNAPSHOT/u);
+			assert.doesNotMatch(raw, /WORKER-ROLE-FIXTURE|DEFAULT-ROLE-FIXTURE|PRIVATE-WORKER-ANSWER|SEALED-ROLES-SNAPSHOT/u);
 			const step = primaryStep++;
 			assert.ok(step < 12, "A different agent must not resume this history.");
 			if (step < 10) {
@@ -125,7 +125,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 				assert.equal(body.model, "native");
 				assert.equal(body.temperature, undefined);
 				assert.equal(body.top_p, undefined);
-				assert.doesNotMatch(raw, /WORKER-FINDING-ONLY|LEGACY-FINDING-ONLY/u);
+				assert.doesNotMatch(raw, /WORKER-FINDING-ONLY|DEFAULT-FINDING-ONLY/u);
 			}
 			assert.equal(body.reasoning_effort, undefined);
 			let next: object | undefined;
@@ -133,8 +133,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 				case 0: next = { action: "catalog" }; break;
 				case 1: {
 					const list = checked(Catalogue, JSON.parse(checked(Type.String(), previous)));
-					assert.deepEqual(list.agents.map(a => a.id).sort(), ["legacy", "worker"]);
-					assert.equal(list.agents.find(a => a.id === "legacy")?.description, null);
+					assert.deepEqual(list.agents.map(a => a.id).sort(), ["default-worker", "worker"]);
+					assert.equal(list.agents.find(a => a.id === "default-worker")?.description, "Use the launcher model.");
 					next = { action: "start", agent: "worker", task: "Test the Markdown denial", files: ["private.txt"] }; break;
 				}
 				case 2:
@@ -156,13 +156,13 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					next = { action: "wait", job_id: workerJob }; break;
 				case 6:
 					assert.match(checked(Type.String(), previous), /WORKER-FINDING-ONLY/u);
-					next = { action: "start", agent: "legacy", task: "Run a legacy worker" }; break;
+					next = { action: "start", agent: "default-worker", task: "Run a worker with defaults" }; break;
 				case 7:
 					lastWorkerJob = checked(Status, JSON.parse(checked(Type.String(), previous))).job_id;
 					next = { action: "wait", job_id: lastWorkerJob }; break;
 				case 8:
-					assert.match(checked(Type.String(), previous), /LEGACY-FINDING-ONLY/u);
-					next = { action: "start", agent: "legacy", task: "Leave one approved job pending without dispatch" }; break;
+					assert.match(checked(Type.String(), previous), /DEFAULT-FINDING-ONLY/u);
+					next = { action: "start", agent: "default-worker", task: "Leave one approved job pending without dispatch" }; break;
 				case 9: {
 					assert.deepEqual(tools, []);
 					assert.match(raw, /harmony_final_step/u);
@@ -194,7 +194,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 			writeFile(join(agents, "coordinator.md"), coordinator("model: roles-primary/tuned\ntemperature: 0\ntop_p: 0.8\nmax_steps: 10\n")),
 			writeFile(join(agents, "other.md"), coordinator().replace("PRIMARY-ROLE-FIXTURE", "UNAPPROVED-PRIMARY")),
 			writeFile(join(agents, "worker.md"), worker),
-			writeFile(join(agents, "legacy.md"), "---\nrole: secondary\nname: Legacy fixture\n---\nLEGACY-ROLE-FIXTURE"),
+			writeFile(join(agents, "default-worker.md"), "---\nrole: secondary\nname: Default fixture\ndescription: Use the launcher model.\n---\nDEFAULT-ROLE-FIXTURE"),
 			writeFile(join(agents, "blocked.md"), worker.replace("WORKER-ROLE-FIXTURE", "BLOCKED-ROLE-FIXTURE")),
 			writeFile(join(agents, "..", "AGENTS.md"), "SHARED-ROLES-FIXTURE"),
 			writeFile(join(cwd, "note.txt"), sealedText),
@@ -220,11 +220,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					HARMONY_SECONDARY_MODEL: "launcher-default", HARMONY_SECONDARY_TOKEN: "fixture-dedicated-worker-key",
 					HARMONY_SECONDARY_PROFILES: JSON.stringify([
 						{ id: "worker", files: ["note.txt", "private.txt"], question: true },
-						{ id: "legacy", files: [], question: false }, { id: "blocked", files: [], question: false },
+						{ id: "default-worker", files: [], question: false }, { id: "blocked", files: [], question: false },
 					]),
 					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "coordinator", profiles: { coordinator: [
 						{ action: "delegate", resource: "worker", effect: "ask" },
-						{ action: "delegate", resource: "legacy", effect: "ask" },
+						{ action: "delegate", resource: "default-worker", effect: "ask" },
 						{ action: "delegate", resource: "blocked", effect: "deny" },
 						{ action: "read", resource: "*", effect: "allow" },
 						{ action: "question", resource: "operator", effect: "ask" },
@@ -299,7 +299,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 		const saved = join(sessions, name);
 		const persisted = await readFile(saved, "utf8");
 		assert.doesNotMatch(persisted, privateGoal);
-		assert.doesNotMatch(persisted, /WORKER-FINDING-ONLY|LEGACY-FINDING-ONLY|PRIVATE-WORKER-ANSWER|SEALED-ROLES-SNAPSHOT/u);
+		assert.doesNotMatch(persisted, /WORKER-FINDING-ONLY|DEFAULT-FINDING-ONLY|PRIVATE-WORKER-ANSWER|SEALED-ROLES-SNAPSHOT/u);
 
 		await writeFile(join(agents, "coordinator.md"), coordinator());
 		await launch("coordinator", saved);

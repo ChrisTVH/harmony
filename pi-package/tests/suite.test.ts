@@ -17,6 +17,7 @@ import "./unit/agents/store.ts";
 import "./unit/agents/guidance.ts";
 import "./unit/secondary/job.ts";
 import "./unit/secondary/generation.ts";
+import "./unit/secondary/sessions.ts";
 import "./unit/secondary/artifact.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
@@ -36,6 +37,7 @@ import "./integration/secondary/wire.ts";
 import "./integration/secondary/catalog-wire.ts";
 import "./integration/secondary/policy-wire.ts";
 import "./integration/secondary/revocation-wire.ts";
+import "./integration/secondary/sessions-wire.ts";
 import "./integration/smoke.ts";
 
 import "./integration/goals/wire.ts";

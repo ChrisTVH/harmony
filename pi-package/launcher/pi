@@ -76,9 +76,9 @@ fi
 export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES
 
 if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SESSION_DIR-}" ]; then
-    session_dir="$HOME/.pi/harmony/sessions/primary"
+    session_dir="$HOME/.pi/harmony/sessions"
     owner=$(command id -u) || exit 1
-    for dir in "$HOME/.pi" "$HOME/.pi/harmony" "$HOME/.pi/harmony/sessions" "$session_dir"; do
+    for dir in "$HOME/.pi" "$HOME/.pi/harmony" "$session_dir"; do
         if ! command mkdir -m 700 -- "$dir" 2>/dev/null && [ ! -d "$dir" ]; then
             printf 'pi: cannot create Harmony session directory: %s\n' "$dir" >&2
             exit 1

@@ -143,8 +143,8 @@ primary example above:
 Use Linux, an explicit absolute `HARMONY_READ_ROOT`, and set
 `HARMONY_SECONDARY_ENABLED=1`, `HARMONY_SECONDARY_ENDPOINT`, and
 `HARMONY_SECONDARY_MODEL` in the trusted launcher. The endpoint may use
-a dedicated `HARMONY_SECONDARY_TOKEN`. The single-agent setting
-`HARMONY_SECONDARY_AGENT` is an alternative, not an additional selector.
+a dedicated `HARMONY_SECONDARY_TOKEN`. Configure even a single secondary
+with `HARMONY_SECONDARY_PROFILES`.
 See the [secondary setup and job lifecycle](secondary.md) for exact
 limits, eligible endpoints, and the operator review.
 
@@ -206,24 +206,15 @@ Call `harmony_delegate` with `{"action":"catalog"}` for the eligible
 secondary IDs, names and descriptions. Harmony checks the launcher
 selection and the effective delegation policy before loading metadata.
 Unconfigured, denied, missing, invalid, and primary definitions are not
-listed. A legacy secondary without a description returns `null` in that
-field. Markdown instructions are never included.
+listed. Descriptions are required; Markdown instructions are never included.
 
 Harmony verifies the selected definitions again before exposing the catalog
 or a worker report to the current primary model. A changed definition
 withholds the pending result. Neither result is stored as a reusable tool
-result. An entry is not a grant: `start` checks
+result. [Explicitly saved assignments](secondary.md#reuse-a-completed-secondary)
+keep bounded context outside the tool transcript. An entry is not a grant: `start` checks
 the requested ID and scope again and requires operator approval for the
 specific job even if the policy says Allow.
-
-### Update a legacy secondary definition
-
-A secondary file with `role` and `name` but no `description` is a legacy
-definition. Explicit delegation still accepts it in compatibility mode.
-The strict loader rejects it; add a concise `description: ...` line
-immediately after `name`, keeping the filename, role, and Markdown body.
-Harmony does not infer a description from instructions, and an empty or
-invalid description is rejected even in compatibility mode.
 
 ## Action catalogue
 
@@ -385,7 +376,7 @@ The combined offline Pi fixture runs an approved secondary job under a
 named primary with a temporary model override. It verifies the effective
 model and sampling for both roles, a denied snapshot, an operator question,
 and a final primary request with no tools at its step limit. It also runs
-a legacy secondary without generation settings and checks that its
+a secondary without generation settings and checks that its
 launcher model and provider defaults are unchanged. Private goal text
 stays out of both providers' requests and the saved Pi transcript.
 

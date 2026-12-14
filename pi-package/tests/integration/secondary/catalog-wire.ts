@@ -35,7 +35,6 @@ test.skipIf(unavailable)("Pi catalog lists only eligible metadata and does not r
 			(previous, raw) => {
 				assert.deepEqual(JSON.parse(previous), { agents: [
 					{ id: "reader", name: "Reader", description: "Catalog eligible description" },
-					{ id: "legacy", name: "Legacy", description: null },
 				] });
 				assert.doesNotMatch(raw, /Catalog excluded label|Catalog private instructions/);
 				return { action: "start", agent: "unconfigured", task: "Cannot select an unconfigured worker" };

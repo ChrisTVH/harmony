@@ -59,7 +59,7 @@ test("selectable profiles keep file and question permissions independent of agen
 		{ id: "reviewer", files: ["src/main.rs"], question: true },
 		{ id: "triage", files: [], question: false },
 	]);
-	const selection = secondarySelection(raw, undefined);
+	const selection = secondarySelection(raw);
 	assert.ok(selection);
 	assert.deepEqual(selectSecondary(selection, "reviewer", ["src/main.rs"]), { id: "reviewer", question: true });
 	assert.deepEqual(selectSecondary(selection, "triage", []), { id: "triage", question: false });
@@ -67,17 +67,13 @@ test("selectable profiles keep file and question permissions independent of agen
 	assert.throws(() => selectSecondary(selection, "reviewer", ["src/./main.rs"]));
 	assert.throws(() => selectSecondary(selection, "unconfigured", []));
 	assert.throws(() => selectSecondary(selection, undefined, []));
-	assert.equal(secondarySelection(raw, "reader"), undefined);
+	assert.equal(secondarySelection(undefined), undefined);
 	for (const malformed of [
 		"[", "[]", '[{"id":"triage","files":["../private"],"question":false}]',
 		'[{"id":"triage","files":[],"question":false,"write":true}]',
 		'[{"id":"triage","files":[],"question":false},{"id":"triage","files":[],"question":true}]',
-	]) assert.equal(secondarySelection(malformed, undefined), undefined);
+	]) assert.equal(secondarySelection(malformed), undefined);
 
-	const legacy = secondarySelection(undefined, "reader");
-	assert.ok(legacy);
-	assert.deepEqual(selectSecondary(legacy, undefined, ["note.txt"]), { id: "reader", question: true });
-	assert.throws(() => selectSecondary(legacy, "triage", []));
 });
 
 test("secondary refuses a question from a provider when the profile disallows it", async () => {

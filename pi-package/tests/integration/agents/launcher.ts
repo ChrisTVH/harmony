@@ -28,7 +28,7 @@ test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separa
 	const installed = join(localBin, "pi");
 	const agent = join(home, ".pi", "agent");
 	const cwd = join(sandbox, "project");
-	const sessionDir = join(home, ".pi", "harmony", "sessions", "primary");
+	const sessionDir = join(home, ".pi", "harmony", "sessions");
 	async function inspect(command: string, ...args: string[]): Promise<{ path?: string; harmony: boolean }> {
 		const child = spawn(command, [...args, "--mode", "rpc"], {
 			cwd, env: { HOME: home, PATH: localBin + ":" + process.env.PATH, PI_OFFLINE: "1", TERM: "dumb", HARMONY_BIN: harmonyBin },
@@ -92,7 +92,7 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 	const home = await mkdtemp(join(tmpdir(), "harmony-launcher-args-"));
 	try {
 		const bin = join(home, ".bun", "bin");
-		const sessionDir = join(home, ".pi", "harmony", "sessions", "primary");
+		const sessionDir = join(home, ".pi", "harmony", "sessions");
 		await Promise.all([mkdir(bin, { recursive: true }), mkdir(sessionDir, { recursive: true, mode: 0o750 })]);
 		await writeFile(join(bin, "bun"), '#!/bin/sh\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
 		const launch = (...args: string[]) => spawnSync("/bin/sh", [launcher, ...args],

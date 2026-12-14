@@ -18,7 +18,6 @@ test.skipIf(process.platform !== "linux")("agent loader keeps the local file bou
 		assert.equal((await loadAgentDefinition("reviewer", home)).role, "secondary");
 		await writeFile(join(dir, "legacy.md"), "---\nrole: secondary\nname: Reviewer\n---\nReview.");
 		await assert.rejects(loadAgentDefinition("legacy", home), /require a description/);
-		assert.equal((await loadAgentDefinition("legacy", home, "secondary-compatibility")).description, null);
 
 
 		await chmod(dir, 0o775);

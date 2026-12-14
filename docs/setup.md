@@ -68,8 +68,11 @@ install -Dm644 pi-package/launcher/pi.fish "$HOME/.config/fish/functions/pi.fish
 ```
 
 From a project, run `pi` to use the bundled Harmony primary and keep its
-native Pi transcripts in `~/.pi/harmony/sessions/primary/`. Pi keeps the
-session ID, timestamps, and editable title in its native format.
+native Pi transcripts in `~/.pi/harmony/sessions/`. Pi keeps the
+session ID, timestamps, and editable title in its native format. Harmony
+keeps optional [reusable secondary sessions](secondary.md#reuse-a-completed-secondary)
+in the private `secondary/` subdirectory. There is no migration or fallback
+lookup for earlier Harmony directory layouts.
 `pi --continue` opens the most recent Harmony session for that project.
 Resume a session from its original project and with its original
 Harmony profile. Selecting a session from another project does not
@@ -78,9 +81,9 @@ An explicit Pi session directory overrides the default; `--no-session`
 still disables persistence. Existing sessions are not moved.
 
 Run `pi --native` to keep Pi's native tools and configured session storage.
-The registered package remains loaded so its protections still apply to
-older sessions created before storage was separated. The Harmony launcher does not activate
-any secondaries. They require [operator configuration](secondary.md).
+The registered package remains loaded: native mode changes the tool
+defaults and session storage, not installed packages. The Harmony
+launcher does not activate any secondaries. They require [operator configuration](secondary.md).
 
 ## Add only the capabilities you need
 

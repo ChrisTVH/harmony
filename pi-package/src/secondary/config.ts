@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { AgentId, isAgentId } from "../agents/definition.ts";
+import { AgentId } from "../agents/definition.ts";
 import { PermissionProfile } from "../agents/permission-fields.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 
@@ -21,19 +21,16 @@ const Profile = Type.Object({
 }, { additionalProperties: false });
 const ProfileList = Type.Array(Profile, { minItems: 1, maxItems: 16 });
 type Profile = Static<typeof Profile>;
-export type Selection =
-	| { kind: "legacy"; id: string }
-	| { kind: "selectable"; profiles: readonly Profile[] };
+export interface Selection { profiles: readonly Profile[] }
 
-export function secondarySelection(raw: string | undefined, legacy: string | undefined): Selection | undefined {
-	if (raw === undefined) return legacy && isAgentId(legacy) ? { kind: "legacy", id: legacy } : undefined;
-	if (legacy !== undefined || Buffer.byteLength(raw) > 16 * 1024) return;
+export function secondarySelection(raw: string | undefined): Selection | undefined {
+	if (raw === undefined || Buffer.byteLength(raw) > 16 * 1024) return;
 	try {
 		const value: unknown = JSON.parse(raw);
 		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
 			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? [])]
 				.some(path => !exactSecondaryPath(path)))) return;
-		return { kind: "selectable", profiles: value };
+		return { profiles: value };
 	} catch { return; }
 }
 
@@ -41,17 +38,12 @@ export function selectSecondary(selection: Selection, id: string | undefined, re
 	jsonCheck = false): {
 	id: string; question: boolean; permission_profile?: string;
 } {
-	if (!capability && !jsonCheck && selection.kind === "legacy" && (id === undefined || id === selection.id)) {
-		return { id: selection.id, question: true };
-	}
-	if (selection.kind === "selectable") {
-		const profile = selection.profiles.find(candidate => candidate.id === id);
-		if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
-			(!capability || (capability.kind === "review" ? profile.review === true :
-				capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
-			return { id: profile.id, question: profile.question,
-				...(profile.permission_profile === undefined ? {} : { permission_profile: profile.permission_profile }) };
-		}
+	const profile = selection.profiles.find(candidate => candidate.id === id);
+	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
+		(!capability || (capability.kind === "review" ? profile.review === true :
+			capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
+		return { id: profile.id, question: profile.question,
+			...(profile.permission_profile === undefined ? {} : { permission_profile: profile.permission_profile }) };
 	}
 	throw new Error("The secondary profile or requested files are not allowed.");
 }

@@ -46,10 +46,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	await writeFile(join(agents, "..", "secondary-behavior.md"), "SECONDARY-WORKER-GUIDANCE-FIXTURE");
 	await writeFile(join(agents, "..", "primary-behavior.md"), "PRIMARY-ONLY-GUIDANCE-FIXTURE");
 	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\ndescription: Review approved snapshots.\nmodel: worker-fixture/precise\ntemperature: 0\ntop_p: 0.75\nmax_steps: 3\n---\nAnalyze snapshots only.");
-	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\n---\nSummarize the task without questions.");
+	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\ndescription: Summarize a task without questions.\n---\nSummarize the task without questions.");
 	await writeFile(join(agents, "coordinator.md"), "---\nrole: primary\nname: Fixture coordinator\ndescription: Coordinate approved work.\n---\nDo not activate this role.");
-	await writeFile(join(agents, "blocked.md"), "---\nrole: secondary\nname: Blocked fixture\n---\nUse no files.");
-	await writeFile(join(agents, "implementer.md"), "---\nrole: secondary\nname: Implementer fixture\n---\nPropose text only.");
+	await writeFile(join(agents, "blocked.md"), "---\nrole: secondary\nname: Blocked fixture\ndescription: A profile denied by policy.\n---\nUse no files.");
+	await writeFile(join(agents, "implementer.md"), "---\nrole: secondary\nname: Implementer fixture\ndescription: Propose a patch as text.\n---\nPropose text only.");
 	await writeFile(join(agents, "reviewer.md"), "---\nrole: secondary\nname: Reviewer fixture\ndescription: Review approved proposals.\nmodel: worker-fixture/reasoning\nthinking: high\nmax_steps: 2\n---\nReview sealed text only.");
 	await writeFile(join(agents, "wrong-route.md"), "---\nrole: secondary\nname: Foreign route\ndescription: Incompatible fixture.\nmodel: primary-fixture/primary\n---\nNever disclose this.");
 	await writeFile(join(cwd, "note.txt"), "sealed fixture evidence");
