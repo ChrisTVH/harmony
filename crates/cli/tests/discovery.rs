@@ -194,7 +194,10 @@ fn scoped_tools_require_a_project_and_share_credential_path_rules() {
     let project = home.join("project");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("public.txt"), "example").unwrap();
-    fs::write(project.join(".env.production"), "synthetic placeholder").unwrap();
+    let credentials = [".env.production", "sftp-config.json", "SFTP-Config.JSON"];
+    for name in credentials {
+        fs::write(project.join(name), "synthetic placeholder").unwrap();
+    }
     let req = Path::new("1");
     let missing = [("HOME", home.as_path()), ("HARMONY_REQUIRE_READ_ROOT", req)];
     for (op, params) in [
@@ -245,24 +248,32 @@ fn scoped_tools_require_a_project_and_share_credential_path_rules() {
         run_with_env(&project, "read.file", json!({"path":"public.txt"}), &scoped)["status"],
         "ok"
     );
-    for params in [
-        json!({"path":".env.production"}),
-        json!({"path":".env.production","view":"image"}),
-    ] {
-        assert_eq!(
-            run_with_env(&project, "read.file", params, &scoped)["error"]["code"],
-            "sensitive_path"
-        );
-    }
     assert_eq!(
         run_with_env(
             &project,
             "fs.grep",
-            json!({"path":".env.production","pattern":"placeholder"}),
+            json!({"pattern":"placeholder","hidden":true}),
             &scoped
-        )["error"]["code"],
-        "sensitive_path"
+        )["result"]["matches"],
+        json!([])
     );
+    for name in credentials {
+        for params in [json!({"path":name}), json!({"path":name,"view":"image"})] {
+            assert_eq!(
+                run_with_env(&project, "read.file", params, &scoped)["error"]["code"],
+                "sensitive_path"
+            );
+        }
+        assert_eq!(
+            run_with_env(
+                &project,
+                "fs.grep",
+                json!({"path":name,"pattern":"placeholder"}),
+                &scoped
+            )["error"]["code"],
+            "sensitive_path"
+        );
+    }
 }
 
 #[test]

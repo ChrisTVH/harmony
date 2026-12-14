@@ -21,6 +21,7 @@ pub fn sensitive_component(name: &str) -> bool {
             | ".git-credentials"
             | ".envrc"
             | "credentials.json"
+            | "sftp-config.json"
             | "auth.json"
             | "secrets.yml"
             | "secrets.yaml"

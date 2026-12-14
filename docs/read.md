@@ -97,8 +97,9 @@ snapshot. The client must obtain real approval before calling
 Paths resolve relative to Pi's working directory. They cannot use absolute
 paths, parent components, symlinks, hard-linked files, special files, or
 mount crossings. Linux `openat2` and `/proc/self/fd` are required. The
-shared policy denies `.git` and common credential names such as `.ssh`
-and `.env`. It does not identify sensitive contents under ordinary names.
+shared policy denies `.git` and known credential names such as `.ssh`,
+`.env`, and `sftp-config.json`. It does not identify sensitive contents
+under ordinary names.
 
 For explicit project enforcement, set `HARMONY_REQUIRE_READ_ROOT=1` and
 `HARMONY_READ_ROOT` to the absolute project root. The plain package does
