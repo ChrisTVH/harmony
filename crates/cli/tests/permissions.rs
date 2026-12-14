@@ -278,3 +278,37 @@ fn question_grant_needs_the_runner_to_be_inside_its_configured_root() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(response["result"]["effect"], "ask");
 }
+
+#[test]
+fn standing_metadata_is_only_available_for_an_eligible_named_ask() {
+    let mut policy = json!({
+        "profile":"primary",
+        "profiles":{"primary":[{"action":"question","resource":"operator","effect":"ask"}]}
+    });
+    let question = |policy: &Value| {
+        check(&policy.to_string(), "question", json!(["operator"]))["result"].clone()
+    };
+    let initial = question(&policy);
+    assert_eq!(initial["effect"], "ask");
+    assert_eq!(initial["standing"]["profile"], "primary");
+    for (key, effect, expected) in [
+        ("no_save", "deny", "ask"),
+        ("force_ask", "ask", "ask"),
+        ("hard_deny", "deny", "deny"),
+    ] {
+        policy[key] = json!([{"action":"question","resource":"operator","effect":effect}]);
+        let result = question(&policy);
+        assert_eq!(result["effect"], expected);
+        assert!(result.get("standing").is_none());
+        policy.as_object_mut().unwrap().remove(key);
+    }
+    assert!(
+        check(
+            &policy.to_string(),
+            "question",
+            json!(["operator", "extra"])
+        )["result"]
+            .get("standing")
+            .is_none()
+    );
+}

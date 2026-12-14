@@ -2,9 +2,12 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { realpathSync } from "node:fs";
 import { HarmonyError } from "../transport/request.ts";
 import type { JsonlSessionClient } from "../transport/session.ts";
-import { reviewPages } from "../interaction/review.ts";
 import { quotedField as quotedReadField } from "../interaction/quote.ts";
 export { quotedReadField };
+import { stopTurn } from "../interaction/lifecycle.ts";
+import { decideStanding, saveStanding } from "../permissions/operator.ts";
+import { exactGrant } from "../permissions/store.ts";
+import type { Destination } from "../interaction/delivery.ts";
 
 type ReadRequest = {
 	path: string; view: "text" | "image"; page?: number;
@@ -13,10 +16,10 @@ type ReadRequest = {
 
 type Review = {
 	review_id: string; path: string; workspace: string; view: "text" | "image"; offset: number; limit: number;
-	line_byte_offset: number | null; page: number | null;
+	line_byte_offset: number | null; page: number | null; standing?: unknown;
 };
 
-type ReadRecipient = { label: () => string; assertCurrent: () => void };
+type ReadRecipient = { label: () => string; assertCurrent: () => void; destination?: Destination };
 
 function exactReview(value: unknown, input: ReadRequest, cwd: string): Review {
 	if (!value || typeof value !== "object") throw new Error("Invalid exact file review.");
@@ -40,7 +43,7 @@ function timedRead(signal?: AbortSignal): AbortSignal {
 export async function readWithApproval(
 	client: JsonlSessionClient, input: ReadRequest, ctx: ExtensionContext,
 	signal?: AbortSignal, recipient?: ReadRecipient,
-): Promise<{ result: unknown; active: AbortSignal; reviewId?: string }> {
+): Promise<{ result: unknown; active: AbortSignal; reviewId?: string; remember?: () => void }> {
 	const visual = input.view === "image";
 	if (visual && !recipient) throw new Error("Visual reads require a verified model recipient.");
 	recipient?.assertCurrent();
@@ -53,6 +56,10 @@ export async function readWithApproval(
 	if (!recipient) throw new Error("An approved read requires a verified model recipient.");
 	const preview = exactReview(await client.request("read.prepare", input, timedRead(signal)), input, ctx.cwd);
 	recipient?.assertCurrent();
+	const grant = !visual && recipient.destination ? exactGrant(preview.standing, ctx.cwd, "read.text",
+		[preview.path, preview.offset, preview.limit, preview.line_byte_offset, preview.page, recipient.destination],
+		JSON.stringify([preview.path, preview.offset, preview.limit, preview.line_byte_offset, preview.page, recipient.label()])) : undefined;
+	const leaf = ctx.sessionManager?.getLeafId();
 	const shown = [
 		`Workspace: ${quotedReadField(preview.workspace)}`,
 		`File: ${quotedReadField(preview.path)}`,
@@ -61,14 +68,22 @@ export async function readWithApproval(
 			[`Line offset: ${preview.offset}; maximum lines: ${preview.limit}`]),
 		...(preview.line_byte_offset === null ? [] : [`Line byte offset: ${preview.line_byte_offset}`]),
 		...(preview.page !== null ? [`PDF page: ${preview.page}`] : ["If PDF: page 1 only"]),
+		...(grant ? [grant.label, "Always allows future text in this exact range, even if the file contents change."] : []),
 	].join("\n");
-	if (!await reviewPages(ctx, visual ? "Show this image to the selected model?" : "Send text from this exact file to the selected model?",
-		shown, visual ? "Show this image once" : "Read this file once", signal)) {
+	const choice = await decideStanding(ctx, visual ? "Show this image to the selected model?" : "Send text from this exact file to the selected model?",
+		shown, visual ? "Show this image once" : "Read this file once", signal, grant);
+	if (!choice) {
+		stopTurn(ctx);
 		throw new Error("File read declined. No content was returned.");
 	}
 	signal?.throwIfAborted();
 	recipient?.assertCurrent();
 	const active = timedRead(signal);
 	const result = await client.request("read.approve", { review_id: preview.review_id }, active);
-	return { result, active, reviewId: preview.review_id };
+	return { result, active, reviewId: preview.review_id, remember: choice === "remember" ? () => {
+		signal?.throwIfAborted();
+		ctx.signal?.throwIfAborted();
+		recipient.assertCurrent();
+		if (ctx.sessionManager?.getLeafId() === leaf) saveStanding(ctx, grant);
+	} : undefined };
 }

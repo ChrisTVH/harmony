@@ -277,6 +277,13 @@ fn check_permission(params: Option<Value>) -> Result<Value, Error> {
     use harmony_core::permissions::{Check, LocalPolicy};
     let input: Check = serde_json::from_value(params.unwrap_or(Value::Null))
         .map_err(|_| Error::new("invalid_request", "Invalid permission check."))?;
-    let effect = LocalPolicy::load()?.effect(&input.action, &input.resources);
+    let policy = LocalPolicy::load()?;
+    let effect = policy.effect(&input.action, &input.resources);
+    if input.action == "question"
+        && input.resources == ["operator"]
+        && let Some(standing) = policy.standing_scope("question", "operator")
+    {
+        return Ok(json!({"effect": effect, "standing": standing}));
+    }
     Ok(json!({"effect": effect}))
 }

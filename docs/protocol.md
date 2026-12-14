@@ -50,3 +50,10 @@ approved read fragments, and
 web fetch continuation. The fallback `read.file` image cursor is separate from
 approved-read continuation. [Questions](question.md) and the [plan](plan.md)
 are Pi features, not JSONL operations.
+
+
+Pi-compatible backends may add `standing` to an eligible Questions
+policy check, text-read preparation or directory-list preparation. Its
+`project` and `profile` identify the trusted launcher scope. This is
+eligibility metadata, not an approval or a new route. Clients must still
+authorize the exact operation and preserve any reviewed-delivery rules.

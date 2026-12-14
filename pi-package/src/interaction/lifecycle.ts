@@ -45,16 +45,21 @@ export async function interact<T>(
 	}
 }
 
-export async function checkPolicy(
+export async function policyDecision(
 	ctx: ExtensionContext,
 	action: Action,
 	resources: readonly string[],
 	signal?: AbortSignal,
-): Promise<Effect> {
+): Promise<{ effect: Effect; standing?: unknown }> {
 	signal?.throwIfAborted();
 	// Preserve operation-specific defaults with older binaries unless the operator opted into policy.
-	if (process.env.HARMONY_PERMISSION_RULES === undefined) return action === "question" ? "allow" : "ask";
-	const result = await request("permissions.check", ctx.cwd, signal, { params: { action, resources } }) as { effect?: unknown };
-	if (result?.effect === "deny" || result?.effect === "ask" || result?.effect === "allow") return result.effect;
+	if (process.env.HARMONY_PERMISSION_RULES === undefined) return { effect: action === "question" ? "allow" : "ask" };
+	const result = await request("permissions.check", ctx.cwd, signal, { params: { action, resources } }) as { effect?: unknown; standing?: unknown };
+	if (result?.effect === "deny" || result?.effect === "ask" || result?.effect === "allow") return { effect: result.effect, standing: result.standing };
 	throw new Error("Invalid Harmony permission policy result.");
+}
+
+
+export async function checkPolicy(ctx: ExtensionContext, action: Action, resources: readonly string[], signal?: AbortSignal): Promise<Effect> {
+	return (await policyDecision(ctx, action, resources, signal)).effect;
 }

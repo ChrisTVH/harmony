@@ -1,6 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkPolicy, interact, stopTurn } from "../src/interaction/lifecycle.ts";
+import { policyDecision, interact, stopTurn } from "../src/interaction/lifecycle.ts";
+import { physicalDestination, recipientLabel, sameDestination } from "../src/interaction/delivery.ts";
+import { decideStanding, saveStanding } from "../src/permissions/operator.ts";
+import { exactGrant } from "../src/permissions/store.ts";
 import { questions, runForm, validateQuestions } from "../src/questions/form.ts";
 
 const CANCEL = "Cancel question";
@@ -54,10 +57,20 @@ export function registerQuestion(pi: ExtensionAPI): void {
 					distinct.add(key);
 				}
 			}
-			const effect = await checkPolicy(ctx, "question", ["operator"], signal);
+			const { effect, standing } = await policyDecision(ctx, "question", ["operator"], signal);
 			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
+			const destination = standing ? physicalDestination(ctx.model) : undefined;
+			const grant = effect === "ask" && destination ? exactGrant(standing, ctx.cwd, "question",
+				["operator", destination], recipientLabel(destination)) : undefined;
+			const choice = grant && await decideStanding(ctx, "Allow this model to present questionnaires?", [
+				grant.label, "Allows opening questionnaires only. Answers still require an explicit submission.",
+			].join("\n"), "Present this questionnaire once", signal, grant);
+			if (grant && !choice) {
+				stopTurn(ctx);
+				return response({ status: "cancelled" });
+			}
 			const outcome = await interact(ctx, signal, async active => {
-				if (effect === "ask") {
+				if (effect === "ask" && !grant) {
 					const confirmed = await ctx.ui.confirm("Permission", "Allow this agent to present a questionnaire?", {
 						signal: active, blockedKind: "permission",
 					});
@@ -83,8 +96,12 @@ export function registerQuestion(pi: ExtensionAPI): void {
 				if (Buffer.byteLength(answer, "utf8") > 4096) throw new Error("The operator answer exceeds 4096 UTF-8 bytes.");
 				return response({ status: "answered", source: "text", answer });
 			});
-			if (!outcome) stopTurn(ctx);
-			return outcome ?? response({ status: "cancelled" });
+			if (!outcome || (grant && !sameDestination(ctx.model, destination!))) {
+				stopTurn(ctx);
+				return response({ status: "cancelled" });
+			}
+			if (choice === "remember" && !signal?.aborted) saveStanding(ctx, grant);
+			return outcome;
 		},
 	});
 }

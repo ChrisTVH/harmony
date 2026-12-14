@@ -109,6 +109,10 @@ impl Workspace {
         self.open_scoped(path, OFlags::RDONLY | OFlags::DIRECTORY)
     }
 
+    pub(crate) fn standing_scope(&self, path: &str) -> Option<serde_json::Value> {
+        self.policy.workspace_standing_scope("discover", path)
+    }
+
     pub(crate) fn open_entry(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
         self.policy.workspace_path("discover", path)?;
         self.policy.workspace_path("read", path)?;

@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerPermissions } from "../src/permissions/operator.ts";
 import { request } from "../src/transport/request.ts";
 import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
@@ -13,6 +14,7 @@ const requiresSolitaryCall = (name: string) => guarded.has(name) ||
 /** Pi prepares a batch before executing it. Guarded calls must be solitary,
  * so an unrelated sibling cannot cause an effect before or after a denial. */
 export default function (pi: ExtensionAPI): void {
+	registerPermissions(pi);
 	let mixed = new Set<string>();
 	let checkedBinary: string | undefined;
 	pi.on("turn_start", () => { mixed = new Set(); });

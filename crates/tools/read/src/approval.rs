@@ -73,11 +73,18 @@ impl Reader {
                 .map_err(|_| invalid("Cannot establish an exact read review ID."))?
                 .as_nanos();
             let id = format!("{:x}-{created:x}-{}", std::process::id(), self.review_id);
-            let result = serde_json::json!({
+            let mut result = serde_json::json!({
                 "review_id": id, "path": path, "workspace": workspace, "view": view,
                 "offset": input.offset.unwrap_or(1), "limit": input.limit.unwrap_or(2_000),
                 "line_byte_offset": input.line_byte_offset, "page": input.page,
             });
+            if view == "text"
+                && let Some(standing) =
+                    harmony_core::permissions::LocalPolicy::load_workspace(None)?
+                        .workspace_standing_scope("read", &path)
+            {
+                result["standing"] = standing;
+            }
             self.prepared = Some(Prepared {
                 id,
                 input,

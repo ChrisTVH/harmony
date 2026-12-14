@@ -52,7 +52,36 @@ if none is configured, the working directory. The run must be inside that
 project and use the matching named profile. Only `question`, `read` and
 `discover` can use a saved grant. Grants only settle `ask` and cannot
 override a deny, `force_ask` or `no_save`. Remove an entry and restart to
-revoke it. There is no persistent-grant UI yet.
+revoke it.
+
+### Remember an operator approval in Pi
+
+On Linux, a named profile with an eligible `ask` rule can offer
+**Always allow this exact scope** at the end of review. Harmony still checks
+the current policy and prepares the exact operation before using a grant.
+`deny`, `force_ask` and `no_save` take precedence. Approving once or
+cancelling does not save a grant.
+
+All grants match the physical workspace, named profile, working directory
+and model endpoint. The operation adds the following scope:
+
+| Operation | What stays fixed | What may change |
+| --- | --- | --- |
+| Text read | File path, line and byte offsets, maximum lines and PDF page | The contents at that path. |
+| Directory listing | Directory, cursor and page size | Names returned in that page. No recursion, child access or search is granted. |
+| Questions | Permission to open a form for the operator | The questions and choices. Sending answers still requires operator input. |
+
+Visual reads, web requests, patch writes and terminal operations cannot
+save an approval. Subsequent reviewed text and listings still go to the
+selected model only and are withheld from session history.
+
+Run `/harmony-permissions` to review and revoke a saved scope. Revocation
+takes effect on the next use without restarting Pi and does not recall
+data already delivered. Pi stores these scopes, not file contents or
+question answers, in user-private files under `~/.pi/harmony/permissions/`.
+This store trusts the local account and does not isolate processes
+running as the same user. Launcher-provided `saved` entries are separate
+and must still be revoked from the launcher.
 
 ## Action catalogue
 

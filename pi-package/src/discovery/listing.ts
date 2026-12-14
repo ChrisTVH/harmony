@@ -5,7 +5,9 @@ import { HarmonyError, request } from "../transport/request.ts";
 import { JsonlSessionClient } from "../transport/session.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination } from "../interaction/delivery.ts";
 import { quotedField } from "../interaction/quote.ts";
-import { reviewPages } from "../interaction/review.ts";
+import { stopTurn } from "../interaction/lifecycle.ts";
+import { decideStanding, saveStanding } from "../permissions/operator.ts";
+import { exactGrant } from "../permissions/store.ts";
 
 const TOOL = "harmony_ls";
 const MARKER = "harmony_list_delivery";
@@ -25,7 +27,7 @@ export async function discover(operation: string, id: string, params: unknown, s
 }
 
 type ListRequest = { path?: string; limit?: number; after?: string };
-type Review = { review_id: string; path: string; workspace: string; limit: number; after: string | null };
+type Review = { review_id: string; path: string; workspace: string; limit: number; after: string | null; standing?: unknown };
 
 function exactReview(value: unknown, input: ListRequest, cwd: string): Review {
 	if (!value || typeof value !== "object") throw new Error("Invalid directory listing review.");
@@ -56,10 +58,14 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 	};
 	const deadline = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000);
 	const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony listing", true);
+	let remember: (() => void) | undefined;
 	let content: { type: "text"; text: string }[];
 	try {
 		const preview = exactReview(await client.request("fs.list_prepare", input, deadline()), input, ctx.cwd);
 		assertCurrent();
+		const grant = exactGrant(preview.standing, ctx.cwd, "list.page",
+			[preview.path, preview.after, preview.limit, recipient],
+			JSON.stringify([preview.path, preview.after, preview.limit, recipientLabel(recipient)]));
 		const detail = [
 			"Scope: one page of names and entry types; no recursion or file contents",
 			"Working directory: " + quotedField(preview.workspace),
@@ -67,8 +73,11 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 			"After: " + (preview.after === null ? "(first page)" : quotedField(preview.after)),
 			"Maximum entries: " + preview.limit,
 			"Model: " + quotedField(recipientLabel(recipient)),
+			...(grant ? [grant.label, "Always allows this same page to include future entries."] : []),
 		].join("\n");
-		if (!await reviewPages(ctx, "Send this directory page to the selected model?", detail, "List this page once", signal)) {
+		const choice = await decideStanding(ctx, "Send this directory page to the selected model?", detail, "List this page once", signal, grant);
+		if (!choice) {
+			stopTurn(ctx);
 			throw new Error("Directory listing declined. No entries were returned.");
 		}
 		assertCurrent();
@@ -77,11 +86,13 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 			throw new Error("Harmony returned a different directory page than requested.");
 		}
 		content = [{ type: "text", text: render(result) }];
+		if (choice === "remember") remember = () => saveStanding(ctx, grant);
 	} finally {
 		await client.close(true);
 	}
 	assertCurrent();
 	const staged = delivery.stage(ctx, TOOL, id, recipient, content);
+	remember?.();
 	return staged;
 }
 

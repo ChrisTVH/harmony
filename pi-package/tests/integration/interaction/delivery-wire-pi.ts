@@ -1,10 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import discovery from "../../../extensions/discovery.ts";
 import interaction from "../../../extensions/interaction.ts";
+import question from "../../../extensions/question.ts";
 import read from "../../../extensions/read.ts";
 
 export default function (pi: ExtensionAPI) {
 	interaction(pi);
+	if (process.env.HARMONY_FIXTURE_QUESTIONS === "1") question(pi);
 	read(pi);
 	discovery(pi);
 	for (const side of ["one", "two"]) {

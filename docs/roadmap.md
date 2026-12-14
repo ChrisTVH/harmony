@@ -20,17 +20,20 @@ the native tools. The original profile remains a fallback. Web search and
 fetch, Questions, and branch plans extend the available workflows rather
 than standing in for native file or shell tools.
 
+Pi operators using a named profile can [save and revoke exact grants](permissions.md#remember-an-operator-approval-in-pi)
+for text reads, nonrecursive listing pages, and Questions. Visual and
+sensitive-effect approvals are never saved by Pi.
+
 ## Next work
 
-1. Add an operator interface to save and revoke exact approvals.
-2. Integrate an OS-enforced terminal profile and verify what the child can
+1. Integrate an OS-enforced terminal profile and verify what the child can
    reach. A controlled working directory and a filtered tool catalogue do
    not count as isolation. Patch write confinement under concurrent external
    renames is a separate problem.
-3. Add explicit primary and secondary agent lifecycles only after the
+2. Add explicit primary and secondary agent lifecycles only after the
    boundaries are enforceable. Secondary agents should start read-only,
    with scoped tools and no inherited approvals or credentials.
-4. Treat persistent goals and automation as separate work, not features of
+3. Treat persistent goals and automation as separate work, not features of
    a branch checklist.
 
 These items are not available capabilities until implemented and verified.

@@ -78,7 +78,7 @@ pub struct LocalPolicy {
     actor: Vec<Rule>,
     session: Vec<Rule>,
     saved: Vec<Rule>,
-    named: bool,
+    profile: Option<String>,
     workspace_prefix: String,
 }
 
@@ -177,7 +177,7 @@ impl LocalPolicy {
             actor,
             session: config.session,
             saved,
-            named: config.profile.is_some(),
+            profile: config.profile,
             workspace_prefix: String::new(),
         })
     }
@@ -189,7 +189,7 @@ impl LocalPolicy {
         // The trusted-command interpreter has broad OS access. Do not imply
         // that matching command text enforces a named or resource-scoped policy.
         if action == "terminal.exec"
-            && (self.named
+            && (self.profile.is_some()
                 || self
                     .policy
                     .rules
@@ -225,13 +225,45 @@ impl LocalPolicy {
             Some(&self.actor),
             &self.session,
             &self.saved,
-            if self.named { Effect::Deny } else { baseline },
+            if self.profile.is_some() {
+                Effect::Deny
+            } else {
+                baseline
+            },
         );
         if baseline == Effect::Ask {
             effect.max(Effect::Ask)
         } else {
             effect
         }
+    }
+
+    /// A Pi host may remember an exact reviewed request, never a generic
+    /// read/discover rule. This metadata does not authorize any operation.
+    pub fn standing_scope(&self, action: &str, resource: &str) -> Option<serde_json::Value> {
+        let profile = self.profile.as_deref()?;
+        if !matches!(action, "read" | "discover" | "question")
+            || self.effect(action, &[resource]) != Effect::Ask
+            || self
+                .policy
+                .force_ask
+                .iter()
+                .chain(&self.policy.no_save)
+                .any(|rule| glob(&rule.action, action) && glob(&rule.resource, resource))
+        {
+            return None;
+        }
+
+        let cwd = std::env::current_dir().ok()?;
+        let project = configured_root().ok()?.unwrap_or_else(|| cwd.clone());
+        if !cwd.starts_with(&project) {
+            return None;
+        }
+        Some(serde_json::json!({ "project": project, "profile": profile }))
+    }
+
+    pub fn workspace_standing_scope(&self, action: &str, path: &str) -> Option<serde_json::Value> {
+        self.standing_scope(action, &self.project_path(path))
     }
 
     /// No approval channel exists at this call site. Ask therefore fails closed.

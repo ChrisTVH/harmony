@@ -110,8 +110,8 @@ export default function (pi: ExtensionAPI) {
 				}
 			};
 			try {
-				const { result, reviewId, active } = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
-					destination ? { label: () => recipientLabel(destination), assertCurrent } : undefined);
+				const { result, reviewId, active, remember } = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
+					destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined);
 				if (!textPage(result)) throw new Error("Invalid Harmony text page.");
 				const { content: _source, ...details } = result;
 				let text: string;
@@ -128,7 +128,9 @@ export default function (pi: ExtensionAPI) {
 				const content = [{ type: "text" as const, text }];
 				if (reviewId !== undefined) {
 					assertCurrent();
-					return transientRead(ctx, id, destination!, content);
+					const staged = transientRead(ctx, id, destination!, content);
+					remember?.();
+					return staged;
 				}
 				return { content, details: { ...details, harmony_read_unreviewed: true } };
 			} finally {
