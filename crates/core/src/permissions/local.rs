@@ -1,6 +1,9 @@
 //! Trusted launcher configuration and resource authorization.
 
-use super::{ACTIONS, Effect, Policy, Rule, glob, known_pattern, matches_action, valid_rule};
+use super::{
+    ACTIONS, Effect, Policy, Rule, SECONDARY_ACTIONS, SecondaryLimits, glob, known_pattern,
+    matches_action, valid_rule,
+};
 use serde::Deserialize;
 
 /// Trusted launcher configuration. Profile and session rules are never
@@ -80,6 +83,7 @@ pub struct LocalPolicy {
     saved: Vec<Rule>,
     profile: Option<String>,
     workspace_prefix: String,
+    profiles: std::collections::BTreeMap<String, Vec<Rule>>,
 }
 
 impl LocalPolicy {
@@ -132,7 +136,7 @@ impl LocalPolicy {
         self.profile.is_some()
     }
 
-    fn from_launch(mut config: LaunchConfig) -> Option<Self> {
+    fn from_launch(config: LaunchConfig) -> Option<Self> {
         let policy = Policy {
             rules: config.rules,
             hard_deny: config.hard_deny,
@@ -151,7 +155,7 @@ impl LocalPolicy {
             return None;
         }
         let actor = match &config.profile {
-            Some(id) => config.profiles.remove(id)?,
+            Some(id) => config.profiles.get(id)?.clone(),
             None => Vec::new(),
         };
         let saved = if config.saved.is_empty() {
@@ -193,6 +197,7 @@ impl LocalPolicy {
             saved,
             profile: config.profile,
             workspace_prefix: String::new(),
+            profiles: config.profiles,
         })
     }
 
@@ -241,6 +246,77 @@ impl LocalPolicy {
             return Effect::Deny;
         }
         self.evaluate(action, resources, baseline)
+    }
+
+    /// Evaluate a delegated action without granting it or importing saved approvals.
+    /// The optional worker profile is independent of the selected primary actor.
+    pub fn secondary_effect(
+        self,
+        action: &str,
+        resources: &[String],
+        limits: &SecondaryLimits,
+    ) -> Effect {
+        if !self.is_named()
+            || !SECONDARY_ACTIONS.contains(&action)
+            || resources
+                .iter()
+                .any(|resource| resource.chars().any(char::is_control))
+            || limits.deny.len() > 16
+            || limits.deny.iter().any(|rule| {
+                !(rule.action == "*" || SECONDARY_ACTIONS.contains(&rule.action.as_str()))
+                    || rule.resource.is_empty()
+                    || rule.resource.len() > 512
+                    || rule.resource.chars().any(char::is_control)
+            })
+        {
+            return Effect::Deny;
+        }
+        let this = self.without_saved();
+        let primary = this.effect(action, resources);
+        if primary == Effect::Deny {
+            return primary;
+        }
+        let profile = match &limits.profile {
+            Some(name) => match this.profiles.get(name) {
+                Some(rules) => Some(rules),
+                None => return Effect::Deny,
+            },
+            None => None,
+        };
+        let pattern_bytes: usize = limits
+            .deny
+            .iter()
+            .map(|rule| rule.resource.len())
+            .chain(
+                profile
+                    .into_iter()
+                    .flatten()
+                    .map(|rule| rule.resource.len()),
+            )
+            .sum();
+        let resource_bytes: usize = resources.iter().map(String::len).sum();
+        if pattern_bytes.saturating_mul(resource_bytes) > 8_000_000 {
+            return Effect::Deny;
+        }
+        resources.iter().fold(primary, |effect, resource| {
+            if limits.deny.iter().any(|rule| {
+                (rule.action == "*" || rule.action == action) && glob(&rule.resource, resource)
+            }) {
+                return Effect::Deny;
+            }
+            if let Some(rules) = profile {
+                let restrictions = rules.iter().filter(|rule| {
+                    matches_action(&rule.action, action) && glob(&rule.resource, resource)
+                });
+                return effect.max(
+                    restrictions
+                        .map(|rule| rule.effect)
+                        .max()
+                        .unwrap_or(Effect::Deny),
+                );
+            }
+            effect
+        })
     }
 
     // Called by the terminal backend only after binding its actual execution profile.

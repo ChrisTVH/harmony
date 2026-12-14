@@ -433,3 +433,93 @@ fn delegation_scope_requires_a_named_project_and_binds_directory_identity() {
         accepted["result"]["cwd_identity"]
     );
 }
+
+#[test]
+fn secondary_policy_intersects_without_inheriting_saved_approvals() {
+    let here = std::env::current_dir().unwrap();
+    let policy = json!({
+        "profile":"primary",
+        "profiles":{
+            "primary":[
+                {"action":"read","resource":"*","effect":"allow"},
+                {"action":"read","resource":"sealed.txt","effect":"deny"},
+                {"action":"question","resource":"operator","effect":"ask"}
+            ],
+            "worker":[
+                {"action":"read","resource":"*","effect":"allow"},
+                {"action":"read","resource":"pause.txt","effect":"ask"},
+                {"action":"read","resource":"strict.txt","effect":"deny"},
+                {"action":"read","resource":"strict.txt","effect":"allow"},
+                {"action":"question","resource":"operator","effect":"allow"}
+            ]
+        },
+        "saved":[{"project":here,"profile":"primary","action":"question","resource":"operator"}]
+    });
+    let call = |action, resource, secondary: Value| {
+        run_policy(
+            &policy.to_string(),
+            json!({
+                "id":"secondary","version":1,"operation":"permissions.check",
+                "params":{"action":action,"resources":[resource],"secondary":secondary}
+            }),
+        )
+    };
+    let limits = json!({"profile":"worker","deny":[{"action":"read","resource":"hidden*"}]});
+    for (file, effect) in [
+        ("plain.txt", "allow"),
+        ("pause.txt", "ask"),
+        ("strict.txt", "deny"),
+        ("sealed.txt", "deny"),
+        ("hidden.txt", "deny"),
+    ] {
+        assert_eq!(
+            call("read", file, limits.clone())["result"],
+            json!({"effect":effect})
+        );
+    }
+    assert_eq!(
+        call("read", "plain.txt", json!({"profile":"missing"}))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        call("question", "operator", limits)["result"],
+        json!({"effect":"ask"})
+    );
+    assert_eq!(
+        call("status", "backend", json!({}))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        call(
+            "read",
+            "plain.txt",
+            json!({"deny":[{"action":"read","resource":"*","effect":"allow"}]})
+        )["error"]["code"],
+        "invalid_request"
+    );
+}
+
+#[test]
+fn secondary_permission_fields_must_be_omitted_rather_than_null() {
+    let policy = json!({
+        "profile": "primary",
+        "profiles": {"primary": [{"action":"read","resource":"note.txt","effect":"allow"}]}
+    })
+    .to_string();
+    let check = |params: Value| {
+        run_policy(
+            &policy,
+            json!({
+                "id":"secondary","version":1,"operation":"permissions.check","params":params
+            }),
+        )
+    };
+    assert_eq!(
+        check(json!({"action":"read","resources":["note.txt"]}))["result"]["effect"],
+        "allow"
+    );
+    for secondary in [Value::Null, json!({"profile":null})] {
+        let result = check(json!({"action":"read","resources":["note.txt"],"secondary":secondary}));
+        assert_eq!(result["error"]["code"], "invalid_request");
+    }
+}

@@ -43,7 +43,7 @@ changed. Verify the workspace before retrying.
 | --- | --- |
 | `status` | Report local readiness and protocol version. No arguments or network access. |
 | `capabilities` | Return the protocol version, operation names, summaries, permission labels, and backend features. No arguments. Labels describe required capabilities; they do not authorize use. |
-| `permissions.check` | Evaluate launch policy without granting access. See [permissions](permissions.md#permissionscheck). |
+| `permissions.check` | Evaluate launch policy without granting access. A `secondary` object may contain a restrictive launcher profile and deny-only rules; the decision never uses saved approvals. See [permissions](permissions.md#permissionscheck). |
 | `fs.list`, `fs.list_prepare`, `fs.list_approve`, `fs.find`, `fs.grep` | [Discover workspace entries](discovery.md). |
 | `read.file`, `read.prepare`, `read.approve`, `read.continue` | [Read files and review exact protected reads](read.md). |
 | `external.prepare`, `external.read` | Review and read one plain-text file under a separate, launcher-authorized directory. The trusted client must obtain operator approval between calls and consume the single-use ticket on the same live connection. See [external directory policy](permissions.md#skills-and-external-directories). |

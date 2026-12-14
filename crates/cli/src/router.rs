@@ -430,6 +430,11 @@ fn check_permission(params: Option<Value>) -> Result<Value, Error> {
     let input: Check = serde_json::from_value(params.unwrap_or(Value::Null))
         .map_err(|_| Error::new("invalid_request", "Invalid permission check."))?;
     let policy = LocalPolicy::load()?;
+    if let Some(limits) = input.secondary {
+        return Ok(
+            json!({ "effect": policy.secondary_effect(&input.action, &input.resources, &limits) }),
+        );
+    }
     let effect = policy.effect(&input.action, &input.resources);
     if input.action == "question"
         && input.resources == ["operator"]

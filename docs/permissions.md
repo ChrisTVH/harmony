@@ -165,6 +165,11 @@ decision. The result is `effect`. This route does not normalize a path for a
 specific tool, start a review, or grant access. Use the operation's own
 checks for actual enforcement.
 
+For a delegated check, supply a `secondary` object with optional `profile`
+(a named launcher profile) and `deny` (deny-only rules). Omit optional
+fields rather than setting them to null. A delegated decision never uses
+saved primary approvals.
+
 ```jsonl
 {"id":"policy","version":1,"operation":"permissions.check","params":{"action":"question","resources":["operator"]}}
 ```
