@@ -85,3 +85,15 @@ test("a checked delivery cannot release a replaced receipt", async () => {
 	assert.equal((await delivery.projectChecked([fresh], ctx))?.[0]?.content[0]?.text, "restricted fixture");
 	assert.equal(await delivery.projectChecked([fresh], ctx), undefined);
 });
+
+test("read reports safe decoder diagnostics without retaining raw error text", () => {
+	for (const code of ["raster_unavailable", "document_decoder_unavailable", "image_timeout", "document_timeout", "image_output_limit",
+		"pdf_unavailable", "pdf_timeout", "pdf_output_limit"]) {
+		const message = { role: "toolResult", toolName: "harmony_view", isError: true,
+			content: [{ type: "text", text: code + ": /tmp/PRIVATE-DIAGNOSTIC" }] };
+		const result = sanitizeReadError(message);
+		assert.equal(result?.details.harmony_read_diagnostic, code);
+		assert.doesNotMatch(JSON.stringify(result), /PRIVATE-DIAGNOSTIC/u);
+		assert.equal(hasLegacyReadContent({ ...message, ...result }), false);
+	}
+});

@@ -29,6 +29,9 @@ const ImageTag = Type.Object({ type: Type.Literal("image") });
 const Diagnostic = Type.Object({
 	harmony_read_diagnostic: Type.Union([
 		Type.Literal("denied"), Type.Literal("approval_required"), Type.Literal("declined"), Type.Literal("failed"),
+		Type.Literal("raster_unavailable"), Type.Literal("document_decoder_unavailable"),
+		Type.Literal("image_timeout"), Type.Literal("document_timeout"), Type.Literal("image_output_limit"),
+		Type.Literal("pdf_unavailable"), Type.Literal("pdf_timeout"), Type.Literal("pdf_output_limit"),
 	]),
 }, { additionalProperties: false });
 
@@ -37,7 +40,20 @@ const diagnostics: Record<Static<typeof Diagnostic>["harmony_read_diagnostic"], 
 	approval_required: "File access requires an interactive operator approval.",
 	declined: "File read declined. No content was returned.",
 	failed: "Harmony could not complete the file read. No content was returned.",
+	raster_unavailable: "Raster preparation requires Bubblewrap and ImageMagick 7. No content was returned.",
+	document_decoder_unavailable: "Legacy document extraction requires Bubblewrap and the appropriate catdoc or 7-Zip utility. No content was returned.",
+	image_timeout: "Image preparation timed out. No content was returned.",
+	pdf_unavailable: "PDF extraction requires Bubblewrap and Poppler. No content was returned.",
+	pdf_timeout: "PDF processing timed out. No content was returned.",
+	pdf_output_limit: "PDF text or images exceeded the output limit. No content was returned.",
+	document_timeout: "Legacy document extraction timed out. No content was returned.",
+	image_output_limit: "The prepared image exceeded the output limit. Try standard detail or a smaller source. No content was returned.",
 };
+
+const backendDiagnostics = [
+	"raster_unavailable", "document_decoder_unavailable", "image_timeout", "document_timeout", "image_output_limit",
+	"pdf_unavailable", "pdf_timeout", "pdf_output_limit",
+] as const;
 
 interface SafeReadError {
 	content: { type: "text"; text: string }[];
@@ -52,6 +68,10 @@ export function sanitizeReadError(event: Transcript): SafeReadError | undefined 
 	else if (text === diagnostics.declined) code = "declined";
 	else if (text === "permission_required: This operation has no approval channel under the configured policy." ||
 		text === "permission_required: This read requires explicit operator approval.") code = "approval_required";
+	else {
+		const known = backendDiagnostics.find(key => text?.startsWith(key + ": "));
+		if (known) code = known;
+	}
 	return { content: [{ type: "text" as const, text: diagnostics[code] }], details: { harmony_read_diagnostic: code } };
 }
 
