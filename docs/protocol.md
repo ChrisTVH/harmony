@@ -31,6 +31,12 @@ A success has `result`; a failure has `error` with a stable `code`, a
 human-readable `message`, and optional operation-specific `data`.
 Dispatch rejects unknown operations and unsupported protocol versions.
 
+Both Pi clients validate the byte limit, UTF-8, response shape and matching
+request ID before returning a result. A valid backend error stays distinct
+from a transport failure. A malformed or unrelated reply closes a session;
+if a patch was already sent, an invalid reply does not prove that nothing
+changed. Verify the workspace before retrying.
+
 ## Operations
 
 | Operation | Purpose |

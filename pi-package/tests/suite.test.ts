@@ -2,6 +2,7 @@
 import "./unit/interaction/review.ts";
 import "./unit/permissions/store.ts";
 import "./unit/transport/client.ts";
+import "./unit/transport/frame.ts";
 import "./unit/web/provenance.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";

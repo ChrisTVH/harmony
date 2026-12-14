@@ -1,26 +1,15 @@
 import { spawn } from "node:child_process";
 
-const MAX_LINE_BYTES = 64 * 1024;
+import { decodeResponse, encodeRequest, MAX_LINE_BYTES, RESPONSE_TOO_LARGE, responseError } from "./frame.ts";
+export { HarmonyError } from "./frame.ts";
 // A fresh process handles one request; the caller's ID is only needed locally.
 const WIRE_ID = "harmony-pi";
 
-type RequestOptions = { id?: string; params?: unknown } & (
+interface RequestFields { id?: string; params?: unknown }
+type RequestOptions = RequestFields & (
 	| { lifecycle?: "read"; timeoutMs?: number }
 	| { lifecycle: "mutation"; timeoutMs?: never }
 );
-
-export class HarmonyError extends Error {
-	constructor(
-		readonly id: string,
-		readonly code: string,
-		message: string,
-		readonly retryAfterSeconds?: number,
-		readonly data?: unknown,
-	) {
-		super(`${code}: ${message}`);
-		this.name = "HarmonyError";
-	}
-}
 
 export function request(operation: string, cwd: string, signal?: AbortSignal, options: RequestOptions = {}): Promise<unknown> {
 	return new Promise((resolve, reject) => {
@@ -29,12 +18,8 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 			reject(new DOMException("Harmony request cancelled.", "AbortError"));
 			return;
 		}
-		const payload = JSON.stringify({ id: WIRE_ID, version: 1, operation, params: options.params,
-			require_policy: process.env.HARMONY_PERMISSION_RULES === undefined ? undefined : true });
-		if (Buffer.byteLength(payload, "utf8") > MAX_LINE_BYTES) {
-			reject(new HarmonyError(id, "limit_exceeded", "Harmony request exceeds 65536 bytes."));
-			return;
-		}
+		const payload = encodeRequest(WIRE_ID, operation, options.params,
+			process.env.HARMONY_PERMISSION_RULES !== undefined, "Harmony", id);
 		// After spawning, a mutation must not be killed on cancellation,
 		// timeout, or overflow. Its caller must get a result or an explicit
 		// unknown-outcome diagnostic.
@@ -42,7 +27,6 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 		const deadline = mutation ? undefined : AbortSignal.timeout(options.timeoutMs ?? 5000);
 		const unknownOutcome = (reason: string) =>
 			new Error(`${reason} Patch outcome is unknown; verify the workspace before retrying.`);
-		const responseTooLarge = "Harmony response exceeds 65536 bytes.";
 		const child = spawn(process.env.HARMONY_BIN || "harmony", [], {
 			cwd,
 			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),
@@ -55,7 +39,7 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 			bytes += chunk.length;
 			if (bytes > MAX_LINE_BYTES + 1) {
 				if (!mutation) {
-					reject(new Error(responseTooLarge));
+					reject(new Error(RESPONSE_TOO_LARGE));
 					child.kill("SIGKILL");
 				}
 				return;
@@ -76,34 +60,25 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 				return;
 			}
 			if (bytes > MAX_LINE_BYTES + 1) {
-				reject(mutation ? unknownOutcome(responseTooLarge) : new Error(responseTooLarge));
+				reject(mutation ? unknownOutcome(RESPONSE_TOO_LARGE) : new Error(RESPONSE_TOO_LARGE));
 				return;
 			}
-			try {
-				const frame = Buffer.concat(chunks);
-				const lineBytes = frame[frame.length - 1] === 10 ? frame.subarray(0, -1) : frame;
-				if (lineBytes.length > MAX_LINE_BYTES) {
-					reject(mutation ? unknownOutcome(responseTooLarge) : new Error(responseTooLarge));
-					return;
+			const frame = Buffer.concat(chunks);
+			const lineBytes = frame[frame.length - 1] === 10 ? frame.subarray(0, -1) : frame;
+			const response = decodeResponse(lineBytes, WIRE_ID);
+			switch (response.status) {
+				case "ok": resolve(response.result); break;
+				case "error": reject(responseError(id, response.error)); break;
+				case "oversized":
+					reject(mutation ? unknownOutcome(RESPONSE_TOO_LARGE) : new Error(RESPONSE_TOO_LARGE));
+					break;
+				case "invalid": {
+					const reason = "Invalid Harmony response.";
+					reject(mutation ? unknownOutcome(reason) : new Error(reason));
+					break;
 				}
-				const line = new TextDecoder("utf-8", { fatal: true }).decode(lineBytes);
-				if (line.includes("\n")) throw new Error("Expected one JSONL response.");
-				const response = JSON.parse(line);
-				if (response?.id === WIRE_ID && response.status === "ok" && Object.hasOwn(response, "result")) {
-					resolve(response.result);
-					return;
-				}
-				const failure = response?.error;
-				if (response?.id === WIRE_ID && response.status === "error" &&
-					typeof failure?.code === "string" && typeof failure?.message === "string") {
-					const retry = failure.data?.retry_after_seconds;
-					throw new HarmonyError(id, failure.code, failure.message, Number.isSafeInteger(retry) && retry >= 0 ? retry : undefined, failure.data);
-				}
-				throw new Error("Invalid Harmony response.");
-			} catch (error) {
-				reject(error instanceof HarmonyError ? error : mutation ? unknownOutcome("Invalid Harmony response.") : new Error("Invalid Harmony response."));
 			}
 		});
-		child.stdin.end(payload + "\n");
+		child.stdin.end(payload);
 	});
 }

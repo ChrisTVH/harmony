@@ -1,16 +1,15 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { HarmonyError } from "./request.ts";
+import { decodeResponse, encodeRequest, MAX_LINE_BYTES, responseError } from "./frame.ts";
 
-const LIMIT = 64 * 1024;
 type Child = ChildProcessByStdio<Writable, Readable, null>;
-type Pending = {
+interface Pending {
 	id: string;
 	timer: ReturnType<typeof setTimeout>;
 	removeAbort?: () => void;
 	resolve: (result: unknown) => void;
 	reject: (error: unknown) => void;
-};
+}
 
 /** One stream for this Pi extension instance. It is never restarted implicitly. */
 export class JsonlSessionClient {
@@ -25,7 +24,7 @@ export class JsonlSessionClient {
 
 	constructor(private readonly cwd: string, private readonly envOverrides: NodeJS.ProcessEnv = {}, private readonly label = "Harmony", private readonly abortInFlight = false, private readonly timeoutMs = 5000) {}
 
-	request(operation: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+	public request(operation: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
 		const result = this.tail.then(() => this.exchange(operation, params, signal));
 		this.tail = result.catch(() => {});
 		return result;
@@ -35,19 +34,26 @@ export class JsonlSessionClient {
 		if (this.closed) throw new Error(`${this.label} connection closed.`);
 		if (signal?.aborted) throw new DOMException(`${this.label} request cancelled before sending.`, "AbortError");
 		const id = `session-${++this.counter}`;
-		const frame = JSON.stringify({ id, version: 1, operation, params,
-			require_policy: process.env.HARMONY_PERMISSION_RULES === undefined ? undefined : true });
-		if (Buffer.byteLength(frame) > LIMIT) throw new HarmonyError(id, "limit_exceeded", `${this.label} request exceeds 65536 bytes.`);
+		const frame = encodeRequest(id, operation, params,
+			(this.envOverrides.HARMONY_PERMISSION_RULES ?? process.env.HARMONY_PERMISSION_RULES) !== undefined, this.label);
 		const child = this.child ?? this.start();
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => this.fail(`${this.label} response timed out.`), this.timeoutMs);
-			const onAbort = this.abortInFlight && signal ? () => {
-				this.fail(`${this.label} request cancelled.`);
-				child.kill("SIGKILL");
-			} : undefined;
-			this.pending = { id, timer, resolve, reject, ...(onAbort && { removeAbort: () => signal!.removeEventListener("abort", onAbort) }) };
-			if (onAbort) signal!.addEventListener("abort", onAbort, { once: true });
-			child.stdin.write(frame + "\n", error => {
+			const pending: Pending = { id, timer, resolve, reject };
+			this.pending = pending;
+			if (this.abortInFlight && signal) {
+				const onAbort = (): void => {
+					this.fail(`${this.label} request cancelled.`);
+					child.kill("SIGKILL");
+				};
+				pending.removeAbort = () => signal.removeEventListener("abort", onAbort);
+				signal.addEventListener("abort", onAbort, { once: true });
+				if (signal.aborted) {
+					onAbort();
+					return;
+				}
+			}
+			child.stdin.write(frame, error => {
 				if (error) this.fail("Could not send the JSONL request.");
 			});
 		});
@@ -70,39 +76,38 @@ export class JsonlSessionClient {
 		return child;
 	}
 
-	private receive(chunk: Buffer) {
+	private receive(chunk: Buffer): void {
 		if (this.closed) return;
 		const lf = chunk.indexOf(10);
 		const part = lf === -1 ? chunk : chunk.subarray(0, lf);
 		this.size += part.length;
-		if (this.size > LIMIT || (lf !== -1 && lf !== chunk.length - 1)) {
+		if (this.size > MAX_LINE_BYTES || (lf !== -1 && lf !== chunk.length - 1)) {
 			this.fail("Invalid Harmony response frame.");
 			return;
 		}
 		this.fragments.push(part);
 		if (lf === -1) return;
 		const pending = this.pending;
-		try {
-			const response = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(this.fragments)));
-			if (!pending || response?.id !== pending.id) throw new Error("Unexpected response ID.");
-			if (response.status === "ok" && Object.hasOwn(response, "result")) {
-				pending.resolve(response.result);
-			} else if (response.status === "error" && typeof response.error?.code === "string" && typeof response.error?.message === "string") {
-				pending.reject(new HarmonyError(pending.id, response.error.code, response.error.message, undefined, response.error.data));
-			} else {
-				throw new Error("Unexpected response shape.");
-			}
-			clearTimeout(pending.timer);
-			pending.removeAbort?.();
-			this.pending = undefined;
-			this.fragments = [];
-			this.size = 0;
-		} catch {
+		if (!pending) {
 			this.fail("Invalid Harmony response.");
+			return;
 		}
+		const response = decodeResponse(Buffer.concat(this.fragments), pending.id);
+		switch (response.status) {
+			case "ok": pending.resolve(response.result); break;
+			case "error": pending.reject(responseError(pending.id, response.error)); break;
+			case "invalid": case "oversized":
+				this.fail("Invalid Harmony response.");
+				return;
+		}
+		clearTimeout(pending.timer);
+		pending.removeAbort?.();
+		this.pending = undefined;
+		this.fragments = [];
+		this.size = 0;
 	}
 
-	private fail(reason: string) {
+	private fail(reason: string): void {
 		this.closed = true;
 		if (this.pending) {
 			clearTimeout(this.pending.timer);
@@ -116,7 +121,7 @@ export class JsonlSessionClient {
 		this.child?.stdin.end();
 	}
 
-	async close(force = false) {
+	async close(force = false): Promise<void> {
 		this.fail(`${this.label} session closed.`);
 		if (force) this.child?.kill("SIGKILL");
 		await this.exit;

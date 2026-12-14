@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "../../../src/transport/request.ts";
+import { JsonlSessionClient } from "../../../src/transport/session.ts";
 
 test("a mutation can be cancelled before spawn but is never killed after spawn", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "harmony-patch-client-"));
@@ -27,6 +28,56 @@ if (!params.overflow) console.log(JSON.stringify({id, status:"ok", result:{chang
 		await rm(join(cwd, "finished"));
 		await expect(request("apply_patch", cwd, undefined, { lifecycle: "mutation", params: { overflow: true } })).rejects.toThrow(/verify the workspace/i);
 		expect(await readFile(join(cwd, "finished"), "utf8")).toBe("yes");
+	} finally {
+		if (previous === undefined) delete process.env.HARMONY_BIN;
+		else process.env.HARMONY_BIN = previous;
+		await rm(cwd, { recursive: true, force: true });
+	}
+});
+
+test("both clients accept only a matching typed response and retain backend error data", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "harmony-jsonl-clients-"));
+	const previous = process.env.HARMONY_BIN;
+	try {
+		const binary = join(cwd, "fixture");
+		await writeFile(binary, `#!${process.execPath}
+import { createInterface } from "node:readline";
+for await (const line of createInterface({input:process.stdin})) {
+  const { id, operation } = JSON.parse(line);
+  let response;
+  switch (operation) {
+    case "ok": response = { id, status:"ok", result: null }; break;
+    case "error": response = { id, status:"error", error:{ code:"rate_limited", message:"Retry later.", data:{retry_after_seconds:23} } }; break;
+    case "missing": response = { id, status:"ok" }; break;
+    case "mixed": response = { id, status:"ok", result:null, error:{ code:"deny", message:"Denied." } }; break;
+    case "foreign": response = { id: "other", status:"ok", result:42 }; break;
+    case "unbound": response = { id: null, status:"error", error:{ code:"invalid", message:"Unbound." } }; break;
+    case "bad_error": response = { id, status:"error", error:{ code:23, message:"Invalid." } }; break;
+  }
+  console.log(JSON.stringify(response));
+}
+`, { mode: 0o700 });
+		process.env.HARMONY_BIN = binary;
+		await expect(request("ok", cwd)).resolves.toBeNull();
+		await expect(request("error", cwd, undefined, { id: "operator-call" })).rejects.toMatchObject({
+			name: "HarmonyError", id: "operator-call", code: "rate_limited", retryAfterSeconds: 23,
+			data: { retry_after_seconds: 23 },
+		});
+		const session = new JsonlSessionClient(cwd);
+		try {
+			await expect(session.request("error", null)).rejects.toMatchObject({ code: "rate_limited", retryAfterSeconds: 23 });
+			await expect(session.request("ok", null)).resolves.toBeNull();
+		} finally { await session.close(true); }
+
+		for (const operation of ["missing", "mixed", "foreign", "unbound", "bad_error"]) {
+			await expect(request(operation, cwd)).rejects.toThrow("Invalid Harmony response");
+			await expect(request(operation, cwd, undefined, { lifecycle: "mutation" })).rejects.toThrow(/outcome is unknown/i);
+			const active = new JsonlSessionClient(cwd);
+			try {
+				await expect(active.request(operation, null)).rejects.toThrow(/outcome is unknown/i);
+				await expect(active.request("ok", null)).rejects.toThrow("connection closed");
+			} finally { await active.close(true); }
+		}
 	} finally {
 		if (previous === undefined) delete process.env.HARMONY_BIN;
 		else process.env.HARMONY_BIN = previous;
