@@ -2,7 +2,8 @@
 
 Enable `harmony_plan` with `HARMONY_ORCHESTRATION_ENABLED=1`. The tool
 stores a checklist on the current Pi session branch. It does not schedule
-work, execute steps, or provide authorization.
+work, execute steps, or provide authorization. The [persistent-goal design](persistent-goals.md)
+covers cross-session records separately.
 
 ## Parameters
 

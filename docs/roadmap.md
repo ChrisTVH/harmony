@@ -39,7 +39,8 @@ inherit the primary's conversation or credentials.
 2. The [native JSON syntax check](secondary-checks.md) works on approved
    snapshots. Evaluate external validators and brokered application
    separately; neither is exposed by textual review.
-3. Treat persistent goals and automation as separate work, not features of
-   a branch checklist.
+3. Implement [manually resumed persistent goals](persistent-goals.md),
+   separately from the branch checklist. An [automation pilot](automation-evaluation.md)
+   is deferred and must not inherit goal or session authority.
 
 These items are not available capabilities until implemented and verified.
