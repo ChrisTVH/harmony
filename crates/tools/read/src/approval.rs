@@ -78,6 +78,17 @@ impl Reader {
                 "offset": input.offset.unwrap_or(1), "limit": input.limit.unwrap_or(2_000),
                 "line_byte_offset": input.line_byte_offset, "page": input.page,
             });
+            if let Some(index) = input.image_index {
+                result["image_index"] = serde_json::json!(index);
+                result["asset_name"] =
+                    serde_json::json!(super::office::review_asset(&file, &path, index)?);
+                if identity(&file)? != snapshot {
+                    return Err(stale());
+                }
+            }
+            if let Some(detail) = input.detail {
+                result["detail"] = serde_json::json!(detail);
+            }
             if view == "text"
                 && let Some(standing) =
                     harmony_core::permissions::LocalPolicy::load_workspace(None)?
@@ -170,6 +181,12 @@ impl Reader {
             return Err(stale());
         }
         if pending.input.view == Some(View::Image) {
+            if previous_offset == 0
+                && pending.input.image_index.is_none()
+                && result["kind"] == "document_images"
+            {
+                return Ok(result);
+            }
             if result["kind"] != "image" || result["byte_offset"].as_u64() != Some(previous_offset)
             {
                 return Err(stale());

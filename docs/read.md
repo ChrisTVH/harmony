@@ -9,6 +9,11 @@ can use `read.file` or the connection-local reviewed routes.
 - [Workspace boundary](#workspace-boundary)
 - [Reviewed delivery](#reviewed-delivery)
 
+Before sending a transient result to a model, Pi calls `read.check_delivery`
+with the same path and view. This rechecks workspace and ancestor policy without
+opening the file or regenerating its contents. Prior approval covers only the
+already staged result; a new denial or unverifiable scope withholds it.
+
 ## `read.file`
 
 | Field | Type | Required | Default | Meaning |
@@ -17,8 +22,10 @@ can use `read.file` or the connection-local reviewed routes.
 | `offset` | integer | no | `1` | Text line, one-based or negative from the end. Nonzero, within ±16,777,216. |
 | `limit` | integer | no | `2000` | Text lines per page, 1–2,000; the byte cap can end a page earlier. |
 | `line_byte_offset` | integer | for same-line continuation | — | UTF-8 byte offset within the line specified by a positive `offset`. |
-| `page` | integer | no | `1` | PDF page, one-based, at most 1,000,000 and within the document. |
+| `page` | integer | no | `1` | One-based PDF page, PPT/PPTX slide, or XLSX sheet. Non-PDF formats use this only for text. |
+| `image_index` | integer | no | — | One-based embedded raster in DOCX, ODT, PPTX, or XLSX. Requires `view: "image"`. Omit it to list images. |
 | `view` | string | no | auto-detect | `"text"` or `"image"`. Do not combine with `pdf_mode`. Pi sets this via the chosen tool. |
+| `detail` | string | no | `standard` | Raster only, with explicit `view: "image"`. `standard` fits 960 px and `high` fits 1,600 px on the longest edge. Neither bypasses input or output limits. |
 | `pdf_mode` | string | no | `"text"` | Legacy PDF selector when `view` is absent: `"text"` or `"image"`. |
 | `byte_offset` | integer | for image continuation | — | Previous response's positive `next_byte_offset`. Use it together with `revision`. |
 | `revision` | string | for image continuation | — | Exact image revision from the previous response. |
@@ -46,16 +53,59 @@ cells in reading order. It reads the package relationships and main Word
 part without extracting files to disk or opening external references.
 Limits are 16 MiB compressed, 2,048 ZIP entries and 4 MiB for the main XML.
 Directly hidden runs are omitted, but inherited style visibility is not
-resolved. It is not a redaction or layout tool. Images, comments, headers,
-footers, footnotes, encrypted archives, DOC and DOCM are not supported.
+resolved. It is not a redaction or layout tool. Comments, headers,
+footers, footnotes, encrypted archives and DOCM are not supported by the
+DOCX text reader.
+
+### Other Office documents and CSV
+
+| Format | Text mode | Visual mode |
+| --- | --- | --- |
+| DOCX | Main document body | List or select a packaged raster |
+| ODT | Body paragraphs and headings | List or select a packaged raster |
+| PPTX | Text of one slide in presentation order | List or select a packaged raster |
+| XLSX | One worksheet in workbook order: stored cells and cached formula values | List or select a packaged raster |
+| PPT | Text of one slide from the active saved presentation | No legacy layout or embedded image extraction |
+| DOC, RTF, XLS | Best-effort isolated text extraction | No legacy layout or embedded image extraction |
+| CSV | Original UTF-8 text, including quoting and line endings | Not applicable |
+
+Use `page` with `harmony_read` for the XLSX sheet or PPT/PPTX slide.
+Spreadsheet formulas are not evaluated. The XLSX text shows the row
+number followed by tab-separated cells; it does not reproduce Excel's
+display formatting. Legacy DOC, RTF and XLS require `catdoc` and `xls2csv` in `/usr/bin`.
+PPT uses the existing 7-Zip `7z` in `/usr/bin` to read only the required
+compound streams. These utilities run in Bubblewrap and receive one
+sealed file, not the workspace. Historical binary formats outside the
+OLE container, passwords, and macros are not supported.
+
+For an Office package above, call `harmony_view` with the path alone
+to list available PNG, JPEG, GIF and WebP assets. Call it again with the
+same path and `image_index` to view exactly one selected asset. Names
+are sorted, output is capped at 128 entries and 24 KiB of names, and the
+catalog describes package assets, not their order or placement in the
+document. The reader does not fetch external references or extract
+arbitrary ZIP files. Reuse the selected index (and detail, if specified)
+for image wire continuation. In a reviewed read, listing and attachment
+are separate approvals; the attachment review identifies the asset.
+Full visual layout is available for PDF pages, not Office documents.
 
 ### Raster images, SVG and PDF
 
 | Format | Text view | Visual view |
 | --- | --- | --- |
-| PNG, JPEG, GIF, WebP | Not supported | Header-detected raster bytes, unchanged, up to 2 MiB. |
+| PNG, JPEG, GIF, WebP | Not supported | Prepared static image, up to 2 MiB; JPEG stays JPEG, others become PNG. |
 | SVG | Source XML | Local PNG render up to 1,024 px per axis and 2 MiB. Source cap 256 KiB. Does not load linked or embedded images or run scripts. |
 | PDF | Text from one selected page as `pdf_text`; no OCR | PNG of one selected page, up to 768 px on the longest axis. |
+
+Raster reads use ImageMagick 7 (`/usr/bin/magick`) in Bubblewrap, with a
+sealed snapshot and no workspace, home, network, or writable host mount.
+There is no fallback that sends unchecked originals. The source cap is
+8 MiB, the axis cap is 8,192 px, and the decoded pixel cap is 12 million.
+The worker probes dimensions first, decodes only the first frame, applies
+orientation, strips metadata and downsizes without upscaling. PNG output
+preserves transparency. `raster` reports source and output dimensions and
+the selected detail; the revision binds the transformed bytes and detail.
+Continue with the same detail (and explicit image view if specifying it).
 
 PDF is identified by header and limited to a 16 MiB source. The result
 reports `page`, `page_count` and `next_page`. A scanned page without

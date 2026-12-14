@@ -85,13 +85,23 @@ fn reads_pages_without_leaking_other_files_or_opening_special_paths() {
     }
 }
 
+fn png_fixture() -> Vec<u8> {
+    let rendered = Command::new("/usr/bin/magick")
+        .args([
+            "-seed", "42", "-size", "320x240", "xc:black", "+noise", "Random", "-depth", "8",
+            "png:-",
+        ])
+        .output()
+        .unwrap();
+    assert!(rendered.status.success());
+    rendered.stdout
+}
+
 #[test]
 fn enforces_frame_budget_and_rejects_an_image_changed_between_pages() {
     let work = Workspace::new();
     let path = work.0.join("screenshot.txt");
-    // A PNG header is enough for MIME routing; real PNG decoding is tested through Pi.
-    let mut image = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-    image.resize(100_000, 0x19);
+    let image = png_fixture();
     fs::write(&path, &image).unwrap();
     let first = work.call(json!({"path":"screenshot.txt"}))["result"].clone();
     assert_eq!(first["kind"], "image");
@@ -111,7 +121,7 @@ fn enforces_frame_budget_and_rejects_an_image_changed_between_pages() {
         .write(true)
         .open(&path)
         .unwrap()
-        .set_len(2_097_153)
+        .set_len(8 * 1024 * 1024 + 1)
         .unwrap();
     assert_eq!(
         work.call(json!({"path":"screenshot.txt"}))["error"]["code"],
@@ -183,8 +193,7 @@ fn reviewed_visual_continuation_is_bounded_to_the_prepared_image_and_next_offset
     use std::io::{BufRead, BufReader};
     let work = Workspace::new();
     let path = work.0.join("visual.bin");
-    let mut image = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-    image.resize(100_000, 0x35);
+    let mut image = png_fixture();
     fs::write(&path, &image).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
         .current_dir(&work.0)
@@ -226,18 +235,20 @@ fn reviewed_visual_continuation_is_bounded_to_the_prepared_image_and_next_offset
     let next = request("read.continue", json!({"review_id":id,"offset":offset}));
     assert_eq!(next["result"]["byte_offset"], offset);
     assert_eq!(next["result"]["revision"], first["result"]["revision"]);
-    let next_offset = next["result"]["next_byte_offset"].as_u64().unwrap();
-    let last = request(
-        "read.continue",
-        json!({"review_id":id,"offset":next_offset}),
-    );
-    assert_eq!(last["result"]["byte_offset"], next_offset);
-    assert_eq!(last["result"]["next_byte_offset"], Value::Null);
-    assert_eq!(
-        request(
+    let mut cursor = next["result"]["next_byte_offset"].as_u64();
+    let mut last = offset;
+    while let Some(next_offset) = cursor {
+        let page = request(
             "read.continue",
-            json!({"review_id":id,"offset":next_offset})
-        )["error"]["code"],
+            json!({"review_id":id,"offset":next_offset}),
+        );
+        assert_eq!(page["result"]["byte_offset"], next_offset);
+        assert_eq!(page["result"]["revision"], first["result"]["revision"]);
+        last = next_offset;
+        cursor = page["result"]["next_byte_offset"].as_u64();
+    }
+    assert_eq!(
+        request("read.continue", json!({"review_id":id,"offset":last}))["error"]["code"],
         "stale_read_review"
     );
 
@@ -383,5 +394,152 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
             code,
             "{path}"
         );
+    }
+}
+
+#[test]
+fn raster_preparation_checks_dimensions_and_only_delivers_prepared_bytes() {
+    let work = Workspace::new();
+    let image = |args: &[&str]| {
+        let bytes = Command::new("/usr/bin/magick").args(args).output().unwrap();
+        assert!(bytes.status.success());
+        bytes.stdout
+    };
+    fs::write(
+        work.0.join("wide"),
+        image(&[
+            "-size",
+            "1200x600",
+            "xc:none",
+            "-fill",
+            "red",
+            "-draw",
+            "rectangle 0,0 100,100",
+            "png:-",
+        ]),
+    )
+    .unwrap();
+    let standard = work.call(json!({"path":"wide","view":"image"}))["result"].clone();
+    let high = work.call(json!({"path":"wide","view":"image","detail":"high"}))["result"].clone();
+    assert_eq!(
+        standard["raster"],
+        json!({"source_width":1200,"source_height":600,"width":960,"height":480,"detail":"standard"})
+    );
+    assert_eq!(
+        high["raster"],
+        json!({"source_width":1200,"source_height":600,"width":1200,"height":600,"detail":"high"})
+    );
+    assert_ne!(standard["revision"], high["revision"]);
+    fs::write(
+        work.0.join("too-wide"),
+        image(&["-size", "8193x1", "xc:red", "png:-"]),
+    )
+    .unwrap();
+    assert_eq!(
+        work.call(json!({"path":"too-wide","view":"image"}))["error"]["code"],
+        "image_dimensions_limit"
+    );
+    fs::write(work.0.join("truncated"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    assert_eq!(
+        work.call(json!({"path":"truncated","view":"image"}))["error"]["code"],
+        "invalid_image"
+    );
+    assert_eq!(
+        work.call(json!({"path":"wide","view":"text","detail":"high"}))["error"]["code"],
+        "invalid_request"
+    );
+
+    let jpeg = image(&["-size", "32x24", "xc:red", "jpeg:-"]);
+    let mut oriented = jpeg[..2].to_vec();
+    // Minimal EXIF IFD with Orientation=6 (90 degrees clockwise).
+    oriented.extend_from_slice(
+        b"\xff\xe1\x00\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0",
+    );
+    oriented.extend_from_slice(&jpeg[2..]);
+    fs::write(work.0.join("rotated"), oriented).unwrap();
+    let rotated = work.call(json!({"path":"rotated","view":"image"}));
+    assert_eq!(
+        rotated["result"]["raster"],
+        json!({"source_width":32,"source_height":24,"width":24,"height":32,"detail":"standard"}),
+        "{rotated}"
+    );
+
+    for (format, source, output) in [
+        ("jpeg:-", "image/jpeg", "image/jpeg"),
+        ("gif:-", "image/gif", "image/png"),
+        ("webp:-", "image/webp", "image/png"),
+    ] {
+        fs::write(
+            work.0.join("encoded"),
+            image(&["-size", "32x24", "xc:red", format]),
+        )
+        .unwrap();
+        let result = work.call(json!({"path":"encoded","view":"image"}));
+        assert_eq!(result["result"]["source_mime"], source, "{result}");
+        assert_eq!(result["result"]["mime"], output);
+        assert_eq!(result["result"]["raster"]["width"], 32);
+    }
+}
+
+#[test]
+fn delivery_rechecks_project_relative_policy_without_opening_content() {
+    let work = Workspace::new();
+    let cwd = work.0.join("subdir");
+    fs::create_dir(&cwd).unwrap();
+    // No source files are needed: this route checks the current policy only.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .current_dir(&cwd)
+        .env_clear()
+        .env("HARMONY_READ_ROOT", &work.0)
+        .env(
+            "HARMONY_PERMISSION_RULES",
+            r#"{"rules":[
+            {"action":"view","resource":"subdir/review.png","effect":"ask"},
+            {"action":"view","resource":"subdir/deny.png","effect":"deny"},
+            {"action":"read","resource":"subdir/restricted","effect":"deny"}
+        ]}"#,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = child.stdin.take().unwrap();
+        for (index, (path, reviewed)) in [
+            ("./review.png", true),
+            ("review.png", false),
+            ("deny.png", true),
+            ("restricted/photo.png", true),
+            ("sftp-config.json", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            writeln!(
+                input,
+                "{}",
+                json!({"id":index.to_string(),"version":1,"operation":"read.check_delivery",
+                       "params":{"path":path,"view":"image","reviewed":reviewed}})
+            )
+            .unwrap();
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let answers: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(answers.len(), 5);
+    assert_eq!(answers[0]["result"], json!({"checked":true}));
+    for (response, code) in answers[1..].iter().zip([
+        "permission_required",
+        "permission_denied",
+        "permission_denied",
+        "sensitive_path",
+    ]) {
+        assert_eq!(response["error"]["code"], code);
+        assert!(response.get("result").is_none());
     }
 }

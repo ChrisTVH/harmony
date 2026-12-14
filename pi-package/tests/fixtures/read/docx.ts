@@ -17,8 +17,12 @@ const cases = {
 };
 
 /** A DOCX fixture compressed in Node/Bun, independent of the Rust ZIP reader. */
-export function testDocx(): Buffer {
-	const entries = Object.entries(cases);
+export function testDocx(extra: Record<string, Buffer | string> = {}): Buffer {
+	return storedPackage({ ...cases, ...extra });
+}
+
+export function storedPackage(parts: Record<string, Buffer | string>): Buffer {
+	const entries = Object.entries(parts);
 	const local: Buffer[] = [];
 	const directory: Buffer[] = [];
 	let offset = 0;

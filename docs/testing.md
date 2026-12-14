@@ -26,6 +26,7 @@ point. The suite uses isolated workspaces, an offline Rust search fixture,
 and local mock model providers; it does not need a provider key or call a
 live model. The Linux PDF tests require `/usr/bin/bwrap`, working user
 namespaces, and `pdfinfo`, `pdftotext`, and `pdftoppm` in `/usr/bin`.
+Raster integration fixtures also require ImageMagick 7 (`/usr/bin/magick`). The Office Pi fixture uses `catdoc` for RTF. Legacy DOC and XLS use the catdoc suite; PPT uses 7-Zip.
 The isolated terminal Pi test also requires Bubblewrap and namespaces; it
 uses a temporary project, a local socket, and synthetic credentials.
 

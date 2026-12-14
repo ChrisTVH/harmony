@@ -14,6 +14,18 @@ pub(super) fn validate_params(params: &Params) -> Result<(i32, usize), Error> {
     {
         return Err(invalid("PDF page must be between 1 and 1000000."));
     }
+    if params
+        .image_index
+        .is_some_and(|index| !(1..=128).contains(&index))
+        || (params.image_index.is_some() && params.view != Some(View::Image))
+    {
+        return Err(invalid(
+            "Embedded image index requires an explicit image view and an index from 1 to 128.",
+        ));
+    }
+    if params.detail.is_some() && params.view != Some(View::Image) {
+        return Err(invalid("Detail requires an explicit image view."));
+    }
     if params.view == Some(View::Image)
         && (params.offset.is_some() || params.limit.is_some() || params.line_byte_offset.is_some())
     {
@@ -57,6 +69,8 @@ pub(super) struct Params {
     pub(super) page: Option<u32>,
     pub(super) pdf_mode: Option<pdf::Mode>,
     pub(super) view: Option<View>,
+    pub(super) detail: Option<super::raster::Detail>,
+    pub(super) image_index: Option<u32>,
     pub(super) byte_offset: Option<u64>,
     pub(super) revision: Option<String>,
 }

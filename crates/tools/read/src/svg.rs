@@ -119,6 +119,8 @@ pub(super) fn render(mut reader: BufReader<File>, metadata: &Metadata) -> Result
     Ok(Image {
         bytes,
         page_count: None,
+        raster: None,
+        embedded: None,
     })
 }
 

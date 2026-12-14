@@ -6,7 +6,6 @@ mod text;
 use std::{
     fs::{File, Metadata},
     io::BufReader,
-    path::Path,
 };
 
 use harmony_core::Error;
@@ -15,12 +14,6 @@ use serde_json::{Value, json};
 use super::{Params, filesystem::open_file_error, invalid, media};
 
 const MAX_PACKAGE: usize = 16 * 1024 * 1024;
-
-pub(super) fn requested(params: &Params) -> bool {
-    Path::new(&params.path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
-}
 
 pub(super) fn read(
     mut reader: BufReader<File>,

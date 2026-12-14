@@ -29,13 +29,13 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 31] = [
+    const OPERATIONS: [Operation<P>; 32] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
                 let operations = Self::OPERATIONS.map(|operation| operation.capability);
                 Ok(
-                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations, "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "permission_enforcement": "backend-v1"}),
+                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations.as_slice(), "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "permission_enforcement": "backend-v1"}),
                 )
             },
         },
@@ -188,6 +188,10 @@ impl<P: Provider> Router<P> {
         Operation {
             capability: harmony_checks::JSON_SYNTAX,
             handler: |_, params| harmony_checks::json_syntax(params),
+        },
+        Operation {
+            capability: harmony_read::CHECK_DELIVERY,
+            handler: |_, params| harmony_read::check_delivery(params),
         },
         Operation {
             capability: harmony_read::DELEGATED,

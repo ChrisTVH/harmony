@@ -188,6 +188,8 @@ fn render_image(
     Ok(render::Image {
         bytes,
         page_count: Some(page_count),
+        raster: None,
+        embedded: None,
     })
 }
 

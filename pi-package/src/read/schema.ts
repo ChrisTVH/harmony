@@ -21,21 +21,26 @@ const TextFields = {
 	offset: Positive, content: Type.String(), next: NullablePositive,
 	oversized: Type.Union([Fragment, Type.Null()]),
 };
+const SectionedFormat = Type.Union([Type.Literal("ppt"), Type.Literal("pptx"), Type.Literal("xlsx")]);
+const PlainOfficeFormat = Type.Union([Type.Literal("doc"), Type.Literal("rtf"), Type.Literal("odt"),
+	Type.Literal("csv"), Type.Literal("xls")]);
 const Text = Type.Union([
 	Type.Object({ kind: Type.Literal("text"), ...TextFields }, closed),
 	Type.Object({ kind: Type.Literal("docx_text"), ...TextFields }, closed),
 	Type.Object({ kind: Type.Literal("pdf_text"), ...TextFields, ...Pdf }, closed),
+	Type.Object({ kind: Type.Literal("document_text"), format: PlainOfficeFormat, ...TextFields }, closed),
+	Type.Object({ kind: Type.Literal("document_text"), format: SectionedFormat, ...TextFields, ...Pdf }, closed),
 ]);
 export type TextPage = Static<typeof Text>;
 interface TextPosition { offset?: number; limit?: number; line_byte_offset?: number; page?: number }
 
 export function parseTextPage(value: unknown, input: TextPosition): TextPage {
 	if (!Value.Check(Text, value)) throw new Error("Invalid Harmony text page.");
-	if (value.kind === "pdf_text") {
+	if ("page" in value) {
 		if (!validPdfPosition(value) || value.page !== (input.page ?? 1)) {
-			throw new Error("Harmony returned a different PDF page than requested.");
+			throw new Error(value.kind === "pdf_text" ? "Harmony returned a different PDF page than requested." : "Harmony returned a different document section than requested.");
 		}
-	} else if (input.page !== undefined) throw new Error("Harmony returned a non-PDF result for a PDF page request.");
+	} else if (input.page !== undefined) throw new Error("Harmony returned a non-paginated result for a document section request.");
 	const start = input.offset ?? 1;
 	const count = value.content ? value.content.split("\n").length - Number(value.content.endsWith("\n")) : 0;
 	const part = value.oversized;
@@ -63,21 +68,57 @@ const ImageFields = {
 	total_bytes: Type.Integer({ minimum: 1, maximum: MAX_IMAGE_BYTES }),
 	byte_offset: NonNegative, next_byte_offset: NullablePositive, data: Type.String({ minLength: 1 }),
 };
+export const RasterDetail = Type.Union([Type.Literal("standard"), Type.Literal("high")]);
+export type RasterDetail = Static<typeof RasterDetail>;
+const RasterMime = Type.Union([
+	Type.Literal("image/png"), Type.Literal("image/jpeg"), Type.Literal("image/gif"), Type.Literal("image/webp"),
+]);
+const Raster = Type.Object({
+	source_width: Type.Integer({ minimum: 1, maximum: 8192 }),
+	source_height: Type.Integer({ minimum: 1, maximum: 8192 }),
+	width: Type.Integer({ minimum: 1, maximum: 1600 }),
+	height: Type.Integer({ minimum: 1, maximum: 1600 }),
+	detail: RasterDetail,
+}, closed);
+export type RasterInfo = Static<typeof Raster>;
+const EmbeddedFormat = Type.Union([
+	Type.Literal("docx"), Type.Literal("odt"), Type.Literal("pptx"), Type.Literal("xlsx"),
+]);
+const ImageIndex = Type.Integer({ minimum: 1, maximum: 128 });
+const AssetName = Type.String({ minLength: 1, maxLength: 512 });
+const Embedded = Type.Object({ format: EmbeddedFormat, index: ImageIndex, name: AssetName, count: ImageIndex }, closed);
+const Catalog = Type.Object({ kind: Type.Literal("document_images"), format: EmbeddedFormat,
+	images: Type.Array(Type.Object({ index: ImageIndex, name: AssetName }, closed), { maxItems: 128 }) }, closed);
+export function parseImageCatalog(value: unknown): Static<typeof Catalog> | undefined {
+	if (Value.Check(Catalog, value) && value.images.every((entry, index) => entry.index === index + 1)) return value;
+}
+
 const Image = Type.Union([
-	Type.Object({ ...ImageFields, source_mime: Type.Optional(Type.Undefined()), mime: Type.Union([
-		Type.Literal("image/png"), Type.Literal("image/jpeg"), Type.Literal("image/gif"), Type.Literal("image/webp"),
-	]) }, closed),
+	Type.Object({ ...ImageFields, source_mime: RasterMime,
+		mime: Type.Union([Type.Literal("image/png"), Type.Literal("image/jpeg")]), raster: Raster, embedded: Type.Optional(Embedded) }, closed),
 	Type.Object({ ...ImageFields, source_mime: Type.Literal("image/svg+xml"), mime: Type.Literal("image/png") }, closed),
 	Type.Object({ ...ImageFields, source_mime: Type.Literal("application/pdf"), mime: Type.Literal("image/png"), ...Pdf }, closed),
 ]);
 export type ImagePage = Static<typeof Image>;
 
-export function parseImagePage(value: unknown, requestedPage?: number): ImagePage {
+export function parseImagePage(value: unknown, requestedPage?: number, detail?: RasterDetail, index?: number): ImagePage {
 	if (!Value.Check(Image, value)) throw new Error("Invalid Harmony image page.");
 	if (value.source_mime === "application/pdf") {
 		if (!validPdfPosition(value) || value.page !== (requestedPage ?? 1)) {
 			throw new Error("Harmony returned a different PDF page than requested.");
 		}
 	} else if (requestedPage !== undefined) throw new Error("Harmony returned a non-PDF image for a PDF page request.");
+	const embedded = "embedded" in value ? value.embedded : undefined;
+	if (embedded?.index !== index || (embedded && embedded.index > embedded.count)) {
+		throw new Error("Harmony returned a different embedded image than requested.");
+	}
+	if ("raster" in value) {
+		const { source_width, source_height, width, height, detail: prepared } = value.raster;
+		const edge = prepared === "high" ? 1600 : 960;
+		if (prepared !== (detail ?? "standard") || source_width * source_height > 12_000_000 ||
+			width > edge || height > edge || value.mime !== (value.source_mime === "image/jpeg" ? "image/jpeg" : "image/png")) {
+			throw new Error("Invalid Harmony raster preparation.");
+		}
+	} else if (detail !== undefined) throw new Error("Harmony returned a non-raster result for a raster detail request.");
 	return value;
 }

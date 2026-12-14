@@ -4,7 +4,7 @@ import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 
 import { JsonlSessionClient } from "../src/transport/session.ts";
 import { parseTextPage, type TextPage } from "../src/read/schema.ts";
-import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readDeliveryFence, readDestination, recipientLabel, sameDestination, sanitizeReadError, transientRead } from "../src/read/delivery.ts";
+import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readAuthority, readDeliveryFence, readDestination, recipientLabel, sameDestination, sanitizeReadError, transientRead } from "../src/read/delivery.ts";
 import { registerVisualRead } from "../src/read/visual.ts";
 
 function visible(text: string): string {
@@ -33,6 +33,13 @@ function renderPage(page: TextPage): string {
 	switch (page.kind) {
 		case "text": return render(page);
 		case "docx_text": return `DOCX document body (text only)\n${render(page)}`;
+		case "document_text": {
+			const format = page.format.toUpperCase();
+			if (!("page" in page)) return `${format} (text only)\n${render(page)}`;
+			const section = page.format === "pptx" || page.format === "ppt" ? "slide" : "sheet";
+			const next = page.next_page === null ? "" : `\n[Next ${section}: ${page.next_page}]`;
+			return `${format} ${section} ${page.page}/${page.page_count}\n${render(page)}${next}`;
+		}
 		case "pdf_text": {
 			const body = page.content || page.oversized ? render(page) :
 				"[No extractable text. A vision-capable model can inspect this page with harmony_view.]";
@@ -45,8 +52,8 @@ function renderPage(page: TextPage): string {
 export default function (pi: ExtensionAPI): void {
 	if (process.platform !== "linux") return;
 	pi.on("tool_result", event => sanitizeReadError({ ...event, role: "toolResult" }));
-	pi.on("context", (event, ctx) => {
-		const messages = projectReadDelivery(event.messages, ctx);
+	pi.on("context", async (event, ctx) => {
+		const messages = await projectReadDelivery(event.messages, ctx);
 		if (messages) return { messages };
 	});
 	pi.on("cache_warming_decision", (_event, ctx) => {
@@ -73,19 +80,21 @@ export default function (pi: ExtensionAPI): void {
 		name: "harmony_read",
 		label: "Harmony Read",
 		executionMode: "sequential",
-		description: "Read numbered UTF-8 text, SVG source, DOCX body text, or text from a PDF page. Negative offset counts from the end. Follow line_byte_offset to read a long line completely.",
+		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely.",
 		parameters: Type.Object({
 			path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path; directories and symlinks are not read." }),
 			offset: Type.Optional(Type.Integer({ minimum: -16777216, maximum: 16777216, description: "One-based line or negative offset from the end; default 1." })),
 			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page; default 2000, also subject to a byte limit." })),
 			line_byte_offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 16777215, description: "Text only: byte index within the positive offset line; follow the returned line continuation." })),
-			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF page number (default 1)." })),
+			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF page, PPT/PPTX slide, or XLSX sheet number (default 1)." })),
 		}, { additionalProperties: false }),
 		async execute(id, params, signal, _onUpdate, ctx) {
 			const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony read", true);
 			const destination = readDestination(ctx.model);
+			const assertAuthority = readAuthority(ctx);
 			const sameBranch = readDeliveryFence(ctx);
 			const assertCurrent = (): void => {
+				assertAuthority();
 				signal?.throwIfAborted();
 				ctx.signal?.throwIfAborted();
 				if (!sameBranch()) throw new Error("The file review no longer belongs to this session branch.");
@@ -106,7 +115,7 @@ export default function (pi: ExtensionAPI): void {
 			if (read.kind === "reviewed") {
 				assertCurrent();
 				if (!destination) throw new Error("An approved file read requires a verified model recipient.");
-				const staged = transientRead(ctx, id, destination, content);
+				const staged = transientRead(ctx, id, destination, content, { path: params.path, reviewed: true }, assertAuthority);
 				read.remember?.();
 				return staged;
 			}

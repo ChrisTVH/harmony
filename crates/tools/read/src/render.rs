@@ -10,6 +10,8 @@ use super::{Params, media};
 pub(super) enum Source {
     Svg,
     Pdf(u32),
+    Raster(&'static str, super::raster::Detail),
+    Embedded(super::office::Format, u32, super::raster::Detail),
 }
 
 #[derive(Default)]
@@ -18,6 +20,8 @@ pub(super) struct Cache(Option<Rendered>);
 pub(super) struct Image {
     pub bytes: Vec<u8>,
     pub page_count: Option<u32>,
+    pub raster: Option<(&'static str, super::raster::Info)>,
+    pub embedded: Option<(&'static str, String, u32)>,
 }
 
 struct Rendered {
@@ -59,6 +63,17 @@ impl Cache {
         let mut digest = Context::new(&SHA256);
         match source {
             Source::Svg => digest.update(b"svg"),
+            Source::Raster(mime, detail) => {
+                digest.update(b"raster");
+                digest.update(mime.as_bytes());
+                digest.update(&[u8::from(detail == super::raster::Detail::High)]);
+            }
+            Source::Embedded(format, index, detail) => {
+                digest.update(b"embedded");
+                digest.update(format.name().as_bytes());
+                digest.update(&index.to_be_bytes());
+                digest.update(&[u8::from(detail == super::raster::Detail::High)]);
+            }
             Source::Pdf(page) => {
                 digest.update(b"pdf");
                 digest.update(&page.to_be_bytes());
@@ -85,9 +100,31 @@ impl Rendered {
         let total = self.image.bytes.len() as u64;
         let (offset, length) = media::page_range(total, &self.revision, params)?;
         let bytes = &self.image.bytes[offset as usize..(offset + length) as usize];
-        let mut result = media::frame("image/png", &self.revision, total, offset, bytes);
+        let mime = self
+            .image
+            .raster
+            .as_ref()
+            .map_or("image/png", |(mime, _)| *mime);
+        let mut result = media::frame(mime, &self.revision, total, offset, bytes);
         match self.source {
             Source::Svg => result["source_mime"] = json!("image/svg+xml"),
+            Source::Raster(source_mime, _) => {
+                result["source_mime"] = json!(source_mime);
+                let (_, raster) = self.image.raster.as_ref().expect("raster metadata");
+                result["raster"] = json!(raster);
+            }
+            Source::Embedded(format, index, _) => {
+                let (source_mime, name, count) = self
+                    .image
+                    .embedded
+                    .as_ref()
+                    .expect("embedded asset metadata");
+                let (_, info) = self.image.raster.as_ref().expect("raster metadata");
+                result["source_mime"] = json!(source_mime);
+                result["raster"] = json!(info);
+                result["embedded"] =
+                    json!({"format": format.name(), "index": index, "name": name, "count": count});
+            }
             Source::Pdf(page) => {
                 result["source_mime"] = json!("application/pdf");
                 let page_count = self.image.page_count.expect("PDF image page count");
@@ -120,6 +157,8 @@ mod tests {
             Ok(Image {
                 bytes: vec![0x55; 64 * 1024],
                 page_count: Some(2),
+                raster: None,
+                embedded: None,
             })
         };
         let mut params = params("test.pdf");
@@ -162,6 +201,8 @@ mod tests {
                 Ok(Image {
                     bytes: vec![1; 64 * 1024],
                     page_count: None,
+                    raster: None,
+                    embedded: None,
                 })
             })
             .unwrap_or_else(|_| panic!("first page"));
@@ -172,7 +213,9 @@ mod tests {
             cache
                 .page(&request, "meta".into(), source, || Ok(Image {
                     bytes: vec![2; 64 * 1024],
-                    page_count: None
+                    page_count: None,
+                    raster: None,
+                    embedded: None,
                 }))
                 .is_err()
         );

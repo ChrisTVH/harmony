@@ -35,26 +35,7 @@ fn open(
     delegated: Option<&str>,
 ) -> Result<(File, String), Error> {
     let path = Path::new(path);
-    if path.as_os_str().is_empty()
-        || path.as_os_str().len() > 4096
-        || !path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        || path
-            .components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
-    {
-        return Err(super::invalid(
-            "Use a relative workspace path without parent components or .git.",
-        ));
-    }
-    if harmony_core::workspace::sensitive_path(path) {
-        return Err(Error::new(
-            "sensitive_path",
-            "Workspace policy blocks this file.",
-        ));
-    }
-    let resource = resource_name(path);
+    let resource = checked_resource(path)?;
     let policy = LocalPolicy::load_workspace(None)?;
     let policy = if let Some(agent) = delegated {
         let policy = policy.without_saved();
@@ -121,6 +102,43 @@ fn open(
     harmony_generic::io::descriptor::reopen_readable(&inode, false)
         .map(|fd| (File::from(fd), resource))
         .map_err(|_| open_file_error())
+}
+
+fn checked_resource(path: &Path) -> Result<String, Error> {
+    if path.as_os_str().is_empty()
+        || path.as_os_str().len() > 4096
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        || path
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    {
+        return Err(super::invalid(
+            "Use a relative workspace path without parent components or .git.",
+        ));
+    }
+    if harmony_core::workspace::sensitive_path(path) {
+        return Err(Error::new(
+            "sensitive_path",
+            "Workspace policy blocks this file.",
+        ));
+    }
+    Ok(resource_name(path))
+}
+
+pub(super) fn authorize_delivery(path: &str, visual: bool, reviewed: bool) -> Result<(), Error> {
+    let resource = checked_resource(Path::new(path))?;
+    let policy = LocalPolicy::load_workspace(None)?;
+    if reviewed {
+        policy.read_review_effect(&resource, visual)?;
+    } else {
+        policy.workspace_path("read", &resource)?;
+        if visual {
+            policy.workspace_path("view", &resource)?;
+        }
+    }
+    Ok(())
 }
 
 fn resource_name(path: &Path) -> String {

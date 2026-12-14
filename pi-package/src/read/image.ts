@@ -5,7 +5,17 @@ import { IMAGE_CHUNK, parseImagePage, type ImagePage } from "./schema.ts";
 function checked(page: ImagePage, offset: number, first: ImagePage): Buffer {
 	const length = Math.min(IMAGE_CHUNK, first.total_bytes - offset);
 	const next = offset + length;
-	if (length < 1 ||
+	const embedded = "embedded" in first ? first.embedded : undefined;
+	const reported = "embedded" in page ? page.embedded : undefined;
+	const sameAsset = embedded === undefined ? reported === undefined : reported !== undefined &&
+		embedded.index === reported.index && embedded.format === reported.format && embedded.name === reported.name &&
+		embedded.count === reported.count;
+	const raster = "raster" in first ? first.raster : undefined;
+	const actual = "raster" in page ? page.raster : undefined;
+	const sameRaster = raster === undefined ? actual === undefined : actual !== undefined &&
+		actual.width === raster.width && actual.height === raster.height && actual.source_width === raster.source_width &&
+		actual.source_height === raster.source_height && actual.detail === raster.detail;
+	if (length < 1 || !sameAsset || !sameRaster ||
 		page.source_mime !== first.source_mime || page.revision !== first.revision || page.mime !== first.mime ||
 		page.total_bytes !== first.total_bytes || page.byte_offset !== offset ||
 		page.next_byte_offset !== (next < page.total_bytes ? next : null) ||
@@ -23,14 +33,18 @@ export async function assembleImage(first: ImagePage, client: Pick<JsonlSessionC
 	signal?: AbortSignal, reviewId?: string): Promise<Extract<Content, { type: "image" }>> {
 	const pieces = [checked(first, 0, first)];
 	const pdfPage = first.source_mime === "application/pdf" ? first.page : undefined;
+	const detail = "raster" in first ? first.raster.detail : undefined;
+	const index = "embedded" in first ? first.embedded?.index : undefined;
 	for (let offset = first.next_byte_offset; offset !== null;) {
 		const raw = reviewId === undefined
 			? await client.request("read.file", {
 				path, byte_offset: offset, revision: first.revision,
 				...(pdfPage !== undefined && { page: pdfPage, pdf_mode: "image" }),
+				...(detail !== undefined && { view: "image", detail }),
+				...(index !== undefined && { image_index: index }),
 			}, signal)
 			: await client.request("read.continue", { review_id: reviewId, offset }, signal);
-		const page = parseImagePage(raw, pdfPage);
+		const page = parseImagePage(raw, pdfPage, detail, index);
 		pieces.push(checked(page, offset, first));
 		offset = page.next_byte_offset;
 	}

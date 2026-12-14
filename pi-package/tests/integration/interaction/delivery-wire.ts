@@ -23,7 +23,7 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 	const entry = "approved-directory-fixture.txt";
 	await writeFile(join(root, "directory", entry), "irrelevant fixture");
 	const png = testPng();
-	const image = png.toString("base64");
+	let image: string | undefined;
 	await writeFile(join(root, "report.txt"), note);
 	await writeFile(join(root, "report.png"), png);
 	let seen = 0;
@@ -34,7 +34,15 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 			const current = seen++;
 			assert.equal(req.url, current < 4 ? "/one/v1/chat/completions" : "/two/v1/chat/completions");
 			assert.equal(request.includes(note), current === 1, `text at provider request ${current}`);
-			assert.equal(request.includes(image), current === 2, `image at provider request ${current}`);
+			const received = /data:image\/png;base64,([A-Za-z0-9+/=]+)/u.exec(request)?.[1];
+			if (current === 2) {
+				assert.ok(received);
+				assert.notEqual(received, png.toString("base64"));
+				const bytes = Buffer.from(received, "base64");
+				assert.equal(bytes.readUInt32BE(16), 192);
+				assert.equal(bytes.readUInt32BE(20), 128);
+				image = received;
+			} else assert.equal(received, undefined, `image at provider request ${current}`);
 			assert.equal(request.includes(entry), current === 3, "only one provider request receives the entry");
 			const tools = [
 				{ name: "harmony_read", arguments: JSON.stringify({ path: "report.txt", limit: 1 }) },
@@ -122,6 +130,7 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 			const transcript = await readFile(session, "utf8");
 			assert.ok(transcript.includes("file content was not retained"));
 			assert.ok(transcript.includes("approved directory entries were not retained"));
+			assert.ok(image, "The approved recipient must receive the prepared image");
 			assert.ok(!transcript.includes(note) && !transcript.includes(image) && !transcript.includes(entry));
 		}
 		assert.equal(dialogs, 3);

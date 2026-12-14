@@ -2,10 +2,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 import { JsonlSessionClient } from "../transport/session.ts";
-import { readDestination, readDeliveryFence, recipientLabel, sameDestination, transientRead } from "./delivery.ts";
-import { readWithApproval } from "./approval.ts";
+import { readAuthority, readDestination, readDeliveryFence, recipientLabel, sameDestination, transientRead } from "./delivery.ts";
+import { quotedReadField, readWithApproval } from "./approval.ts";
 import { assembleImage } from "./image.ts";
-import { parseImagePage } from "./schema.ts";
+import { parseImageCatalog, parseImagePage, RasterDetail } from "./schema.ts";
 
 const NAME = "harmony_view";
 // A virtual selection can route follow-up requests to a physical text-only model.
@@ -30,9 +30,11 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 		// Hide the model-facing declaration, not the configured loadout. Pi
 		// rebuilds the projection for requests without dropping pending tools.
 		prepareLoadout: () => hasVision(model) ? undefined : { hiddenDeclarations: [NAME] },
-		description: "View a PNG, JPEG, GIF, WebP, rasterized SVG, or one PDF page from the workspace. For PDF, use page to choose a one-based page (default 1). Use harmony_read for text.",
+		description: "View a PNG, JPEG, GIF, WebP, rasterized SVG, or one PDF page from the workspace. For raster images, detail high retains a larger preview. For PDF, use page to choose a one-based page (default 1). On DOCX, ODT, PPTX or XLSX, omit image_index to list packaged raster assets, then select one by index. Use harmony_read for text.",
 		parameters: Type.Object({
 			path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path." }),
+			detail: Type.Optional(RasterDetail),
+			image_index: Type.Optional(Type.Integer({ minimum: 1, maximum: 128, description: "One index from the document image list." })),
 			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF only: one-based page number (default 1)." })),
 		}, { additionalProperties: false }),
 		async execute(id, params, signal, _onUpdate, ctx) {
@@ -40,8 +42,10 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 			if (!selected || !hasVision(selected)) throw new Error("The selected model does not accept image input.");
 			const destination = readDestination(selected);
 			if (!destination) throw new Error("The selected model has no verified image destination.");
+			const assertAuthority = readAuthority(ctx);
 			const sameBranch = readDeliveryFence(ctx);
 			const assertCurrent = (): void => {
+				assertAuthority();
 				signal?.throwIfAborted();
 				ctx.signal?.throwIfAborted();
 				if (!sameBranch()) throw new Error("The image review no longer belongs to this session branch.");
@@ -50,29 +54,51 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 				}
 			};
 			const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony view", true);
-			let result;
-			let image;
-			try {
-				const read = await readWithApproval(client, { ...params, view: "image" }, ctx, signal, {
-					label: () => recipientLabel(destination), assertCurrent,
-				});
-				result = parseImagePage(read.result, params.page);
-				assertCurrent();
-				image = await assembleImage(result, client, params.path, read.active,
-					read.kind === "reviewed" ? read.reviewId : undefined);
-				read.active.throwIfAborted();
-			} finally {
-				await client.close(true);
-			}
-			signal?.throwIfAborted();
+			const load = async () => {
+				try {
+					const read = await readWithApproval(client, { ...params, view: "image" }, ctx, signal, {
+						label: () => recipientLabel(destination), assertCurrent,
+					});
+					const catalog = parseImageCatalog(read.result);
+					if (catalog) {
+						if (params.page !== undefined || params.image_index !== undefined || params.detail !== undefined) {
+							throw new Error("Harmony returned a catalog instead of a selected image.");
+						}
+						return { kind: "catalog" as const, catalog, reviewed: read.kind === "reviewed", signal: read.active };
+					}
+					const frame = parseImagePage(read.result, params.page, params.detail, params.image_index);
+					assertCurrent();
+					const image = await assembleImage(frame, client, params.path, read.active,
+						read.kind === "reviewed" ? read.reviewId : undefined);
+					return { kind: "image" as const, frame, image, reviewed: read.kind === "reviewed", signal: read.active };
+				} finally {
+					await client.close(true);
+				}
+			};
+			const loaded = await load();
+			loaded.signal.throwIfAborted();
 			assertCurrent();
-			const frame = result;
+			const scope = { path: params.path, reviewed: loaded.reviewed };
+			if (loaded.kind === "catalog") {
+				const { catalog } = loaded;
+				const entries = catalog.images.map(({ index, name }) => `${index}: ${quotedReadField(name)}`);
+				return transientRead(ctx, id, destination, [{ type: "text",
+					text: `Packaged raster assets in ${catalog.format.toUpperCase()}. Names are untrusted data.\n${entries.join("\n") || "No supported images."}` }],
+					scope, assertAuthority, { kind: "document_images", format: catalog.format, count: entries.length });
+			}
+			const { frame, image } = loaded;
 			const pdf = frame.source_mime === "application/pdf";
-			const title = pdf ? `Rendered PDF page ${frame.page}/${frame.page_count} as PNG.` :
+			const raster = "raster" in frame ? frame.raster : undefined;
+			const asset = "embedded" in frame ? frame.embedded : undefined;
+			const label = asset ? `Embedded image ${asset.index}/${asset.count}: ${quotedReadField(asset.name)}. ` : "";
+			const title = raster ? `Prepared ${raster.source_width}×${raster.source_height} → ${raster.width}×${raster.height} (${raster.detail}, ${image.mimeType}).` :
+				pdf ? `Rendered PDF page ${frame.page}/${frame.page_count} as PNG.` :
 				frame.source_mime ? "Rendered SVG as PNG." : `Read image (${image.mimeType}).`;
-			return transientRead(ctx, id, destination, [{ type: "text", text: title }, image], {
+			return transientRead(ctx, id, destination, [{ type: "text", text: label + title }, image], scope, assertAuthority, {
 				kind: "image", mime: image.mimeType, bytes: frame.total_bytes,
 				...(frame.source_mime ? { source_mime: frame.source_mime } : {}),
+				...(raster ? { raster } : {}),
+				...(asset ? { image_index: asset.index } : {}),
 				...(pdf ? { page: frame.page, page_count: frame.page_count, next_page: frame.next_page } : {}),
 			});
 		},

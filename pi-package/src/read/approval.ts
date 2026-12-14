@@ -11,9 +11,10 @@ import { stopTurn } from "../interaction/lifecycle.ts";
 import { decideStanding, saveStanding } from "../permissions/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import type { Destination } from "../interaction/delivery.ts";
+import { RasterDetail } from "./schema.ts";
 
 interface ReadRequest {
-	path: string; view: "text" | "image"; page?: number;
+	path: string; view: "text" | "image"; page?: number; detail?: RasterDetail; image_index?: number;
 	offset?: number; limit?: number; line_byte_offset?: number;
 };
 
@@ -26,6 +27,9 @@ const Review = Type.Object({
 	line_byte_offset: Type.Union([Type.Integer({ minimum: 0, maximum: 16777215 }), Type.Null()]),
 	page: Type.Union([Type.Integer({ minimum: 1, maximum: 1000000 }), Type.Null()]),
 	standing: Type.Optional(StandingScopeSchema),
+	detail: Type.Optional(RasterDetail),
+	image_index: Type.Optional(Type.Integer({ minimum: 1, maximum: 128 })),
+	asset_name: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
 }, { additionalProperties: false });
 interface ReadRecipient { label: () => string; assertCurrent: () => void; destination?: Destination }
 interface ReadResponse { result: unknown; active: AbortSignal }
@@ -38,7 +42,8 @@ export function parseReadReview(value: unknown, input: ReadRequest, workspace: s
 		value.path !== expected || value.workspace !== workspace || value.view !== input.view ||
 		value.offset !== (input.offset ?? 1) || value.limit !== (input.limit ?? 2_000) ||
 		value.line_byte_offset !== (input.line_byte_offset ?? null) || value.page !== (input.page ?? null) ||
-		(value.view === "image" && value.standing !== undefined)) {
+		(value.view === "image" && value.standing !== undefined) || value.detail !== input.detail || value.image_index !== input.image_index ||
+		(value.asset_name !== undefined) !== (input.image_index !== undefined)) {
 		throw new Error("The file review did not match the requested read.");
 	}
 	return value;
@@ -74,10 +79,13 @@ export async function readWithApproval(
 		`Workspace: ${quotedReadField(preview.workspace)}`,
 		`File: ${quotedReadField(preview.path)}`,
 		`Model: ${quotedReadField(recipient.label())}`,
-		...(visual ? ["Mode: visual attachment"] :
+		...(visual ? ["Mode: visual attachment", ...(!preview.page ? [`If raster: ${preview.detail ?? "standard"} detail`] : [])] :
 			[`Line offset: ${preview.offset}; maximum lines: ${preview.limit}`]),
 		...(preview.line_byte_offset === null ? [] : [`Line byte offset: ${preview.line_byte_offset}`]),
-		...(preview.page !== null ? [`PDF page: ${preview.page}`] : ["If PDF: page 1 only"]),
+		...(preview.page !== null ? [/\.(xlsx|pptx?)$/iu.test(input.path) ?
+			`Document section: ${preview.page}` : `PDF page: ${preview.page}`] : ["If PDF: page 1 only"]),
+		...(preview.image_index !== undefined ? [`Embedded image: ${preview.image_index} (${quotedReadField(preview.asset_name ?? "")})`] :
+			visual ? ["For Office packages, list image indices only."] : []),
 		...(grant ? [grant.label, "Always allows future text in this exact range, even if the file contents change."] : []),
 	].join("\n");
 	const choice = await decideStanding(ctx, visual ? "Show this image to the selected model?" : "Send text from this exact file to the selected model?",

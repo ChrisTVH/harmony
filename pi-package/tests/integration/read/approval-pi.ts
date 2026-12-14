@@ -55,8 +55,8 @@ export default function (pi: ExtensionAPI): void {
 			const approved = await read();
 			assert.deepEqual(approved.content, [{type:"text", text:WITHHELD}]);
 			const messages = [{role:"toolResult", toolName:"harmony_read", toolCallId:"file", ...approved}];
-			assert.match(JSON.stringify(projectReadDelivery(messages, operator)), /apricot fixture/);
-			assert.equal(projectReadDelivery(messages, operator), undefined);
+			assert.match(JSON.stringify(await projectReadDelivery(messages, operator)), /apricot fixture/);
+			assert.equal(await projectReadDelivery(messages, operator), undefined);
 			mode = "change";
 			await assert.rejects(read(), /stale_read_review/);
 

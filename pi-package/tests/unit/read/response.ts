@@ -60,3 +60,18 @@ test("multipart images bind canonical bytes, cursor, revision and PDF metadata",
 	assert.throws(() => parseImagePage({ ...raw, mime: "image/jpeg" }, 2), /Invalid/);
 	assert.throws(() => parseImagePage({ ...raw, source_mime: "image/svg+xml" }), /Invalid/);
 });
+
+test("the raster frame must describe the exact requested detail and prepared format", () => {
+	const raw = {
+		kind: "image", mime: "image/png", source_mime: "image/webp",
+		total_bytes: 3, byte_offset: 0, next_byte_offset: null, data: "AAAA",
+		revision: "1:2:3:4:5:6:7:" + "a".repeat(64),
+		raster: { source_width: 1600, source_height: 900, width: 960, height: 540, detail: "standard" },
+	};
+	assert.deepEqual(parseImagePage(raw), raw);
+	assert.throws(() => parseImagePage(raw, undefined, "high"), /raster preparation/);
+	assert.throws(() => parseImagePage({ ...raw, mime: "image/jpeg" }), /raster preparation/);
+	assert.throws(() => parseImagePage({ ...raw, raster: { ...raw.raster, width: 961 } }), /raster preparation/);
+	const { raster: _, ...unprepared } = raw;
+	assert.throws(() => parseImagePage(unprepared), /Invalid Harmony image page/);
+});

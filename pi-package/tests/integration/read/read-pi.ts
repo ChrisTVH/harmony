@@ -68,7 +68,7 @@ export default function (pi: ExtensionAPI) {
 			const call = (params: object, context = ctx) => textTool.execute("read-fixture", params, undefined, undefined, context);
 			const view = async (params: object, context = ctx) => {
 				const result = await viewTool.execute("view-fixture", params, undefined, undefined, context);
-				const projected = projectReadDelivery([{ role: "toolResult", toolName: "harmony_view",
+				const projected = await projectReadDelivery([{ role: "toolResult", toolName: "harmony_view",
 					toolCallId: "view-fixture", details: result.details, content: result.content }], context);
 				assert.ok(projected?.[0]);
 				return { ...result, content: projected[0].content };
@@ -115,9 +115,15 @@ export default function (pi: ExtensionAPI) {
 			try {
 				const vision = { ...ctx, model: visionModel } satisfies ExtensionToolContext;
 				const image = await view({ path: "fixture-image.txt" }, vision);
-				assert.deepEqual(image.content[1], { type: "image", data: png.toString("base64"), mimeType: "image/png" });
-				assert.deepEqual({ ...checked(Type.Object({ kind: Type.String(), mime: Type.String(), bytes: Type.Number() }), image.details), harmony_read_delivery: undefined },
-					{ kind: "image", mime: "image/png", bytes: png.length, harmony_read_delivery: undefined });
+				const prepared = image.content[1];
+				assert.ok(prepared?.type === "image" && prepared.mimeType === "image/png");
+				const bytes = Buffer.from(prepared.data, "base64");
+				assert.notDeepEqual(bytes, png);
+				assert.equal(bytes.readUInt32BE(16), 192);
+				assert.equal(bytes.readUInt32BE(20), 128);
+				const high = await view({ path: "fixture-image.txt", detail: "high" }, vision);
+				assert.match(JSON.stringify(high.content[0]), /192×128.*high/);
+				assert.match(JSON.stringify(image.content[0]), /192×128.*standard/);
 				const textOnly = { ...ctx, model: textModel } satisfies ExtensionToolContext;
 				await assert.rejects(view({ path: "fixture-image.txt" }, textOnly), /does not accept image input/);
 				let modelReads = 0;
@@ -162,7 +168,7 @@ export default function (pi: ExtensionAPI) {
 				assert.equal(checked(Type.Object({ next: Type.Number() }), first.details).next, 3);
 				const tail = await call({ path: "fixture.DOCX", offset: -1 });
 				assert.match(JSON.stringify(tail.content), /Reserva por adelantado 🦀/);
-				await assert.rejects(call({ path: "fixture.DOCX", page: 1 }), /only to PDF/);
+				await assert.rejects(call({ path: "fixture.DOCX", page: 1 }), /invalid_request/);
 				await assert.rejects(call({ path: "malformed.docx" }), /invalid_docx/);
 				console.log("Base Pi → Harmony: DOCX paragraphs, table cells, pagination and error contracts OK");
 			} finally {

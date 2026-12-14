@@ -1,5 +1,8 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { realpathSync, statSync } from "node:fs";
+import { request } from "../transport/request.ts";
+import type { RasterInfo } from "./schema.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { restrictedDelivery, type Transcript, type Destination, type Content } from "../interaction/delivery.ts";
 export { physicalDestination as readDestination, recipientLabel, sameDestination } from "../interaction/delivery.ts";
@@ -69,14 +72,44 @@ export function hasLegacyReadContent(msg: Transcript): boolean {
 		!Value.Check(Unreviewed, msg.details) && msg.content.some((part: unknown) => Value.Check(TextTag, part));
 }
 
-interface VisualMetadata { kind: "image"; mime: string; bytes: number; source_mime?: string; page?: number; page_count?: number; next_page?: number | null }
+interface ImageMetadata { image_index?: number; raster?: RasterInfo; kind: "image"; mime: string; bytes: number; source_mime?: string; page?: number; page_count?: number; next_page?: number | null }
+
+type VisualMetadata = ImageMetadata | { kind: "document_images"; format: string; count: number };
 
 const delivery = restrictedDelivery("harmony_read_delivery", WITHHELD, isSourceResult, hasLegacyReadContent);
 export const hasRestrictedDelivery = delivery.used;
 export const clearReadDelivery = delivery.clear;
 export const readDeliveryFence = delivery.fence;
-export const projectReadDelivery = delivery.project;
+export const projectReadDelivery = delivery.projectChecked;
 
-export function transientRead(ctx: ExtensionContext, callId: string, model: Destination, content: Content[], visual?: VisualMetadata): ReturnType<typeof delivery.stage> {
-	return delivery.stage(ctx, visual ? IMAGE_TOOL : TEXT_TOOL, callId, model, content, visual);
+interface ReadDeliveryScope { path: string; reviewed: boolean }
+
+const PolicyChecked = Type.Object({ checked: Type.Literal(true) }, { additionalProperties: false });
+
+export function readAuthority(ctx: ExtensionContext): () => void {
+	const cwd = ctx.cwd;
+	const canonical = realpathSync(cwd);
+	const identity = statSync(canonical, { bigint: true });
+	const env = ["HARMONY_BIN", "HARMONY_PERMISSION_RULES", "HARMONY_READ_ROOT", "HOME"].map(
+		key => [key, process.env[key]] as const);
+	return () => {
+		const current = statSync(canonical, { bigint: true });
+		if (ctx.cwd !== cwd || realpathSync(cwd) !== canonical ||
+			current.ino !== identity.ino || current.dev !== identity.dev ||
+			env.some(([key, value]) => process.env[key] !== value)) {
+			throw new Error("The file delivery scope changed; request the file again.");
+		}
+	};
+}
+
+export function transientRead(ctx: ExtensionContext, callId: string, model: Destination, content: Content[],
+	scope: ReadDeliveryScope, assertAuthority: () => void, visual?: VisualMetadata): ReturnType<typeof delivery.stageChecked> {
+	const { path, reviewed } = scope;
+	const view = visual ? "image" : "text";
+	return delivery.stageChecked(ctx, visual ? IMAGE_TOOL : TEXT_TOOL, callId, model, content, async () => {
+		assertAuthority();
+		const checked = await request("read.check_delivery", ctx.cwd, ctx.signal, { params: { path, view, reviewed } });
+		assertAuthority();
+		if (!Value.Check(PolicyChecked, checked)) throw new Error("The file delivery policy could not be verified.");
+	}, visual);
 }

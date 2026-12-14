@@ -53,13 +53,13 @@ export default function (pi: ExtensionAPI): void {
 			});
 			Object.defineProperty(op, "model", { get: () => current });
 			const view = tool;
-			const run = async (params: {path: string; page?: number}, context = op) => {
+			const run = async (params: {path: string; page?: number; detail?: "high"}, context = op) => {
 				const result = await view.execute("view", params, undefined, undefined, context);
 				assert.deepEqual(result.content, [{ type: "text", text: WITHHELD }]);
 				const messages = [{ role: "toolResult", toolName: "harmony_view", toolCallId: "view", ...result }];
-				const projected = projectReadDelivery(messages, context);
+				const projected = await projectReadDelivery(messages, context);
 				assert.ok(projected?.[0]);
-				assert.equal(projectReadDelivery(messages, context), undefined);
+				assert.equal(await projectReadDelivery(messages, context), undefined);
 				return { ...result, content: projected[0].content };
 			};
 			await assert.rejects(run({ path: fixture }, { ...op, model: { ...vision, input: ["text"] } }), /does not accept image input/);
@@ -67,8 +67,12 @@ export default function (pi: ExtensionAPI): void {
 			assert.equal(prompts, 0);
 			await assert.rejects(run({ path: fixture }), /read declined/);
 			mode = "approve";
-			const image = await run({ path: fixture });
-			assert.deepEqual(image.content[1], { type: "image", mimeType: "image/png", data: png.toString("base64") });
+			const image = await run({ path: fixture, detail: "high" });
+			const prepared = image.content[1];
+			assert.ok(prepared?.type === "image" && prepared.mimeType === "image/png");
+			assert.notEqual(prepared.data, png.toString("base64"));
+			assert.match(seen.join("\n"), /If raster: high detail/);
+			assert.match(JSON.stringify(image.content[0]), /192×128.*high/);
 			assert.equal(prompts, 2, "multiple frames must only prompt once");
 			assert.match(seen.join("\n"), /fixture\/image-a/);
 			const rendered = await run({ path: pdf, page: 2 });

@@ -34,7 +34,7 @@ interface RestrictedDelivery {
 	fence(ctx: DeliveryContext): () => boolean;
 	stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[], metadata?: object): Receipt;
 	stageChecked(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
-		authorize: () => Promise<void>): Receipt;
+		authorize: () => Promise<void>, metadata?: object): Receipt;
 	project<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): T[] | undefined;
 	projectChecked<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): Promise<T[] | undefined>;
 }
@@ -98,21 +98,23 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 			message.details[marker] === delivery.token && sameDestination(ctx.model, delivery.model) && !ctx.signal?.aborted;
 	}
 
+	function fence(ctx: DeliveryContext): () => boolean {
+		const manager = ctx.sessionManager;
+		const generation = generations.get(manager);
+		const leaf = manager.getLeafId();
+		return () => ctx.sessionManager === manager && generations.get(manager) === generation &&
+			manager.getLeafId() === leaf;
+	}
+
 	return {
 		used: ctx => restrictedHistory.has(ctx.sessionManager),
 		clear(ctx) {
 			pending.delete(ctx.sessionManager);
 			generations.set(ctx.sessionManager, {});
 		},
-		fence(ctx) {
-			const manager = ctx.sessionManager;
-			const generation = generations.get(manager);
-			const leaf = manager.getLeafId();
-			return () => ctx.sessionManager === manager && generations.get(manager) === generation &&
-				manager.getLeafId() === leaf;
-		},
+		fence,
 		stage: (ctx, tool, callId, model, content, metadata) => stage(ctx, tool, callId, model, content, { metadata }),
-		stageChecked: (ctx, tool, callId, model, content, authorize) => stage(ctx, tool, callId, model, content, { authorize }),
+		stageChecked: (ctx, tool, callId, model, content, authorize, metadata) => stage(ctx, tool, callId, model, content, { authorize, metadata }),
 		project: (messages, ctx) => project(messages, ctx, pending.get(ctx.sessionManager)),
 		async projectChecked(messages, ctx) {
 			const manager = ctx.sessionManager;
@@ -120,7 +122,7 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 			if (!delivery?.authorize || !messages.some(msg => isSource(msg) && receiptMatches(msg, ctx, delivery))) {
 				return project(messages, ctx, delivery);
 			}
-			const current = this.fence(ctx);
+			const current = fence(ctx);
 			let approved = false;
 			try {
 				await delivery.authorize();
