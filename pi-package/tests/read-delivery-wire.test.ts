@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { testPng } from "./fixtures/read-png.ts";
+
+const cli = process.env.HARMONY_PI_CLI;
+const note = "Harmony private fixture for the approved recipient only.";
+
+test.skipIf(!cli)("reviewed text and images reach the selected provider but not history or a later provider", async () => {
+	const root = await mkdtemp(join(tmpdir(), "harmony-read-delivery-"));
+	const sessions = join(root, "sessions");
+	await mkdir(sessions);
+	const png = testPng();
+	const image = png.toString("base64");
+	await writeFile(join(root, "report.txt"), note);
+	await writeFile(join(root, "report.png"), png);
+	let seen = 0;
+	let failure: unknown;
+	const server = createServer(async (req, res) => {
+		try {
+			const request = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
+			const current = seen++;
+			assert.equal(req.url, current < 3 ? "/one/v1/chat/completions" : "/two/v1/chat/completions");
+			assert.equal(request.includes(note), current === 1, `text at provider request ${current}`);
+			assert.equal(request.includes(image), current === 2, `image at provider request ${current}`);
+			const tools = [
+				{ name: "harmony_read", arguments: JSON.stringify({ path: "report.txt", limit: 1 }) },
+				{ name: "harmony_view", arguments: JSON.stringify({ path: "report.png" }) },
+			];
+			const chunk = (delta: object, reason: string | null) => `data: ${JSON.stringify({
+				id: "fixture", object: "chat.completion.chunk", created: 1, model: "vision",
+				choices: [{ index: 0, delta, finish_reason: reason }],
+			})}\n\n`;
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			res.end(current < 2 ? chunk({ role: "assistant", tool_calls: [{
+				index: 0, id: `call_receipt_${current}`, type: "function", function: tools[current],
+			}] }, null) + chunk({}, "tool_calls") + "data: [DONE]\n\n"
+				: chunk({ role: "assistant", content: "Verified." }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+		} catch (error) {
+			failure = error;
+			res.writeHead(400);
+			res.end("Fixture failed.");
+		}
+	});
+	await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+	const { port } = server.address() as { port: number };
+	const fixture = fileURLToPath(new URL("./read-delivery-wire-pi.ts", import.meta.url));
+	let dialogs = 0;
+	try {
+		let session: string | undefined;
+		for (const mode of ["initial", "reopen"]) {
+			const child = spawn(process.execPath, [cli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp", "--no-skills",
+				"--no-context-files", "--no-prompt-templates", "-e", fixture, "--session-dir", sessions,
+				"--provider", mode === "initial" ? "harmony-one" : "harmony-two", "--model", "vision", ...(session ? ["--session", session] : [])], {
+				cwd: root, stdio: ["pipe", "pipe", "inherit"],
+				env: { HOME: root, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
+					HARMONY_BIN: process.env.HARMONY_BIN ?? resolve("target/debug/harmony"),
+					HARMONY_PERMISSION_RULES: JSON.stringify({rules: [
+						{action:"read", resource:"report.txt", effect:"ask"}, {action:"view", resource:"report.png", effect:"ask"},
+					]}),
+					HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${port}`,
+				},
+			});
+			const closed = once(child, "close");
+			const watchdog = setTimeout(() => child.kill("SIGKILL"), 15_000);
+			const lines = createInterface({ input: child.stdout });
+			const send = (event: object) => child.stdin.write(JSON.stringify(event) + "\n");
+			try {
+				send({ type: "prompt", id: mode, message: "Run the offline fixture." });
+				let settled = false;
+				for await (const line of lines) {
+					let event;
+					try { event = JSON.parse(line); } catch { continue; }
+					if (event.type === "agent_settled") { settled = true; break; }
+					if (event.type !== "extension_ui_request" || event.method !== "select") continue;
+					assert.equal(mode, "initial");
+					assert.equal(event.timeout, undefined);
+					let value: string;
+					if (event.options.includes("Next page")) value = "Next page";
+					else {
+						dialogs++;
+						value = event.options.find((option: string) => option.endsWith("once"));
+						assert.ok(value);
+					}
+					send({ type: "extension_ui_response", id: event.id, value });
+				}
+				if (failure) throw failure;
+				assert.ok(settled);
+			} finally {
+				clearTimeout(watchdog);
+				lines.close();
+				child.stdin.end();
+				const stop = setTimeout(() => child.kill("SIGKILL"), 2000);
+				await closed;
+				clearTimeout(stop);
+			}
+			const files = (await readdir(sessions)).filter(name => name.endsWith(".jsonl"));
+			assert.equal(files.length, 1);
+			session = join(sessions, files[0]!);
+			const transcript = await readFile(session, "utf8");
+			assert.ok(transcript.includes("file content was not retained"));
+			assert.ok(!transcript.includes(note) && !transcript.includes(image));
+		}
+		assert.equal(dialogs, 2);
+		assert.equal(seen, 4);
+	} finally {
+		server.close();
+		server.closeAllConnections();
+		await rm(root, { recursive: true, force: true });
+	}
+}, 37_000);

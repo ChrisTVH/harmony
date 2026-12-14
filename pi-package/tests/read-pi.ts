@@ -3,6 +3,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import read from "../extensions/read.ts";
+import { projectReadDelivery } from "../src/read/delivery.ts";
 import { testDocx } from "./fixtures/read-docx.ts";
 import { testPdf } from "./fixtures/read-pdf.ts";
 import { testPng } from "./fixtures/read-png.ts";
@@ -59,7 +60,13 @@ export default function (pi: ExtensionAPI) {
 			assert.deepEqual(pi.getActiveTools(), ["harmony_read"], "manual exclusion must survive model changes");
 			console.log("Base Pi → Harmony: vision → text → vision updates tool exposure");
 			const call = (params: object, context = ctx) => textTool.execute("read-fixture", params, undefined, undefined, context);
-			const view = (params: object, context = ctx) => viewTool.execute("view-fixture", params, undefined, undefined, context);
+			const view = async (params: object, context = ctx) => {
+				const result = await viewTool.execute("view-fixture", params, undefined, undefined, context);
+				const projected = projectReadDelivery([{ role: "toolResult", toolName: "harmony_view",
+					toolCallId: "view-fixture", details: result.details, content: result.content }], context);
+				assert.ok(projected?.[0]);
+				return { ...result, content: projected[0].content };
+			};
 			const first = await call({ path: "note.txt", limit: 1 });
 			assert.deepEqual(first.content, [{ type: "text", text: "1: first\n[Continue reading with offset: 2]" }]);
 			const tail = await call({ path: "note.txt", offset: -1 });
@@ -102,7 +109,8 @@ export default function (pi: ExtensionAPI) {
 				const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
 				const image = await view({ path: "fixture-image.txt" }, vision);
 				assert.deepEqual(image.content[1], { type: "image", data: png.toString("base64"), mimeType: "image/png" });
-				assert.deepEqual(image.details, { kind: "image", mime: "image/png", bytes: png.length });
+				assert.deepEqual({ ...(image.details as object), harmony_read_delivery: undefined },
+					{ kind: "image", mime: "image/png", bytes: png.length, harmony_read_delivery: undefined });
 				const textOnly = { ...ctx, model: { ...ctx.model, input: ["text"] } } as ExtensionContext;
 				await assert.rejects(view({ path: "fixture-image.txt" }, textOnly), /does not accept image input/);
 				let modelReads = 0;

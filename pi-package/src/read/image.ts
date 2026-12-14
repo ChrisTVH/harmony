@@ -50,14 +50,16 @@ function checked(page: ImagePage, offset: number, first: ImagePage): Buffer {
 }
 
 export async function assembleImage(
-	first: ImagePage, client: JsonlSessionClient, path: string, signal?: AbortSignal,
+	first: ImagePage, client: JsonlSessionClient, path: string, signal?: AbortSignal, reviewId?: string,
 ) {
 	const pieces = [checked(first, 0, first)];
 	for (let offset = first.next_byte_offset; offset !== null;) {
-		const page = await client.request("read.file", {
-			path, byte_offset: offset, revision: first.revision,
-			...(first.source_mime === "application/pdf" && { page: first.page, pdf_mode: "image" }),
-		}, signal);
+		const page = reviewId === undefined
+			? await client.request("read.file", {
+				path, byte_offset: offset, revision: first.revision,
+				...(first.source_mime === "application/pdf" && { page: first.page, pdf_mode: "image" }),
+			}, signal)
+			: await client.request("read.continue", { review_id: reviewId, offset }, signal);
 		if (!isImage(page)) throw new Error("Invalid Harmony image continuation.");
 		pieces.push(checked(page, offset, first));
 		offset = page.next_byte_offset;

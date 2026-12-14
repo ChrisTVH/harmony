@@ -1,0 +1,16 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import interaction from "../extensions/interaction.ts";
+import read from "../extensions/read.ts";
+
+export default function (pi: ExtensionAPI) {
+	interaction(pi);
+	read(pi);
+	for (const side of ["one", "two"]) {
+		pi.registerProvider(`harmony-${side}`, {
+			baseUrl: `${process.env.HARMONY_FIXTURE_ORIGIN}/${side}/v1`,
+			apiKey: "offline-fixture", api: "openai-completions",
+			models: [{ id: "vision", name: "Fixture Vision", reasoning: false, input: ["text","image"],
+				cost: { input:0, output:0, cacheRead:0, cacheWrite:0 }, contextWindow:8192, maxTokens:1024 }],
+		});
+	}
+}

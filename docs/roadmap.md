@@ -36,8 +36,13 @@ a tool selection, not sandboxing; keep trusted-workspace opt-ins explicit.
 approve the exact HTTPS URL before network activity. HTML text reading does
 not run code or load resources.
 
-[Operator questions](question.md) use Pi's selection and input UI and are
-separate from security approvals.
+[Permissions](permissions.md) covers ordered local rules and cancellable,
+untimed approvals in Pi. [Questions](question.md) shares the interaction
+lifecycle, with a multipage form and explicit submission, but cannot
+authorize another tool. A trusted launcher may select a named primary
+permission profile.
+Secondary-agent execution still requires OS-enforced scopes and must not
+inherit approvals or credentials by default.
 
 The [session plan](plan.md) follows Pi's active branch. It restores from
 session entries when reopening or navigating, and is separate from operator

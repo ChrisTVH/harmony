@@ -157,3 +157,23 @@ OpenCode recognizes PDF by its header and attaches the original document (up to
 page, because Pi 1.10's extension result contract
 (`AgentToolResult` in `packages/agent/src/types.ts`) carries text and images. Native PDF, audio and video attachments would require
 a different host integration.
+
+
+## Exact file and page approvals
+
+When policy asks about a specific file, Pi can present a one-use approval
+for a text request, an image, or one PDF page. The dialog shows the file,
+range or page, and the selected model and endpoint, not file contents.
+A subsequent PDF page requires a new approval, but the fragments of one
+approved page share its review. Harmony refuses changed files; Pi
+withholds content if the model changes around an approved delivery.
+
+Approved text and visual attachments reach the approved model from
+memory. Harmony keeps a receipt instead of the raw result in Pi history.
+This does not erase content from older sessions, retract data a provider
+already received, or prevent the model from quoting it in an answer.
+
+A visual operation requires both `read` and `view`. Named profiles
+must add an explicit `view` decision. Ancestors still need existing
+permission. Recursive discovery does not prompt. See
+[permissions](permissions.md) for scope and migration behavior.
