@@ -1,10 +1,11 @@
-import { evidenceRevision, reviewRevision, type Candidate } from "./artifact.ts";
+import { evidenceRevision, reviewRevision, type Candidate, type EvidenceFile } from "./artifact.ts";
+import type { JsonCheckRunner } from "./checks.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 import type { Destination } from "../interaction/delivery.ts";
 import { sameSecondaryEndpoint, type Definition, type Endpoint } from "./config.ts";
 import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
 
-export interface Snapshot { path: string; text: string }
+export type Snapshot = EvidenceFile;
 export interface Owner { manager: object; cwd: string; model: Destination }
 export type Intent = { kind: "analysis" } | { kind: "propose"; targets: readonly string[] } |
 	{ kind: "review"; candidate: Candidate };
@@ -27,6 +28,7 @@ export class SecondaryJob {
 	private readonly messages: Message[];
 	private readonly cancelled = new AbortController();
 	private readonly calls = new Set<string>();
+	private readonly checked = new Set<number>();
 	private remaining = MAX_STEPS;
 	private asked = false;
 	readonly agent: string;
@@ -36,7 +38,8 @@ export class SecondaryJob {
 
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
 		definition: Definition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
-		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace) {
+		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace,
+		private readonly jsonIndices: readonly number[] = []) {
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
 		this.evidence = evidenceRevision(snapshots);
@@ -53,7 +56,10 @@ export class SecondaryJob {
 				definition.instructions,
 			].join("\n") },
 			{ role: "user", content: JSON.stringify({
-				task, snapshots: snapshots.map(({ path }, index) => ({ index: index + 1, path })),
+				task, snapshots: snapshots.map(({ path, disclose }, index) => ({
+					index: index + 1, path, access: disclose === false ? "json-check-only" : "read",
+				})),
+				...(jsonIndices.length ? { json_check_snapshots: jsonIndices } : {}),
 				...(intent.kind === "propose" ? { proposal_targets: intent.targets } : {}),
 				...(intent.kind === "review" ? { proposal: { id: intent.candidate.id, patch: intent.candidate.patch } } : {}),
 			}) },
@@ -86,7 +92,7 @@ export class SecondaryJob {
 	}
 
 	public async wait(signal: AbortSignal, provider: Provider = askSecondary,
-		assertCurrent: () => void | Promise<void> = () => {}): Promise<Result> {
+		assertCurrent: () => void | Promise<void> = () => {}, checkJson?: JsonCheckRunner): Promise<Result> {
 		if (this.phase.kind === "awaiting_operator") return { kind: "awaiting_operator", question: this.phase.question };
 		if (this.phase.kind !== "ready") throw new Error("The secondary is not available to wait.");
 		const active = AbortSignal.any([signal, this.cancelled.signal, AbortSignal.timeout(SLICE_MS)]);
@@ -97,8 +103,12 @@ export class SecondaryJob {
 				this.remaining--;
 				active.throwIfAborted();
 				await assertCurrent();
+				active.throwIfAborted();
+				const canContinue = this.remaining > 0;
 				const reply = await provider(this.endpoint, this.messages, active, {
-					read: this.snapshots.length > 0, question: this.mayAsk && !this.asked,
+					read: canContinue && this.snapshots.some(snapshot => snapshot.disclose !== false),
+					question: canContinue && this.mayAsk && !this.asked,
+					...(canContinue && checkJson && this.jsonIndices.some(index => !this.checked.has(index)) ? { jsonCheck: true } : {}),
 				});
 				active.throwIfAborted();
 				await assertCurrent();
@@ -106,19 +116,32 @@ export class SecondaryJob {
 					this.close();
 					return { kind: "completed", text: reply.text };
 				}
+				if (!canContinue) throw new Error("The last secondary turn requires a final answer, not a tool call.");
 				if (this.calls.has(reply.call.id)) throw new Error("The secondary repeated a tool call ID.");
 				this.calls.add(reply.call.id);
 				this.messages.push({ role: "assistant", content: null, tool_calls: [reply.call] });
 				if (reply.kind === "question") {
-					if (!this.mayAsk || this.asked || this.remaining === 0) throw new Error("The secondary question budget was exhausted.");
+					if (!this.mayAsk || this.asked) throw new Error("The secondary question budget was exhausted.");
 					this.asked = true;
 					this.phase = { kind: "awaiting_operator", call: reply.call, question: reply.question };
 					return { kind: "awaiting_operator", question: reply.question };
 				}
 				const snapshot = this.snapshots[reply.index - 1];
 				if (!snapshot) throw new Error("The secondary requested an unapproved snapshot.");
-				this.messages.push({ role: "tool", tool_call_id: reply.call.id,
-					content: JSON.stringify({ kind: "untrusted_file_data", ...snapshot }) });
+				if (reply.kind === "json-check") {
+					if (!checkJson || !this.jsonIndices.includes(reply.index) || this.checked.has(reply.index)) {
+						throw new Error("The secondary requested an unapproved or repeated JSON check.");
+					}
+					const receipt = await checkJson(reply.index, snapshot, active);
+					active.throwIfAborted();
+					await assertCurrent();
+					this.checked.add(reply.index);
+					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(receipt) });
+				} else {
+					if (snapshot.disclose === false) throw new Error("The snapshot was approved for a check, not reading.");
+					this.messages.push({ role: "tool", tool_call_id: reply.call.id,
+						content: JSON.stringify({ kind: "untrusted_file_data", path: snapshot.path, text: snapshot.text }) });
+				}
 			}
 			throw new Error("The secondary turn budget was exhausted.");
 		} catch (cause) {

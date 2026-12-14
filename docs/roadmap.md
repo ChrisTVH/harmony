@@ -36,10 +36,9 @@ inherit the primary's conversation or credentials.
 1. Extend [Patch confinement](patch.md#optional-confinement-on-a-dedicated-tmpfs)
    beyond dedicated tmpfs if a suitable boundary is available. Ordinary
    project directories still require a trusted workspace.
-2. Implement a narrowly scoped built-in check on sealed evidence, following
-   the [read-only check evaluation](secondary-checks.md). Keep external
-   checks and brokered application separate; textual review does not
-   authorize either effect.
+2. The [native JSON syntax check](secondary-checks.md) works on approved
+   snapshots. Evaluate external validators and brokered application
+   separately; neither is exposed by textual review.
 3. Treat persistent goals and automation as separate work, not features of
    a branch checklist.
 

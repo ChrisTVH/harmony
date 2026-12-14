@@ -49,6 +49,7 @@ changed. Verify the workspace before retrying.
 | `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect and apply patches](patch.md). |
 | `terminal.exec_command`, `terminal.prepare`, `terminal.exec_prepared`, `terminal.discard_prepared`, `terminal.write_stdin` | [Manage command sessions](terminal.md). |
 | `read.delegated` | Capture one plain UTF-8 snapshot using the named primary policy without saved grants. See [secondary agents](secondary.md). |
+| `checks.json_syntax` | Check caller-supplied JSON text without opening files. See the [native check contract](secondary-checks.md#native-jsonsyntax-contract). |
 | `websearch.providers`, `websearch.query` | [List providers or search](websearch.md). |
 | `webfetch.prepare`, `webfetch.get`, `webfetch.next` | [Review a URL, fetch it, and page its response](webfetch.md). |
 

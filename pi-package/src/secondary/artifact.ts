@@ -3,7 +3,7 @@ import { parsePatchSyntax } from "../patch/schema.ts";
 
 export const MAX_PROPOSAL_BYTES = 4096;
 
-export interface EvidenceFile { path: string; text: string }
+export interface EvidenceFile { path: string; text: string; disclose?: false }
 
 export interface Candidate {
 	readonly id: string;
@@ -17,7 +17,7 @@ function digest(value: unknown): string {
 }
 
 export function evidenceRevision(files: readonly EvidenceFile[]): string {
-	return digest(files.map(({ path, text }, index) => [index + 1, path, text]));
+	return digest(files.map(({ path, text, disclose }, index) => [index + 1, path, text, disclose !== false]));
 }
 
 export function exactSecondaryPath(path: string): boolean {

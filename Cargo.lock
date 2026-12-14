@@ -394,6 +394,7 @@ dependencies = [
 name = "harmony"
 version = "0.0.0"
 dependencies = [
+ "harmony-checks",
  "harmony-core",
  "harmony-discovery",
  "harmony-patch",
@@ -402,6 +403,15 @@ dependencies = [
  "harmony-terminal",
  "harmony-webfetch",
  "harmony-websearch",
+ "serde_json",
+]
+
+[[package]]
+name = "harmony-checks"
+version = "0.0.0"
+dependencies = [
+ "harmony-core",
+ "serde",
  "serde_json",
 ]
 

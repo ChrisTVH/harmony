@@ -84,7 +84,7 @@ configuration does not enable the tool.
 
 | Action | Input | Behavior |
 | --- | --- | --- |
-| start | task; agent (required in selectable mode); optional files; either proposal_targets or candidate_id | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
+| start | task; agent (required in selectable mode); optional files, json_check_snapshots and json_read_snapshots; either proposal_targets or candidate_id | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
 | wait | job_id | Run the job until completion or a question. It requests an approved snapshot by index, not by a live path. |
 | resume | job_id | Open the pending question in Pi. Pi shows the approved profile, endpoint and model receiving the answer. Only the operator can supply it; it stays in memory and grants no permissions. Use wait to continue. |
 | cancel | job_id | Discard the job and its private context. Aborting a running turn also cancels the model request. |
@@ -145,6 +145,8 @@ session, working directory, model, and unchanged launch scope. It is
 not restored from a tool receipt and is dropped on branch or model
 changes, cancellation, and observed revocation.
 
-[Named checks and brokered application](secondary-effects.md) remain
-design work. These jobs never execute commands, apply proposals, or
-authorize any later write.
+A selectable profile can opt into the [native JSON syntax check](secondary-checks.md).
+Checked snapshots are validation-only unless the job explicitly requests
+and the operator approves text access too.
+External checks and brokered application remain design work. These jobs
+never execute commands, apply proposals, or authorize any later write.

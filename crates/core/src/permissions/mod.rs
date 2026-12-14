@@ -20,6 +20,7 @@ const ACTIONS: &[(&str, Effect)] = &[
     ("delegate", Effect::Ask),
     ("delegate.propose", Effect::Ask),
     ("delegate.review", Effect::Ask),
+    ("delegate.check", Effect::Ask),
     ("status", Effect::Allow),
     ("patch.syntax", Effect::Allow),
     ("plan.read", Effect::Allow),

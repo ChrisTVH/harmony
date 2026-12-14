@@ -106,3 +106,68 @@ test("revocation between provider replies closes the job before additional discl
 	assert.equal(calls, 1);
 	await assert.rejects(job.wait(signal), /not available/);
 });
+
+test("a JSON check cannot touch an unapproved snapshot index", async () => {
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Check a snapshot",
+		[{ path: "public.txt", text: "{}" }, { path: "other.txt", text: "{}" }], false,
+		{ kind: "analysis" }, undefined, [1]);
+	const call: ToolCall = { id: "json", type: "function", function: { name: "check_snapshot_json", arguments: '{"index":2}' } };
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, _messages, _signal, available) => {
+		assert.equal(available.jsonCheck, true);
+		return { kind: "json-check", index: 2, call };
+	}, undefined, async () => assert.fail("an unapproved index cannot reach the checker")), /without a usable answer/);
+});
+
+test("revocation after JSON validation withholds the receipt from the worker", async () => {
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Check a snapshot",
+		[{ path: "public.txt", text: "{}" }], false, { kind: "analysis" }, undefined, [1]);
+	const call: ToolCall = { id: "json", type: "function", function: { name: "check_snapshot_json", arguments: '{"index":1}' } };
+	let revoked = false;
+	let turns = 0;
+	const signal = new AbortController().signal;
+	await assert.rejects(job.wait(signal, async () => {
+		turns++;
+		return { kind: "json-check", index: 1, call };
+	}, () => {
+		if (revoked) throw new Error("Revoked");
+	}, async (index, file) => {
+		assert.equal(index, 1);
+		assert.equal(file.text, "{}");
+		revoked = true;
+		return { check: "json.syntax", version: 1, index, input_digest: "fixture", result: { status: "valid" } };
+	}), /without a usable answer/);
+	assert.equal(turns, 1);
+	await assert.rejects(job.wait(signal), /not available/);
+});
+
+test("JSON-only evidence cannot be read even when other snapshots are readable", async () => {
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Use the authorized check",
+		[{ path: "private.json", text: '{"marker":"local-only"}', disclose: false }, { path: "public.txt", text: "readable" }],
+		false, { kind: "analysis" }, undefined, [1]);
+	const call: ToolCall = { id: "read", type: "function", function: { name: "read_snapshot", arguments: '{"index":1}' } };
+	let calls = 0;
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, messages, _signal, available) => {
+		calls++;
+		assert.equal(available.read, true);
+		assert.equal(available.jsonCheck, true);
+		assert.doesNotMatch(JSON.stringify(messages), /local-only/);
+		return { kind: "read", index: 1, call };
+	}, undefined, async () => assert.fail("read cannot invoke a validation")), /without a usable answer/);
+	assert.equal(calls, 1);
+});
+
+test("the last model turn exposes no tools and never starts a JSON check", async () => {
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Finish within budget",
+		[{ path: "public.json", text: "{}" }], true, { kind: "analysis" }, undefined, [1]);
+	let calls = 0;
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, _messages, _signal, available) => {
+		calls++;
+		const last = calls === 6;
+		assert.deepEqual(available, last ? { read: false, question: false } : { read: true, question: true, jsonCheck: true });
+		const call: ToolCall = { id: "turn-" + calls, type: "function", function: {
+			name: last ? "check_snapshot_json" : "read_snapshot", arguments: '{"index":1}',
+		} };
+		return { kind: last ? "json-check" : "read", index: 1, call };
+	}, undefined, async () => assert.fail("no check may run without a continuation turn")), /without a usable answer/);
+	assert.equal(calls, 6);
+});

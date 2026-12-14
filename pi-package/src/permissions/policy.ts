@@ -2,7 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { request } from "../transport/request.ts";
 import { parsePolicyDecision, type PolicyDecision } from "./schema.ts";
 
-export type Action = "delegate" | "delegate.propose" | "delegate.review" | "question" | "patch.syntax" | "patch.apply" | "terminal.exec" | "terminal.input" | "web.fetch" | "web.search" | "plan.read" | "plan.write";
+export type Action = "delegate" | "delegate.propose" | "delegate.review" | "delegate.check" | "question" | "patch.syntax" | "patch.apply" | "terminal.exec" | "terminal.input" | "web.fetch" | "web.search" | "plan.read" | "plan.write";
 export type Effect = PolicyDecision["effect"];
 
 export async function policyDecision(ctx: Pick<ExtensionContext, "cwd">, action: Action, resources: readonly string[],

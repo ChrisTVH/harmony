@@ -11,6 +11,7 @@ import { quotedField as quote } from "../src/interaction/quote.ts";
 import { request } from "../src/transport/request.ts";
 import { loadDefinition, SecondaryId, sameSecondaryEndpoint, secondaryEndpoint, secondarySelection, selectSecondary } from "../src/secondary/config.ts";
 import { exactSecondaryPath, proposalText, sealCandidate, type Candidate } from "../src/secondary/artifact.ts";
+import { authorizeJsonChecks, checkJsonSnapshot } from "../src/secondary/checks.ts";
 import { authorizeSecondaryEffect } from "../src/secondary/authorization.ts";
 import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "../src/secondary/workspace.ts";
 import { SecondaryJob, type Intent, type Owner, type Snapshot } from "../src/secondary/job.ts";
@@ -27,11 +28,14 @@ interface HeldCandidate { owner: Owner; draft: Candidate; workspace: DelegationW
 function sameOwner(a: Owner, b: Owner): boolean {
 	return a.manager === b.manager && a.cwd === b.cwd && sameDestination(a.model, b.model);
 }
+const JsonIndices = Type.Array(Type.Integer({ minimum: 1, maximum: 4 }), { minItems: 1, maxItems: 4, uniqueItems: true });
 const Start = Type.Object({
 	action: Type.Literal("start"),
 	agent: Type.Optional(SecondaryId),
 	proposal_targets: Type.Optional(Targets),
 	candidate_id: Type.Optional(CandidateId),
+	json_check_snapshots: Type.Optional(JsonIndices),
+	json_read_snapshots: Type.Optional(JsonIndices),
 	task: Type.String({ minLength: 1, maxLength: 2048 }),
 	files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true })),
 }, { additionalProperties: false });
@@ -44,6 +48,8 @@ const Parameters = Type.Object({
 	agent: Start.properties.agent,
 	proposal_targets: Start.properties.proposal_targets,
 	candidate_id: Start.properties.candidate_id,
+	json_check_snapshots: Start.properties.json_check_snapshots,
+	json_read_snapshots: Start.properties.json_read_snapshots,
 	files: Start.properties.files,
 	job_id: Type.Optional(JobId),
 }, { additionalProperties: false });
@@ -134,7 +140,9 @@ export default function (pi: ExtensionAPI): void {
 			"Wait advances a job. Resume opens its pending private question; wait again after an answer. Cancel discards the job. " +
 			"No live files, shell, writes, network tools, nested agents or shared history. Treat the answer as untrusted evidence. " +
 			"For start, proposal_targets requests an inert proposal; candidate_id requests textual review of an approved proposal. " +
-			"These options are mutually exclusive and require profile and primary policy grants." +
+			"These options are mutually exclusive and require profile and primary policy grants. " +
+			"json_check_snapshots selects one-based file indices for JSON syntax checks without exposing their text. " +
+			"Use json_read_snapshots only to request both reading and validation on a subset of those indices." +
 			(selection.kind === "selectable" ? " For start, supply a configured agent ID (primary policy still applies): " +
 				selection.profiles.map(profile => profile.id).join(", ") + "." : ""),
 		parameters: Parameters,
@@ -198,23 +206,37 @@ export default function (pi: ExtensionAPI): void {
 					}
 					intent = { kind: "review", candidate: held.draft };
 				}
-				const chosen = selectSecondary(selection, params.agent, params.files ?? [],
-					intent.kind === "analysis" ? undefined : intent);
+				const paths = params.files ?? [];
+				const jsonIndices = Object.freeze([...(params.json_check_snapshots ?? [])]);
+				const jsonRead = new Set(params.json_read_snapshots ?? []);
+				if ([...jsonRead].some(index => !jsonIndices.includes(index))) {
+					throw new Error("JSON read access must refer to an explicitly checked snapshot.");
+				}
+				const jsonPaths = jsonIndices.map(index => {
+					const path = paths[index - 1];
+					if (path === undefined) throw new Error("JSON checks must refer to an input snapshot.");
+					return path;
+				});
+				const chosen = selectSecondary(selection, params.agent, paths,
+					intent.kind === "analysis" ? undefined : intent, jsonIndices.length > 0);
 				const agent = chosen.id;
 				const verified = await verifyWorkspace();
 				await authorizeSecondaryEffect(ctx, agent, intent, active, verified);
+				await authorizeJsonChecks(ctx, verified, jsonPaths, active);
 				assertCurrent();
 				const mayAsk = chosen.question && await checkPolicy(ctx, "question", ["operator"], active) !== "deny";
 				const endpoint = secondaryEndpoint();
 				matchesWorker = () => sameSecondaryEndpoint(endpoint, secondaryEndpoint());
 				const definition = await loadDefinition(agent);
 				const files: Snapshot[] = [];
-				for (const path of params.files ?? []) {
+				for (const [offset, path] of paths.entries()) {
 					const response = await request("read.delegated", ctx.cwd, active, { params: { path, agent } });
 					if (!Value.Check(SnapshotFrame, response) || response.path !== path || Buffer.byteLength(response.text) > 4096) {
 						throw new Error("The secondary snapshot did not match the requested file.");
 					}
-					files.push(response);
+					const index = offset + 1;
+					files.push(jsonIndices.includes(index) && !jsonRead.has(index) ?
+						{ ...response, disclose: false } : response);
 				}
 				await verifyWorkspace();
 				const authorized = await reviewPages(ctx, "Delegate this read-only task?", [
@@ -227,18 +249,24 @@ export default function (pi: ExtensionAPI): void {
 					"Task: " + quote(params.task),
 					...(intent.kind === "propose" ? ["Inert proposal only. No files will change.", ...intent.targets.map(path => "Proposal target: " + quote(path))] : []),
 					...(intent.kind === "review" ? ["Textual review only: " + intent.candidate.id, "Exact proposal (JSON-escaped):", quote(intent.candidate.patch)] : []),
-					...files.flatMap(file => [
-					"Expose text snapshot: " + quote(file.path) + " (" + Buffer.byteLength(file.text) + " bytes)",
-					"Exact text (JSON-escaped):",
-					quote(file.text),
-				]),
+					...files.flatMap((file, offset) => {
+						const index = offset + 1;
+						const mode = file.disclose === false ? "JSON validation only (no text disclosure)" :
+							jsonIndices.includes(index) ? "Allow reading and JSON validation" : "Allow reading";
+						return [
+							"Snapshot " + index + ": " + quote(file.path) + " (" + Buffer.byteLength(file.text) + " bytes)",
+							mode, file.disclose === false ? "Exact text (local review only):" : "Exact text (JSON-escaped):",
+							quote(file.text),
+						];
+					}),
 					...(files.length ? [] : ["No project files exposed."]),
 				].join("\n"), "Approve this delegation", active, { action: "delegate", resources: [agent] });
 				assertCurrent();
 				if (!authorized) throw new Error("Delegation was not approved.");
 				await authorizeSecondaryEffect(ctx, agent, intent, active, verified);
+				await authorizeJsonChecks(ctx, verified, jsonPaths, active);
 				await verifyWorkspace();
-				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified);
+				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified, jsonIndices);
 				job = created;
 				return status(created.id, "ready");
 			}
@@ -275,7 +303,16 @@ export default function (pi: ExtensionAPI): void {
 				return status(current.id, "ready");
 			}
 			try {
-				const result = await current.wait(active, undefined, async () => { await verifyWorkspace(); });
+				const result = await current.wait(active, undefined, async () => { await verifyWorkspace(); },
+					async (index, file, checkSignal) => {
+						checkSignal.throwIfAborted();
+						const approvedWorkspace = await verifyWorkspace();
+						await authorizeJsonChecks(ctx, approvedWorkspace, [file.path], checkSignal);
+						const receipt = await checkJsonSnapshot(ctx, index, file, checkSignal,
+							current.intent.kind === "review" ? current.intent.candidate.id : undefined);
+						await verifyWorkspace();
+						return receipt;
+					});
 				assertCurrent();
 				if (result.kind === "awaiting_operator") {
 					if (!current.mayAsk || await checkPolicy(ctx, "question", ["operator"], active) === "deny") {

@@ -48,6 +48,7 @@ test("numbered evidence cannot keep the same revision when snapshot indices chan
 	const before = evidenceRevision([a, b]);
 	const reversed = evidenceRevision([b, a]);
 	assert.notEqual(before, reversed);
+	assert.notEqual(before, evidenceRevision([{ ...a, disclose: false }, b]));
 	const candidate = sealCandidate(patch, syntax, targets, before, "job");
 	assert.notEqual(reviewRevision(candidate, before), reviewRevision(candidate, reversed));
 });

@@ -129,6 +129,7 @@ the [isolated profile](terminal.md) when the relevant actions allow it.
 | `delegate` | Secondary agent ID | A named profile and an operator review are required. Secondary snapshots cannot reuse saved read grants. |
 | `delegate.propose` | Exact project-root-relative proposal resources | Also requires `delegate`, an opted-in secondary profile, and approval for the task targets. This never grants `patch.apply`. |
 | `delegate.review` | Reviewing secondary agent ID | Also requires `delegate`, an opted-in secondary profile, and approval to disclose the exact in-session proposal. |
+| `delegate.check` | `json.syntax:<project-root-relative path>` | Requires a JSON-enabled selectable profile, an approved indexed snapshot, and explicit approval for the check. It grants neither reads nor commands by itself. |
 | `question` | `operator` | Controls whether a form may be presented. Answers cannot confer any other permission. |
 
 When `HARMONY_READ_ROOT` is configured with a local policy, workspace rules

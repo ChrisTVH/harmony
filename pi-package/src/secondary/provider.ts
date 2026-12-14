@@ -6,7 +6,7 @@ const MAX_RESPONSE = 32 * 1024;
 const MAX_REQUEST = 80 * 1024;
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
-		name: Type.Union([Type.Literal("read_snapshot"), Type.Literal("ask_operator")]),
+		name: Type.Union([Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json")]),
 		arguments: Type.String({ maxLength: 2048 }),
 	}) });
 const Response = Type.Object({ choices: Type.Tuple([Type.Object({
@@ -19,6 +19,7 @@ const Response = Type.Object({ choices: Type.Tuple([Type.Object({
 const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 }) }, { additionalProperties: false });
 const QuestionArgs = Type.Object({ question: Type.String({ minLength: 1, maxLength: 400 }) }, { additionalProperties: false });
 const Tools = [
+	{ type: "function", function: { name: "check_snapshot_json", description: "Validate one approved numbered JSON snapshot. Returns a typed syntax result, not file content.", parameters: SnapshotArgs } },
 	{ type: "function", function: { name: "read_snapshot", description: "Read a sealed input snapshot by its index, not a live file.", parameters: SnapshotArgs } },
 	{ type: "function", function: { name: "ask_operator", description: "Pause for one operator answer. This cannot authorize any other effect.", parameters: QuestionArgs } },
 ];
@@ -26,7 +27,7 @@ const Tools = [
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: "read_snapshot" | "ask_operator"; arguments: string };
+	function: { name: "read_snapshot" | "ask_operator" | "check_snapshot_json"; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user"; content: string }
@@ -34,7 +35,7 @@ export type Message =
 	| { role: "tool"; tool_call_id: string; content: string };
 export type Reply =
 	| { kind: "answer"; text: string }
-	| { kind: "read"; call: ToolCall; index: number }
+	| { kind: "read" | "json-check"; call: ToolCall; index: number }
 	| { kind: "question"; call: ToolCall; question: string };
 
 export function parseReply(value: unknown): Reply {
@@ -50,6 +51,9 @@ export function parseReply(value: unknown): Reply {
 	switch (call.function.name) {
 		case "read_snapshot":
 			if (Value.Check(SnapshotArgs, args)) return { kind: "read", call, index: args.index };
+			break;
+		case "check_snapshot_json":
+			if (Value.Check(SnapshotArgs, args)) return { kind: "json-check", call, index: args.index };
 			break;
 		case "ask_operator":
 			if (Value.Check(QuestionArgs, args) && args.question.trim() &&
@@ -80,11 +84,18 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 	return JSON.parse(text);
 }
 
-export interface AvailableTools { read: boolean; question: boolean }
+export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true }
 
 export async function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools): Promise<Reply> {
-	const tools = Tools.filter(tool => tool.function.name === "read_snapshot" ? available.read : available.question);
+	const tools = Tools.filter(({ function: { name } }) => {
+		switch (name) {
+			case "read_snapshot": return available.read;
+			case "ask_operator": return available.question;
+			case "check_snapshot_json": return available.jsonCheck === true;
+			default: return false;
+		}
+	});
 	const body = JSON.stringify({
 		model: endpoint.model, messages, ...(tools.length ? { tools, parallel_tool_calls: false } : {}), stream: false,
 		max_tokens: 2048,

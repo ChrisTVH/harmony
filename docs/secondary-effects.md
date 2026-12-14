@@ -1,8 +1,9 @@
 # Capability design for secondary implementation and review
 
 The [secondary adapter](secondary.md) implements the proposal and textual
-review phase, without writes or commands. Steps covering applicable-plan
-review, named checks, and brokered writes describe future work. There is
+review phase and a native JSON syntax check, without writes or commands.
+Steps covering applicable-plan review, external checks, and brokered
+writes describe future work. There is
 no delegated write operation or authorization token.
 
 ## Roles and authority
@@ -21,7 +22,7 @@ access to the primary's tool registry.
 | Ask the operator | Optional | Optional | Both policies permit it, the task allows it, and the operator answers locally. An answer grants no other permission. |
 | Propose a patch | Optional | Off by default | Bounded inert patch text against approved inputs. Validate syntax and declared footprint locally; no reads or writes as a side effect. |
 | Review a candidate | Optional | Optional | Sealed diff and explicitly approved evidence bound to one revision. A finding or verdict cannot authorize a mutation. |
-| Request a named check | Off initially | Off initially | Future brokered operation: operator-configured check ID, no caller-supplied shell or arguments. Require verified read-only isolation, no host network, and separate review of disclosed results. |
+| Request a named check | Optional JSON syntax | Optional JSON syntax | Explicitly approved snapshot index; typed result only. External validators are deferred and require separate isolation review. |
 | Apply, run arbitrary commands, delegate again | Not exposed | Not exposed | The primary/operator and existing backend retain effect authority. |
 
 At each effect, **all three** must permit the actual resource: the named

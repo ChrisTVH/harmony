@@ -2,7 +2,9 @@
 
 **Decision:** start with built-in, data-only checks on sealed evidence.
 Do not expose Terminal or a configurable command runner to a secondary.
-No named check is registered by this evaluation.
+Harmony now implements `json.syntax` over approved evidence. The
+external-validator experiments below are evaluation only; no secondary
+command runner is registered.
 
 ## What was verified
 
@@ -20,21 +22,19 @@ The repeatable Pi checks are `Pi offline smoke: terminal isolation` and
 `Pi delegates read-only snapshots` in the [offline suite](testing.md).
 The count and JSON probes were one-off fixtures, not new production tools.
 
-## Recommended first capability
+## Native `json.syntax` contract
 
-Expose narrowly defined built-ins with stable IDs, starting with a JSON
-syntax check on one approved snapshot. Use a parser in Rust rather than
-adding an executable dependency. The `jq` feasibility probe accepted
+The first built-in validates JSON syntax on one approved snapshot, using
+the Rust parser without an executable dependency. The `jq` feasibility probe accepted
 duplicate keys and large numeric literals; that says nothing about a
-future Rust parser's semantics. Implement and automate this contract
-before exposing the check:
+Rust parser's semantics. The implemented contract is:
 
 | Input or condition | Required behavior |
 | --- | --- |
 | Exactly one UTF-8 JSON value with optional surrounding JSON whitespace | `valid`. Top-level scalars and arrays count. No schema or type judgment. |
 | Duplicate keys or syntactically valid numbers outside a machine float range | Syntax-only validation does not interpret or coerce values. Do not reject duplicates or large numbers merely because a materialized representation would lose information. |
 | Bad UTF-8, BOM, malformed syntax, empty input, trailing non-whitespace, or multiple values | `invalid`. Do not echo the input or the parser's raw error. |
-| More than 4096 input bytes or more than 32 nested arrays/objects | `unavailable` with a fixed limit reason, not an assertion that the syntax is invalid. A scalar is depth zero; count the outermost container as one. |
+| More than 4096 input bytes or more than 32 nested arrays/objects | `unavailable` with a fixed limit reason, not a syntax verdict. Check the byte limit first, then UTF-8/BOM, then depth before parsing grammar. An incomplete input beyond the depth limit can therefore be `unavailable`. A scalar is depth zero; the outermost container counts as one. |
 | Unknown check, absent approval, another job's evidence, changed project, or cancellation | Reject before an effect or result. Do not produce a reusable check receipt. |
 
 Cover the exact byte and depth boundaries, malformed and multiple values,
@@ -47,13 +47,25 @@ do not duplicate them behind a second tool without a new use case.
 A successful syntax check does not validate business rules, run tests, or
 turn a textual review into proof that a patch applies.
 
-A request would contain only a known check ID and an approved evidence
-reference local to the job. The primary policy, the selected profile,
-and the operator-approved job scope must all permit its use.
-Bind results to the check ID and version, exact input digest, and
-candidate digest when applicable. Return a closed schema such as
-valid, invalid, or unavailable, optionally with a bounded location.
-Do not return excerpts, raw stdout, stderr, or terminal escape sequences.
+Set `"json_check": true` on a selectable profile; single-agent mode
+cannot opt in. During `start`, `json_check_snapshots` lists the one-based
+indices in `files` that may be checked. Those indices are validation-only
+by default. To allow reading their text as well, put the corresponding
+indices in the separate `json_read_snapshots` subset. Pi distinguishes
+the two modes in the consent dialog and shows the exact snapshot locally. In addition to ordinary read and delegation
+permissions, grant `delegate.check` on a resource such as
+`json.syntax:src/settings.json`, relative to the verified project root.
+A check is available once per selected index in that job.
+
+The secondary sees `check_snapshot_json` with only an index. It receives
+the check ID, version, input index, input SHA-256, the candidate ID for a
+textual review, and a closed syntax result. It does not receive the raw
+snapshot in that result. The read tool refuses check-only indices
+even if it is available for other evidence in the same job. The final
+model turn is reserved for its answer and offers no tools. Rust's local `checks.json_syntax` accepts only `{ "text": ... }`
+and cannot read any path or spawn a process. Pi, not that pure parser,
+applies job-specific authority and rechecks the scope before delivery.
+The result contains no excerpts, stdout, stderr, or parser messages.
 If a future check needs to disclose raw output, obtain separate consent
 for its exact bytes and destination first. A denial, cancelled job,
 replaced candidate, or scope change cannot produce a reusable receipt.

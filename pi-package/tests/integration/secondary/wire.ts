@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -18,6 +19,12 @@ const Job = Type.Object({ job_id: Type.String(), status: Type.String() });
 const Proposal = Type.Object({ job_id: Type.String(), status: Type.Literal("proposal_ready"), candidate_id: Type.String({ pattern: "^[a-f0-9]{64}$" }) });
 const patch = "*** Begin Patch\n*** Add File: draft.txt\n+draft-probe\n*** End Patch";
 const ReviewInput = Type.Object({ proposal: Type.Object({ id: Type.String(), patch: Type.String() }) });
+const jsonEvidence = '{"id":"check-raw-fixture"}';
+const JsonReceipt = Type.Object({
+	check: Type.Literal("json.syntax"), version: Type.Literal(1), index: Type.Literal(1),
+	input_digest: Type.String(), result: Type.Object({ status: Type.Literal("valid") }, { additionalProperties: false }),
+	candidate_id: Type.String(),
+}, { additionalProperties: false });
 const Request = Type.Object({
 	model: Type.String(), messages: Type.Array(Type.Unknown()),
 	parallel_tool_calls: Type.Optional(Type.Boolean()),
@@ -38,6 +45,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	await writeFile(join(agents, "implementer.md"), "---\nrole: secondary\nname: Implementer fixture\n---\nPropose text only.");
 	await writeFile(join(agents, "reviewer.md"), "---\nrole: secondary\nname: Reviewer fixture\n---\nReview sealed text only.");
 	await writeFile(join(cwd, "note.txt"), "sealed fixture evidence");
+	await writeFile(join(cwd, "evidence.json"), jsonEvidence);
+	await writeFile(join(cwd, "blocked.json"), "{}");
 	let modelTurn = 0;
 	let workerTurn = 0;
 	let operatorAnswered = false;
@@ -47,6 +56,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	let activeJob: string | undefined;
 	let candidateId: string | undefined;
 	let sawExactReview = false;
+	let sawJsonConsent = false;
+	let sawDualConsent = false;
 	const provider = createServer(async (req, res) => {
 		try {
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
@@ -59,6 +70,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					assert.equal(body.parallel_tool_calls, false);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),
 						turn < 2 ? ["read_snapshot", "ask_operator"] : ["read_snapshot"]);
+				} else if (turn >= 5) {
+					assert.equal(body.parallel_tool_calls, turn === 6 ? undefined : false);
+					assert.deepEqual(body.tools?.map(tool => tool.function.name),
+						turn === 5 ? ["check_snapshot_json"] : turn === 6 ? undefined : ["check_snapshot_json", "read_snapshot"]);
+					if (turn !== 8) assert.doesNotMatch(raw, /check-raw-fixture/);
 				} else {
 					assert.equal(body.tools, undefined);
 					assert.equal(body.parallel_tool_calls, undefined);
@@ -90,20 +106,33 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					assert.match(raw, /proposal_targets.*draft.txt/);
 					assert.doesNotMatch(raw, /draft-probe/);
 					choice = { finish_reason: "stop", message: { role: "assistant", content: patch } };
-				} else {
-					assert.equal(turn, 5);
+				} else if (turn === 5) {
 					assert.equal(approvals, 6);
 					assert.ok(sawExactReview);
 					assert.ok(candidateId && raw.includes(candidateId));
 					const user = checked(Content, body.messages.at(-1));
 					assert.deepEqual(checked(ReviewInput, JSON.parse(user.content)).proposal, { id: candidateId, patch });
-					choice = { finish_reason: "stop", message: { role: "assistant", content: "Text-only finding: cannot verify apply." } };
+					assert.ok(sawJsonConsent);
+					choice = call("json-check-1", "check_snapshot_json", { index: 1 });
+				} else if (turn === 6) {
+					const receipt = checked(JsonReceipt, JSON.parse(checked(Content, body.messages.at(-1)).content));
+					assert.equal(receipt.input_digest, createHash("sha256").update(jsonEvidence).digest("hex"));
+					assert.equal(receipt.candidate_id, candidateId);
+					choice = { finish_reason: "stop", message: { role: "assistant", content: "Text-only finding: JSON syntax valid; cannot verify apply." } };
+				} else if (turn === 7) {
+					assert.equal(approvals, 7);
+					assert.ok(sawDualConsent);
+					choice = call("dual-read", "read_snapshot", { index: 1 });
+				} else {
+					assert.equal(turn, 8);
+					assert.match(checked(Content, body.messages.at(-1)).content, /check-raw-fixture/);
+					choice = { finish_reason: "stop", message: { role: "assistant", content: "Explicit read permitted." } };
 				}
 				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [choice] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
-			assert.doesNotMatch(raw, /sealed fixture evidence|draft-probe/);
+			assert.doesNotMatch(raw, /sealed fixture evidence|draft-probe|check-raw-fixture/);
 			assert.equal(req.headers.authorization, "Bearer primary-fixture-credential");
 			assert.deepEqual(body.tools?.map(tool => tool.function.name), ["harmony_delegate"]);
 			const turn = modelTurn++;
@@ -144,18 +173,26 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					next = { action: "start", agent: "reviewer", task: "Refuse an unknown proposal", candidate_id: "0".repeat(64) }; break;
 				case 17: assert.match(previous, /secondary operation refused/);
 					assert.equal(workerTurn, 5);
-					next = { action: "start", agent: "reviewer", task: "Review the exact proposal", candidate_id: candidateId }; break;
+					next = { action: "start", agent: "reviewer", task: "Review the exact proposal", candidate_id: candidateId,
+						files: ["evidence.json"], json_check_snapshots: [1] }; break;
 				case 18: next = { action: "wait", job_id: checked(Job, JSON.parse(previous)).job_id }; break;
 				case 19: assert.match(previous, /Untrusted textual review only; not a plan approval/);
 					assert.ok(candidateId && previous.includes(candidateId));
 					assert.match(previous, /Review revision: [a-f0-9]{64}/);
 					assert.match(previous, /Text-only finding/);
-					assert.equal(workerTurn, 6);
+					assert.equal(workerTurn, 7);
 					next = { action: "start", agent: "reviewer", task: "Rotate before review", candidate_id: candidateId }; break;
 				case 20: assert.match(previous, /secondary operation refused/);
 					next = { action: "start", agent: "reviewer", task: "Try the retired proposal", candidate_id: candidateId }; break;
 				case 21: assert.match(previous, /secondary operation refused/);
-					assert.equal(workerTurn, 6); break;
+					next = { action: "start", agent: "reviewer", task: "Denied check", files: ["blocked.json"], json_check_snapshots: [1] }; break;
+				case 22: assert.match(previous, /secondary operation refused/);
+					assert.equal(workerTurn, 7);
+					next = { action: "start", agent: "reviewer", task: "Allow reading and validating", files: ["evidence.json"],
+						json_check_snapshots: [1], json_read_snapshots: [1] }; break;
+				case 23: next = { action: "wait", job_id: checked(Job, JSON.parse(previous)).job_id }; break;
+				case 24: assert.match(previous, /Explicit read permitted/);
+					assert.equal(workerTurn, 9); break;
 				default: assert.fail("Unexpected primary turn");
 			}
 			const frame = (delta: object, finish_reason: string | null): string =>
@@ -188,7 +225,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					{ id: "triage", files: [], question: false },
 					{ id: "blocked", files: [], question: false },
 					{ id: "implementer", files: [], question: false, proposal_targets: ["draft.txt", "other.txt"] },
-					{ id: "reviewer", files: [], question: false, review: true },
+					{ id: "reviewer", files: ["evidence.json", "blocked.json"], question: false, review: true, json_check: true },
 				]),
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_TOKEN: "secondary-fixture-credential",
 				HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "primary", profiles: { primary: [
@@ -198,6 +235,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					{ action: "delegate", resource: "reviewer", effect: "ask" },
 					{ action: "delegate.propose", resource: "src/draft.txt", effect: "ask" },
 					{ action: "delegate.review", resource: "reviewer", effect: "ask" },
+					{ action: "delegate.check", resource: "json.syntax:src/evidence.json", effect: "ask" },
+					{ action: "read", resource: "src/evidence.json", effect: "allow" },
+					{ action: "read", resource: "src/blocked.json", effect: "allow" },
 					{ action: "patch.syntax", resource: "patch", effect: "allow" },
 					{ action: "read", resource: "src", effect: "allow" },
 					{ action: "read", resource: "src/note.txt", effect: "allow" },
@@ -229,6 +269,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 						assert.equal(workerTurn, 5);
 						sawExactReview = true;
 					}
+					if (line.includes("JSON validation only (no text disclosure)")) {
+						assert.equal(workerTurn, 5);
+						sawJsonConsent = true;
+					}
+					if (line.includes("Allow reading and JSON validation")) {
+						assert.equal(workerTurn, 7);
+						sawDualConsent = true;
+					}
 					if (option === "Approve this delegation") {
 						if (approvals === 0) assert.ok(reviewedSnapshot);
 						approvals++;
@@ -244,9 +292,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			}
 			if (failure) throw failure;
 			assert.ok(done);
-			assert.equal(modelTurn, 22);
-			assert.equal(approvals, 6);
-			assert.deepEqual(await readdir(cwd), ["note.txt"]);
+			assert.equal(modelTurn, 25);
+			assert.equal(approvals, 7);
+			assert.deepEqual((await readdir(cwd)).sort(), ["blocked.json", "evidence.json", "note.txt"]);
 			assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "sealed fixture evidence");
 		} finally {
 			clearTimeout(timer);

@@ -27,7 +27,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 28] = [
+    const OPERATIONS: [Operation<P>; 29] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -166,6 +166,10 @@ impl<P: Provider> Router<P> {
                 permissions: &[],
             },
             handler: |_, params| delegation_scope(params),
+        },
+        Operation {
+            capability: harmony_checks::JSON_SYNTAX,
+            handler: |_, params| harmony_checks::json_syntax(params),
         },
         Operation {
             capability: harmony_read::DELEGATED,

@@ -18,6 +18,7 @@ const Profile = Type.Object({
 	question: Type.Boolean(),
 	proposal_targets: Type.Optional(PathList),
 	review: Type.Optional(Type.Boolean()),
+	json_check: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 const ProfileList = Type.Array(Profile, { minItems: 1, maxItems: 16 });
 type Profile = Static<typeof Profile>;
@@ -37,15 +38,16 @@ export function secondarySelection(raw: string | undefined, legacy: string | und
 	} catch { return; }
 }
 
-export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" }): {
+export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
+	jsonCheck = false): {
 	id: string; question: boolean;
 } {
-	if (!capability && selection.kind === "legacy" && (id === undefined || id === selection.id)) {
+	if (!capability && !jsonCheck && selection.kind === "legacy" && (id === undefined || id === selection.id)) {
 		return { id: selection.id, question: true };
 	}
 	if (selection.kind === "selectable") {
 		const profile = selection.profiles.find(candidate => candidate.id === id);
-		if (profile && requested.every(path => profile.files.includes(path)) &&
+		if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
 			(!capability || (capability.kind === "review" ? profile.review === true :
 				capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
 			return { id: profile.id, question: profile.question };
