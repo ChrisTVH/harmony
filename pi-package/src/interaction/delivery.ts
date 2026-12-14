@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
@@ -52,10 +52,15 @@ export function sameDestination(model: unknown, destination: Destination): boole
 		identity.api === destination.api && identity.baseUrl === destination.baseUrl;
 }
 
+// Keep route identifiers stable for this run without exposing secret URL segments.
+const recipientKey = randomBytes(32);
+
 export function recipientLabel(destination: Destination): string {
 	const origin = endpointOrigin(destination.baseUrl);
 	if (!origin) throw new Error("The model endpoint cannot be verified for a restricted result.");
-	return `${destination.provider}/${destination.id} (${origin})`;
+	const route = createHmac("sha256", recipientKey).update(JSON.stringify([destination.api, destination.baseUrl]))
+		.digest("hex").slice(0, 16);
+	return `${destination.provider}/${destination.id} (${origin}, route ${route})`;
 }
 
 export interface Transcript { role: string; isError?: boolean; toolName?: string; toolCallId?: string; details?: unknown; content?: unknown }

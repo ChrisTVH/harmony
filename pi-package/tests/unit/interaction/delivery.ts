@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { physicalDestination, restrictedDelivery } from "../../../src/interaction/delivery.ts";
+import { physicalDestination, recipientLabel, restrictedDelivery } from "../../../src/interaction/delivery.ts";
 import { fixtureModel } from "../../fixtures/pi.ts";
 import { hasLegacyReadContent, sanitizeReadError } from "../../../src/read/delivery.ts";
 
@@ -53,4 +53,16 @@ test("read retains only exact diagnostics and still redacts legacy errors carryi
 	assert.equal(hasLegacyReadContent(missing), false);
 	assert.equal(hasLegacyReadContent({ ...missing, content: [...missing.content, ...message.content] }), true);
 	assert.equal(hasLegacyReadContent({ ...missing, details: { unexpected: "private source" } }), true);
+});
+
+test("recipient labels distinguish endpoints on the same origin without showing private URL components", () => {
+	const model = fixtureModel("A", ["text"]);
+	const a = physicalDestination({ ...model, baseUrl: "https://example.test/team-a/private-path?key=private-query#private-fragment" });
+	const b = physicalDestination({ ...model, baseUrl: "https://example.test/team-b/private-path?key=private-query#private-fragment" });
+	assert.ok(a && b);
+	assert.equal(recipientLabel(a), recipientLabel({ ...a }));
+	assert.notEqual(recipientLabel(a), recipientLabel(b));
+	assert.match(recipientLabel(a), /https:\/\/example\.test, route [0-9a-f]{16}/);
+	assert.doesNotMatch(recipientLabel(a), /team-a|private-path|private-query|private-fragment/);
+	assert.equal(physicalDestination({ ...model, baseUrl: "https://user:password@example.test/v1" }), undefined);
 });
