@@ -84,3 +84,33 @@ for await (const line of createInterface({input:process.stdin})) {
 		await rm(cwd, { recursive: true, force: true });
 	}
 });
+
+test("retirement stays bounded and does not replay an ambiguous request", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "harmony-terminal-close-"));
+	const previous = process.env.HARMONY_BIN;
+	const client = new JsonlSessionClient(cwd, {}, "Fixture");
+	try {
+		const binary = join(cwd, "fixture");
+		await writeFile(binary, `#!${process.execPath}
+import { createInterface } from "node:readline";
+for await (const line of createInterface({input: process.stdin})) {
+  await Bun.write("requests", (await Bun.file("requests").text().catch(() => "")) + line + "\\n");
+  console.log("not JSON");
+}
+while (!(await Bun.file("release").exists())) await Bun.sleep(10);
+`, { mode: 0o700 });
+		process.env.HARMONY_BIN = binary;
+		await expect(client.request("exec", null)).rejects.toThrow(/outcome is unknown/i);
+		expect(client.isClosed).toBe(true);
+		expect(await client.retire()).toBe(false);
+		await expect(client.request("exec", null)).rejects.toThrow(/connection closed/i);
+		expect((await readFile(join(cwd, "requests"), "utf8")).trim().split("\n")).toHaveLength(1);
+		await writeFile(join(cwd, "release"), "");
+		expect(await client.retire()).toBe(true);
+	} finally {
+		await client.close(true);
+		if (previous === undefined) delete process.env.HARMONY_BIN;
+		else process.env.HARMONY_BIN = previous;
+		await rm(cwd, { recursive: true, force: true });
+	}
+});

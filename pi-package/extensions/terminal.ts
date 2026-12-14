@@ -46,15 +46,14 @@ export default function (pi: ExtensionAPI): void {
 	let client: TerminalClient | undefined;
 	let compatible = false;
 	let epoch = 0;
-	const retire = async () => {
+	const retire = async (shutdown: boolean): Promise<void> => {
 		epoch++;
-		const current = client;
-		client = undefined;
 		compatible = false;
-		await current?.close();
+		const current = client;
+		if (current && !await current.retire() && shutdown) current.releaseRetired();
 	};
-	pi.on("session_shutdown", retire);
-	pi.on("session_tree", retire);
+	pi.on("session_shutdown", () => retire(true));
+	pi.on("session_tree", () => retire(false));
 
 	pi.registerTool({
 		name: "harmony_exec_command",
@@ -85,6 +84,13 @@ export default function (pi: ExtensionAPI): void {
 				compatible = true;
 			}
 			const shell = params.shell ?? "bash";
+			const previous = client;
+			if (previous?.isClosed) {
+				// Never start another backend while the old supervisor may still be running.
+				if (!await previous.retire()) throw new Error("The previous Harmony terminal backend is still shutting down.");
+				if (scopeEpoch !== epoch || signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
+				if (client === previous) client = undefined;
+			}
 			const connection = client ??= new TerminalClient(ctx.cwd, root);
 			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
 				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
@@ -121,7 +127,7 @@ export default function (pi: ExtensionAPI): void {
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			const connection = client;
 			const scopeEpoch = epoch;
-			if (!connection) throw new Error("No Harmony terminal has been started in this Pi branch.");
+			if (!connection || connection.isClosed) throw new Error("No active Harmony terminal connection in this Pi branch. Previous session IDs cannot be resumed.");
 			const chars = params.chars ?? "";
 			bytes(chars, 4096, "chars");
 			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");

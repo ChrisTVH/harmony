@@ -1,7 +1,7 @@
 import { terminalEvents, captureTool, type FixtureTool, checked, registeredTool, toolContext } from "../../fixtures/pi.ts";
 import { Type } from "typebox";
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import terminal from "../../../extensions/terminal.ts";
@@ -120,7 +120,33 @@ export default function (pi: ExtensionAPI) {
 			await events.tree(ctx);
 			assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 			await assert.rejects(input({ sessionId: checked(Type.Object({ session_id: Type.String() }), running.details).session_id }), /Pi branch/);
+			const original = process.env.HARMONY_BIN;
+			assert.ok(original);
+			const fake = join(ctx.cwd, "broken-terminal-fixture");
+			writeFileSync(fake, `#!/bin/sh
+IFS= read -r frame || exit 1
+case "$frame" in
+	*'"operation":"capabilities"'*) printf '%s\n' "$frame" | "$HARMONY_REAL_TERMINAL_FIXTURE";;
+	*) printf 'fixture: not a JSONL response\n';;
+esac
+`, { mode: 0o700 });
+			process.env.HARMONY_BIN = fake;
+			process.env.HARMONY_REAL_TERMINAL_FIXTURE = original;
+			try {
+				const previousReviews = reviews.length;
+				await assert.rejects(exec({ command: "printf NOT_REPLAYED" }), /outcome is unknown/);
+				assert.equal(reviews.length, previousReviews);
+				await assert.rejects(input({ sessionId: "disconnected" }), /cannot be resumed/);
+			} finally {
+				process.env.HARMONY_BIN = original;
+				delete process.env.HARMONY_REAL_TERMINAL_FIXTURE;
+				rmSync(fake);
+			}
+			approve = false;
+			await assert.rejects(exec({ command: "printf NOT_APPROVED" }), /declined/);
+			approve = true;
 			assert.equal(checked(Output, (await exec({ command: "printf NEW_BRANCH", waitMs: 300 })).details).output, "NEW_BRANCH");
+			await assert.rejects(input({ sessionId: checked(Session, running.details).session_id }), /terminal_session_not_found/);
 			await events.shutdown(ctx);
 			console.log("Base Pi → Harmony: approval, PTY input, result and session cleanup OK");
 			process.exit(0);

@@ -75,5 +75,8 @@ sessions, with completed entries expiring after 60 seconds. Cancellation,
 timeout and normal disconnect signal the command's process group. A process
 that starts a new group or session is outside this cleanup. Abrupt backend
 death is not equivalent to clean shutdown. There is no PTY resize, global
-daemon or reconnect. Inspect the effect before retrying a command whose
-outcome is unknown. See [Pi setup](setup.md) for launch options.
+daemon or reconnect to old sessions. If Pi loses the transport, it waits up
+to one second for graceful backend shutdown. A new explicit command can
+open a fresh connection only after the prior backend exits; it still needs
+approval. Existing sessions cannot be resumed and no command is replayed.
+Inspect the effect before retrying a command whose outcome is unknown. See [Pi setup](setup.md) for launch options.

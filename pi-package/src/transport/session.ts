@@ -2,6 +2,8 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { decodeResponse, encodeRequest, MAX_LINE_BYTES, responseError } from "./frame.ts";
 
+const EXIT_WAIT_MS = 1000;
+
 type Child = ChildProcessByStdio<Writable, Readable, null>;
 interface Pending {
 	id: string;
@@ -19,10 +21,15 @@ export class JsonlSessionClient {
 	private size = 0;
 	private counter = 0;
 	private closed = false;
+	private exited = false;
 	private tail: Promise<unknown> = Promise.resolve();
 	private exit?: Promise<void>;
 
 	constructor(private readonly cwd: string, private readonly envOverrides: NodeJS.ProcessEnv = {}, private readonly label = "Harmony", private readonly abortInFlight = false, private readonly timeoutMs = 5000) {}
+
+	public get isClosed(): boolean {
+		return this.closed;
+	}
 
 	public request(operation: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
 		const result = this.tail.then(() => this.exchange(operation, params, signal));
@@ -67,6 +74,7 @@ export class JsonlSessionClient {
 		});
 		this.child = child;
 		this.exit = new Promise(resolve => child.once("close", () => {
+			this.exited = true;
 			this.fail(`${this.label} backend exited.`);
 			resolve();
 		}));
@@ -121,9 +129,33 @@ export class JsonlSessionClient {
 		this.child?.stdin.end();
 	}
 
-	async close(force = false): Promise<void> {
+	public releaseRetired(): void {
+		if (!this.closed || this.exited) return;
+		// The owner is exiting. EOF was already requested; do not kill the supervisor.
+		this.child?.unref();
+		this.child?.stdout.destroy();
+	}
+
+	public async close(force = false): Promise<void> {
+		await this.finishClose(force);
+	}
+
+	public retire(): Promise<boolean> {
+		return this.finishClose(false);
+	}
+
+	private async finishClose(force: boolean): Promise<boolean> {
 		this.fail(`${this.label} session closed.`);
-		if (force) this.child?.kill("SIGKILL");
-		await this.exit;
+		if (force && !this.exited) this.child?.kill("SIGKILL");
+		if (!this.exit || this.exited) return true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				this.exit.then(() => true),
+				new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), EXIT_WAIT_MS); }),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 }
