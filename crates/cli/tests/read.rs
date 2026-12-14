@@ -318,3 +318,70 @@ fn visual_permission_is_independent_and_blocks_implicit_attachments() {
     }
     assert_eq!(answers[3]["error"]["code"], "invalid_request");
 }
+
+#[test]
+fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
+    let work = Workspace::new();
+    let root = work.0.canonicalize().unwrap();
+    fs::write(root.join("public.txt"), "allowed snapshot").unwrap();
+    fs::write(root.join("review.txt"), "not delegated").unwrap();
+    fs::write(root.join("oversize.txt"), "x".repeat(4097)).unwrap();
+    fs::write(root.join("binary.txt"), b"bad\0bytes").unwrap();
+    symlink(root.join("public.txt"), root.join("alias.txt")).unwrap();
+    let policy = json!({
+        "profile":"primary",
+        "profiles":{"primary":[
+            {"action":"delegate","resource":"reader","effect":"ask"},
+            {"action":"read","resource":"*","effect":"allow"},
+            {"action":"read","resource":"review.txt","effect":"ask"}
+        ]},
+        "saved":[{"project":root,"profile":"primary","action":"read","resource":"review.txt"}]
+    });
+    let call = |operation: &str, path: &str, agent: Option<&str>| {
+        let mut params = json!({"path":path});
+        if let Some(agent) = agent {
+            params["agent"] = json!(agent);
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .current_dir(&root)
+            .env("HARMONY_READ_ROOT", &root)
+            .env("HARMONY_PERMISSION_RULES", policy.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({
+                "id":"test","version":1,"operation":operation,"params":params
+            })
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(
+        call("read.file", "review.txt", None)["result"]["content"],
+        "not delegated"
+    );
+    assert_eq!(
+        call("read.delegated", "public.txt", Some("reader"))["result"]["text"],
+        "allowed snapshot"
+    );
+    for (path, agent, code) in [
+        ("review.txt", "reader", "permission_required"),
+        ("public.txt", "different", "permission_denied"),
+        ("oversize.txt", "reader", "limit_exceeded"),
+        ("binary.txt", "reader", "unsupported_type"),
+        ("alias.txt", "reader", "unsafe_path"),
+        ("../public.txt", "reader", "invalid_request"),
+    ] {
+        assert_eq!(
+            call("read.delegated", path, Some(agent))["error"]["code"],
+            code,
+            "{path}"
+        );
+    }
+}

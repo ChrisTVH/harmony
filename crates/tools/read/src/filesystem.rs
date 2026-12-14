@@ -17,14 +17,23 @@ pub(super) fn open_file_error() -> Error {
 }
 
 pub(super) fn open_file(path: &str, visual: bool) -> Result<File, Error> {
-    open(path, false, visual).map(|(file, _)| file)
+    open(path, false, visual, None).map(|(file, _)| file)
 }
 
 pub(super) fn review_file(path: &str, visual: bool) -> Result<(File, String), Error> {
-    open(path, true, visual)
+    open(path, true, visual, None)
 }
 
-fn open(path: &str, review: bool, visual: bool) -> Result<(File, String), Error> {
+pub(super) fn open_delegated(path: &str, agent: &str) -> Result<File, Error> {
+    open(path, false, false, Some(agent)).map(|(file, _)| file)
+}
+
+fn open(
+    path: &str,
+    review: bool,
+    visual: bool,
+    delegated: Option<&str>,
+) -> Result<(File, String), Error> {
     let path = Path::new(path);
     if path.as_os_str().is_empty()
         || path.as_os_str().len() > 4096
@@ -47,6 +56,19 @@ fn open(path: &str, review: bool, visual: bool) -> Result<(File, String), Error>
     }
     let resource = resource_name(path);
     let policy = LocalPolicy::load_workspace(None)?;
+    let policy = if let Some(agent) = delegated {
+        let policy = policy.without_saved();
+        if !policy.is_named() {
+            return Err(Error::new(
+                "permission_denied",
+                "Delegation requires a named primary profile.",
+            ));
+        }
+        policy.reviewed("delegate", &[agent])?;
+        policy
+    } else {
+        policy
+    };
     if review {
         if policy.read_review_effect(&resource, visual)? != Effect::Ask {
             return Err(Error::new(

@@ -10,6 +10,8 @@ use approval::{ApprovedImage, Prepared};
 use request::{Params, View, invalid, parse_params, validate_params};
 
 #[cfg(target_os = "linux")]
+mod delegated;
+#[cfg(target_os = "linux")]
 mod docx;
 #[cfg(target_os = "linux")]
 mod filesystem;
@@ -31,6 +33,24 @@ pub const CAPABILITY: Capability = Capability {
     summary: "Read a bounded text or image page from a workspace file.",
     permissions: &["filesystem_read"],
 };
+
+pub const DELEGATED: Capability = Capability {
+    operation: "read.delegated",
+    summary: "Read a bounded text snapshot without using saved approvals.",
+    permissions: &["filesystem_read"],
+};
+
+pub fn delegated(input: Option<Value>) -> Result<Value, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        delegated::read(input)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = input;
+        Err(unavailable())
+    }
+}
 
 pub const PREPARE: Capability = Capability {
     operation: "read.prepare",

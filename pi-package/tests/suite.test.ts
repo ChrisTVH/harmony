@@ -11,6 +11,7 @@ import "./unit/web/provenance.ts";
 import "./unit/web/schema.ts";
 import "./unit/patch/schema.ts";
 import "./unit/terminal/schema.ts";
+import "./unit/secondary/job.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
 
@@ -20,4 +21,5 @@ import "./integration/interaction/delivery-wire.ts";
 import "./integration/interaction/standing-wire.ts";
 import "./integration/read/loadout.ts";
 import "./integration/permissions/primary-wire.ts";
+import "./integration/secondary/wire.ts";
 import "./integration/smoke.ts";

@@ -48,6 +48,7 @@ changed. Verify the workspace before retrying.
 | `read.file`, `read.prepare`, `read.approve`, `read.continue` | [Read files and review exact protected reads](read.md). |
 | `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect and apply patches](patch.md). |
 | `terminal.exec_command`, `terminal.prepare`, `terminal.exec_prepared`, `terminal.discard_prepared`, `terminal.write_stdin` | [Manage command sessions](terminal.md). |
+| `read.delegated` | Capture one plain UTF-8 snapshot using the named primary policy without saved grants. See [secondary agents](secondary.md). |
 | `websearch.providers`, `websearch.query` | [List providers or search](websearch.md). |
 | `webfetch.prepare`, `webfetch.get`, `webfetch.next` | [Review a URL, fetch it, and page its response](webfetch.md). |
 

@@ -126,6 +126,7 @@ the [isolated profile](terminal.md) when the relevant actions allow it.
 | `terminal.cancel` | Connection-local command session | Cancellation without observation permission returns status, not output. |
 | `web.fetch` | Normalized HTTPS URL | Pi requires exact-destination review before lookup or fetch. |
 | `web.search` | Exact trimmed query | Pi requires review before sending to any provider. |
+| `delegate` | Secondary agent ID | A named profile and an operator review are required. Secondary snapshots cannot reuse saved read grants. |
 | `question` | `operator` | Controls whether a form may be presented. Answers cannot confer any other permission. |
 
 When `HARMONY_READ_ROOT` is configured with a local policy, workspace rules

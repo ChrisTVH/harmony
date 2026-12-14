@@ -118,6 +118,16 @@ impl LocalPolicy {
         Ok(policy)
     }
 
+    /// Delegation is not a continuation of the primary's interactive approvals.
+    pub fn without_saved(mut self) -> Self {
+        self.saved.clear();
+        self
+    }
+
+    pub fn is_named(&self) -> bool {
+        self.profile.is_some()
+    }
+
     fn from_launch(mut config: LaunchConfig) -> Option<Self> {
         let policy = Policy {
             rules: config.rules,

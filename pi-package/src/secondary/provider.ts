@@ -1,0 +1,102 @@
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import type { Endpoint } from "./config.ts";
+
+const MAX_RESPONSE = 32 * 1024;
+const MAX_REQUEST = 80 * 1024;
+const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
+	type: Type.Literal("function"), function: Type.Object({
+		name: Type.Union([Type.Literal("read_snapshot"), Type.Literal("ask_operator")]),
+		arguments: Type.String({ maxLength: 2048 }),
+	}) });
+const Response = Type.Object({ choices: Type.Tuple([Type.Object({
+	finish_reason: Type.Union([Type.Literal("tool_calls"), Type.Literal("stop")]),
+	message: Type.Object({
+		role: Type.Literal("assistant"), content: Type.Union([Type.String({ maxLength: 8192 }), Type.Null()]),
+		tool_calls: Type.Optional(Type.Tuple([Tool])),
+	}),
+})]) });
+const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 }) }, { additionalProperties: false });
+const QuestionArgs = Type.Object({ question: Type.String({ minLength: 1, maxLength: 400 }) }, { additionalProperties: false });
+const Tools = [
+	{ type: "function", function: { name: "read_snapshot", description: "Read a sealed input snapshot by its index, not a live file.", parameters: SnapshotArgs } },
+	{ type: "function", function: { name: "ask_operator", description: "Pause for one operator answer. This cannot authorize any other effect.", parameters: QuestionArgs } },
+];
+
+export interface ToolCall {
+	id: string;
+	type: "function";
+	function: { name: "read_snapshot" | "ask_operator"; arguments: string };
+}
+export type Message =
+	| { role: "system" | "user"; content: string }
+	| { role: "assistant"; content: null; tool_calls: [ToolCall] }
+	| { role: "tool"; tool_call_id: string; content: string };
+export type Reply =
+	| { kind: "answer"; text: string }
+	| { kind: "read"; call: ToolCall; index: number }
+	| { kind: "question"; call: ToolCall; question: string };
+
+export function parseReply(value: unknown): Reply {
+	if (!Value.Check(Response, value)) throw new Error("Invalid secondary model response.");
+	const response = value.choices[0];
+	const call = response.message.tool_calls?.[0];
+	if (response.finish_reason === "stop" && !call && response.message.content?.trim()) {
+		const text = response.message.content;
+		if (Buffer.byteLength(text) <= 8192) return { kind: "answer", text };
+	}
+	if (response.finish_reason !== "tool_calls" || !call) throw new Error("Invalid secondary completion.");
+	const args: unknown = JSON.parse(call.function.arguments);
+	switch (call.function.name) {
+		case "read_snapshot":
+			if (Value.Check(SnapshotArgs, args)) return { kind: "read", call, index: args.index };
+			break;
+		case "ask_operator":
+			if (Value.Check(QuestionArgs, args) && args.question.trim() &&
+				!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(args.question)) return { kind: "question", call, question: args.question };
+	}
+	throw new Error("Invalid secondary tool arguments.");
+}
+
+async function boundedJson(response: globalThis.Response): Promise<unknown> {
+	const reader = response.body?.getReader();
+	if (!reader) throw new Error("No secondary response body.");
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	let complete = false;
+	try {
+		for (;;) {
+			const chunk = await reader.read();
+			if (chunk.done) { complete = true; break; }
+			size += chunk.value.byteLength;
+			if (size > MAX_RESPONSE) throw new Error("Secondary response exceeds its byte limit.");
+			chunks.push(chunk.value);
+		}
+	} finally {
+		if (!complete) void reader.cancel().catch(() => {});
+		reader.releaseLock();
+	}
+	const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size));
+	return JSON.parse(text);
+}
+
+export async function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal): Promise<Reply> {
+	const body = JSON.stringify({
+		model: endpoint.model, messages, tools: Tools, parallel_tool_calls: false, stream: false,
+		max_tokens: 2048,
+	});
+	if (Buffer.byteLength(body) > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
+	const response = await fetch(endpoint.url, {
+		method: "POST", redirect: "error", signal,
+		headers: {
+			"Content-Type": "application/json",
+			...(endpoint.bearer ? { Authorization: "Bearer " + endpoint.bearer } : {}),
+		},
+		body,
+	});
+	if (!response.ok) {
+		void response.body?.cancel().catch(() => {});
+		throw new Error("The secondary endpoint rejected the request.");
+	}
+	return parseReply(await boundedJson(response));
+}

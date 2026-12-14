@@ -27,7 +27,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 26] = [
+    const OPERATIONS: [Operation<P>; 27] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -160,6 +160,10 @@ impl<P: Provider> Router<P> {
             },
         },
         Operation {
+            capability: harmony_read::DELEGATED,
+            handler: |_, params| harmony_read::delegated(params),
+        },
+        Operation {
             capability: harmony_read::PREPARE,
             handler: |router, params| router.reader.prepare(params),
         },
@@ -261,7 +265,10 @@ fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -
             operation,
             "fs.list" | "fs.list_prepare" | "fs.list_approve" | "fs.find" | "fs.grep"
         );
-    if !(patch || read) || std::env::var("HARMONY_REQUIRE_READ_ROOT").as_deref() != Ok("1") {
+    if !(patch || read)
+        || (operation != harmony_read::DELEGATED.operation
+            && std::env::var("HARMONY_REQUIRE_READ_ROOT").as_deref() != Ok("1"))
+    {
         return true;
     }
     // Leave authorization errors to the patch backend when it is not opted in.

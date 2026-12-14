@@ -28,7 +28,7 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 		const unknownOutcome = (reason: string) =>
 			new Error(`${reason} Patch outcome is unknown; verify the workspace before retrying.`);
 		const child = spawn(process.env.HARMONY_BIN || "harmony", [], {
-			cwd, env: { ...process.env, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
+			cwd, env: { ...process.env, HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
 			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),
 			stdio: ["pipe", "pipe", "ignore"],
 		});

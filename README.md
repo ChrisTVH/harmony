@@ -25,7 +25,7 @@ Follow [the Pi setup guide](docs/setup.md) to load the package, select the
 matching binary, and keep native tools available while trying Harmony.
 Filesystem discovery, file reading, patch writes, and terminal execution
 target Linux. Patch writes, terminal execution, and outbound web access
-require separate opt-ins. The terminal opt-in is **not** OS sandboxing.
+require separate opt-ins. Terminal has distinct trusted and isolated modes.
 
 | Task | Reference |
 | --- | --- |
@@ -35,6 +35,7 @@ require separate opt-ins. The terminal opt-in is **not** OS sandboxing.
 | Run local commands, poll output or send input | [Terminal](docs/terminal.md) |
 | Discover public URLs or read a known HTTPS URL | [Web search](docs/websearch.md), [Web fetch](docs/webfetch.md) |
 | Ask the operator questions or track a branch checklist | [Questions](docs/question.md), [Session plan](docs/plan.md) |
+| Delegate read-only analysis | [Secondary agents](docs/secondary.md) |
 | Configure rules and understand what approval covers | [Permissions](docs/permissions.md) |
 
 ## Develop Harmony

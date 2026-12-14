@@ -24,13 +24,18 @@ Pi operators using a named profile can [save and revoke exact grants](permission
 for text reads, nonrecursive listing pages, and Questions. Visual and
 sensitive-effect approvals are never saved by Pi. The [primary profile](permissions.md#primary-tool-catalogue-in-pi) also limits the visible tool catalogue and validates effects against the selected rules.
 
+[Read-only secondary agents](secondary.md) can analyze approved snapshots
+and pause for one operator answer. They use a separate model endpoint and
+do not inherit the primary's conversation or credentials.
+
 ## Next work
 
 1. Treat Patch write confinement under concurrent external renames
    separately from the Terminal sandbox.
-2. Add secondary agent lifecycles only after the boundaries are enforceable.
-   Secondary agents should start read-only,
-   with scoped tools and no inherited approvals or credentials.
+2. Make secondary profiles selectable. Keep Markdown instructions separate
+   from permissions, and intersect each profile's capabilities with the
+   primary policy and the approved delegation scope before offering
+   implementation or review tools.
 3. Treat persistent goals and automation as separate work, not features of
    a branch checklist.
 
