@@ -22,7 +22,7 @@ interface Run {
 
 export async function executeScript(run: Run): Promise<AgentToolResult<unknown>> {
 	const tools: CodemodeTool[] = run.tools.map(tool => ({
-		name: tool.name, description: tool.description, inputSchema: tool.parameters,
+		name: tool.name, description: tool.description, inputSchema: { ...tool.parameters },
 		async execute(args, { signal }) {
 			const outcome = await run.call(tool.name, args, signal);
 			const result = outcome.result;
