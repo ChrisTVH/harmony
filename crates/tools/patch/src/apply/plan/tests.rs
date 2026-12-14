@@ -30,7 +30,7 @@ fn revalidates_all_originals_before_creating_any_file() {
     let workspace = Workspace::new();
     fs::write(workspace.0.join("before"), b"old\n").unwrap();
     let root = Root::open(&workspace.0, false).ok().unwrap();
-    let plan = Plan::build(&root.reader(), parser::parse("*** Begin Patch\n*** Add File: new\n+ok\n*** Update File: before\n@@\n-old\n+after\n*** End Patch").ok().unwrap()).ok().unwrap();
+    let plan = Plan::build(&root.reader(), parser::parse("*** Begin Patch\n*** Add File: new\n+ok\n*** Update File: before\n@@\n-old\n+after\n*** End Patch").ok().unwrap(), false).ok().unwrap();
     fs::write(workspace.0.join("before"), b"changed outside Harmony\n").unwrap();
     let error = plan
         .commit(&root, |_| panic!("started committing a stale plan"))
@@ -51,7 +51,7 @@ fn reports_an_applied_prefix_and_both_halves_of_a_partial_move() {
     fs::write(&source, b"\xef\xbb\xbfmove me\r\n").unwrap();
     fs::set_permissions(&source, fs::Permissions::from_mode(0o4750)).unwrap();
     let root = Root::open(&workspace.0, false).ok().unwrap();
-    let plan = Plan::build(&root.reader(), parser::parse("*** Begin Patch\n*** Add File: first\n+done\n*** Update File: source\n*** Move to: dest\n*** End Patch").ok().unwrap()).ok().unwrap();
+    let plan = Plan::build(&root.reader(), parser::parse("*** Begin Patch\n*** Add File: first\n+done\n*** Update File: source\n*** Move to: dest\n*** End Patch").ok().unwrap(), false).ok().unwrap();
     let error = plan
         .commit(&root, |step| {
             if step == Step::MoveSource {

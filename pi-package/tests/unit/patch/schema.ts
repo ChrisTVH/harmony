@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { previewPatchCall } from "../../../src/patch/call-preview.ts";
 import { parsePartialApply, parsePatchApplied, parsePatchPreview, parsePatchSyntax, syntaxErrorLine } from "../../../src/patch/schema.ts";
 
 test("patch reports bind the workspace and the same changes and diff the operator saw", () => {
@@ -16,8 +17,8 @@ test("patch reports bind the workspace and the same changes and diff the operato
 	assert.throws(() => parsePatchApplied({ ...result, diffs: [{ change, diff: "different" }] }, preview), /Verify the workspace/);
 	assert.throws(() => parsePatchApplied({ ...result, changes: [{ ...change, path: "docs/c" }] }, preview), /Verify the workspace/);
 	const partial = { completed: [], failed: { change, step: "move_source", destination_written: true, code: "stale_patch" } };
-	assert.deepEqual(parsePartialApply(partial), partial);
-	assert.equal(parsePartialApply({ ...partial, untrusted_extra: "not a report field" }), undefined);
+	assert.deepEqual(parsePartialApply(partial, preview), partial);
+	assert.equal(parsePartialApply({ ...partial, untrusted_extra: "not a report field" }, preview), undefined);
 });
 
 test("syntax reports preserve raw paths but reject invalid operation variants", () => {
@@ -26,4 +27,15 @@ test("syntax reports preserve raw paths but reject invalid operation variants", 
 	assert.throws(() => parsePatchSyntax({ operations: [{ kind: "move", line: 2, path: "note", hunks: 1 }] }), /Invalid/);
 	assert.equal(syntaxErrorLine({ line: 2 }), 2);
 	assert.equal(syntaxErrorLine({ line: 0 }), undefined);
+});
+
+test("the progressive call preview counts complete directives without exposing paths or contents", () => {
+	const args = { patchText: "*** Begin Patch\n*** Add File: private.txt\n+secret contents\n*** Delete File: not-yet" };
+	const partial = previewPatchCall(args, false).render(80);
+	assert.deepEqual(partial, ["Receiving patch proposal (unverified)", "Add: 1"]);
+	const complete = previewPatchCall(args, true).render(80);
+	assert.deepEqual(complete, ["Patch proposal (not a write receipt)", "Add: 1 / Delete: 1"]);
+	assert.doesNotMatch(complete.join(" "), /private.txt|secret contents|not-yet/);
+	assert.deepEqual(previewPatchCall({ patchText: "not a patch\n*** Add File: nope\n" }, false).render(80),
+		["Receiving patch proposal (unverified)"]);
 });

@@ -664,3 +664,29 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
         "{replacement}"
     );
 }
+
+#[test]
+fn preview_suggests_a_unique_location_without_applying_fuzzy_context() {
+    let root = Workspace::new();
+    let patch = "*** Begin Patch\n*** Update File: note\n@@\n-\"old\"\n+new\n*** End Patch";
+    fs::write(root.0.join("note"), "header\n  “old”  \n").unwrap();
+    let before = inventory(&root.0);
+    let result = run(Some(&root.0), vec![review("near", patch)]);
+    assert_eq!(result[0]["error"]["code"], "context_mismatch");
+    assert_eq!(
+        result[0]["error"]["data"],
+        json!({"path":"note","line":3,"candidate_line":2})
+    );
+    assert_eq!(inventory(&root.0), before);
+    fs::write(root.0.join("note"), "header\n\"old\"\n").unwrap();
+    let exact = run(Some(&root.0), vec![review("exact", patch)]);
+    fs::write(root.0.join("note"), "header\n  “old”  \n").unwrap();
+    let result = run(Some(&root.0), vec![approved("changed", patch, &exact[0])]);
+    assert_eq!(result[0]["error"]["code"], "context_mismatch");
+    assert!(result[0]["error"]["data"].get("candidate_line").is_none());
+    assert_eq!(inventory(&root.0), before);
+    fs::write(root.0.join("note"), "“old”\n “old”\n").unwrap();
+    let result = run(Some(&root.0), vec![review("ambiguous-near", patch)]);
+    assert_eq!(result[0]["error"]["code"], "context_mismatch");
+    assert!(result[0]["error"]["data"].get("candidate_line").is_none());
+}

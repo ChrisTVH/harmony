@@ -83,7 +83,9 @@ route. Direct clients must obtain real consent before invoking it.
 The backend rebuilds the plan and rejects a mismatch with `stale_plan`.
 A successful result reports diffs and changes in order, including any missing
 parent directories it created. No move overwrites its destination. Oversized
-diffs must be split, not truncated.
+diffs must be split, not truncated. Pi can show provisional directive
+counts while the model streams arguments. This display does not inspect
+the workspace, verify the patch, request consent, or authorize a write.
 
 ### Failure and recovery
 
@@ -98,6 +100,20 @@ diffs must be split, not truncated.
 | `patch_boundary_unavailable` | The requested dedicated tmpfs could not be verified. No fallback. |
 | `formatter_failed`, `io_error` | Formatter or filesystem failure. |
 | `partial_apply` | Some changes occurred. Inspect `error.data.completed` and `error.data.failed` before retrying. |
+
+A preview failing with `context_mismatch` may include a one-based
+`error.data.candidate_line` in the original file, in addition to the
+one-based patch line in `error.data.line`. It is a read-only suggestion
+for a unique near-match after normalizing whitespace and selected
+punctuation. It is omitted for ambiguous candidates, virtual files,
+large inputs, and actual application. Re-read around the candidate and
+submit a new exact patch; suggestions never authorize a write.
+
+In Pi, a verified `partial_apply` result is an error with structured
+details: confirmed operations in order, the failed step, and whether a
+move's destination was written. Reports must match the approved plan.
+A lost or unverified receipt is reported as `outcome_unknown` without
+claiming what changed. Neither result is retried automatically.
 
 Harmony serializes its own writers, plans before mutating, and checks
 preimages. Individual replacements are atomic, not the whole patch. A move

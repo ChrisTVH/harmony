@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 
 import { decodeResponse, encodeRequest, MAX_LINE_BYTES, RESPONSE_TOO_LARGE, responseError } from "./frame.ts";
 export { HarmonyError } from "./frame.ts";
+export class MutationOutcomeUnknown extends Error {}
 // A fresh process handles one request; the caller's ID is only needed locally.
 const WIRE_ID = "harmony-pi";
 
@@ -36,7 +37,7 @@ function exchange(operation: string, cwd: string, signal: AbortSignal | undefine
 		const mutation = options.lifecycle === "mutation";
 		const deadline = mutation ? undefined : AbortSignal.timeout(options.timeoutMs ?? 5000);
 		const unknownOutcome = (reason: string) =>
-			new Error(`${reason} ${channel === "goal" ? "Goal outcome is unknown; inspect the record before retrying." : "Patch outcome is unknown; verify the workspace before retrying."}`);
+			new MutationOutcomeUnknown(`${reason} ${channel === "goal" ? "Goal outcome is unknown; inspect the record before retrying." : "Patch outcome is unknown; verify the workspace before retrying."}`);
 		const child = spawn(process.env.HARMONY_BIN || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
 			cwd, env: { ...process.env, HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
 			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),

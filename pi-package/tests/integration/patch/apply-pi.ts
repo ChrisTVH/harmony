@@ -9,7 +9,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import patch from "../../../extensions/patch.ts";
 import status from "../../../extensions/status.ts";
 import websearch from "../../../extensions/websearch.ts";
-import { HarmonyError, request } from "../../../src/transport/request.ts";
+import { registerApplyPatch } from "../../../src/patch/apply.ts";
+import { HarmonyError, MutationOutcomeUnknown, request } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
 	const tools = new Map<string, FixtureTool>();
@@ -83,6 +84,43 @@ export default function (pi: ExtensionAPI) {
 			]);
 			assert.match(pages.join("\n"), /create directory "docs\/examples"/);
 			assert.equal(await readFile(join(workspace, "docs/examples/intro.txt"), "utf8"), "hello\n");
+			const wrongCase = "*** Begin Patch\n*** Update File: note.txt\n@@\n-new \n+do-not-write\n*** End Patch";
+			const beforeHint = pages.length;
+			const mismatch = await run(wrongCase);
+			assert.equal(mismatch.isError, true);
+			assert.deepEqual(mismatch.details, { status: "context_mismatch", path: "note.txt", line: 3, candidate_line: 1 });
+			assert.equal(pages.length, beforeHint, "A context hint must not open approval");
+			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "new\r\n");
+
+			const recoveryPatch = "*** Begin Patch\n*** Add File: first.txt\n+first\n*** Add File: second.txt\n+second\n*** End Patch";
+			const partial = {
+				completed: [{ kind: "added", path: "first.txt" }],
+				failed: { change: { kind: "added", path: "second.txt" }, step: "write", code: "io_error", destination_written: false },
+			};
+			for (const failure of [
+				new HarmonyError("fixture", "partial_apply", "Partial fixture", undefined, partial),
+				new HarmonyError("fixture", "partial_apply", "Mismatched fixture", undefined, { ...partial, completed: [{ kind: "added", path: "other.txt" }] }),
+				new MutationOutcomeUnknown("No receipt fixture"),
+			]) {
+				const fixtureTools = new Map<string, FixtureTool>();
+				registerApplyPatch({ ...pi, registerTool(tool) { fixtureTools.set(tool.name, captureTool(tool)); } },
+					async (operation, cwd, signal, options) => {
+						if (operation === "apply_patch") throw failure;
+						assert.equal(operation, "patch.preview");
+						return request(operation, cwd, signal, options);
+					});
+				const recovered = await registeredTool(fixtureTools, "harmony_apply_patch")
+					.execute("recover", { patchText: recoveryPatch }, undefined, undefined, interactive);
+				assert.equal(recovered.isError, true);
+				assert.deepEqual(recovered.details, failure instanceof HarmonyError && failure.data === partial ?
+					{ status: "partial_apply", ...partial } : { status: "outcome_unknown" });
+				const text = recovered.content[0];
+				assert.ok(text?.type === "text");
+				assert.match(text.text, /inspect the workspace before retrying/i);
+				assert.doesNotMatch(text.text, /other.txt|fixture/);
+			}
+			assert.deepEqual((await readdir(workspace)).sort(), ["docs", "note.txt"]);
+
 			beforeAccept = () => { process.env.HARMONY_APPLY_PATCH_TRUSTED = "tmpfs"; };
 			const modeSwitch = "*** Begin Patch\n*** Add File: no-mode-switch\n+guarded\n*** End Patch";
 			await assert.rejects(run(modeSwitch), (error) => error instanceof HarmonyError && error.code === "permission_denied");

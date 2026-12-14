@@ -14,6 +14,7 @@ const SyntaxOperation = Type.Union([
 ]);
 const Syntax = Type.Object({ operations: Type.Array(SyntaxOperation, { maxItems: 128 }) }, closed);
 const SyntaxError = Type.Object({ line: Line }, closed);
+const ContextLocation = Type.Object({ path: RawPath, line: Line, candidate_line: Type.Optional(Line) }, closed);
 const Change = Type.Union([
 	Type.Object({ kind: Type.Union([
 		Type.Literal("created_directory"), Type.Literal("added"), Type.Literal("updated"), Type.Literal("deleted"),
@@ -37,12 +38,13 @@ const Partial = Type.Object({
 			Type.Literal("move_destination"), Type.Literal("move_source"),
 		]),
 		destination_written: Type.Boolean(),
-		code: Type.String({ pattern: "^[a-z][a-z0-9_]*$" }),
+		code: Type.String({ maxLength: 48, pattern: "^[a-z][a-z0-9_]*(?![\\s\\S])" }),
 	}, closed),
 }, closed);
 
 export type PatchChange = Static<typeof Change>;
 export type PatchPreview = Static<typeof Preview>;
+export type PartialPatch = Static<typeof Partial>;
 
 export function parsePatchSyntax(value: unknown): Static<typeof Syntax> {
 	if (!Value.Check(Syntax, value)) throw new Error("Invalid Harmony syntax result.");
@@ -87,7 +89,25 @@ export function parsePatchApplied(value: unknown, preview: PatchPreview): Static
 	return value;
 }
 
-export function parsePartialApply(value: unknown): Static<typeof Partial> | undefined {
-	if (!Value.Check(Partial, value) || !value.completed.every(validChange) || !validChange(value.failed.change)) return;
-	return value;
+export function parseContextLocation(value: unknown): Static<typeof ContextLocation> | undefined {
+	if (Value.Check(ContextLocation, value) && validPath(value.path)) return value;
+}
+
+export function parsePartialApply(value: unknown, preview: PatchPreview): PartialPatch | undefined {
+	if (!Value.Check(Partial, value)) return;
+	const { completed, failed } = value;
+	const expected = preview.diffs[completed.length]?.change;
+	if (!expected || !sameChange(failed.change, expected) || !completed.every((change, index) => {
+		const planned = preview.diffs[index]?.change;
+		return planned !== undefined && sameChange(change, planned);
+	})) return;
+
+	const { change, step, destination_written } = failed;
+	if (destination_written !== (step === "move_source") || (!completed.length && !destination_written)) return;
+	switch (change.kind) {
+		case "created_directory": return step === "create_directory" ? value : undefined;
+		case "added": case "updated": return step === "write" ? value : undefined;
+		case "deleted": return step === "delete" ? value : undefined;
+		case "moved": return step === "move_destination" || step === "move_source" ? value : undefined;
+	}
 }

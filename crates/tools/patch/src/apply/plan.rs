@@ -117,6 +117,7 @@ struct Plan {
     operations: Vec<Planned>,
     bytes: usize,
     scan_remaining: usize,
+    suggest_location: bool,
 }
 
 fn parent_leaf(path: &str) -> (&str, &str) {
@@ -166,7 +167,7 @@ pub(crate) fn review_or_apply(
         )?;
     }
     let root = Root::open(workspace, dedicated_tmpfs).map_err(fs_error)?;
-    let mut plan = Plan::build(&root.reader(), operations)?;
+    let mut plan = Plan::build(&root.reader(), operations, approval.is_none())?;
     if let Some(formatter) = formatter {
         plan.format_final_files(formatter)?;
     }
@@ -193,17 +194,22 @@ pub(crate) enum Outcome {
 
 #[cfg(test)]
 fn prepare(reader: &WorkspaceReader<'_>, patch_text: &str) -> Result<Plan, Error> {
-    Plan::build(reader, parse_patch(patch_text)?)
+    Plan::build(reader, parse_patch(patch_text)?, true)
 }
 
 impl Plan {
-    fn build(reader: &WorkspaceReader<'_>, operations: Vec<Operation>) -> Result<Self, Error> {
+    fn build(
+        reader: &WorkspaceReader<'_>,
+        operations: Vec<Operation>,
+        suggest_location: bool,
+    ) -> Result<Self, Error> {
         let mut plan = Self {
             entries: BTreeMap::new(),
             directories: BTreeMap::new(),
             operations: Vec::new(),
             bytes: 0,
             scan_remaining: MAX_CONTEXT_SCAN_BYTES,
+            suggest_location,
         };
         for Operation { line, path, action } in operations {
             let op = plan
@@ -232,7 +238,7 @@ impl Plan {
                 if !lines.is_empty() {
                     text.push('\n');
                 }
-                let bytes = edit(text.as_bytes(), &[], &mut self.scan_remaining)?;
+                let bytes = edit(text.as_bytes(), &[], &mut self.scan_remaining, false)?;
                 let after = self.content(bytes, NEW_FILE_MODE, None, None)?;
                 self.set(path, Image::Written(after.clone()));
                 Planned::Write {
@@ -244,7 +250,7 @@ impl Plan {
             }
             Action::Delete => {
                 let (bytes, _, _, _) = entry.current().ok_or_else(conflict)?;
-                edit(bytes, &[], &mut self.scan_remaining)?; // A delete must still target a regular UTF-8 text file.
+                edit(bytes, &[], &mut self.scan_remaining, false)?; // A delete must still target a regular UTF-8 text file.
                 self.set(path, Image::Missing);
                 Planned::Delete {
                     path: path.into(),
@@ -253,7 +259,12 @@ impl Plan {
             }
             Action::Update { to, hunks } => {
                 let (bytes, mode, owner, label) = entry.current().ok_or_else(conflict)?;
-                let edited = edit(bytes, &hunks, &mut self.scan_remaining)?;
+                let edited = edit(
+                    bytes,
+                    &hunks,
+                    &mut self.scan_remaining,
+                    self.suggest_location && matches!(before, Image::Original),
+                )?;
                 let after = self.content(edited, mode, owner, label.map(<[u8]>::to_vec))?;
                 if let Some(to) = to {
                     if path == to {
@@ -405,9 +416,10 @@ fn edit(
     bytes: &[u8],
     hunks: &[parser::Hunk],
     scan_remaining: &mut usize,
+    suggest_location: bool,
 ) -> Result<Vec<u8>, Error> {
-    text::apply_with_budget(bytes, hunks, scan_remaining).map_err(|failure| {
-        let error = match failure.kind {
+    text::apply_with_budget(bytes, hunks, scan_remaining, suggest_location).map_err(|failure| {
+        let mut error = match failure.kind {
             TextErrorKind::InvalidText => Error::new(
                 "invalid_patch",
                 "Patch requires UTF-8 text with consistent, representable line endings.",
@@ -421,6 +433,9 @@ fn edit(
                 "Patch context matches more than once; supply more context.",
             ),
         };
+        if let Some(line) = failure.candidate_line {
+            error.data = Some(json!({ "candidate_line": line }));
+        }
         error_at(error, None, failure.line)
     })
 }

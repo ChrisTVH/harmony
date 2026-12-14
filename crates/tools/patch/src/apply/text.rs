@@ -1,9 +1,12 @@
+mod hint;
+
 use crate::grammar::Hunk;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct TextError {
     pub(crate) kind: TextErrorKind,
     pub(crate) line: Option<usize>,
+    pub(crate) candidate_line: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -18,12 +21,14 @@ const BOM: &str = "\u{feff}";
 const INVALID_TEXT: TextError = TextError {
     kind: TextErrorKind::InvalidText,
     line: None,
+    candidate_line: None,
 };
 
 pub(crate) fn apply_with_budget(
     bytes: &[u8],
     hunks: &[Hunk],
     remaining: &mut usize,
+    suggest_location: bool,
 ) -> Result<Vec<u8>, TextError> {
     let text = std::str::from_utf8(bytes).map_err(|_| INVALID_TEXT)?;
     let (bom, body) = text
@@ -63,12 +68,21 @@ pub(crate) fn apply_with_budget(
         *remaining = remaining.checked_sub(body.len().max(1)).ok_or(TextError {
             kind: TextErrorKind::Limit,
             line: Some(hunk.line),
+            candidate_line: None,
         })?;
         let eligible = &lines[cursor..];
         let start = cursor
-            + locate(eligible, hunk).map_err(|kind| TextError {
-                kind,
-                line: Some(hunk.line),
+            + locate(eligible, hunk).map_err(|kind| {
+                let candidate_line = if suggest_location && kind == TextErrorKind::Mismatch {
+                    hint::find(eligible, hunk).map(|index| cursor + index + 1)
+                } else {
+                    None
+                };
+                TextError {
+                    kind,
+                    line: Some(hunk.line),
+                    candidate_line,
+                }
             })?;
         output.extend_from_slice(&lines[cursor..start]);
         output.extend(hunk.after.iter().map(String::as_str));
@@ -81,6 +95,7 @@ pub(crate) fn apply_with_budget(
         return Err(TextError {
             kind: TextErrorKind::InvalidText,
             line: hunks.last().map(|hunk| hunk.line),
+            candidate_line: None,
         });
     }
 
@@ -168,7 +183,7 @@ mod tests {
 
     fn apply(bytes: &[u8], hunks: &[Hunk]) -> Result<Vec<u8>, TextError> {
         let mut remaining = usize::MAX;
-        apply_with_budget(bytes, hunks, &mut remaining)
+        apply_with_budget(bytes, hunks, &mut remaining, false)
     }
 
     fn edit(bytes: &[u8], body: &str) -> Result<Vec<u8>, TextError> {
@@ -184,6 +199,7 @@ mod tests {
         Err(TextError {
             kind,
             line: Some(line),
+            candidate_line: None,
         })
     }
 
@@ -226,7 +242,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            apply_with_budget(b"a\nb\n", hunks, &mut 7),
+            apply_with_budget(b"a\nb\n", hunks, &mut 7, true),
             error(TextErrorKind::Limit, 6)
         );
     }
@@ -238,7 +254,8 @@ mod tests {
                 apply(bytes, &[]),
                 Err(TextError {
                     kind: TextErrorKind::InvalidText,
-                    line: None
+                    line: None,
+                    candidate_line: None,
                 })
             );
         }
