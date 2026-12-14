@@ -15,6 +15,7 @@ export default function (pi: ExtensionAPI) {
 	const tools = new Map<string, FixtureTool>();
 	const events = terminalEvents(pi);
 	const notices: unknown[] = [];
+	let complete: Parameters<ExtensionAPI["registerCommand"]>[1]["getArgumentCompletions"];
 	let stop: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
 	let idle = false;
 
@@ -25,7 +26,8 @@ export default function (pi: ExtensionAPI) {
 			pi.appendEntry(type, data);
 		},
 		registerCommand(name, command) {
-			if (name === "harmony-terminal-stop") {
+			if (name === "harmony") {
+				complete = command.getArgumentCompletions;
 				stop = async (args, ctx) => { await command.handler(args, ctx); };
 			}
 			pi.registerCommand(name, command);
@@ -136,9 +138,16 @@ export default function (pi: ExtensionAPI) {
 				async switchSession() { throw new Error("Unexpected session switch."); },
 				async reload() { throw new Error("Unexpected reload."); },
 			};
-			await stop(String(stoppedJob.background_job), commandCtx);
+			assert.ok(complete);
+			assert.ok((await complete("terminal stop "))?.some(item => item.value === `terminal stop ${stoppedJob.background_job}`));
+			await stop(`terminal stop ${stoppedJob.background_job}`, commandCtx);
 			const stopped = checked(Session, (await input({ sessionId: stoppedJob.session_id })).details);
 			assert.equal(stopped.state, "cancelled");
+			for (let i = 0; i < 20 && (await complete("terminal stop "))?.some(item => item.value === `terminal stop ${stoppedJob.background_job}`); i++) {
+				await new Promise(resolve => setTimeout(resolve, 25));
+			}
+			assert.ok(!(await complete("terminal stop "))?.some(item => item.value === `terminal stop ${stoppedJob.background_job}`));
+
 			assert.equal(job.state, "running");
 			assert.match(reviews.join("\n"), /Start in background/);
 			await new Promise(resolve => setTimeout(resolve, 550));
@@ -174,9 +183,9 @@ export default function (pi: ExtensionAPI) {
 			assert.ok(existsSync(join(ctx.cwd, "terminal-interrupted")));
 			interrupted.abort();
 			await rejected;
-			const interruptedJob = toasts.slice(toastStart).join("\n").match(/Stop: \/harmony-terminal-stop (\d+)/)?.[1];
+			const interruptedJob = toasts.slice(toastStart).join("\n").match(/Stop: \/harmony terminal stop (\d+)/)?.[1];
 			assert.ok(interruptedJob, "an interrupted wait must not orphan a running job");
-			await stop(interruptedJob, commandCtx);
+			await stop(`terminal stop ${interruptedJob}`, commandCtx);
 			assert.match(toasts.at(-1) ?? "", /Stop requested|no longer running/);
 
 			const modelJob = checked(Job, (await exec({

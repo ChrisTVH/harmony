@@ -82,7 +82,7 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 		{ action: "discover", resource: "pages/*", effect: "allow" },
 		{ action: "question", resource: "operator", effect: "ask" },
 	];
-	async function launch(expectApproval: boolean, save = false, revoke = false, noSave = false, provider = "harmony-one", deny = false) {
+	async function launch(expectApproval: boolean, save = false, operator: false | "list" | "revoke" = false, noSave = false, provider = "harmony-one", deny = false) {
 		if (!cli) throw new Error("Pi CLI is required for this fixture.");
 		index = 0;
 		expectDeny = deny;
@@ -109,14 +109,14 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 		let approvals = 0;
 		let done = false;
 		try {
-			send({ type: "prompt", id: "operator", message: revoke ? "/harmony-permissions" : "Run the fixture." });
+			send({ type: "prompt", id: "operator", message: operator ? `/harmony permissions ${operator}` : "Run the fixture." });
 			for await (const line of lines) {
 				let raw: unknown;
 				try { raw = JSON.parse(line); } catch { continue; }
 				if (!Value.Check(Event, raw)) continue;
 				const event = raw;
-				if ((revoke && event.type === "response" && event.id === "operator") || (!revoke && event.type === "agent_settled")) {
-					if (revoke) assert.ok(event.success);
+				if ((operator && event.type === "response" && event.id === "operator") || (!operator && event.type === "agent_settled")) {
+					if (operator) assert.ok(event.success);
 					done = true;
 					break;
 				}
@@ -130,9 +130,9 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 					approvals++;
 					reply({ confirmed: true });
 				} else if (options.includes("Next page")) reply({ value: "Next page" });
-				else if (revoke) {
-					const value = options.includes("Revoke") ? "Revoke" :
-						options.find(x => /^\d+\. read\.text/u.test(x));
+				else if (operator) {
+					const value = operator === "list" ? options.find(x => x === "Done") :
+						options.includes("Revoke") ? "Revoke" : options.find(x => /^\d+\. read\.text/u.test(x));
 					assert.ok(value);
 					reply({ value });
 				} else if (options.includes("Blue")) reply({ value: "Blue" });
@@ -151,7 +151,7 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 				assert.ok(index >= 2);
 				assert.ok(observedDenial, "Expected the model to receive a denial without previously approved content");
 			}
-			else assert.equal(index, revoke ? 0 : 2);
+			else assert.equal(index, operator ? 0 : 2);
 		} finally {
 			clearTimeout(timer);
 			lines.close();
@@ -172,7 +172,9 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 		assert.equal(grantStore(home).list().length, 3);
 		activeOperation = first;
 		await launch(true, false, false, false, "harmony-two");
-		await launch(false, false, true);
+		await launch(false, false, "list");
+		assert.equal(grantStore(home).list().length, 3);
+		await launch(false, false, "revoke");
 		assert.equal(grantStore(home).list().length, 2);
 		await launch(true);
 	} finally {

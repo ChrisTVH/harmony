@@ -5,6 +5,8 @@ import { HarmonyError } from "../transport/frame.ts";
 import type { TerminalClient } from "./client.ts";
 import { parseTerminalStatus, parseTerminalStop, type TerminalResult, type TerminalStatus } from "./schema.ts";
 
+import type { CommandChoice } from "../commands/router.ts";
+
 const ENTRY = "harmony-terminal-completed";
 const POLL_MS = 250;
 // The backend retains 32 sessions for 60 seconds; keep a full 10-minute
@@ -92,15 +94,20 @@ export class TerminalJobs {
 		return label;
 	}
 
-	public async stop(args: string, ctx: ExtensionCommandContext): Promise<void> {
-		if (!ctx.hasUI || !await this.checkPolicy(ctx)) return;
-		const requested = args.trim();
-		if (requested && !/^[1-9][0-9]*$/.test(requested)) {
-			ctx.ui.notify("Usage: /harmony-terminal-stop [job number]", "warning");
-			return;
-		}
+	private available(): [string, Job][] {
+		if (this.client.isClosed || this.lifetime.signal.aborted || !this.hasCurrentPolicy()) return [];
 		this.pruneExpired();
-		const available = [...this.pending].filter(([, job]) => job.state.kind !== "complete" && job.authorized());
+		return [...this.pending].filter(([, job]) => job.state.kind !== "complete" && job.authorized());
+	}
+
+	public stopChoices(): CommandChoice[] {
+		return this.available().filter(([, job]) => job.state.kind === "running")
+			.map(([, job]) => ({ value: String(job.label), label: `#${job.label}` }));
+	}
+
+	public async stop(requested: string | undefined, ctx: ExtensionCommandContext): Promise<void> {
+		if (!ctx.hasUI || !await this.checkPolicy(ctx)) return;
+		const available = this.available();
 		if (this.client.isClosed || available.length === 0) {
 			ctx.ui.notify("No active Harmony terminal jobs in this session.", "info");
 			return;

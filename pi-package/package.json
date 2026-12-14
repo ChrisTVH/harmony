@@ -9,7 +9,7 @@
   },
   "pi": {
     "extensions": [
-      "./extensions"
+      "./index.ts"
     ]
   },
   "scripts": {

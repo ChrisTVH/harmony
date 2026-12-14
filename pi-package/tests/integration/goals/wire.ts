@@ -198,26 +198,30 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 			}
 		}
 		await session([
-			{ text: "/harmony-goal new", input: [OBJECTIVE, CRITERION, ""], note: "Created and attached" },
-			{ text: "/harmony-goal complete", note: "evidence for every criterion" },
-			{ text: "/harmony-goal evidence", input: [EVIDENCE], choose: `1. ${CRITERION}`, note: "revision 2" },
+			{ text: "/harmony-goal new PRIVATE verify goal replay", note: "This Harmony command moved. Use /harmony goal." },
+			{ text: "/harmony goal new", input: [OBJECTIVE, CRITERION, ""], note: "Created and attached" },
+			{ text: "/harmony goal complete", note: "evidence for every criterion" },
+			{ text: "/harmony goal evidence", input: [EVIDENCE], choose: `1. ${CRITERION}`, note: "revision 2" },
 		]);
 		await session([
-			{ text: "/harmony-goal show", note: "Attach a goal first" },
-			{ text: "/harmony-goal attach 1", note: "No work was started" },
-			{ text: "/harmony-goal show", choose: "Done" },
+			{ text: "/harmony goal show", note: "Attach a goal first" },
+			{ text: "/harmony goal attach 1", note: "No work was started" },
+			{ text: "/goal-fixture-suggestions open", note: "Verified scoped goal suggestions" },
+			{ text: "/harmony goal show", choose: "Done" },
 			{ text: "switch" },
 			{ text: "Check local isolation." },
-			{ text: "/harmony-goal complete", choose: "Cancel" },
-			{ text: "/harmony-goal complete", choose: "Complete goal", note: "completed, revision 3" },
-			{ text: "/harmony-goal attach 1", note: "goal_closed" },
-			{ text: "/harmony-goal archive 1", choose: "Cancel" },
-			{ text: "/harmony-goal archive 1", choose: "Archive goal", note: "Archived goal #1" },
-			{ text: "/harmony-goal archive 1", note: "already archived" },
-			{ text: "/harmony-goal list", note: "No local goals" },
-			{ text: "/harmony-goal show 1", choose: "Done" },
-			{ text: "/harmony-goal new", switchBranch: true },
-			{ text: "/harmony-goal list", note: "No local goals" },
+			{ text: "/harmony goal complete", choose: "Cancel" },
+			{ text: "/harmony goal complete", choose: "Complete goal", note: "completed, revision 3" },
+			{ text: "/harmony goal attach 1", note: "goal_closed" },
+			{ text: "/harmony goal archive 1", choose: "Cancel" },
+			{ text: "/goal-fixture-suggestions completed", note: "Verified scoped goal suggestions" },
+			{ text: "/harmony goal archive 1", choose: "Archive goal", note: "Archived goal #1" },
+			{ text: "/harmony goal archive 1", note: "already archived" },
+			{ text: "/goal-fixture-suggestions archived", note: "Verified scoped goal suggestions" },
+			{ text: "/harmony goal list", note: "No local goals" },
+			{ text: "/harmony goal show 1", choose: "Done" },
+			{ text: "/harmony goal new", switchBranch: true },
+			{ text: "/harmony goal list", note: "No local goals" },
 		]);
 		const scope = await backend(env(home, cwd), cwd, "goal.scope");
 		assert.equal(scope.status, "ok");

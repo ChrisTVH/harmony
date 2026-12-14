@@ -1,4 +1,5 @@
 // Single Bun entry point. Pi extensions used as fixtures run in separate processes.
+import "./unit/commands/router.ts";
 import "./unit/interaction/review.ts";
 import "./unit/interaction/delivery.ts";
 import "./unit/permissions/schema.ts";

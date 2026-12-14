@@ -17,6 +17,8 @@ import { hasLegacyTerminalOutput, POLICY_CHANGED, RESERVED_OUTPUT, terminalDeliv
 
 import { isTemporaryModelChange } from "../src/agents/model-transition.ts";
 
+import { positiveId, registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
+
 const EXEC = "harmony_exec_command";
 const INPUT = "harmony_write_stdin";
 const TicketChecked = Type.Object({ checked: Type.Literal(true) }, { additionalProperties: false });
@@ -37,7 +39,7 @@ function contained(root: string, cwd: string): boolean {
 
 const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_WAIT_MS, description: "Milliseconds to wait for output or exit (default: 5000 at start, 100 for input; input, EOF and cancel use at most 750)." }));
 
-export default function (pi: ExtensionAPI): void {
+export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
 	const mode = process.env.HARMONY_TERMINAL_MODE;
 	pi.on("context", (event, ctx) => {
@@ -58,15 +60,15 @@ export default function (pi: ExtensionAPI): void {
 			entry => entry.type === "message" && hasLegacyTerminalOutput(entry.message),
 		)) return { cancel: true };
 	});
-	if (process.platform !== "linux" || !configured || !isAbsolute(configured)) return;
+	if (process.platform !== "linux" || !configured || !isAbsolute(configured)) return [];
 	const files = mode === "isolated" ? parseTerminalFiles(process.env.HARMONY_TERMINAL_FILES) : undefined;
-	if (mode !== undefined ? files === undefined : process.env.HARMONY_TERMINAL_TRUSTED !== "1") return;
+	if (mode !== undefined ? files === undefined : process.env.HARMONY_TERMINAL_TRUSTED !== "1") return [];
 	let root: string;
 	try {
 		root = realpathSync(configured);
-		if (root === "/" || !statSync(root).isDirectory()) return;
+		if (root === "/" || !statSync(root).isDirectory()) return [];
 	} catch {
-		return;
+		return [];
 	}
 
 	registerTerminalNotices(pi);
@@ -124,14 +126,6 @@ export default function (pi: ExtensionAPI): void {
 	});
 	pi.on("agent_end", (_event, ctx) => terminalDelivery.clear(ctx));
 
-	pi.registerCommand("harmony-terminal-stop", {
-		description: "Stop a background Harmony terminal job: /harmony-terminal-stop [job number].",
-		async handler(args, ctx) {
-			if (!ctx.hasUI) return;
-			if (jobs) await jobs.stop(args, ctx);
-			else ctx.ui.notify("No active Harmony terminal jobs in this session.", "info");
-		},
-	});
 
 	function scoped(ctx: ExtensionContext, destination: Destination, epochAtStart: number, signal?: AbortSignal): () => void {
 		const sameBranch = terminalDelivery.fence(ctx);
@@ -262,7 +256,7 @@ export default function (pi: ExtensionAPI): void {
 					process.env.HARMONY_PERMISSION_RULES === policy;
 				const announce = (result: TerminalResult): number | undefined => {
 					const job = monitor.track(result, ctx, preview.timeout_ms, authorized);
-					if (job !== undefined) ctx.ui.notify(`Harmony Terminal #${job} is running. Stop: /harmony-terminal-stop ${job}`, "info");
+					if (job !== undefined) ctx.ui.notify(`Harmony Terminal #${job} is running. Stop: /harmony terminal stop ${job}`, "info");
 					return job;
 				};
 				let result = started;
@@ -327,4 +321,17 @@ export default function (pi: ExtensionAPI): void {
 			return transientTerminal(ctx, INPUT, id, destination, result);
 		},
 	});
+	return [{
+		group: "terminal", action: "stop",
+		description: "Stop a background terminal job, or open the job selector.",
+		argument: { usage: "[job number]", valid: positiveId, acceptsPrefix: positiveId, choices: () => jobs?.stopChoices() ?? [] },
+		async run(ctx, job) {
+			if (jobs) await jobs.stop(job, ctx);
+			else ctx.ui.notify("No active Harmony terminal jobs in this session.", "info");
+		},
+	}];
+}
+
+export default function (pi: ExtensionAPI): void {
+	registerHarmonyCommands(pi, registerTerminal(pi));
 }

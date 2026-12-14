@@ -22,12 +22,13 @@ async function stopped(pid: number): Promise<void> {
 
 export default function (pi: ExtensionAPI): void {
 	const tools = new Map<string, FixtureTool>();
+	let complete: Parameters<ExtensionAPI["registerCommand"]>[1]["getArgumentCompletions"];
 	let stop: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
 	terminal({
 		...pi,
 		registerTool(tool) { tools.set(tool.name, captureTool(tool)); pi.registerTool(tool); },
 		registerCommand(name, command) {
-			if (name === "harmony-terminal-stop") stop = command.handler;
+			if (name === "harmony") { stop = command.handler; complete = command.getArgumentCompletions; }
 			pi.registerCommand(name, command);
 		},
 	});
@@ -78,7 +79,7 @@ export default function (pi: ExtensionAPI): void {
 			const native = ctx.model;
 			const model = ctx.modelRegistry.find("terminal-lifecycle-fixture", "override");
 			assert.equal(native?.id, "native");
-			assert.ok(model && stop);
+			assert.ok(model && stop && complete);
 			const generation = generationRecovery(pi);
 			generation.record(native, model, pi.getThinkingLevel());
 			assert.equal(await setTemporaryModel(pi, ctx, model), true);
@@ -90,7 +91,7 @@ export default function (pi: ExtensionAPI): void {
 			assert.ok(alive(job.pid), "refusing output to another model must not cancel the parked job");
 			await assert.rejects(exec("foreign.pid"), /reserved for the previously approved model/);
 			assert.ok(alive(job.pid));
-			await stop(String(job.label), commandContext);
+			await stop(`terminal stop ${job.label}`, commandContext);
 			await stopped(job.pid);
 
 			assert.equal(await setTemporaryModel(pi, ctx, model), true);
@@ -106,7 +107,8 @@ export default function (pi: ExtensionAPI): void {
 
 			process.env.HARMONY_PERMISSION_RULES = '{"rules":[{"action":"terminal.cancel","resource":"*","effect":"ask"},{"action":"terminal.observe","resource":"*","effect":"deny"}]}';
 			const noObservation = await exec("unobserved.pid");
-			await stop(String(noObservation.label), commandContext);
+			assert.equal(await complete("terminal stop "), null);
+			await stop(`terminal stop ${noObservation.label}`, commandContext);
 			assert.match(notices.at(-1) ?? "", /requires approval.*No stop was sent/);
 			assert.ok(alive(noObservation.pid));
 			process.env.HARMONY_PERMISSION_RULES = '{"rules":[{"action":"terminal.exec","resource":"*","effect":"deny"}]}';

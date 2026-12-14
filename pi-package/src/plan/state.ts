@@ -69,6 +69,6 @@ export function widgetLines(steps: readonly Step[]): string[] | undefined {
 	const open = steps.filter(step => step.status !== "completed");
 	const visible = open.slice(0, 4);
 	const lines = [`Plan · ${steps.length - open.length}/${steps.length} completed`, ...visible.map(planLine)];
-	if (open.length > visible.length) lines.push(`+${open.length - visible.length} more · /harmony-plan`);
+	if (open.length > visible.length) lines.push(`+${open.length - visible.length} more · /harmony plan show`);
 	return lines;
 }

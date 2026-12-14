@@ -1,9 +1,26 @@
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewChoice } from "../interaction/review.ts";
 import { HarmonyError, requestLocalGoal } from "../transport/request.ts";
 import { parseGoal, parseGoals, parseGoalScope, type Goal } from "./schema.ts";
 
-const HELP = "/harmony-goal new | list | attach ID | show [ID] | evidence | pause | resume | complete | abandon | archive ID | detach";
+import { positiveId, type CommandRoute, type CommandChoice } from "../commands/router.ts";
+
+const commands = {
+	new: "Create and attach a private goal.",
+	list: "List local goals.",
+	attach: "Attach an open or paused goal.",
+	show: "Show the attached goal or a specific record.",
+	evidence: "Record evidence for an attached goal.",
+	pause: "Pause the attached goal.",
+	resume: "Resume the attached goal.",
+	complete: "Review and complete the attached goal.",
+	abandon: "Review and abandon the attached goal.",
+	archive: "Review and archive a closed goal.",
+	detach: "Detach without changing the saved goal.",
+} as const;
+type GoalCommand = keyof typeof commands;
+const actionNames: readonly GoalCommand[] = ["new", "list", "attach", "show", "evidence", "pause", "resume", "complete", "abandon", "archive", "detach"];
+
 const LOCKED_ENV = ["HOME", "HARMONY_READ_ROOT", "HARMONY_PERMISSION_RULES", "HARMONY_BIN"];
 
 type Change =
@@ -17,31 +34,61 @@ function detail(goal: Goal): string {
 }
 
 function goalId(value: string | undefined): number | undefined {
-	if (!value || !/^[1-9][0-9]{0,9}$/u.test(value)) return undefined;
+	if (!value || !positiveId(value)) return undefined;
 	const id = Number(value);
 	return id <= 4_294_967_295 ? id : undefined;
 }
 
-export function registerGoals(pi: ExtensionAPI): void {
+export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 	const launcher = LOCKED_ENV.map(name => process.env[name]);
 	let attached: number | undefined;
 	let scope: string | undefined;
 	let generation = 0;
 	let pending: AbortController | undefined;
+	let workspace: ExtensionContext | undefined;
+	let listing: { controller: AbortController; result: Promise<ReturnType<typeof parseGoals>> } | undefined;
+	const sameLauncher = (): boolean => LOCKED_ENV.every((name, index) => process.env[name] === launcher[index]);
 	function clear(): void {
 		attached = undefined;
 		scope = undefined;
 		generation++;
 		pending?.abort();
+		listing?.controller.abort();
+		listing = undefined;
 	}
-	pi.on("session_start", clear);
+	pi.on("session_start", (_event, ctx) => { clear(); workspace = ctx; });
 	pi.on("session_tree", clear);
-	pi.on("session_shutdown", clear);
+	pi.on("session_shutdown", () => { clear(); workspace = undefined; });
 
-	async function run(args: string, ctx: ExtensionCommandContext, signal: AbortSignal): Promise<void> {
+	async function goalChoices(command: "attach" | "archive" | "show"): Promise<CommandChoice[]> {
+		const ctx = workspace;
+		if (!ctx?.hasUI || !sameLauncher() || pending) return [];
 		const turn = generation;
-		const current = (): boolean => generation === turn && !signal.aborted &&
-			LOCKED_ENV.every((name, index) => process.env[name] === launcher[index]);
+		try {
+			if (!listing) {
+				const controller = new AbortController();
+				const result = (async (): Promise<ReturnType<typeof parseGoals>> => {
+					const verified = parseGoalScope(await requestLocalGoal("goal.scope", undefined, ctx.cwd, controller.signal));
+					if (controller.signal.aborted || generation !== turn || !sameLauncher()) return [];
+					return parseGoals(await requestLocalGoal("goal", { scope: verified, input: { command: "list" } }, ctx.cwd, controller.signal));
+				})();
+				listing = { controller, result };
+			}
+			const current = listing;
+			let goals: ReturnType<typeof parseGoals>;
+			try { goals = await current.result; }
+			finally { if (listing === current) listing = undefined; }
+			if (current.controller.signal.aborted || workspace !== ctx || generation !== turn || !sameLauncher() || pending) return [];
+			return goals.filter(goal => {
+				const active = goal.state === "open" || goal.state === "paused";
+				return command === "show" || (command === "attach" ? active : !active);
+			}).map(goal => ({ value: String(goal.id), label: `#${goal.id}`, description: goal.state }));
+		} catch { return []; }
+	}
+
+	async function run(command: GoalCommand, id: number | undefined, ctx: ExtensionCommandContext, signal: AbortSignal): Promise<void> {
+		const turn = generation;
+		const current = (): boolean => generation === turn && !signal.aborted && sameLauncher();
 		const check = (): void => {
 			if (!current()) throw new Error("The goal context changed. Attach again in a verified session.");
 		};
@@ -55,11 +102,6 @@ export function registerGoals(pi: ExtensionAPI): void {
 			return requestLocalGoal("goal", { scope, input }, ctx.cwd, signal, mutate);
 		};
 		const notify = (message: string): void => { if (current()) ctx.ui.notify(message, "info"); };
-		const [command, rawId, ...extra] = args.trim().split(/\s+/u);
-		const id = goalId(rawId);
-		if (extra.length > 0 || (rawId !== undefined && ((command !== "show" && command !== "attach" && command !== "archive") || id === undefined))) {
-			notify(HELP); return;
-		}
 		switch (command) {
 			case "detach":
 				attached = undefined;
@@ -93,7 +135,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 				return;
 			}
 			case "attach": {
-				if (id === undefined) { notify(HELP); return; }
+				if (id === undefined) return;
 				const goal = parseGoal(await invoke({ command: "attach", id }));
 				if (!current()) return;
 				attached = goal.id;
@@ -108,7 +150,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 				return;
 			}
 			case "archive": {
-				if (id === undefined) { notify(HELP); return; }
+				if (id === undefined) return;
 				const goal = parseGoal(await invoke({ command: "inspect", id }));
 				if (!current()) return;
 				if (goal.archived) { notify("This goal is already archived."); return; }
@@ -154,14 +196,20 @@ export function registerGoals(pi: ExtensionAPI): void {
 				notify(`Goal #${updated.id}: ${updated.state}, revision ${updated.revision}.`);
 				return;
 			}
-			default: notify(HELP);
 		}
 	}
 
-	pi.registerCommand("harmony-goal", {
-		description: "Manage private local goals (operator only).",
-		async handler(args, ctx) {
-			if (!ctx.hasUI) throw new Error("Harmony goals require an operator UI.");
+	return actionNames.map(command => ({
+		group: "goal", action: command, description: commands[command],
+		...((command === "attach" || command === "archive" || command === "show") && {
+			argument: {
+				usage: command === "show" ? "[ID]" : "ID", required: command !== "show",
+				valid: (value: string): boolean => goalId(value) !== undefined,
+				acceptsPrefix: positiveId,
+				choices: () => goalChoices(command),
+			},
+		}),
+		async run(ctx, id) {
 			if (pending || !ctx.isIdle()) {
 				ctx.ui.notify("Finish the current interaction before managing a goal.", "warning");
 				return;
@@ -169,7 +217,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 			const controller = new AbortController();
 			pending = controller;
 			const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
-			try { await run(args, ctx, signal); }
+			try { await run(command, goalId(id), ctx, signal); }
 			catch (error) {
 				if (!signal.aborted) ctx.ui.notify(error instanceof HarmonyError ? error.message :
 					"Could not verify the local goal operation. Inspect the goal before retrying any change.", "warning");
@@ -178,5 +226,5 @@ export function registerGoals(pi: ExtensionAPI): void {
 				if (pending === controller) pending = undefined;
 			}
 		},
-	});
+	}));
 }

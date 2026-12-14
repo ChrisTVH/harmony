@@ -4,6 +4,8 @@ import { Value } from "typebox/value";
 import { checkPolicy } from "../src/permissions/policy.ts";
 import { ENTRY, StepsSchema, planLine, readPlan, sameSteps, validateSteps, widgetLines, type Plan } from "../src/plan/state.ts";
 
+import { registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
+
 const WIDGET = "harmony-plan";
 const Revision = Type.Union([Type.Null(), Type.String({ minLength: 1, maxLength: 128 })]);
 const Parameters = Type.Object({
@@ -46,12 +48,13 @@ export function refreshPlan(ctx: ExtensionContext): void {
 	}
 }
 
-export function registerPlan(pi: ExtensionAPI): void {
+export function registerPlan(pi: ExtensionAPI): CommandRoute[] {
 	pi.on("session_start", (_event, ctx) => refreshPlan(ctx));
 	pi.on("session_tree", (_event, ctx) => refreshPlan(ctx));
-	pi.registerCommand("harmony-plan", {
+	const showCommand: CommandRoute = {
+		group: "plan", action: "show",
 		description: "Show the current Harmony plan for this session branch.",
-		async handler(_args, ctx) {
+		async run(ctx) {
 			if (!ctx.hasUI) return;
 			const plan = readPlan(ctx.sessionManager.getBranch());
 			if (!plan.steps.length) {
@@ -60,7 +63,7 @@ export function registerPlan(pi: ExtensionAPI): void {
 			}
 			await ctx.ui.select("Harmony plan (read-only)", ["Close", ...plan.steps.map(planLine)], { blockedKind: "question" });
 		},
-	});
+	};
 	pi.registerTool({
 		name: "harmony_plan",
 		label: "Harmony Plan",
@@ -93,8 +96,13 @@ export function registerPlan(pi: ExtensionAPI): void {
 			}
 		},
 	});
+	return [showCommand];
+}
+
+export function planCommands(pi: ExtensionAPI): CommandRoute[] {
+	return process.env.HARMONY_ORCHESTRATION_ENABLED === "1" ? registerPlan(pi) : [];
 }
 
 export default function (pi: ExtensionAPI): void {
-	if (process.env.HARMONY_ORCHESTRATION_ENABLED === "1") registerPlan(pi);
+	registerHarmonyCommands(pi, planCommands(pi));
 }

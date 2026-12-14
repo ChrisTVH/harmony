@@ -1,9 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerPrimaryProfile } from "../src/permissions/primary.ts";
-import { registerPermissions } from "../src/permissions/operator.ts";
+import { permissionCommands } from "../src/permissions/operator.ts";
 import { hasPolicyEnforcement } from "../src/permissions/schema.ts";
 import { request } from "../src/transport/request.ts";
 import { cancelInteraction } from "../src/interaction/lifecycle.ts";
+
+import { registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
 
 const guarded = new Set([
 	"harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
@@ -15,8 +17,7 @@ const requiresSolitaryCall = (name: string) => guarded.has(name) ||
 
 /** Pi prepares a batch before executing it. Guarded calls must be solitary,
  * so an unrelated sibling cannot cause an effect before or after a denial. */
-export default function (pi: ExtensionAPI): void {
-	registerPermissions(pi);
+export function registerInteraction(pi: ExtensionAPI): CommandRoute[] {
 	const primary = registerPrimaryProfile(pi);
 	let mixed = new Set<string>();
 	let checkedBinary: string | undefined;
@@ -51,4 +52,9 @@ export default function (pi: ExtensionAPI): void {
 	pi.on("session_shutdown", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); checkedBinary = undefined; });
 	pi.on("model_select", (_event, ctx) => { cancelInteraction(ctx); });
 	pi.on("session_tree", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); });
+	return permissionCommands();
+}
+
+export default function (pi: ExtensionAPI): void {
+	registerHarmonyCommands(pi, registerInteraction(pi));
 }
