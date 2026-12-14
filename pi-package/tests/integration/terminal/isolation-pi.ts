@@ -5,7 +5,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import terminal from "../../../extensions/terminal.ts";
-import { captureTool, checked, registeredTool, terminalEvents, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
+import { terminalDelivery } from "../../../src/terminal/delivery.ts";
+import { captureTool, checked, fixtureModel, terminalFixtureCall, registeredTool, terminalEvents, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
 
 const Result = Type.Object({ session_id: Type.String(), state: Type.String(), output: Type.String() });
 
@@ -37,7 +38,7 @@ export default function (pi: ExtensionAPI): void {
 		},
 	});
 	pi.on("session_start", async (_event, base) => {
-		const ctx = toolContext(base);
+		const ctx = toolContext(base, { model: fixtureModel("terminal-fixture", ["text"]) });
 		const server = createServer(socket => socket.destroy());
 		try {
 			await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -58,10 +59,8 @@ export default function (pi: ExtensionAPI): void {
 					return choice;
 				},
 			} };
-			const exec = (params: object) => registeredTool(tools, "harmony_exec_command")
-				.execute("test", params, undefined, undefined, operator);
-			const input = (params: object) => registeredTool(tools, "harmony_write_stdin")
-				.execute("test-input", params, undefined, undefined, operator);
+			const exec = (params: object) => terminalFixtureCall(tools, "harmony_exec_command", "test", params, operator);
+			const input = (params: object) => terminalFixtureCall(tools, "harmony_write_stdin", "test-input", params, operator);
 			await assert.rejects(exec({ command: "printf blocked" }), /declined/);
 			approve = true;
 			beforeAccept = () => writeFileSync(note, "changed after approval prompt");
@@ -87,7 +86,14 @@ export default function (pi: ExtensionAPI): void {
 			const pty = await exec({ command: 'read -r value; printf "isolated:%s" "$value"', tty: true });
 			const reply = await input({ sessionId: checked(Result, pty.details).session_id, chars: "hello\n", waitMs: 500 });
 			assert.match(checked(Result, reply.details).output, /isolated:hello/);
-			for (const method of ["cancel", "tree", "shutdown"]) {
+			const staged = await registeredTool(tools, "harmony_exec_command").execute("private-output",
+				{ command: "printf 'recipient-only-fixture'", waitMs: 500 }, undefined, undefined, operator);
+			assert.doesNotMatch(JSON.stringify(staged), /recipient-only-fixture/);
+			const receipt = { role: "toolResult", toolName: "harmony_exec_command", toolCallId: "private-output", ...staged };
+			const wrong = { ...ctx, model: fixtureModel("wrong-recipient", ["text"]) };
+			assert.doesNotMatch(JSON.stringify(terminalDelivery.project([receipt], wrong)), /recipient-only-fixture/);
+			assert.equal(terminalDelivery.project([receipt], operator), undefined);
+			for (const method of ["cancel", "model", "tree", "shutdown"]) {
 				const marker = `harmony-isolation-fixture-${process.pid}-${method}`;
 				const child = await exec({
 					command: `setsid --fork bash -c 'exec -a "${marker}" sleep 30'; sleep 30`,
@@ -96,6 +102,9 @@ export default function (pi: ExtensionAPI): void {
 				await until(() => fixtureProcessExists(marker));
 				if (method === "cancel") {
 					await input({ sessionId: checked(Result, child.details).session_id, action: "cancel", waitMs: 500 });
+				} else if (method === "model") {
+					await events.changeModel({ ...ctx, model: fixtureModel("changed-recipient", ["text"]) });
+					await assert.rejects(input({ sessionId: checked(Result, child.details).session_id }), /cannot be resumed/);
 				} else if (method === "tree") await events.tree(ctx);
 				else await events.shutdown(ctx);
 				await until(() => !fixtureProcessExists(marker));

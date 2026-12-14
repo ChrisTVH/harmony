@@ -1,4 +1,4 @@
-import { terminalEvents, captureTool, type FixtureTool, checked, registeredTool, toolContext } from "../../fixtures/pi.ts";
+import { terminalEvents, captureTool, type FixtureTool, checked, fixtureModel, terminalFixtureCall, toolContext } from "../../fixtures/pi.ts";
 import { Type } from "typebox";
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	pi.on("session_start", async (_event, base) => {
-		const ctx = toolContext(base);
+		const ctx = toolContext(base, { model: fixtureModel("terminal-fixture", ["text"]) });
 		try {
 			if (process.env.HARMONY_TERMINAL_TRUSTED !== "1") {
 				assert.equal(tools.size, 0);
@@ -41,8 +41,8 @@ export default function (pi: ExtensionAPI) {
 					return choice;
 				} },
 			};
-			const exec = (params: object, context = operator) => registeredTool(tools, "harmony_exec_command").execute("test", params, undefined, undefined, context);
-			const input = (params: object) => registeredTool(tools, "harmony_write_stdin").execute("input", params, undefined, undefined, operator);
+			const exec = (params: object, context = operator) => terminalFixtureCall(tools, "harmony_exec_command", "test", params, context);
+			const input = (params: object) => terminalFixtureCall(tools, "harmony_write_stdin", "input", params, operator);
 			if (process.env.HARMONY_TEST_STALE_TERMINAL === "1") {
 				await assert.rejects(exec({ command: "printf NOT_STARTED" }), /matching build/);
 				assert.equal(reviews.length, 0);

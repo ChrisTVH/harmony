@@ -1,0 +1,47 @@
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { restrictedDelivery, type Destination, type Transcript } from "../interaction/delivery.ts";
+import type { TerminalResult } from "./schema.ts";
+
+const MARKER = "harmony_terminal_delivery";
+const WITHHELD = "[Harmony: terminal output was not retained for replay.]";
+const sources = new Set(["harmony_exec_command", "harmony_write_stdin"]);
+
+function isSource(message: Transcript): boolean {
+	return message.role === "toolResult" && message.toolName !== undefined && sources.has(message.toolName);
+}
+
+const Receipt = Type.Object({
+	content: Type.Tuple([Type.Object({ type: Type.Literal("text"), text: Type.Literal(WITHHELD) }, { additionalProperties: false })]),
+	details: Type.Object({ [MARKER]: Type.String() }, { additionalProperties: false }),
+});
+const SafeError = Type.Object({
+	isError: Type.Literal(true),
+	content: Type.Tuple([Type.Object({
+		type: Type.Literal("text"),
+		text: Type.Union([
+			Type.Literal("Terminal action declined."),
+			Type.Literal("No active Harmony terminal connection in this Pi branch. Previous session IDs cannot be resumed."),
+			Type.Literal("Terminal requires a verified physical model recipient."),
+			Type.Literal("This terminal belongs to a different model recipient."),
+			Type.Literal("The terminal branch or model recipient changed."),
+			Type.Literal("terminal_snapshot_timeout: Preparing the isolated file snapshot timed out. Terminal did not start."),
+			Type.Literal("terminal_snapshot_busy: The previous file snapshot is still stopping. Terminal did not start."),
+			Type.Literal("permission_denied: Operation blocked by the local permission policy."),
+		]),
+	}, { additionalProperties: false })]),
+	details: Type.Object({}, { additionalProperties: false }),
+});
+export function hasLegacyTerminalOutput(message: Transcript): boolean {
+	return isSource(message) && !Value.Check(Receipt, message) && !Value.Check(SafeError, message);
+}
+
+export const terminalDelivery = restrictedDelivery(MARKER, WITHHELD, isSource, hasLegacyTerminalOutput);
+
+export function transientTerminal(ctx: ExtensionContext, name: string, id: string, destination: Destination,
+	result: TerminalResult): ReturnType<typeof terminalDelivery.stage> {
+	const text = JSON.stringify(result).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
+	return terminalDelivery.stage(ctx, name, id, destination, [{ type: "text", text }]);
+}

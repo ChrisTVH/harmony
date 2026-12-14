@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionToolContext, SessionShutdownEvent, SessionTreeEvent, ToolDefinition, ToolLoadout, ToolLoadoutChanges } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext, ExtensionToolContext, ModelSelectEvent, SessionShutdownEvent, SessionTreeEvent, ToolDefinition, ToolLoadout, ToolLoadoutChanges } from "@earendil-works/pi-coding-agent";
 import type { Static, TSchema } from "typebox";
+import { terminalDelivery } from "../../src/terminal/delivery.ts";
 import { Value } from "typebox/value";
 
 export function toolContext(base: ExtensionContext, overrides: Partial<ExtensionContext> = {}): ExtensionToolContext {
@@ -58,6 +59,7 @@ interface TerminalEvents {
 	api: ExtensionAPI;
 	tree(ctx: ExtensionContext): Promise<void>;
 	shutdown(ctx: ExtensionContext): Promise<void>;
+	changeModel(ctx: ExtensionContext): Promise<void>;
 }
 
 export function terminalEvents(pi: ExtensionAPI): TerminalEvents {
@@ -66,7 +68,7 @@ export function terminalEvents(pi: ExtensionAPI): TerminalEvents {
 		api: {
 			...pi,
 			on(event, handler) {
-				if (event !== "session_tree" && event !== "session_shutdown") throw new Error("Unexpected terminal lifecycle hook.");
+				if (event !== "session_tree" && event !== "session_shutdown" && event !== "model_select") return () => {};
 				hooks.set(event, handler);
 				return () => { hooks.delete(event); };
 			},
@@ -77,6 +79,12 @@ export function terminalEvents(pi: ExtensionAPI): TerminalEvents {
 			const event: SessionTreeEvent = { type: "session_tree", newLeafId: ctx.sessionManager.getLeafId(), oldLeafId: null };
 			await Reflect.apply(handler, undefined, [event, ctx]);
 		},
+		async changeModel(ctx) {
+			const handler = hooks.get("model_select");
+			assert.ok(typeof handler === "function" && ctx.model);
+			const event: ModelSelectEvent = { type: "model_select", model: ctx.model, previousModel: undefined, source: "set" };
+			await Reflect.apply(handler, undefined, [event, ctx]);
+		},
 		async shutdown(ctx) {
 			const handler = hooks.get("session_shutdown");
 			if (typeof handler !== "function") return;
@@ -84,4 +92,18 @@ export function terminalEvents(pi: ExtensionAPI): TerminalEvents {
 			await Reflect.apply(handler, undefined, [event, ctx]);
 		},
 	};
+}
+
+export async function terminalFixtureCall(tools: ReadonlyMap<string, FixtureTool>, name: string, id: string,
+	args: unknown, ctx: ExtensionToolContext): Promise<AgentToolResult<unknown>> {
+	const result = await registeredTool(tools, name).execute(id, args, undefined, undefined, ctx);
+	assert.deepEqual(Object.keys(Object(result.details)), ["harmony_terminal_delivery"]);
+	assert.equal(result.content[0]?.type === "text" && result.content[0].text,
+		"[Harmony: terminal output was not retained for replay.]");
+	const message = { role: "toolResult", toolName: name, toolCallId: id, ...result };
+	const projected = terminalDelivery.project([message], ctx)?.[0]?.content[0];
+	assert.ok(projected?.type === "text");
+	assert.equal(terminalDelivery.project([message], ctx), undefined);
+	const details: unknown = JSON.parse(projected.text);
+	return { ...result, details };
 }

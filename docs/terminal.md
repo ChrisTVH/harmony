@@ -78,6 +78,16 @@ and work directory for exact review and uses the prepared route only after
 approval. Isolated reviews include `isolation.mode = "bubblewrap-v1"`
 and the ordered `isolation.files` list. Pi refuses the isolated profile on
 backends that do not advertise it or return the exact reviewed file list.
+Snapshot preparation has a separate two-second deadline. If a timed-out
+filesystem operation is still stopping, another snapshot cannot start.
+Monitoring and deadlines for running processes continue during preparation.
+
+The review names the physical model that receives the output. Terminal
+output is delivered once to that recipient and is not stored in reusable
+tool history. Selecting another model retires the connection and its
+session IDs. Older raw terminal results are withheld from model replay;
+existing session files are not rewritten. Commands and submitted input are still tool arguments in the
+conversation; do not put confidential values in them.
 
 ## `terminal.write_stdin`
 
