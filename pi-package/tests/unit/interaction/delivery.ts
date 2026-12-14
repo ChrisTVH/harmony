@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { physicalDestination, restrictedDelivery } from "../../../src/interaction/delivery.ts";
 import { fixtureModel } from "../../fixtures/pi.ts";
+import { hasLegacyReadContent, sanitizeReadError } from "../../../src/read/delivery.ts";
 
 test("a reviewed result is delivered at most once even with duplicate receipts", () => {
 	const model = fixtureModel("A", ["text"]);
@@ -36,4 +37,16 @@ test("invalid receipts and destination changes do not disclose reviewed content"
 	assert.equal(delivery.project([next], switched)?.[0]?.content[0]?.text, "withheld");
 	assert.equal(delivery.project([next], ctx), undefined);
 	assert.equal(physicalDestination({ ...model, baseUrl: "file:///tmp" }), undefined);
+});
+
+test("read retains only exact diagnostics and still redacts legacy errors carrying source", () => {
+	const message = { role: "toolResult", toolName: "harmony_read", isError: true,
+		content: [{ type: "text", text: "private source" }] };
+	assert.equal(hasLegacyReadContent(message), true);
+	const diagnostic = sanitizeReadError(message);
+	assert.ok(diagnostic);
+	assert.doesNotMatch(JSON.stringify(diagnostic), /private source/);
+	assert.equal(hasLegacyReadContent({ ...message, ...diagnostic }), false);
+	assert.equal(hasLegacyReadContent({ ...message, details: diagnostic.details }), true);
+	assert.equal(hasLegacyReadContent({ ...message, ...diagnostic, isError: false }), true);
 });

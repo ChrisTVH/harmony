@@ -58,7 +58,7 @@ export function recipientLabel(destination: Destination): string {
 	return `${destination.provider}/${destination.id} (${origin})`;
 }
 
-export interface Transcript { role: string; toolName?: string; toolCallId?: string; details?: unknown; content?: unknown }
+export interface Transcript { role: string; isError?: boolean; toolName?: string; toolCallId?: string; details?: unknown; content?: unknown }
 
 export function restrictedDelivery(marker: string, withheld: string, isSource: (msg: Transcript) => boolean,
 	redact: (msg: Transcript) => boolean = () => false): RestrictedDelivery {

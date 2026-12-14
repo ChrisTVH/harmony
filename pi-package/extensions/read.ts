@@ -4,7 +4,7 @@ import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 
 import { JsonlSessionClient } from "../src/transport/session.ts";
 import { parseTextPage, type TextPage } from "../src/read/schema.ts";
-import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readDeliveryFence, readDestination, recipientLabel, sameDestination, transientRead } from "../src/read/delivery.ts";
+import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readDeliveryFence, readDestination, recipientLabel, sameDestination, sanitizeReadError, transientRead } from "../src/read/delivery.ts";
 import { registerVisualRead } from "../src/read/visual.ts";
 
 function visible(text: string): string {
@@ -44,6 +44,7 @@ function renderPage(page: TextPage): string {
 
 export default function (pi: ExtensionAPI): void {
 	if (process.platform !== "linux") return;
+	pi.on("tool_result", event => sanitizeReadError({ ...event, role: "toolResult" }));
 	pi.on("context", (event, ctx) => {
 		const messages = projectReadDelivery(event.messages, ctx);
 		if (messages) return { messages };

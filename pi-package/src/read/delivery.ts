@@ -1,4 +1,4 @@
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { restrictedDelivery, type Transcript, type Destination, type Content } from "../interaction/delivery.ts";
@@ -18,8 +18,43 @@ const TextPart = Type.Object({ type: Type.Literal("text"), text: Type.String() }
 const TextTag = Type.Object({ type: Type.Literal("text") });
 const ImageTag = Type.Object({ type: Type.Literal("image") });
 
+const Diagnostic = Type.Object({
+	harmony_read_diagnostic: Type.Union([
+		Type.Literal("denied"), Type.Literal("approval_required"), Type.Literal("declined"), Type.Literal("failed"),
+	]),
+}, { additionalProperties: false });
+
+const diagnostics: Record<Static<typeof Diagnostic>["harmony_read_diagnostic"], string> = {
+	denied: "File access was denied by the local policy.",
+	approval_required: "File access requires an interactive operator approval.",
+	declined: "File read declined. No content was returned.",
+	failed: "Harmony could not complete the file read. No content was returned.",
+};
+
+interface SafeReadError {
+	content: { type: "text"; text: string }[];
+	details: Static<typeof Diagnostic>;
+}
+export function sanitizeReadError(event: Transcript): SafeReadError | undefined {
+	if (!isSourceResult(event) || event.isError !== true) return;
+	const part: unknown = Array.isArray(event.content) && event.content.length === 1 ? event.content[0] : undefined;
+	const text = Value.Check(TextPart, part) ? part.text : undefined;
+	let code: Static<typeof Diagnostic>["harmony_read_diagnostic"] = "failed";
+	if (text === "permission_denied: Operation blocked by the local permission policy.") code = "denied";
+	else if (text === diagnostics.declined) code = "declined";
+	else if (text === "permission_required: This operation has no approval channel under the configured policy." ||
+		text === "permission_required: This read requires explicit operator approval.") code = "approval_required";
+	return { content: [{ type: "text" as const, text: diagnostics[code] }], details: { harmony_read_diagnostic: code } };
+}
+
 export function hasLegacyReadContent(msg: Transcript): boolean {
 	if (!isSourceResult(msg) || !Array.isArray(msg.content)) return false;
+	if (msg.isError === true && Value.Check(Diagnostic, msg.details) && msg.content.length === 1) {
+		const part: unknown = msg.content[0];
+		if (Value.Check(TextPart, part) && part.text === diagnostics[msg.details.harmony_read_diagnostic]) return false;
+		// A malformed diagnostic is never a receipt, even if no image block is present.
+		return true;
+	}
 	if (Value.Check(Marker, msg.details)) {
 		return msg.content.some((part: unknown) => !Value.Check(TextPart, part) || part.text !== WITHHELD);
 	}

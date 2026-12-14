@@ -55,7 +55,10 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 			if (count === 1 || (expectDeny && count > 1)) {
 				const result = JSON.stringify(body.messages.at(-1));
 				assert.ok(result);
-				if (expectDeny) assert.ok(!result.includes(op.result));
+				if (expectDeny) {
+					assert.ok(!result.includes(op.result));
+					if (op.name === "harmony_read") assert.match(result, /denied by the local policy/);
+				}
 				else assert.ok(result.includes(op.result));
 			}
 			assert.ok(count < (expectDeny ? 5 : 2));
