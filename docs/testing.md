@@ -81,3 +81,12 @@ The Bun lockfile applies two version-specific declaration patches from
 
 When upgrading either package, test a clean install without its patch.
 Remove the patch only after the strict check and Pi integration tests pass.
+
+
+The Bun lockfile overrides Pi's transitive Undici dependency to 8.14.1 for
+[GHSA-fgj4-8x8v-fqhm](https://github.com/nodejs/undici/security/advisories/GHSA-fgj4-8x8v-fqhm).
+This override covers the external dependency, not the copy embedded in
+Pi 1.10.0's `dist/bundle/cli.js`. To test the patched transport, set
+`HARMONY_PI_CLI` to the unbundled `dist/cli.js` of a Pi installation
+whose dispatcher resolves Undici 8.14.1. The Harmony lockfile does not
+update a separately installed Pi.
