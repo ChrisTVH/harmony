@@ -119,6 +119,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reloads the selected pri
 			seen++;
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			assert.ok(expected && raw.includes(expected), "Only an authorized primary may reach the provider.");
+			assert.equal(raw.split("Shared Agent Instructions").length - 1, 1);
+			assert.equal(raw.split("Keep replies short").length - 1, 1);
+			assert.doesNotMatch(raw, /the finding or result the primary needs/u);
 			if (previous) assert.ok(!raw.includes(previous), "Old primary instructions must not be sent.");
 			const frame = (delta: object, finish_reason: string | null): string => `data: ${JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", model: "fixture", created: 1,
@@ -194,6 +197,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reloads the selected pri
 		expected = "REVIEW-PRIMARY-BODY";
 		await launch("review", ["--no-session"]);
 		assert.equal(seen, 3);
+		const behavior = join(home, ".pi", "harmony", "primary-behavior.md");
+		await writeFile(behavior, Buffer.from([0xff]));
+		expected = undefined;
+		await launch("review", ["--no-session"]);
+		assert.equal(seen, 3, "Invalid prompt guidance must stop the selected primary before contacting the provider.");
+
 	} finally {
 		server.close();
 		server.closeAllConnections();

@@ -2,6 +2,12 @@
 !/tsconfig.json
 !/bun.lock
 !/patches/*.patch
+!/assets/agents/harmony.md
+!/assets/guidance/AGENTS.md
+!/assets/guidance/primary-behavior.md
+!/assets/guidance/secondary-behavior.md
+!/launcher/pi
+!/launcher/pi.fish
 !*.ts
 
 /node_modules/

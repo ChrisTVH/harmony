@@ -9,7 +9,7 @@ test.skipIf(process.platform !== "linux")("loads only fixed role guidance and de
 	const home = await mkdtemp(join(tmpdir(), "harmony-guidance-unit-"));
 	try {
 		const dir = join(home, ".pi", "harmony");
-		assert.deepEqual((await loadGuidance("primary", home)).layers, []);
+		assert.deepEqual((await loadGuidance("primary", home, false)).layers, []);
 		await mkdir(dir, { recursive: true });
 		await writeFile(join(dir, "AGENTS.md"), " Shared instructions\r\n");
 		await writeFile(join(dir, "primary-behavior.md"), "Shared instructions\n");
@@ -60,6 +60,34 @@ test.skipIf(process.platform !== "linux")("rejects unsafe guidance entries witho
 		await rename(dir, moved);
 		await symlink(moved, dir);
 		await assert.rejects(loadGuidance("primary", home));
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+test.skipIf(process.platform !== "linux")("bundled guidance is role-specific and local files replace layers independently", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-guidance-defaults-"));
+	try {
+		const dir = join(home, ".pi", "harmony");
+		const primary = await loadGuidance("primary", home);
+		const secondary = await loadGuidance("secondary", home);
+		assert.deepEqual(primary.layers.map(layer => layer.file), ["AGENTS.md", "primary-behavior.md"]);
+		assert.deepEqual(secondary.layers.map(layer => layer.file), ["AGENTS.md", "secondary-behavior.md"]);
+		assert.match(primary.layers[0]?.content ?? "", /Shared Agent Instructions/u);
+		assert.match(primary.layers[1]?.content ?? "", /Keep replies short/u);
+		assert.match(secondary.layers[1]?.content ?? "", /the finding or result the primary needs/u);
+		assert.equal(primary.layers[0]?.content, secondary.layers[0]?.content);
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, "AGENTS.md"), "Local shared");
+		await writeFile(join(dir, "primary-behavior.md"), "\n");
+		assert.deepEqual((await loadGuidance("primary", home)).layers, [{ file: "AGENTS.md", content: "Local shared" }]);
+		const override = await loadGuidance("secondary", home);
+		assert.deepEqual(override.layers[1], secondary.layers[1]);
+		assert.notEqual(override.revision, secondary.revision);
+		assert.deepEqual((await loadGuidance("primary", home, false)).layers, [{ file: "AGENTS.md", content: "Local shared" }]);
+		await rm(join(dir, "AGENTS.md"));
+		await rm(join(dir, "primary-behavior.md"));
+		assert.equal((await loadGuidance("primary", home)).revision, primary.revision);
 	} finally {
 		await rm(home, { recursive: true, force: true });
 	}

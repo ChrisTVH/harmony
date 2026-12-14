@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readOperatorFile, withOperatorDirectory } from "./operator-files.ts";
@@ -28,12 +29,17 @@ function compose(role: Role, shared = "", behavior = ""): Guidance {
 	return { layers, revision: createHash("sha256").update(JSON.stringify([role, layers])).digest("hex") };
 }
 
-export async function loadGuidance(role: Role, home = homedir()): Promise<Guidance> {
+export async function loadGuidance(role: Role, home = homedir(), useBundled = true): Promise<Guidance> {
 	if (process.platform !== "linux") return compose(role);
-	const loaded = await withOperatorDirectory(home, [".pi", "harmony"], true, async dir => {
-		const shared = await readOperatorFile(dir, filenames.shared, MAX_BYTES, true);
-		const behavior = await readOperatorFile(dir, filenames[role], MAX_BYTES, true);
-		return compose(role, normalizeGuidance(shared ?? ""), normalizeGuidance(behavior ?? ""));
-	});
-	return loaded ?? compose(role);
+	const loaded = await withOperatorDirectory(home, [".pi", "harmony"], true, async dir => ({
+		shared: await readOperatorFile(dir, filenames.shared, MAX_BYTES, true),
+		behavior: await readOperatorFile(dir, filenames[role], MAX_BYTES, true),
+	}));
+	const layer = async (local: string | undefined, name: GuidanceName): Promise<string> =>
+		normalizeGuidance(local ?? (useBundled ? await readFile(new URL("../../assets/guidance/" + name, import.meta.url), "utf8") : ""));
+	const [shared, behavior] = await Promise.all([
+		layer(loaded?.shared, filenames.shared),
+		layer(loaded?.behavior, filenames[role]),
+	]);
+	return compose(role, shared, behavior);
 }

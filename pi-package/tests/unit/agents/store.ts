@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadAgentDefinition } from "../../../src/agents/store.ts";
+import { loadAgentDefinition, loadPrimaryDefinition } from "../../../src/agents/store.ts";
 
 test.skipIf(process.platform !== "linux")("agent loader keeps the local file boundary for both roles", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-agent-definitions-"));
@@ -36,6 +36,29 @@ test.skipIf(process.platform !== "linux")("agent loader keeps the local file bou
 		await writeFile(join(dir, "invalid.md"), Buffer.from([0xff]));
 		await assert.rejects(loadAgentDefinition("invalid", home));
 		await assert.rejects(loadAgentDefinition("../coordinator", home), /Invalid agent ID/);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+test.skipIf(process.platform !== "linux")("the bundled primary is used only when its local override is absent", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-bundled-primary-"));
+	const dir = join(home, ".pi", "harmony", "agents");
+	const override = join(dir, "harmony.md");
+	try {
+		const bundled = await loadPrimaryDefinition("harmony", home);
+		assert.equal(bundled.role, "primary");
+		assert.equal(bundled.name, "Harmony");
+		assert.match(bundled.instructions, /Coordinate secondary agents/u);
+		await assert.rejects(loadPrimaryDefinition("explorer", home));
+		await mkdir(dir, { recursive: true });
+		await writeFile(override, "---\nrole: primary\nname: Local\ndescription: Local primary.\n---\nLOCAL-PRIMARY");
+		assert.equal((await loadPrimaryDefinition("harmony", home)).instructions, "LOCAL-PRIMARY");
+		await writeFile(override, "not an agent");
+		await assert.rejects(loadPrimaryDefinition("harmony", home));
+		await rm(override);
+		await symlink(join(home, "missing"), override);
+		await assert.rejects(loadPrimaryDefinition("harmony", home));
 	} finally {
 		await rm(home, { recursive: true, force: true });
 	}

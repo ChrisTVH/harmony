@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { guidancePaths, loadGuidance, normalizeGuidance, type Guidance } from "../src/agents/guidance.ts";
 import { isAgentId, type AgentDefinition } from "../src/agents/definition.ts";
-import { loadAgentDefinition } from "../src/agents/store.ts";
+import { loadPrimaryDefinition } from "../src/agents/store.ts";
 import { PrimaryGenerationError, registerPrimaryGeneration } from "../src/agents/primary-generation.ts";
 import { finalAnswerOnly, projectGuidance } from "../src/agents/prompt-projection.ts";
 import { instructionReloads, registerReloadNotice, type ReloadLayer } from "../src/agents/reload-notice.ts";
@@ -31,10 +31,13 @@ export default function (pi: ExtensionAPI): void {
 
 	async function guidance(ctx: ExtensionContext): Promise<Guidance | undefined> {
 		try {
-			const loaded = await loadGuidance("primary", home);
+			const loaded = await loadGuidance("primary", home, agentId !== undefined);
 			warned = false;
 			return loaded;
 		} catch {
+			if (agentId !== undefined) {
+				throw new PrimaryGenerationError("Harmony stopped this turn because its prompt guidance is invalid. Check ~/.pi/harmony.");
+			}
 			if (!warned) ctx.ui.notify("Harmony ignored invalid local prompt guidance. Check ~/.pi/harmony.", "warning");
 			warned = true;
 		}
@@ -45,7 +48,7 @@ export default function (pi: ExtensionAPI): void {
 		if (agentId === undefined) return;
 		if (!isAgentId(agentId) || !profile || process.env.HARMONY_PERMISSION_RULES !== rules ||
 			!scope.check(ctx, bind)) throw new Error("Primary agent scope does not match this session.");
-		const agent = await loadAgentDefinition(agentId, home);
+		const agent = await loadPrimaryDefinition(agentId, home);
 		if (agent.role !== "primary" || (agent.permission_profile !== undefined && agent.permission_profile !== profile) ||
 			process.env.HARMONY_PRIMARY_AGENT !== agentId || process.env.HARMONY_PERMISSION_RULES !== rules ||
 			!scope.check(ctx)) throw new Error("Primary agent does not match the launcher profile.");
@@ -61,7 +64,9 @@ export default function (pi: ExtensionAPI): void {
 		activePrompt = { session: ctx.sessionManager.getSessionId(), options };
 		warnedForced = false;
 		let agent: string | undefined;
+		let loaded: Guidance | undefined;
 		try {
+			loaded = await guidance(ctx);
 			const selected = await definition(ctx, true);
 			await generation.start(ctx, selected !== undefined, selected?.generation);
 			agent = selected?.instructions;
@@ -71,7 +76,6 @@ export default function (pi: ExtensionAPI): void {
 		}
 
 		const reserved = new Set([...guidancePaths(home), ...guidancePaths(await canonical(home))]);
-		const loaded = await guidance(ctx);
 		const contents = new Set(loaded?.layers.map(layer => layer.content));
 		if (agent) contents.add(normalizeGuidance(agent));
 		const retained = await Promise.all(options.contextFiles.map(async file => {
@@ -88,11 +92,13 @@ export default function (pi: ExtensionAPI): void {
 			refuse(ctx, reason);
 			return { messages: [{ role: "system", content: "Harmony stopped this primary run.", timestamp: 0 }] };
 		}
-		const loaded = await guidance(ctx);
+		let loaded: Guidance | undefined;
 		let agent: string | undefined;
-		try { agent = (await definition(ctx))?.instructions; }
-		catch {
-			refuse(ctx);
+		try {
+			loaded = await guidance(ctx);
+			agent = (await definition(ctx))?.instructions;
+		} catch (error) {
+			refuse(ctx, error instanceof PrimaryGenerationError ? error.message : undefined);
 			return { messages: [{ role: "system", content: "Harmony refused the mismatched primary session.", timestamp: 0 }] };
 		}
 		const forced = activePrompt?.session === ctx.sessionManager.getSessionId() &&
