@@ -18,6 +18,8 @@ pub enum Effect {
 const ACTIONS: &[(&str, Effect)] = &[
     ("question", Effect::Allow),
     ("delegate", Effect::Ask),
+    ("delegate.propose", Effect::Ask),
+    ("delegate.review", Effect::Ask),
     ("status", Effect::Allow),
     ("patch.syntax", Effect::Allow),
     ("plan.read", Effect::Allow),

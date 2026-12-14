@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -15,6 +15,9 @@ import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
 const Content = Type.Object({ content: Type.String() });
 const Job = Type.Object({ job_id: Type.String(), status: Type.String() });
+const Proposal = Type.Object({ job_id: Type.String(), status: Type.Literal("proposal_ready"), candidate_id: Type.String({ pattern: "^[a-f0-9]{64}$" }) });
+const patch = "*** Begin Patch\n*** Add File: draft.txt\n+draft-probe\n*** End Patch";
+const ReviewInput = Type.Object({ proposal: Type.Object({ id: Type.String(), patch: Type.String() }) });
 const Request = Type.Object({
 	model: Type.String(), messages: Type.Array(Type.Unknown()),
 	parallel_tool_calls: Type.Optional(Type.Boolean()),
@@ -24,13 +27,16 @@ const Request = Type.Object({
 test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snapshots, waits for the operator and cancels without sending work", async () => {
 	assert.ok(piCli);
 	const dir = await mkdtemp(join(tmpdir(), "harmony-secondary-"));
-	const cwd = join(dir, "project");
+	const project = join(dir, "project");
+	const cwd = join(project, "src");
 	const home = join(dir, "home");
 	const agents = join(home, ".pi", "harmony", "agents");
-	await Promise.all([mkdir(cwd), mkdir(agents, { recursive: true })]);
+	await Promise.all([mkdir(cwd, { recursive: true }), mkdir(agents, { recursive: true })]);
 	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\n---\nAnalyze snapshots only.");
 	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\n---\nSummarize the task without questions.");
 	await writeFile(join(agents, "blocked.md"), "---\nrole: secondary\nname: Blocked fixture\n---\nUse no files.");
+	await writeFile(join(agents, "implementer.md"), "---\nrole: secondary\nname: Implementer fixture\n---\nPropose text only.");
+	await writeFile(join(agents, "reviewer.md"), "---\nrole: secondary\nname: Reviewer fixture\n---\nReview sealed text only.");
 	await writeFile(join(cwd, "note.txt"), "sealed fixture evidence");
 	let modelTurn = 0;
 	let workerTurn = 0;
@@ -39,6 +45,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	let reviewedSnapshot = false;
 	let failure: unknown;
 	let activeJob: string | undefined;
+	let candidateId: string | undefined;
+	let sawExactReview = false;
 	const provider = createServer(async (req, res) => {
 		try {
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
@@ -54,7 +62,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				} else {
 					assert.equal(body.tools, undefined);
 					assert.equal(body.parallel_tool_calls, undefined);
-					assert.match(raw, /Summarize the task without questions/);
+					if (turn === 3) assert.match(raw, /Summarize the task without questions/);
 					assert.doesNotMatch(raw, /sealed fixture evidence|operator-fixture-answer/);
 				}
 				const call = (id: string, name: string, args: object) => ({
@@ -74,16 +82,28 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					assert.ok(operatorAnswered);
 					assert.match(raw, /operator-fixture-answer/);
 					choice = { finish_reason: "stop", message: { role: "assistant", content: "Secondary result: checked." } };
-				} else {
-					assert.equal(turn, 3);
+				} else if (turn === 3) {
 					assert.equal(approvals, 2);
 					choice = { finish_reason: "stop", message: { role: "assistant", content: "Triage result: checked." } };
+				} else if (turn === 4) {
+					assert.equal(approvals, 5);
+					assert.match(raw, /proposal_targets.*draft.txt/);
+					assert.doesNotMatch(raw, /draft-probe/);
+					choice = { finish_reason: "stop", message: { role: "assistant", content: patch } };
+				} else {
+					assert.equal(turn, 5);
+					assert.equal(approvals, 6);
+					assert.ok(sawExactReview);
+					assert.ok(candidateId && raw.includes(candidateId));
+					const user = checked(Content, body.messages.at(-1));
+					assert.deepEqual(checked(ReviewInput, JSON.parse(user.content)).proposal, { id: candidateId, patch });
+					choice = { finish_reason: "stop", message: { role: "assistant", content: "Text-only finding: cannot verify apply." } };
 				}
 				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [choice] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
-			assert.doesNotMatch(raw, /sealed fixture evidence/);
+			assert.doesNotMatch(raw, /sealed fixture evidence|draft-probe/);
 			assert.equal(req.headers.authorization, "Bearer primary-fixture-credential");
 			assert.deepEqual(body.tools?.map(tool => tool.function.name), ["harmony_delegate"]);
 			const turn = modelTurn++;
@@ -115,7 +135,27 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				case 12: assert.match(previous, /secondary operation refused/);
 					next = { action: "wait", job_id: activeJob }; break;
 				case 13: assert.match(previous, /secondary operation refused/);
-					assert.equal(workerTurn, 4); break;
+					next = { action: "start", agent: "implementer", task: "Denied by the primary", proposal_targets: ["other.txt"] }; break;
+				case 14: assert.match(previous, /secondary operation refused/);
+					assert.equal(workerTurn, 4);
+					next = { action: "start", agent: "implementer", task: "Propose a new note", proposal_targets: ["draft.txt"] }; break;
+				case 15: next = { action: "wait", job_id: checked(Job, JSON.parse(previous)).job_id }; break;
+				case 16: candidateId = checked(Proposal, JSON.parse(previous)).candidate_id;
+					next = { action: "start", agent: "reviewer", task: "Refuse an unknown proposal", candidate_id: "0".repeat(64) }; break;
+				case 17: assert.match(previous, /secondary operation refused/);
+					assert.equal(workerTurn, 5);
+					next = { action: "start", agent: "reviewer", task: "Review the exact proposal", candidate_id: candidateId }; break;
+				case 18: next = { action: "wait", job_id: checked(Job, JSON.parse(previous)).job_id }; break;
+				case 19: assert.match(previous, /Untrusted textual review only; not a plan approval/);
+					assert.ok(candidateId && previous.includes(candidateId));
+					assert.match(previous, /Review revision: [a-f0-9]{64}/);
+					assert.match(previous, /Text-only finding/);
+					assert.equal(workerTurn, 6);
+					next = { action: "start", agent: "reviewer", task: "Rotate before review", candidate_id: candidateId }; break;
+				case 20: assert.match(previous, /secondary operation refused/);
+					next = { action: "start", agent: "reviewer", task: "Try the retired proposal", candidate_id: candidateId }; break;
+				case 21: assert.match(previous, /secondary operation refused/);
+					assert.equal(workerTurn, 6); break;
 				default: assert.fail("Unexpected primary turn");
 			}
 			const frame = (delta: object, finish_reason: string | null): string =>
@@ -126,7 +166,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				index: 0, id: "delegation-" + turn, type: "function",
 				function: { name: "harmony_delegate", arguments: JSON.stringify(next) },
 			}] }, null) + frame({}, "tool_calls") : frame({ role: "assistant", content: "Verified" }, "stop")) + "data: [DONE]\n\n");
-		} catch (error) { failure = error; res.writeHead(500).end(); }
+		} catch (error) { failure ??= error; res.writeHead(500).end(); }
 	});
 	try {
 		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
@@ -140,19 +180,27 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			cwd, stdio: ["pipe", "pipe", "inherit"],
 			env: {
 				HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
-				HARMONY_BIN: harmonyBin, HARMONY_READ_ROOT: cwd,
+				HARMONY_BIN: harmonyBin, HARMONY_READ_ROOT: project,
 				HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
 				HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: "secondary",
 				HARMONY_SECONDARY_PROFILES: JSON.stringify([
 					{ id: "reader", files: ["note.txt"], question: true },
 					{ id: "triage", files: [], question: false },
 					{ id: "blocked", files: [], question: false },
+					{ id: "implementer", files: [], question: false, proposal_targets: ["draft.txt", "other.txt"] },
+					{ id: "reviewer", files: [], question: false, review: true },
 				]),
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_TOKEN: "secondary-fixture-credential",
 				HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "primary", profiles: { primary: [
 					{ action: "delegate", resource: "reader", effect: "ask" },
 					{ action: "delegate", resource: "triage", effect: "ask" },
-					{ action: "read", resource: "note.txt", effect: "allow" },
+					{ action: "delegate", resource: "implementer", effect: "ask" },
+					{ action: "delegate", resource: "reviewer", effect: "ask" },
+					{ action: "delegate.propose", resource: "src/draft.txt", effect: "ask" },
+					{ action: "delegate.review", resource: "reviewer", effect: "ask" },
+					{ action: "patch.syntax", resource: "patch", effect: "allow" },
+					{ action: "read", resource: "src", effect: "allow" },
+					{ action: "read", resource: "src/note.txt", effect: "allow" },
 					{ action: "question", resource: "operator", effect: "ask" },
 				] } }),
 			},
@@ -177,6 +225,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 						assert.equal(workerTurn, 0);
 						reviewedSnapshot = true;
 					}
+					if (line.includes("draft-probe")) {
+						assert.equal(workerTurn, 5);
+						sawExactReview = true;
+					}
 					if (option === "Approve this delegation") {
 						if (approvals === 0) assert.ok(reviewedSnapshot);
 						approvals++;
@@ -192,8 +244,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			}
 			if (failure) throw failure;
 			assert.ok(done);
-			assert.equal(modelTurn, 14);
-			assert.equal(approvals, 4);
+			assert.equal(modelTurn, 22);
+			assert.equal(approvals, 6);
+			assert.deepEqual(await readdir(cwd), ["note.txt"]);
+			assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "sealed fixture evidence");
 		} finally {
 			clearTimeout(timer);
 			lines.close();

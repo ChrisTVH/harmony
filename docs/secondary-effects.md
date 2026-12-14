@@ -1,9 +1,9 @@
 # Capability design for secondary implementation and review
 
-**Design only.** The current [secondary adapter](secondary.md) can read
-approved text snapshots and ask one operator question. It cannot write or
-run checks. This design preserves that default and does not add a JSONL
-operation or a launcher setting.
+The [secondary adapter](secondary.md) implements the proposal and textual
+review phase, without writes or commands. Steps covering applicable-plan
+review, named checks, and brokered writes describe future work. There is
+no delegated write operation or authorization token.
 
 ## Roles and authority
 

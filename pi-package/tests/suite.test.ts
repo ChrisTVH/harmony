@@ -12,6 +12,7 @@ import "./unit/web/schema.ts";
 import "./unit/patch/schema.ts";
 import "./unit/terminal/schema.ts";
 import "./unit/secondary/job.ts";
+import "./unit/secondary/artifact.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
 

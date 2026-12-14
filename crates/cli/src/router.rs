@@ -27,7 +27,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 27] = [
+    const OPERATIONS: [Operation<P>; 28] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -160,6 +160,14 @@ impl<P: Provider> Router<P> {
             },
         },
         Operation {
+            capability: Capability {
+                operation: "permissions.delegation_scope",
+                summary: "Verify the physical project scope for a named launcher profile.",
+                permissions: &[],
+            },
+            handler: |_, params| delegation_scope(params),
+        },
+        Operation {
             capability: harmony_read::DELEGATED,
             handler: |_, params| harmony_read::delegated(params),
         },
@@ -275,33 +283,86 @@ fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -
     if patch && patch_root.is_none() {
         return true;
     }
-    let Some(root) = std::env::var_os("HARMONY_READ_ROOT").map(std::path::PathBuf::from) else {
+    let Some((root, _)) = project_read_scope() else {
         return false;
     };
+    !patch
+        || patch_root
+            .and_then(|path| path.canonicalize().ok())
+            .is_some_and(|path| path.starts_with(&root) && public_project_path(&path))
+}
+
+fn public_project_path(path: &std::path::Path) -> bool {
+    !harmony_core::workspace::sensitive_path(path)
+        && !path
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+}
+
+fn project_read_scope() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let root = std::path::PathBuf::from(std::env::var_os("HARMONY_READ_ROOT")?);
     if !root.is_absolute() {
-        return false;
+        return None;
     }
-    let (Ok(root), Ok(cwd)) = (root.canonicalize(), std::env::current_dir()) else {
-        return false;
-    };
-    let Some(home) = std::env::var_os("HOME").and_then(|path| std::fs::canonicalize(path).ok())
-    else {
-        return false;
-    };
-    let public = |path: &std::path::Path| {
-        !harmony_core::workspace::sensitive_path(path)
-            && !path
-                .components()
-                .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
-    };
-    let within = |path: &std::path::Path| path.starts_with(&root) && public(path);
-    root.parent().is_some()
+    let root = root.canonicalize().ok()?;
+    let cwd = std::env::current_dir().ok()?;
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?)
+        .canonicalize()
+        .ok()?;
+    (root.parent().is_some()
         && !home.starts_with(&root)
-        && within(&cwd)
-        && (!patch
-            || patch_root
-                .and_then(|path| path.canonicalize().ok())
-                .is_some_and(|path| within(&path)))
+        && cwd.starts_with(&root)
+        && public_project_path(&cwd))
+    .then_some((root, cwd))
+}
+
+fn delegation_scope(params: Option<Value>) -> Result<Value, Error> {
+    if params.is_some() {
+        return Err(Error::new(
+            "invalid_request",
+            "The delegation scope is selected by the launcher.",
+        ));
+    }
+    if !harmony_core::permissions::LocalPolicy::load()?.is_named() {
+        return Err(Error::new(
+            "permission_denied",
+            "Delegation requires a named launcher policy.",
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fn identity(path: &std::path::Path) -> Option<[String; 2]> {
+            let metadata = path.metadata().ok()?;
+            metadata
+                .is_dir()
+                .then(|| [metadata.dev().to_string(), metadata.ino().to_string()])
+        }
+
+        let denied = || {
+            Error::new(
+                "workspace_required",
+                "Could not verify the designated delegation project.",
+            )
+        };
+        let (root, cwd) = project_read_scope().ok_or_else(denied)?;
+        let root_identity = identity(&root).ok_or_else(denied)?;
+        let cwd_identity = identity(std::path::Path::new(".")).ok_or_else(denied)?;
+        if identity(&cwd).as_ref() != Some(&cwd_identity) {
+            return Err(denied());
+        }
+        Ok(json!({
+            "root": root.to_str().ok_or_else(denied)?,
+            "cwd": cwd.to_str().ok_or_else(denied)?,
+            "root_identity": root_identity,
+            "cwd_identity": cwd_identity,
+        }))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err(Error::new(
+        "workspace_required",
+        "Delegation scope verification requires Linux.",
+    ))
 }
 
 fn check_permission(params: Option<Value>) -> Result<Value, Error> {

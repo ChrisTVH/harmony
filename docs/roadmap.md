@@ -27,17 +27,17 @@ sensitive-effect approvals are never saved by Pi. The [primary profile](permissi
 [Read-only secondary agents](secondary.md) can analyze approved snapshots
 and pause for one operator answer when permitted. The launcher can make
 multiple profiles selectable, each with exact snapshot paths and a
-question flag. They use a separate model endpoint and do not inherit the
-primary's conversation or credentials.
+question flag. Opted-in profiles can also propose an inert patch or
+review its sealed text. They use a separate model endpoint and do not
+inherit the primary's conversation or credentials.
 
 ## Next work
 
 1. Extend [Patch confinement](patch.md#optional-confinement-on-a-dedicated-tmpfs)
    beyond dedicated tmpfs if a suitable boundary is available. Ordinary
    project directories still require a trusted workspace.
-2. Implement proposal and review without writes, following the
-   [secondary capability design](secondary-effects.md). Evaluate named
-   checks and brokered application separately.
+2. Evaluate named checks and brokered application separately. Textual
+   review does not authorize either effect.
 3. Treat persistent goals and automation as separate work, not features of
    a branch checklist.
 

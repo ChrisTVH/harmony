@@ -4,16 +4,20 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { exactSecondaryPath } from "./artifact.ts";
 
 const AGENT_ID = /^[a-z0-9-]{1,48}$/u;
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u;
 const DEFINITION_BYTES = 8192;
 
 export const SecondaryId = Type.String({ pattern: AGENT_ID.source });
+const PathList = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32, uniqueItems: true });
 const Profile = Type.Object({
 	id: SecondaryId,
-	files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32, uniqueItems: true }),
+	files: PathList,
 	question: Type.Boolean(),
+	proposal_targets: Type.Optional(PathList),
+	review: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 const ProfileList = Type.Array(Profile, { minItems: 1, maxItems: 16 });
 type Profile = Static<typeof Profile>;
@@ -27,22 +31,23 @@ export function secondarySelection(raw: string | undefined, legacy: string | und
 	try {
 		const value: unknown = JSON.parse(raw);
 		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
-			value.some(profile => profile.files.some(path => Buffer.byteLength(path) > 512 ||
-				/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) ||
-				path.split("/").some(part => !part || part === "." || part === "..")))) return;
+			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? [])]
+				.some(path => !exactSecondaryPath(path)))) return;
 		return { kind: "selectable", profiles: value };
 	} catch { return; }
 }
 
-export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[]): {
+export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" }): {
 	id: string; question: boolean;
 } {
-	if (selection.kind === "legacy" && (id === undefined || id === selection.id)) {
+	if (!capability && selection.kind === "legacy" && (id === undefined || id === selection.id)) {
 		return { id: selection.id, question: true };
 	}
 	if (selection.kind === "selectable") {
 		const profile = selection.profiles.find(candidate => candidate.id === id);
-		if (profile && requested.every(path => profile.files.includes(path))) {
+		if (profile && requested.every(path => profile.files.includes(path)) &&
+			(!capability || (capability.kind === "review" ? profile.review === true :
+				capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
 			return { id: profile.id, question: profile.question };
 		}
 	}

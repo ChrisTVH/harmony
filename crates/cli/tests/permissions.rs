@@ -354,3 +354,82 @@ fn primary_catalogue_projects_named_rules_without_authorizing_resources() {
         "invalid_request"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn delegation_scope_requires_a_named_project_and_binds_directory_identity() {
+    use std::{fs, path::Path};
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let scratch = Scratch(
+        std::env::temp_dir().join(format!("harmony-delegation-scope-{}", std::process::id())),
+    );
+    fs::create_dir(&scratch.0).unwrap();
+    let root = scratch.0.join("project");
+    let sibling = scratch.0.join("sibling");
+    let home = scratch.0.join("home");
+    let cwd = root.join("sub");
+    for path in [&cwd, &sibling, &home] {
+        fs::create_dir_all(path).unwrap();
+    }
+    let call = |working: &Path, configured: &Path, policy: &str, params: Option<Value>| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("HARMONY_READ_ROOT", configured)
+            .env("HARMONY_PERMISSION_RULES", policy)
+            .current_dir(working)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut frame =
+            json!({"id":"scope","version":1,"operation":"permissions.delegation_scope"});
+        if let Some(params) = params {
+            frame["params"] = params;
+        }
+        writeln!(child.stdin.take().unwrap(), "{frame}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let named = r#"{"profile":"primary","profiles":{"primary":[]}}"#;
+    let accepted = call(&cwd, &root, named, None);
+    assert_eq!(accepted["status"], "ok", "{accepted}");
+    assert_eq!(
+        accepted["result"]["cwd"],
+        cwd.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(call(&cwd, &root, named, None)["result"], accepted["result"]);
+    assert_eq!(
+        call(&sibling, &root, named, None)["error"]["code"],
+        "workspace_required"
+    );
+    assert_eq!(
+        call(&cwd, &scratch.0, named, None)["error"]["code"],
+        "workspace_required"
+    );
+    assert_eq!(
+        call(&cwd, &root, "{}", None)["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        call(&cwd, &root, named, Some(json!({"root": sibling})))["error"]["code"],
+        "invalid_request"
+    );
+
+    fs::rename(&cwd, root.join("retired")).unwrap();
+    fs::create_dir(&cwd).unwrap();
+    let replacement = call(&cwd, &root, named, None);
+    assert_eq!(replacement["result"]["cwd"], accepted["result"]["cwd"]);
+    assert_ne!(
+        replacement["result"]["cwd_identity"],
+        accepted["result"]["cwd_identity"]
+    );
+}

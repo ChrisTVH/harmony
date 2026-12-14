@@ -10,13 +10,14 @@ export default function (pi: ExtensionAPI): void {
 
 	const Start = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Revoke before wait") });
 	const Wait = Type.Object({ action: Type.Literal("wait") });
+	const RevokeReview = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Rotate before review") });
 	const model = process.env.HARMONY_SECONDARY_MODEL ?? "";
 	let rotate = false;
 	let changed = false;
 	pi.on("tool_call", event => {
 		if (event.toolName !== "harmony_delegate") return;
 		if (Value.Check(Start, event.input)) rotate = true;
-		if (rotate && Value.Check(Wait, event.input)) {
+		if ((rotate && Value.Check(Wait, event.input)) || Value.Check(RevokeReview, event.input)) {
 			rotate = false;
 			changed = true;
 			process.env.HARMONY_SECONDARY_MODEL = model + "-changed";

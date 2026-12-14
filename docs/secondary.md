@@ -9,7 +9,10 @@ project, or delegate work of its own.
 ## Configure the launcher
 
 Requires Linux, an absolute HARMONY_READ_ROOT, and a named primary profile
-that explicitly permits delegation. The capability is off by default.
+that explicitly permits delegation. Even without snapshots, Rust verifies
+that Pi is inside the designated project. Pi shows the verified project
+and working directory before approval. The job and its proposal are
+retired if that directory identity changes. The capability is off by default.
 
 | Setting | Meaning |
 | --- | --- |
@@ -81,7 +84,7 @@ configuration does not enable the tool.
 
 | Action | Input | Behavior |
 | --- | --- | --- |
-| start | task; agent (required in selectable mode); optional files | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
+| start | task; agent (required in selectable mode); optional files; either proposal_targets or candidate_id | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
 | wait | job_id | Run the job until completion or a question. It requests an approved snapshot by index, not by a live path. |
 | resume | job_id | Open the pending question in Pi. Pi shows the approved profile, endpoint and model receiving the answer. Only the operator can supply it; it stays in memory and grants no permissions. Use wait to continue. |
 | cancel | job_id | Discard the job and its private context. Aborting a running turn also cancels the model request. |
@@ -105,5 +108,43 @@ is delivered once to the approved primary model, without keeping its text
 in reusable tool history. Start parameters still appear in that history:
 do not paste secrets into the task.
 
-See the [capability design](secondary-effects.md) for proposed implementation
-and review profiles. Those capabilities are not available yet.
+## Propose and review without writing
+
+Use selectable profiles and opt in separately to each capability:
+
+~~~json
+[
+  {"id":"implementer","files":[],"question":false,"proposal_targets":["draft.txt"]},
+  {"id":"reviewer","files":[],"question":false,"review":true}
+]
+~~~
+
+The primary policy must grant `delegate` for each ID, `delegate.propose`
+for every permitted target relative to the verified project root,
+`patch.syntax` (resource `patch`, effect
+`allow`) for the syntax parser, and `delegate.review` for the reviewer
+ID. The operator must also approve each exact task. These grants do not
+authorize a Patch apply or a shell command.
+
+Start the implementer with exact `proposal_targets` relative to Pi’s working directory, then wait. Rust checks
+the syntax of the returned patch text without opening project files. A
+proposal cannot escape its approved scope: a move counts both names, and
+additions and move destinations require all potential new parents to be
+listed. The limit is 16 task targets and 4096 UTF-8 bytes of patch text.
+A successful result is a `proposal_ready` receipt containing a
+`candidate_id`, not a diff or an approval credential.
+
+Start the reviewer with that `candidate_id` instead of targets. The
+operator sees the exact proposal and the approved snapshots before sending
+either. The resulting textual review identifies the sealed candidate and
+the revision of its approved evidence, including the exact snapshot index
+order. It does not attest that every approved snapshot was requested or
+that the patch will apply.
+Only the current proposal is held in memory for the same primary
+session, working directory, model, and unchanged launch scope. It is
+not restored from a tool receipt and is dropped on branch or model
+changes, cancellation, and observed revocation.
+
+[Named checks and brokered application](secondary-effects.md) remain
+design work. These jobs never execute commands, apply proposals, or
+authorize any later write.

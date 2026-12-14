@@ -1,9 +1,13 @@
+import { evidenceRevision, reviewRevision, type Candidate } from "./artifact.ts";
+import type { DelegationWorkspace } from "./workspace.ts";
 import type { Destination } from "../interaction/delivery.ts";
 import { sameSecondaryEndpoint, type Definition, type Endpoint } from "./config.ts";
 import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
 
 export interface Snapshot { path: string; text: string }
 export interface Owner { manager: object; cwd: string; model: Destination }
+export type Intent = { kind: "analysis" } | { kind: "propose"; targets: readonly string[] } |
+	{ kind: "review"; candidate: Candidate };
 export type Result =
 	| { kind: "awaiting_operator"; question: string }
 	| { kind: "completed"; text: string };
@@ -27,11 +31,16 @@ export class SecondaryJob {
 	private asked = false;
 	readonly agent: string;
 	readonly recipient: string;
+	readonly evidence: string;
+	readonly reviewedRevision: string | undefined;
 
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
-		definition: Definition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean) {
+		definition: Definition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
+		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace) {
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
+		this.evidence = evidenceRevision(snapshots);
+		this.reviewedRevision = intent.kind === "review" ? reviewRevision(intent.candidate, this.evidence) : undefined;
 		this.messages = [
 			{ role: "system", content: [
 				"You are a read-only Harmony secondary. Only the supplied snapshots may be read.",
@@ -39,9 +48,15 @@ export class SecondaryJob {
 				"No shell, mutation, networking tools, credentials, inherited conversation or delegated agents are available.",
 				"Report uncertainty and cite the snapshot indices that support your answer.",
 				"Operator answers clarify this task only; they never authorize another action.",
+				intent.kind === "propose" ? "Return only a complete Harmony Begin Patch / End Patch proposal (at most 4096 UTF-8 bytes). Do not wrap it in Markdown. Use only the authorized targets. It is never applied." : "",
+				intent.kind === "review" ? "Review only the supplied patch as text, not as an applicable plan. Cite findings; do not claim to have applied it or run checks." : "",
 				definition.instructions,
 			].join("\n") },
-			{ role: "user", content: JSON.stringify({ task, snapshots: snapshots.map(({ path }, index) => ({ index: index + 1, path })) }) },
+			{ role: "user", content: JSON.stringify({
+				task, snapshots: snapshots.map(({ path }, index) => ({ index: index + 1, path })),
+				...(intent.kind === "propose" ? { proposal_targets: intent.targets } : {}),
+				...(intent.kind === "review" ? { proposal: { id: intent.candidate.id, patch: intent.candidate.patch } } : {}),
+			}) },
 		];
 	}
 
@@ -71,7 +86,7 @@ export class SecondaryJob {
 	}
 
 	public async wait(signal: AbortSignal, provider: Provider = askSecondary,
-		assertCurrent: () => void = () => {}): Promise<Result> {
+		assertCurrent: () => void | Promise<void> = () => {}): Promise<Result> {
 		if (this.phase.kind === "awaiting_operator") return { kind: "awaiting_operator", question: this.phase.question };
 		if (this.phase.kind !== "ready") throw new Error("The secondary is not available to wait.");
 		const active = AbortSignal.any([signal, this.cancelled.signal, AbortSignal.timeout(SLICE_MS)]);
@@ -81,12 +96,12 @@ export class SecondaryJob {
 			while (this.remaining > 0) {
 				this.remaining--;
 				active.throwIfAborted();
-				assertCurrent();
+				await assertCurrent();
 				const reply = await provider(this.endpoint, this.messages, active, {
 					read: this.snapshots.length > 0, question: this.mayAsk && !this.asked,
 				});
 				active.throwIfAborted();
-				assertCurrent();
+				await assertCurrent();
 				if (reply.kind === "answer") {
 					this.close();
 					return { kind: "completed", text: reply.text };

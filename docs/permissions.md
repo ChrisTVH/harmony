@@ -127,6 +127,8 @@ the [isolated profile](terminal.md) when the relevant actions allow it.
 | `web.fetch` | Normalized HTTPS URL | Pi requires exact-destination review before lookup or fetch. |
 | `web.search` | Exact trimmed query | Pi requires review before sending to any provider. |
 | `delegate` | Secondary agent ID | A named profile and an operator review are required. Secondary snapshots cannot reuse saved read grants. |
+| `delegate.propose` | Exact project-root-relative proposal resources | Also requires `delegate`, an opted-in secondary profile, and approval for the task targets. This never grants `patch.apply`. |
+| `delegate.review` | Reviewing secondary agent ID | Also requires `delegate`, an opted-in secondary profile, and approval to disclose the exact in-session proposal. |
 | `question` | `operator` | Controls whether a form may be presented. Answers cannot confer any other permission. |
 
 When `HARMONY_READ_ROOT` is configured with a local policy, workspace rules
@@ -151,6 +153,15 @@ Takes no arguments and returns `profile` (a name or null) and `actions`
 (the policy action IDs that may be available). Scoped patterns are resolved
 only when the tool knows the actual resource. A request cannot select or
 change the profile.
+
+## `permissions.delegation_scope`
+
+Takes no arguments. Requires Linux, a named policy, and a real working
+directory inside the launcher's designated project, even for jobs without
+snapshots. Returns the canonical `root` and `cwd` and their directory
+identities, each encoded as decimal device/inode pairs. Pi pins these
+values across approvals, provider calls, and textual review. This is a
+scope check, not permission to read live files or perform mutations.
 
 ## Operator lifecycle
 
