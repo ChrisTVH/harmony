@@ -59,6 +59,9 @@ These next steps are not available capabilities until implemented and verified.
 - Code Mode jobs continue after the foreground wait and report completion
   to their originating session. Stop jobs from Pi. Reopening recovers recorded
   status only; an interrupted interpreter is not replayed.
-- Remaining OpenCode parity: resumable interpreter handoff, persistent session REPL, gated
-  write and HTTP operations, and agent/model orchestration. Preserve
+- Optional foreground data cells persist bounded JSON along the active branch.
+- Optional lexical cells restore idle QuickJS variables and closures without
+  replaying source.
+- Remaining OpenCode parity: resumable interpreter handoff, gated write and
+  HTTP operations, and agent/model orchestration. Preserve
   operation-level approvals and verify each boundary before enabling it.

@@ -42,6 +42,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 	let step = 0;
 	let active = true;
 	let statusOnly = false;
+	let replMode = false;
 	let failure: unknown;
 	let background: "explicit" | "timeout" | undefined;
 	let retrieved = false;
@@ -58,7 +59,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 			assert.ok(!tools.includes("harmony_script_read") && !tools.includes("harmony_script_list") && !tools.includes("codemode"));
 			let code: string | undefined;
 			let jobRequest: string | undefined;
-			if (background) {
+			if (replMode) {
+				if (step === 0) code = '// @options: {"repl":true}\nstore("count", 8);';
+				if (step === 1) code = '// @options: {"repl":true}\nreturn { count: load("count"), tools: ALL_TOOLS.length };';
+				if (step === 2) assert.match(checked(Type.String(), wire.messages.at(-1)?.content),
+					/"count":8,"tools":0/u);
+			} else if (background) {
 				if (step === 0) {
 					const options = background === "explicit" ? { background: true } : { timeout: 1 };
 					code = "// @options: " + JSON.stringify(options) +
@@ -109,7 +115,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 		} catch (error) { failure ??= error; res.writeHead(400).end(); }
 	});
 	try {
-		await Promise.all([mkdir(cwd), mkdir(home), mkdir(sessions)]);
+		await Promise.all([mkdir(cwd), mkdir(home), mkdir(sessions, { mode: 0o700 })]);
 		for (const [name, value] of Object.entries({ "public.txt": "public-fixture", "review.txt": "REVIEWED-FIXTURE-BYTES", "denied.txt": "DENIED-FIXTURE-BYTES", "background.txt": "DETACHED_RESULT_PROOF" })) {
 			await writeFile(join(cwd, name), value);
 		}
@@ -117,10 +123,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 		const address = server.address();
 		assert.ok(address && typeof address === "object");
 		const origin = "http://127.0.0.1:" + address.port;
-		async function run(enabled: boolean, limited = false, job?: "explicit" | "timeout"): Promise<void> {
+		async function run(enabled: boolean, limited = false, job?: "explicit" | "timeout", repl = false): Promise<void> {
 			assert.ok(piCli);
 			active = enabled;
 			statusOnly = limited;
+			replMode = repl;
 			background = job;
 			requested = false;
 			retrieved = false;
@@ -131,7 +138,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 				"--provider", "roles-primary", "--model", "native"], {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
-					HARMONY_CODEMODE: enabled ? "1" : "0", HARMONY_READ_ROOT: cwd, HARMONY_ROLES_FIXTURE_ORIGIN: origin,
+					HARMONY_CODEMODE: enabled ? "1" : "0", HARMONY_CODEMODE_REPL: repl ? "1" : "0", HARMONY_READ_ROOT: cwd, HARMONY_ROLES_FIXTURE_ORIGIN: origin,
 					HARMONY_FIXTURE_BLOCK_NESTED_STATUS: limited ? "1" : "0",
 					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts",
 						...(!limited ? { saved: [{ project: cwd, profile: "scripts", action: "read", resource: "review.txt" }] } : {}), profiles: { scripts: [
@@ -170,6 +177,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 		await run(true, true);
 		await run(true, false, "timeout");
 		await run(true, false, "explicit");
+		await run(true, false, undefined, true);
 		for (const file of (await readdir(sessions)).filter(name => name.endsWith(".jsonl"))) {
 			assert.doesNotMatch(await readFile(join(sessions, file), "utf8"), /"customType":"codemode-store"|REVIEWED-FIXTURE-BYTES|DENIED-FIXTURE-BYTES/u);
 		}

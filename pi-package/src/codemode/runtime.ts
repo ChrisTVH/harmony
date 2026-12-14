@@ -1,26 +1,57 @@
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { CodemodeSandbox, type CodemodeTool } from "@earendil-works/pi-codemode";
 import { discover, DISCOVERY_GLOBALS } from "@earendil-works/pi-codemode/discovery";
+import { checkpointNotice } from "./checkpoint.ts";
+import type { ReplCell } from "./repl.ts";
 import type { ScriptSource } from "./source.ts";
 
 type Tool = ExtensionToolContext["tools"][number];
 type Outcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
 let workers = 0;
+const waiters = new Set<() => void>();
 
-function reserve(): () => void {
-	if (workers >= 2) throw new Error("All Harmony Code Mode workers are busy.");
+async function reserve(signal: AbortSignal, deadline: number): Promise<() => void> {
+	while (workers >= 2) {
+		signal.throwIfAborted();
+		const wait = deadline - performance.now();
+		if (wait <= 0) throw new Error("Timed out waiting for a Harmony Code Mode worker.");
+		await new Promise<void>((resolve, reject) => {
+			const finish = (error?: Error): void => {
+				waiters.delete(next);
+				clearTimeout(timer);
+				signal.removeEventListener("abort", aborted);
+				if (error) reject(error); else resolve();
+			};
+			const next = (): void => finish();
+			const aborted = (): void => finish(new Error("Code Mode worker wait cancelled."));
+			const timer = setTimeout(() => finish(new Error("Timed out waiting for a Harmony Code Mode worker.")), wait);
+			waiters.add(next);
+			signal.addEventListener("abort", aborted, { once: true });
+		});
+	}
+	signal.throwIfAborted();
+	if (performance.now() >= deadline) throw new Error("Timed out waiting for a Harmony Code Mode worker.");
 	workers++;
-	return () => { workers--; };
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		workers--;
+		for (const wake of [...waiters]) wake();
+	};
 }
 
 interface Run {
 	source: ScriptSource;
 	tools: readonly Tool[];
 	signal: AbortSignal;
+	repl?: ReplCell;
 	call(name: string, args: unknown, signal: AbortSignal): Promise<Outcome>;
 }
 
-export async function executeScript(run: Run): Promise<AgentToolResult<unknown>> {
+interface ScriptDetails { checkpoint?: "unconfirmed" | "withheld" }
+
+export async function executeScript(run: Run): Promise<AgentToolResult<ScriptDetails>> {
 	const tools: CodemodeTool[] = run.tools.map(tool => ({
 		name: tool.name, description: tool.description, inputSchema: { ...tool.parameters },
 		async execute(args, { signal }) {
@@ -31,23 +62,39 @@ export async function executeScript(run: Run): Promise<AgentToolResult<unknown>>
 		},
 	}));
 	const catalog = { tools, namespaces: [] };
-	const sandbox = new CodemodeSandbox({
-		tools, globals: DISCOVERY_GLOBALS.map(name => ({
-			name, spread: true,
-			execute(args: unknown) { return discover(catalog, name, Array.isArray(args) ? args : []); },
-		})),
-		timeoutMs: run.source.timeoutMs, memoryLimitBytes: 256 * 1024 * 1024, acquireWorker: reserve,
-	});
+	const deadline = performance.now() + run.source.timeoutMs;
+	const release = await reserve(run.signal, deadline);
+	let claimed = false;
+	let sandbox: CodemodeSandbox | undefined;
+	let result: Awaited<ReturnType<CodemodeSandbox["execute"]>>;
 	try {
-		const result = await sandbox.execute(run.source.code, { signal: run.signal });
-		const parts = result.output.flatMap(part => part.type === "text" ? [part.text] : []);
-		if (result.ok && result.value !== undefined) {
-			parts.push(typeof result.value === "string" ? result.value : JSON.stringify(result.value));
+		sandbox = new CodemodeSandbox({
+			tools, globals: DISCOVERY_GLOBALS.map(name => ({
+				name, spread: true,
+				execute(args: unknown) { return discover(catalog, name, Array.isArray(args) ? args : []); },
+			})),
+			timeoutMs: Math.max(1, Math.floor(deadline - performance.now())), memoryLimitBytes: 256 * 1024 * 1024,
+			acquireWorker() { claimed = true; return release; },
+		});
+		result = await sandbox.execute(run.source.code, { signal: run.signal, ...(run.repl ? { store: run.repl.values } : {}) });
+	} finally {
+		try { await sandbox?.close(); } finally { if (!claimed) release(); }
+	}
+	run.signal.throwIfAborted();
+	if (result.ok && run.repl) {
+		const checkpoint = await run.repl.save(result.storeWrites);
+		if (checkpoint === "unconfirmed" || checkpoint === "withheld") {
+			const notice = checkpointNotice(checkpoint);
+			return { content: [{ type: "text", text: notice }], details: { checkpoint }, isError: true };
 		}
-		const full = Buffer.from(parts.join("\n"));
-		const bounded = new TextDecoder().decode(full.subarray(0, run.source.outputBytes));
-		const status = result.ok ? "Script completed" : "Script failed (" + result.error.kind + ")";
-		const text = [status, bounded, ...(full.length > run.source.outputBytes ? ["[Output truncated in memory.]"] : [])].join("\n");
-		return { content: [{ type: "text", text }], details: {}, ...(result.ok ? {} : { isError: true }) };
-	} finally { await sandbox.close(); }
+	}
+	const parts = result.output.flatMap(part => part.type === "text" ? [part.text] : []);
+	if (result.ok && result.value !== undefined) {
+		parts.push(typeof result.value === "string" ? result.value : JSON.stringify(result.value));
+	}
+	const full = Buffer.from(parts.join("\n"));
+	const bounded = new TextDecoder().decode(full.subarray(0, run.source.outputBytes));
+	const status = result.ok ? "Script completed" : "Script failed (" + result.error.kind + ")";
+	const text = [status, bounded, ...(full.length > run.source.outputBytes ? ["[Output truncated in memory.]"] : [])].join("\n");
+	return { content: [{ type: "text", text }], details: {}, ...(result.ok ? {} : { isError: true }) };
 }

@@ -74,6 +74,71 @@ it to recover a job. An unverifiable journal is reported separately from
 an empty job list. Disk reads and syncs yield the Pi event loop; journal
 verification still compares the bounded on-disk and in-memory sessions.
 
+## Persist JSON between REPL cells
+
+Start Pi with both `HARMONY_CODEMODE=1` and `HARMONY_CODEMODE_REPL=1`. Mark
+each participating script with `// @options: {"repl": true}` and use
+`store("key", value)` and `load("key")` for JSON data. These foreground
+cells have no Harmony tools and at most ten seconds of VM time. They never
+restore an earlier program or call.
+
+Successful state changes are recorded in the active Pi journal. The immediate
+session directory must be owned by the operator with mode `0700`, with
+trusted, non-symlink ancestors. This also applies to a custom `--session-dir`.
+Only the
+current branch ancestry, physical workspace, launcher policy and model route
+can see that state after reopening. A sibling branch does not see changes
+recorded only on another branch. At most 32 keys and 16 KiB of JSON are kept
+in one snapshot. Do not put secrets in this state; it is part of the session
+file. Closing or cancelling before the checkpoint leaves the previous state.
+A checkpoint already appended before interruption is not rolled back. Both
+REPL modes check the projected journal size before appending; if durability
+cannot be verified after append, reopen and check the state before retrying.
+A scope change before delivery withholds the cell output.
+
+## Restore lexical state without replay
+
+With the same two opt-ins, use `repl: "lexical"` for a synchronous global
+JavaScript cell. The last expression gets a bounded preview: primitives and
+small array slices are shown, while objects, proxies and accessors are
+represented by labels. Rendering does not run getters or decide whether a
+successful cell is saved. Use normal JavaScript
+declaration rules; reassign an existing `let` and do not redeclare a lexical
+name. Lexical and JSON cells are independent, and neither has access to the
+tool catalogue, local files, network, or model calls.
+
+First cell:
+
+```js
+// @options: {"repl":"lexical"}
+let count = 0;
+const next = () => ++count;
+next();
+```
+
+Later cell in the same branch and scope, including after reopening Pi:
+
+```js
+// @options: {"repl":"lexical"}
+next();
+```
+
+Harmony saves the idle QuickJS heap, including lexical bindings and closures.
+It restores that heap in an isolated worker without evaluating previous
+cells. A failed or interrupted evaluation does not publish a new checkpoint.
+It does not checkpoint an executing VM, support promises, or allow background
+execution in this mode.
+
+Only the checkpoint reference is added to the session journal. The underlying
+authenticated snapshots are private files under Harmony's Pi state directory,
+limited to 512 KiB encoded per checkpoint and 128 per saved session. The
+workspace, launcher rules, model route and branch determine which reference
+can be restored. Cell source and printed output still enter ordinary Pi
+history; this is not a private delivery channel. Do not put secrets in either
+REPL; snapshots are not encrypted.
+A different engine build or a modified checkpoint fails closed. Start a
+fresh session or return to a branch before the old checkpoint in that case.
+
 ## OpenCode parity
 
 This implements the portable one-shot path: a confined interpreter, typed
@@ -86,5 +151,6 @@ the current script. The script VM's state is not carried across calls.
 Foreground-to-background handoff works in a running Pi instance, and status
 survives a restart. Resuming an interrupted interpreter as OpenCode does needs
 a checkpointable runner that can reconnect to prior operations without
-repeating them. That, a persistent REPL, permission-mediated network and write
-operations, and agent/model orchestration are not implemented by this adapter.
+repeating them. Lexical cells restore only idle VM checkpoints, and data cells
+retain explicit JSON values. Resumable interpreter handoff, permission-mediated
+network and write operations, and agent/model orchestration are still pending.
