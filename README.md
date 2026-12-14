@@ -35,6 +35,7 @@ require separate opt-ins. Terminal has distinct trusted and isolated modes.
 | Run local commands, poll output or send input | [Terminal](docs/terminal.md) |
 | Discover public URLs or read a known HTTPS URL | [Web search](docs/websearch.md), [Web fetch](docs/webfetch.md) |
 | Ask the operator questions or track a branch checklist | [Questions](docs/question.md), [Session plan](docs/plan.md) |
+| Keep an objective across Pi sessions | [Private local goals](docs/persistent-goals.md) |
 | Delegate read-only analysis | [Secondary agents](docs/secondary.md) |
 | Configure rules and understand what approval covers | [Permissions](docs/permissions.md) |
 

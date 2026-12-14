@@ -303,7 +303,7 @@ fn public_project_path(path: &std::path::Path) -> bool {
             .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
 }
 
-fn project_read_scope() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+pub(crate) fn project_read_scope() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     let root = std::path::PathBuf::from(std::env::var_os("HARMONY_READ_ROOT")?);
     if !root.is_absolute() {
         return None;

@@ -403,6 +403,9 @@ dependencies = [
  "harmony-terminal",
  "harmony-webfetch",
  "harmony-websearch",
+ "ring",
+ "rustix",
+ "serde",
  "serde_json",
 ]
 

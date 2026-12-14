@@ -16,6 +16,11 @@ harmony-read.workspace = true
 harmony-discovery.workspace = true
 harmony-checks.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+serde.workspace = true
+ring = "0.17"
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
 # Offline backend used by the Pi integration suite, not an installed command.
 [[example]]
 name = "websearch_fixture"

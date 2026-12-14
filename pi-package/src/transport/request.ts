@@ -12,6 +12,16 @@ type RequestOptions = RequestFields & (
 );
 
 export function request(operation: string, cwd: string, signal?: AbortSignal, options: RequestOptions = {}): Promise<unknown> {
+	return exchange(operation, cwd, signal, options, "tool");
+}
+
+export function requestLocalGoal(operation: "goal" | "goal.scope", params: unknown, cwd: string, signal?: AbortSignal,
+	mutate = false): Promise<unknown> {
+	return exchange(operation, cwd, signal, mutate ? { lifecycle: "mutation", params } : { params }, "goal");
+}
+
+function exchange(operation: string, cwd: string, signal: AbortSignal | undefined,
+	options: RequestOptions, channel: "tool" | "goal"): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		const id = options.id ?? "harmony-pi";
 		if (signal?.aborted) {
@@ -26,8 +36,8 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 		const mutation = options.lifecycle === "mutation";
 		const deadline = mutation ? undefined : AbortSignal.timeout(options.timeoutMs ?? 5000);
 		const unknownOutcome = (reason: string) =>
-			new Error(`${reason} Patch outcome is unknown; verify the workspace before retrying.`);
-		const child = spawn(process.env.HARMONY_BIN || "harmony", [], {
+			new Error(`${reason} ${channel === "goal" ? "Goal outcome is unknown; inspect the record before retrying." : "Patch outcome is unknown; verify the workspace before retrying."}`);
+		const child = spawn(process.env.HARMONY_BIN || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
 			cwd, env: { ...process.env, HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
 			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),
 			stdio: ["pipe", "pipe", "ignore"],

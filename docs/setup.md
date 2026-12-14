@@ -52,6 +52,7 @@ project file.
 | Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Trusted patch workflow](patch.md) |
 | Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Isolated and trusted profiles](terminal.md) |
 | Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](question.md), [Session plan](plan.md) |
+| Private local goals | Explicit project root and named launcher policy on Linux | [Operator commands](persistent-goals.md) |
 
 When a protected operation requires review, Pi can wait without a countdown
 while the session and turn are live. Use an interactive Pi session or an

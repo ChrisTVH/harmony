@@ -1,5 +1,7 @@
 //! JSONL entry point shared by the production binary and the offline fixture.
 
+#[cfg(target_os = "linux")]
+mod goals;
 mod jsonl;
 mod router;
 
@@ -46,4 +48,22 @@ pub fn serve_with_tools(
         output,
         router::Router::new(search, workspace, terminal),
     )
+}
+
+/// One local operator request; these operations are absent from the tool router.
+pub fn serve_operator_goals(input: impl BufRead, output: impl Write) -> io::Result<()> {
+    jsonl::serve_operator(input, output, |request| {
+        #[cfg(target_os = "linux")]
+        {
+            goals::dispatch(request)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = request;
+            Err(harmony_core::Error::new(
+                "goal_unavailable",
+                "Persistent goals require Linux.",
+            ))
+        }
+    })
 }

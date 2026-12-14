@@ -124,6 +124,10 @@ impl LocalPolicy {
         self
     }
 
+    pub fn profile_name(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
     pub fn is_named(&self) -> bool {
         self.profile.is_some()
     }

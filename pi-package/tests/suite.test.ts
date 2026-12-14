@@ -24,3 +24,5 @@ import "./integration/read/loadout.ts";
 import "./integration/permissions/primary-wire.ts";
 import "./integration/secondary/wire.ts";
 import "./integration/smoke.ts";
+
+import "./integration/goals/wire.ts";
