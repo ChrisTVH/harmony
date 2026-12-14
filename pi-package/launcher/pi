@@ -1,0 +1,101 @@
+#!/bin/sh
+# Run the installed Pi runtime without relying on the caller’s shell.
+bun="$HOME/.bun/bin/bun"
+entry="$HOME/.bun/bin/pi"
+case ${1-} in
+    --native) shift; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
+    install|remove|update|list|config|mcp) exec "$bun" run --bun "$entry" "$@" ;;
+esac
+
+excluded=read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search
+# Rotate the original arguments without splitting their values.
+pending=$#
+options=yes
+ephemeral=no
+explicit_dir=
+while [ "$pending" -gt 0 ]; do
+    arg=$1
+    shift
+    pending=$((pending - 1))
+    case "$options:$arg" in
+        yes:--exclude-tools|yes:-xt)
+            if [ "$pending" -eq 0 ] || [ "$1" = -- ]; then
+                printf '%s\n' 'pi: --exclude-tools needs a comma-separated argument' >&2
+                exit 2
+            fi
+            excluded="$excluded,$1"
+            shift
+            pending=$((pending - 1))
+            ;;
+        yes:--no-session)
+            ephemeral=yes
+            set -- "$@" "$arg"
+            ;;
+        yes:--session-dir|yes:--name|yes:-n|yes:--provider|yes:--model|yes:--api-key|yes:--system-prompt|yes:--append-system-prompt|yes:--session|yes:--session-id|yes:--fork|yes:--models|yes:--tools|yes:-t|yes:--thinking|yes:--export|yes:--extension|yes:-e|yes:--skill|yes:--prompt-template|yes:--theme|yes:--agent-dir)
+            set -- "$@" "$arg"
+            if [ "$pending" -gt 0 ]; then
+                [ "$arg" != --session-dir ] || explicit_dir=$1
+                value=$1
+                shift
+                pending=$((pending - 1))
+                set -- "$@" "$value"
+            fi
+            ;;
+        *)
+            [ "$arg" != -- ] || options=no
+            set -- "$@" "$arg"
+            ;;
+    esac
+done
+
+HARMONY_REQUIRE_READ_ROOT=1
+if [ "${HARMONY_READ_ROOT+x}" != x ]; then
+    HARMONY_READ_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null) || HARMONY_READ_ROOT=
+fi
+HARMONY_BIN=${HARMONY_BIN-"$HOME/.local/bin/harmony"}
+HARMONY_PRIMARY_AGENT=${HARMONY_PRIMARY_AGENT-harmony}
+if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
+    HARMONY_PERMISSION_RULES='{"profile":"harmony","profiles":{"harmony":[
+            {"action":"status","resource":"backend","effect":"allow"},
+            {"action":"read","resource":"*","effect":"allow"},
+            {"action":"view","resource":"*","effect":"allow"},
+            {"action":"discover","resource":"*","effect":"allow"},
+            {"action":"patch.syntax","resource":"patch","effect":"allow"},
+            {"action":"patch.apply","resource":"*","effect":"ask"},
+            {"action":"question","resource":"operator","effect":"allow"},
+            {"action":"plan.read","resource":"branch","effect":"allow"},
+            {"action":"plan.write","resource":"branch","effect":"allow"},
+            {"action":"terminal.exec","resource":"*","effect":"ask"},
+            {"action":"terminal.input","resource":"*","effect":"ask"},
+            {"action":"terminal.observe","resource":"*","effect":"allow"},
+            {"action":"terminal.cancel","resource":"*","effect":"allow"},
+            {"action":"web.fetch","resource":"*","effect":"ask"},
+            {"action":"web.search","resource":"*","effect":"ask"}
+        ]}}'
+fi
+export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES
+
+if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SESSION_DIR-}" ]; then
+    session_dir="$HOME/.pi/harmony/sessions/primary"
+    owner=$(command id -u) || exit 1
+    for dir in "$HOME/.pi" "$HOME/.pi/harmony" "$HOME/.pi/harmony/sessions" "$session_dir"; do
+        if ! command mkdir -m 700 -- "$dir" 2>/dev/null && [ ! -d "$dir" ]; then
+            printf 'pi: cannot create Harmony session directory: %s\n' "$dir" >&2
+            exit 1
+        fi
+        metadata=$(command stat -c '%u:%a' -- "$dir") || exit 1
+        case "$metadata" in
+            "$owner":*[0145][0145]) [ ! -L "$dir" ] && continue ;;
+        esac
+        printf 'pi: unsafe Harmony session directory: %s\n' "$dir" >&2
+        exit 1
+    done
+    if [ "$metadata" != "$owner:700" ]; then
+        printf 'pi: Harmony primary sessions require mode 700: %s\n' "$session_dir" >&2
+        exit 1
+    fi
+    PI_CODING_AGENT_SESSION_DIR=$session_dir
+    export PI_CODING_AGENT_SESSION_DIR
+fi
+
+exec "$bun" run --bun "$entry" --no-builtin-tools --no-mcp --exclude-tools "$excluded" "$@"

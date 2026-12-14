@@ -47,6 +47,41 @@ files from a subdirectory inside the configured root. Keep the adapter and
 backend from the same checkout. A named permission policy requires a
 compatible backend; an outdated binary can decline gated calls.
 
+## Use Harmony by default on Linux
+
+The [launcher](../pi-package/launcher/pi) is an executable with a
+`/bin/sh` shebang. Install it with the Pi package already registered and
+the matching Harmony binary installed in `~/.local/bin/harmony`:
+
+```sh
+install -Dm755 pi-package/launcher/pi "$HOME/.local/bin/pi"
+```
+
+Put `~/.local/bin` before `~/.bun/bin` in your shell's `PATH`, or call
+`~/.local/bin/pi` directly. The same executable works from sh, Bash, Zsh,
+Ksh, Fish, tcsh, Nushell, and other Linux shells. To update an existing
+Harmony Fish function, back it up and install the optional
+[Fish shim](../pi-package/launcher/pi.fish) over it:
+
+```sh
+install -Dm644 pi-package/launcher/pi.fish "$HOME/.config/fish/functions/pi.fish"
+```
+
+From a project, run `pi` to use the bundled Harmony primary and keep its
+native Pi transcripts in `~/.pi/harmony/sessions/primary/`. Pi keeps the
+session ID, timestamps, and editable title in its native format.
+`pi --continue` opens the most recent Harmony session for that project.
+Resume a session from its original project and with its original
+Harmony profile. Selecting a session from another project does not
+expand the launcher's workspace permissions.
+An explicit Pi session directory overrides the default; `--no-session`
+still disables persistence. Existing sessions are not moved.
+
+Run `pi --native` to keep Pi's native tools and configured session storage.
+The registered package remains loaded so its protections still apply to
+older sessions created before storage was separated. The Harmony launcher does not activate
+any secondaries. They require [operator configuration](secondary.md).
+
 ## Add only the capabilities you need
 
 Set these environment variables on the Pi launch, not in an untrusted

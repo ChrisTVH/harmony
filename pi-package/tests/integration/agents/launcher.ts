@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { chmod, copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { test } from "bun:test";
+import { Type } from "typebox";
+import { checked } from "../../fixtures/pi.ts";
+import { harmonyBin, piCli } from "../../fixtures/paths.ts";
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
+
+const fish = Bun.which("fish");
+const launcher = fileURLToPath(new URL("../../../launcher/pi", import.meta.url));
+const fishShim = fileURLToPath(new URL("../../../launcher/pi.fish", import.meta.url));
+const pkg = fileURLToPath(new URL("../../../", import.meta.url));
+const State = Type.Object({ data: Type.Object({ sessionFile: Type.Optional(Type.String()) }) });
+const Commands = Type.Object({ data: Type.Object({ commands: Type.Array(Type.Object({ name: Type.String() })) }) });
+
+test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separates Harmony and native sessions", async () => {
+	assert.ok(piCli);
+	const sandbox = await mkdtemp(join(tmpdir(), "harmony-pi-launcher-"));
+	const home = join(sandbox, "home");
+	const bin = join(home, ".bun", "bin");
+	const localBin = join(home, ".local", "bin");
+	const installed = join(localBin, "pi");
+	const agent = join(home, ".pi", "agent");
+	const cwd = join(sandbox, "project");
+	const sessionDir = join(home, ".pi", "harmony", "sessions", "primary");
+	async function inspect(command: string, ...args: string[]): Promise<{ path?: string; harmony: boolean }> {
+		const child = spawn(command, [...args, "--mode", "rpc"], {
+			cwd, env: { HOME: home, PATH: localBin + ":" + process.env.PATH, PI_OFFLINE: "1", TERM: "dumb", HARMONY_BIN: harmonyBin },
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+		const closed = once(child, "close");
+		const lines = createInterface({ input: child.stdout });
+		let diagnostics = "";
+		child.stderr.setEncoding("utf8").on("data", chunk => { diagnostics += chunk; });
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000);
+		try {
+			child.stdin.write('{"id":"state","type":"get_state"}\n{"id":"commands","type":"get_commands"}\n');
+			let state: ReturnType<typeof checked<typeof State>> | undefined;
+			let commands: ReturnType<typeof checked<typeof Commands>> | undefined;
+			for await (const line of lines) {
+				const event = parseRpcEvent(line);
+				if (event?.success && event.id === "state") state = checked(State, JSON.parse(line));
+				if (event?.success && event.id === "commands") commands = checked(Commands, JSON.parse(line));
+				if (state && commands) return {
+					path: state.data.sessionFile,
+					harmony: commands.data.commands.some(command => command.name === "harmony"),
+				};
+			}
+			throw new Error("The Pi launcher did not answer RPC: " + diagnostics);
+		} finally {
+			clearTimeout(timeout);
+			lines.close();
+			child.stdin.end();
+			child.kill("SIGTERM");
+			await closed;
+		}
+	}
+	try {
+		await Promise.all([mkdir(bin, { recursive: true }), mkdir(agent, { recursive: true }), mkdir(localBin, { recursive: true }), mkdir(cwd)]);
+		await Promise.all([
+			symlink(process.execPath, join(bin, "bun")),
+			copyFile(launcher, installed),
+			symlink(piCli, join(bin, "pi")),
+			writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [pkg] })),
+		]);
+		const standard = await inspect("/bin/sh", "-c", 'exec pi "$@"', "sh");
+		assert.ok(standard.harmony && standard.path);
+		assert.equal(dirname(standard.path), sessionDir);
+		assert.equal((await stat(sessionDir)).mode & 0o777, 0o700);
+		const native = await inspect(installed, "--native");
+		assert.ok(native.harmony && native.path);
+		assert.equal(dirname(dirname(native.path)), join(agent, "sessions"));
+		await chmod(sessionDir, 0o750);
+		const ephemeral = fish ?
+			await inspect(fish, "--no-config", "-c", 'source "$argv[1]"; pi $argv[2..-1]', fishShim, "--no-session") :
+			await inspect(installed, "--no-session");
+		assert.ok(ephemeral.harmony && !ephemeral.path);
+		const explicit = join(sandbox, "override");
+		assert.equal(dirname((await inspect(installed, "--session-dir", explicit)).path ?? ""), explicit);
+	} finally {
+		await rm(sandbox, { recursive: true, force: true });
+	}
+}, 45_000);
+
+test.skipIf(process.platform !== "linux")("launcher distinguishes session flags from unrelated argument values", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-launcher-args-"));
+	try {
+		const bin = join(home, ".bun", "bin");
+		const sessionDir = join(home, ".pi", "harmony", "sessions", "primary");
+		await Promise.all([mkdir(bin, { recursive: true }), mkdir(sessionDir, { recursive: true, mode: 0o750 })]);
+		await writeFile(join(bin, "bun"), '#!/bin/sh\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
+		const launch = (...args: string[]) => spawnSync("/bin/sh", [launcher, ...args],
+			{ cwd: home, env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" });
+		assert.equal(launch("--name", "--no-session").status, 1);
+		assert.equal(launch("--", "--no-session").status, 1);
+		assert.equal(launch("--no-session").status, 0);
+		const named = launch("--name", "--exclude-tools", "--session-dir", join(home, "elsewhere"));
+		assert.equal(named.status, 0, named.stderr);
+		assert.deepEqual(named.stdout.split("\0").slice(-5),
+			["--name", "--exclude-tools", "--session-dir", join(home, "elsewhere"), ""]);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});

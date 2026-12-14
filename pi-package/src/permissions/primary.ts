@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { launchProfile, primaryScope } from "./primary-context.ts";
+import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-context.ts";
 import { request } from "../transport/request.ts";
 
 const Action = Type.Union([
@@ -63,6 +63,7 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 	const mode = process.env.HARMONY_TERMINAL_MODE;
 	const profile = launchProfile(rules);
 	const agent = process.env.HARMONY_PRIMARY_AGENT;
+	const root = process.env.HARMONY_READ_ROOT;
 	const scope = primaryScope(pi, profile, rules);
 	let catalogue: Catalogue | undefined;
 	let contextAllowed = false;
@@ -86,7 +87,7 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 		if (!contextAllowed || !catalogue) {
 			if (ctx.hasUI) ctx.ui.notify(contextAllowed ?
 				"Harmony could not verify the primary profile. No tools were enabled." :
-				"Start a new Pi session to use this primary profile without the old conversation.", "warning");
+				primaryScopeNotice(ctx.cwd, root), "warning");
 			if (running) ctx.abort();
 			return;
 		}

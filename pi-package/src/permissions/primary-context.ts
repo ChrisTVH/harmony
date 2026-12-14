@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { quotedField as quote } from "../interaction/quote.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -19,6 +20,14 @@ export function launchProfile(rules: string | undefined): string | null | undefi
 		if (Value.Check(Launch, value)) return value.profile ?? null;
 	} catch {}
 	return undefined;
+}
+
+export function primaryScopeNotice(cwd: string, root: string | undefined): string {
+	const project = root && isAbsolute(root) ? relative(root, cwd) : "";
+	if (project === ".." || project.startsWith(".." + sep) || isAbsolute(project)) {
+		return "This session is outside the launch project. Reopen Pi from " + quote(cwd) + " and resume it there.";
+	}
+	return "Resume from the original project with its original Harmony profile, or start a new Pi session.";
 }
 
 export interface PrimaryScope {

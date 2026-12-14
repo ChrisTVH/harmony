@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewPages } from "../../../src/interaction/review.ts";
 import type { InteractionContext } from "../../../src/interaction/lifecycle.ts";
+import { primaryScopeNotice } from "../../../src/permissions/primary-context.ts";
 import { exactGrant } from "../../../src/permissions/store.ts";
 import { hasPolicyEnforcement, parsePolicyDecision } from "../../../src/permissions/schema.ts";
 
@@ -56,4 +57,11 @@ console.log(JSON.stringify({ id, status:"ok", result: JSON.parse(Bun.env.HARMONY
 		if (oldReply === undefined) delete process.env.HARMONY_FIXTURE_POLICY_REPLY; else process.env.HARMONY_FIXTURE_POLICY_REPLY = oldReply;
 		await rm(cwd, { recursive: true, force: true });
 	}
+});
+
+test("a cross-project resume explains how to reopen without broadening permissions", () => {
+	assert.match(primaryScopeNotice("/workspace/other/subdir", "/workspace/current"),
+		/ outside the launch project.*"\/workspace\/other\/subdir"/u);
+	assert.doesNotMatch(primaryScopeNotice("/workspace/current/subdir", "/workspace/current"), /outside/u);
+	assert.doesNotMatch(primaryScopeNotice("/workspace/current", "/workspace/current"), /outside/u);
 });
