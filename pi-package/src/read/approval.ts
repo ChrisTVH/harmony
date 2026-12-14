@@ -1,8 +1,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { realpathSync } from "node:fs";
-import { HarmonyError } from "../client.ts";
-import type { JsonlSessionClient } from "../jsonl-session.ts";
-import { reviewPages } from "../review.ts";
+import { HarmonyError } from "../transport/request.ts";
+import type { JsonlSessionClient } from "../transport/session.ts";
+import { reviewPages } from "../interaction/review.ts";
 
 type ReadRequest = {
 	path: string; view: "text" | "image"; page?: number;

@@ -1,8 +1,8 @@
 import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { HarmonyError, request } from "../client.ts";
-import { reviewPages } from "../review.ts";
+import { HarmonyError, request } from "../transport/request.ts";
+import { reviewPages } from "../interaction/review.ts";
 
 type Change = { kind: "created_directory" | "added" | "updated" | "deleted"; path: string }
 	| { kind: "moved"; from: string; path: string };

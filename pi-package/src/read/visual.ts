@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { JsonlSessionClient } from "../jsonl-session.ts";
+import { JsonlSessionClient } from "../transport/session.ts";
 import { readDestination, recipientLabel, sameDestination, transientRead } from "./delivery.ts";
 import { readWithApproval } from "./approval.ts";
 import { assembleImage, isImage, validPdfPage } from "./image.ts";

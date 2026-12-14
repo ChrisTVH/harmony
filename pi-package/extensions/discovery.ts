@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { request } from "../src/client.ts";
+import { request } from "../src/transport/request.ts";
 
 async function discover(operation: string, id: string, params: unknown, signal: AbortSignal | undefined, ctx: ExtensionContext) {
 	const result = await request(operation, ctx.cwd, signal, { id, params });

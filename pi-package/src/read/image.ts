@@ -1,4 +1,4 @@
-import type { JsonlSessionClient } from "../jsonl-session.ts";
+import type { JsonlSessionClient } from "../transport/session.ts";
 
 const MAX_IMAGE = 2 * 1024 * 1024;
 const CHUNK = 45 * 1024;

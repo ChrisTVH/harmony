@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { request } from "../src/client.ts";
+import { request } from "../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({

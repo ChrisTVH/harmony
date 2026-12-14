@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { HarmonyError } from "./client.ts";
+import { HarmonyError } from "./request.ts";
 
 const LIMIT = 64 * 1024;
 type Child = ChildProcessByStdio<Writable, Readable, null>;

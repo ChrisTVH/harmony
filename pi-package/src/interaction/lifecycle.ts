@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { request } from "./client.ts";
+import { request } from "../transport/request.ts";
 
 type Action = "question" | "patch.apply" | "terminal.exec" | "terminal.input" | "web.fetch" | "web.search";
 type Effect = "allow" | "ask" | "deny";

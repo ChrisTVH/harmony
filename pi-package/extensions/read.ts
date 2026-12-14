@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 
-import { JsonlSessionClient } from "../src/jsonl-session.ts";
+import { JsonlSessionClient } from "../src/transport/session.ts";
 import { validPdfPage } from "../src/read/image.ts";
 import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readDestination, recipientLabel, sameDestination, transientRead } from "../src/read/delivery.ts";
 import { registerVisualRead } from "../src/read/visual.ts";

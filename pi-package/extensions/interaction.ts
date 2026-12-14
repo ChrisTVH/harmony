@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { request } from "../src/client.ts";
-import { cancelInteraction } from "../src/interaction.ts";
+import { request } from "../src/transport/request.ts";
+import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
 const guarded = new Set([
 	"harmony_ask_question", "harmony_apply_patch", "harmony_exec_command",

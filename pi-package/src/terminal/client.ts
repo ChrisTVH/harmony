@@ -1,4 +1,4 @@
-import { JsonlSessionClient } from "../jsonl-session.ts";
+import { JsonlSessionClient } from "../transport/session.ts";
 
 export class TerminalClient extends JsonlSessionClient {
 	constructor(cwd: string, root: string) {

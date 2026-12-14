@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkPolicy, interact, stopTurn } from "../src/interaction.ts";
+import { checkPolicy, interact, stopTurn } from "../src/interaction/lifecycle.ts";
 import { questions, runForm, validateQuestions } from "../src/questions/form.ts";
 
 const CANCEL = "Cancel question";

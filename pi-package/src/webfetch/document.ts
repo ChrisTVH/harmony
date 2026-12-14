@@ -1,5 +1,5 @@
-import { JsonlSessionClient } from "../jsonl-session.ts";
-import { UNTRUSTED_WEB } from "../web-evidence.ts";
+import { JsonlSessionClient } from "../transport/session.ts";
+import { UNTRUSTED_WEB } from "../web/evidence.ts";
 
 const MAX_BYTES = 256 * 1024;
 const MAX_PAGES = 64;

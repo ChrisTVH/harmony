@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { HarmonyError, request } from "../src/client.ts";
-import { reviewPages } from "../src/review.ts";
-import { UNTRUSTED_WEB, visibleWebField, webEvidence } from "../src/web-evidence.ts";
+import { HarmonyError, request } from "../src/transport/request.ts";
+import { reviewPages } from "../src/interaction/review.ts";
+import { UNTRUSTED_WEB, visibleWebField, webEvidence } from "../src/web/evidence.ts";
 
 type Hit = { url: string; title?: string; snippet?: string; published_at?: string };
 type Result = { provider: string; results: Hit[] };

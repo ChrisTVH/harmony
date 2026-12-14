@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { HarmonyError } from "./client.ts";
-import { checkPolicy, interact, stopTurn } from "./interaction.ts";
+import { HarmonyError } from "../transport/request.ts";
+import { checkPolicy, interact, stopTurn } from "./lifecycle.ts";
 
 type ReviewScope = {
 	action: Exclude<Parameters<typeof checkPolicy>[1], "question">;

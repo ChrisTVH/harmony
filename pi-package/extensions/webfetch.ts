@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { request } from "../src/client.ts";
-import { reviewPages } from "../src/review.ts";
+import { request } from "../src/transport/request.ts";
+import { reviewPages } from "../src/interaction/review.ts";
 import { readableText } from "../src/webfetch/text.ts";
-import { UNTRUSTED_WEB, webEvidence } from "../src/web-evidence.ts";
+import { UNTRUSTED_WEB, webEvidence } from "../src/web/evidence.ts";
 import { fetchDocument } from "../src/webfetch/document.ts";
 
 function prepared(value: unknown, input: string): string {

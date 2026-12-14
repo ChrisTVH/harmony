@@ -3,8 +3,8 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type } from "typebox";
 
-import { request } from "../src/client.ts";
-import { reviewPages } from "../src/review.ts";
+import { request } from "../src/transport/request.ts";
+import { reviewPages } from "../src/interaction/review.ts";
 import { TerminalClient } from "../src/terminal/client.ts";
 
 // JSON quoting distinguishes literal backslashes, spaces, tabs and newlines.

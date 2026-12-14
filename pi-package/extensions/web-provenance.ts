@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { annotateWebContext } from "../src/web-provenance.ts";
+import { annotateWebContext } from "../src/web/provenance.ts";
 
 export default function (pi: ExtensionAPI): void {
 	// Runs on resumed sessions even if new network tool calls are disabled.
