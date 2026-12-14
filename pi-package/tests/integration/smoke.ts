@@ -43,6 +43,12 @@ const fixtures: Fixture[] = [
 		linux: true, env: (cwd) => ({ HARMONY_TERMINAL_TRUSTED: "1", HARMONY_TERMINAL_ROOT: cwd }),
 	},
 	{
+		name: "terminal lifecycle", extension: "terminal/lifecycle-pi.ts",
+		marker: "model parking, revocation and approval reporting", linux: true,
+		args: ["--provider", "terminal-lifecycle-fixture", "--model", "native"],
+		env: cwd => ({ HARMONY_TERMINAL_TRUSTED: "1", HARMONY_TERMINAL_ROOT: cwd }),
+	},
+	{
 		name: "terminal isolation", extension: "terminal/isolation-pi.ts",
 		marker: "isolated snapshots, private tmp, PTY, and namespace cleanup",
 		linux: true,

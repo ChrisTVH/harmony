@@ -28,17 +28,38 @@ const InputStatus = Type.Union([
 	Type.Literal("eof_queued"), Type.Literal("sent"),
 ]);
 const Session = { session_id: Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-[0-9]+$" }), state: State };
+const CompletionStatus = Type.Object({ ...Session, exit_code: NullableStatus, signal: NullableStatus }, closed);
+const TerminalJobsCapability = Type.Object({
+	operations: Type.Array(Type.Object({ operation: Type.String() })),
+});
 const Redacted = Type.Object({ ...Session, output_redacted: Type.Literal(true) }, closed);
 const Snapshot = Type.Object({
 	...Session, exit_code: NullableStatus, signal: NullableStatus, output: Type.String(), more_output: Type.Boolean(),
 	dropped_bytes: Count, bytes_written: Count, input_status: InputStatus, bytes_accepted: Count,
 	pending_input_bytes: Count, discarded_input_bytes: Count,
 }, closed);
+export type TerminalStatus = Static<typeof CompletionStatus>;
 export type TerminalResult = Static<typeof Redacted> | Static<typeof Snapshot>;
 interface ExpectedReview { shell: Static<typeof Shell>; command: string; tty: boolean; timeout_ms: number; cwd: string; isolatedFiles?: string[] }
 
 export function supportsTerminalReview(value: unknown, isolated = false): boolean {
 	return Value.Check(Capability, value) && (!isolated || value.terminal_isolation === "bubblewrap-v1");
+}
+
+export function supportsTerminalJobs(value: unknown): boolean {
+	if (!Value.Check(TerminalJobsCapability, value)) return false;
+	const operations = new Set(value.operations.map(capability => capability.operation));
+	return operations.has("terminal.status") && operations.has("terminal.stop");
+}
+
+export function parseTerminalStatus(value: unknown, id: string): TerminalStatus {
+	if (Value.Check(CompletionStatus, value) && value.session_id === id) return value;
+	throw new Error("Invalid terminal status response.");
+}
+
+export function parseTerminalStop(value: unknown, id: string): Static<typeof Redacted> {
+	if (Value.Check(Redacted, value) && value.session_id === id && value.state !== "running") return value;
+	throw new Error("Invalid terminal stop response.");
 }
 
 export function parseTerminalFiles(input: string | undefined): string[] | undefined {

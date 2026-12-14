@@ -1,18 +1,21 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 
 import { request } from "../src/transport/request.ts";
 import { reviewPages, type ReviewAuthority } from "../src/interaction/review.ts";
-import { TerminalClient } from "../src/terminal/client.ts";
+import { FOREGROUND_WAIT_MS, MAX_WAIT_MS, TerminalClient, WAIT_SLICE_MS } from "../src/terminal/client.ts";
+import { registerTerminalNotices, TerminalJobs } from "../src/terminal/jobs.ts";
 
-import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalReview } from "../src/terminal/schema.ts";
+import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalJobs, supportsTerminalReview, type TerminalResult } from "../src/terminal/schema.ts";
 import { quotedField as quoted } from "../src/interaction/quote.ts";
 
 import { physicalDestination, recipientLabel, sameDestination, type Destination } from "../src/interaction/delivery.ts";
-import { hasLegacyTerminalOutput, terminalDelivery, transientTerminal } from "../src/terminal/delivery.ts";
+import { hasLegacyTerminalOutput, POLICY_CHANGED, RESERVED_OUTPUT, terminalDelivery, transientTerminal } from "../src/terminal/delivery.ts";
+
+import { isTemporaryModelChange } from "../src/agents/model-transition.ts";
 
 const EXEC = "harmony_exec_command";
 const INPUT = "harmony_write_stdin";
@@ -32,7 +35,7 @@ function contained(root: string, cwd: string): boolean {
 	return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
 }
 
-const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: 1000, description: "Milliseconds to collect output before returning (default: 100)." }));
+const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_WAIT_MS, description: "Milliseconds to wait for output or exit (default: 5000 at start, 100 for input; input, EOF and cancel use at most 750)." }));
 
 export default function (pi: ExtensionAPI): void {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
@@ -66,14 +69,34 @@ export default function (pi: ExtensionAPI): void {
 		return;
 	}
 
+	registerTerminalNotices(pi);
 	let client: TerminalClient | undefined;
+	let jobs: TerminalJobs | undefined;
 	let compatible = false;
 	let clientPolicy: string | undefined;
 	let owner: Destination | undefined;
+	let parked: Destination | undefined;
 	let epoch = 0;
+	let nextJob = 0;
+	let activeRequests = 0;
+
+	function registerTrackedTool<S extends TSchema, D, R>(tool: ToolDefinition<S, D, R>): void {
+		pi.registerTool({
+			...tool,
+			async execute(...args) {
+				activeRequests++;
+				try { return await tool.execute(...args); }
+				finally { activeRequests--; }
+			},
+		});
+	}
+
 	const retire = async (ctx: ExtensionContext, shutdown: boolean): Promise<void> => {
 		epoch++;
 		owner = undefined;
+		parked = undefined;
+		jobs?.clear();
+		jobs = undefined;
 		terminalDelivery.clear(ctx);
 		compatible = false;
 		const current = client;
@@ -81,8 +104,34 @@ export default function (pi: ExtensionAPI): void {
 	};
 	pi.on("session_shutdown", (_event, ctx) => retire(ctx, true));
 	pi.on("session_tree", (_event, ctx) => retire(ctx, false));
-	pi.on("model_select", (_event, ctx) => retire(ctx, false));
+	pi.on("model_select", (event, ctx) => {
+		if (!client || client.isClosed || !owner) return;
+		if (isTemporaryModelChange(event, ctx) && process.env.HARMONY_PERMISSION_RULES === clientPolicy) {
+			if (parked && sameDestination(event.previousModel, parked) && sameDestination(event.model, owner)) {
+				parked = undefined;
+				return;
+			}
+			if (!parked && jobs?.hasPending() && sameDestination(event.previousModel, owner)) {
+				const next = physicalDestination(event.model);
+				if (next) {
+					parked = next;
+					terminalDelivery.clear(ctx);
+					return;
+				}
+			}
+		}
+		return retire(ctx, false);
+	});
 	pi.on("agent_end", (_event, ctx) => terminalDelivery.clear(ctx));
+
+	pi.registerCommand("harmony-terminal-stop", {
+		description: "Stop a background Harmony terminal job: /harmony-terminal-stop [job number].",
+		async handler(args, ctx) {
+			if (!ctx.hasUI) return;
+			if (jobs) await jobs.stop(args, ctx);
+			else ctx.ui.notify("No active Harmony terminal jobs in this session.", "info");
+		},
+	});
 
 	function scoped(ctx: ExtensionContext, destination: Destination, epochAtStart: number, signal?: AbortSignal): () => void {
 		const sameBranch = terminalDelivery.fence(ctx);
@@ -95,20 +144,33 @@ export default function (pi: ExtensionAPI): void {
 		};
 	}
 
-	pi.registerTool({
+	function scopedPolicy(ctx: ExtensionContext, connection: TerminalClient, scopeEpoch: number,
+		policy: string | undefined, assertCurrent: () => void): () => void {
+		return () => {
+			if (process.env.HARMONY_PERMISSION_RULES !== policy) {
+				if (scopeEpoch === epoch && client === connection) void retire(ctx, false);
+				throw new Error(POLICY_CHANGED);
+			}
+			assertCurrent();
+		};
+	}
+
+	registerTrackedTool({
 		name: EXEC,
 		label: "Harmony Terminal",
 		executionMode: "sequential",
 		description: (files === undefined ?
 			"Run a command in the trusted local project after operator approval." :
 			"Run a command in an isolated Linux shell with a read-only snapshot of selected files, private temporary storage and no host network.") +
-			" Use harmony_write_stdin with the returned session ID to continue the same process.",
+			" If the initial wait expires, the same command keeps running in the background within its approved lifetime. " +
+			"Use harmony_write_stdin with its session ID to poll, send input or cancel.",
 		parameters: Type.Object({
 			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to the selected shell." }),
 			shell: Type.Optional(Type.Union([Type.Literal("bash"), Type.Literal("sh")], { description: "Interpreter (default bash in Pi)." })),
 			workdir: Type.Optional(Type.String({ description: "Working directory relative to Pi's current directory, or an absolute path inside the trusted workspace." })),
 			tty: Type.Optional(Type.Boolean({ description: "Allocate a real terminal (PTY) instead of writable pipes." })),
 			waitMs: wait,
+			background: Type.Optional(Type.Boolean({ description: "Return the session ID immediately after starting, without waiting for output. The lifetime limit still applies." })),
 			timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 600000, description: "Maximum process lifetime in milliseconds (default: 120000)." })),
 		}),
 		async execute(id, params, signal, _onUpdate, ctx) {
@@ -122,13 +184,17 @@ export default function (pi: ExtensionAPI): void {
 			if (!destination) throw new Error("Terminal requires a verified physical model recipient.");
 			const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
 			if (client && !client.isClosed && (!owner || !sameDestination(owner, destination))) {
+				if (parked && jobs?.hasPending() && sameDestination(destination, parked) &&
+					process.env.HARMONY_PERMISSION_RULES === clientPolicy) {
+					throw new Error(RESERVED_OUTPUT);
+				}
 				await retire(ctx, false);
 				throw new Error("The previous terminal belonged to another model. Request a new command.");
 			}
 			if (!compatible) {
 				const caps = await request("capabilities", ctx.cwd, signal);
 				if (scopeEpoch !== epoch) throw new Error("Terminal workspace view changed.");
-				if (!supportsTerminalReview(caps, files !== undefined)) {
+				if (!supportsTerminalReview(caps, files !== undefined) || !supportsTerminalJobs(caps)) {
 					throw new Error("Harmony binary does not support this terminal profile and review protocol. Set HARMONY_BIN to a matching build.");
 				}
 				compatible = true;
@@ -139,24 +205,29 @@ export default function (pi: ExtensionAPI): void {
 				// Never start another backend while the old supervisor may still be running.
 				if (!await previous.retire()) throw new Error("The previous Harmony terminal backend is still shutting down.");
 				if (scopeEpoch !== epoch || signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
-				if (client === previous) client = undefined;
+				if (client === previous) {
+					client = undefined;
+					jobs?.clear();
+					jobs = undefined;
+				}
 			}
 			assertCurrent();
 			const policy = process.env.HARMONY_PERMISSION_RULES;
 			if (client && clientPolicy !== policy) {
 				await retire(ctx, false);
-				throw new Error("The terminal policy changed. Request a new command.");
+				throw new Error(POLICY_CHANGED);
 			}
 			const connection = client ??= new TerminalClient(ctx.cwd, root, files);
 			clientPolicy = policy;
-			const assertPolicy = (): void => {
-				assertCurrent();
-				if (process.env.HARMONY_PERMISSION_RULES !== policy) throw new Error("The terminal policy changed. Request a new command.");
-			};
+			const assertPolicy = scopedPolicy(ctx, connection, scopeEpoch, policy, assertCurrent);
 			owner = destination;
+			const monitor = jobs ??= new TerminalJobs(connection, pi, () => ++nextJob, () => activeRequests === 0,
+				() => process.env.HARMONY_PERMISSION_RULES === policy,
+				() => client === connection && scopeEpoch === epoch ? retire(ctx, false) : Promise.resolve());
+			const waitMs = params.background ? 0 : params.waitMs ?? FOREGROUND_WAIT_MS;
 			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
 				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
-				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
+				wait_ms: Math.min(waitMs, WAIT_SLICE_MS), timeout_ms: params.timeoutMs,
 			}, signal), { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: params.timeoutMs ?? 120000, isolatedFiles: files });
 			const ticket = { ticket: preview.ticket };
 			const authority: ReviewAuthority = preview.isolation ? async review => {
@@ -176,20 +247,41 @@ export default function (pi: ExtensionAPI): void {
 					] : ["Trusted mode: command has normal user access."]),
 					`Shell: /bin/${preview.shell}`,
 					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
-					`Timeout: ${preview.timeout_ms} ms`,
+					`Maximum lifetime: ${preview.timeout_ms} ms`,
+					waitMs === 0 ? "Start in background" : `Wait up to ${waitMs} ms before continuing in background`,
 					`Command (quoted): ${quoted(preview.command)}`,
 				].join("\n"), authority, signal);
 				assertPolicy();
-				const result = parseTerminalResult(await connection.request("terminal.exec_prepared", ticket, signal), 0);
-				assertPolicy();
-				return transientTerminal(ctx, EXEC, id, destination, result);
+				const until = performance.now() + waitMs;
+				const started = parseTerminalResult(await connection.request("terminal.exec_prepared", ticket, signal, assertPolicy), 0);
+				const session = ctx.sessionManager;
+				const sessionId = session.getSessionId();
+				const authorized = (): boolean => scopeEpoch === epoch && client === connection && !connection.isClosed &&
+					ctx.sessionManager === session && session.getSessionId() === sessionId &&
+					(sameDestination(ctx.model, destination) || (parked !== undefined && sameDestination(ctx.model, parked))) &&
+					process.env.HARMONY_PERMISSION_RULES === policy;
+				const announce = (result: TerminalResult): number | undefined => {
+					const job = monitor.track(result, ctx, preview.timeout_ms, authorized);
+					if (job !== undefined) ctx.ui.notify(`Harmony Terminal #${job} is running. Stop: /harmony-terminal-stop ${job}`, "info");
+					return job;
+				};
+				let result = started;
+				try {
+					result = await connection.collect(started, until, assertPolicy, signal);
+					assertPolicy();
+				} catch (error) {
+					// An interrupted wait is not process cancellation. Retain the operator's stop control.
+					if (authorized() && (signal?.aborted || ctx.signal?.aborted)) announce(result);
+					throw error;
+				}
+				return transientTerminal(ctx, EXEC, id, destination, result, announce(result));
 			} finally {
 				await connection.request("terminal.discard_prepared", ticket).catch(() => {});
 			}
 		},
 	});
 
-	pi.registerTool({
+	registerTrackedTool({
 		name: INPUT,
 		label: "Harmony Terminal Input",
 		executionMode: "sequential",
@@ -206,18 +298,16 @@ export default function (pi: ExtensionAPI): void {
 			if (!connection || connection.isClosed) throw new Error("No active Harmony terminal connection in this Pi branch. Previous session IDs cannot be resumed.");
 			const destination = physicalDestination(ctx.model);
 			if (!destination || !owner || !sameDestination(owner, destination)) {
+				if (destination && parked && sameDestination(destination, parked) && process.env.HARMONY_PERMISSION_RULES === clientPolicy) {
+					throw new Error(RESERVED_OUTPUT);
+				}
 				await retire(ctx, false);
 				throw new Error("This terminal belongs to a different model recipient.");
 			}
 			const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
-			const assertPolicy = (): void => {
-				assertCurrent();
-				if (process.env.HARMONY_PERMISSION_RULES !== clientPolicy) throw new Error("The terminal policy changed. Request a new command.");
-			};
-			if (process.env.HARMONY_PERMISSION_RULES !== clientPolicy) {
-				await retire(ctx, false);
-				throw new Error("The terminal policy changed. Request a new command.");
-			}
+			const policy = clientPolicy;
+			const assertPolicy = scopedPolicy(ctx, connection, scopeEpoch, policy, assertCurrent);
+			assertPolicy();
 			const chars = params.chars ?? "";
 			bytes(chars, 4096, "chars");
 			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");
@@ -226,9 +316,13 @@ export default function (pi: ExtensionAPI): void {
 				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, { action: "terminal.input", resources: [params.sessionId] }, signal);
 			}
 			assertPolicy();
-			const result = parseTerminalResult(await connection.request("terminal.write_stdin", {
-				session_id: params.sessionId, chars, action: params.action, wait_ms: params.waitMs,
-			}, signal), Buffer.byteLength(chars, "utf8"), params.sessionId);
+			const waitMs = params.waitMs ?? 100;
+			const until = performance.now() + waitMs;
+			const page = parseTerminalResult(await connection.request("terminal.write_stdin", {
+				session_id: params.sessionId, chars, action: params.action, wait_ms: Math.min(waitMs, WAIT_SLICE_MS),
+			}, signal, assertPolicy), Buffer.byteLength(chars, "utf8"), params.sessionId);
+			const result = (!chars && (!params.action || params.action === "send"))
+				? await connection.collect(page, until, assertPolicy, signal) : page;
 			assertPolicy();
 			return transientTerminal(ctx, INPUT, id, destination, result);
 		},

@@ -324,6 +324,15 @@ impl Process {
         }
     }
 
+    pub(super) fn status(&self, session_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "session_id": session_id,
+            "state": self.state(),
+            "exit_code": self.exit.as_ref().and_then(ExitStatus::code),
+            "signal": self.exit.as_ref().and_then(ExitStatusExt::signal),
+        })
+    }
+
     pub(super) fn redacted_status(&self, session_id: &str) -> serde_json::Value {
         serde_json::json!({
             "session_id": session_id,

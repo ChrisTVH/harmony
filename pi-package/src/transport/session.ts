@@ -31,8 +31,11 @@ export class JsonlSessionClient {
 		return this.closed;
 	}
 
-	public request(operation: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
-		const result = this.tail.then(() => this.exchange(operation, params, signal));
+	public request(operation: string, params: unknown, signal?: AbortSignal, authorize?: () => void): Promise<unknown> {
+		const result = this.tail.then(() => {
+			authorize?.();
+			return this.exchange(operation, params, signal);
+		});
 		this.tail = result.catch(() => {});
 		return result;
 	}

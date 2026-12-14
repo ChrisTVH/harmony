@@ -66,6 +66,15 @@ for await (const line of createInterface({input:process.stdin})) {
 		const session = new JsonlSessionClient(cwd);
 		try {
 			await expect(session.request("error", null)).rejects.toMatchObject({ code: "rate_limited", retryAfterSeconds: 23 });
+			const first = session.request("ok", null);
+			let authorized = true;
+			const waiting = session.request("missing", null, undefined, () => {
+				if (!authorized) throw new Error("Revoked while queued.");
+			});
+			authorized = false;
+			const rejected = expect(waiting).rejects.toThrow("Revoked while queued.");
+			await expect(first).resolves.toBeNull();
+			await rejected;
 			await expect(session.request("ok", null)).resolves.toBeNull();
 		} finally { await session.close(true); }
 

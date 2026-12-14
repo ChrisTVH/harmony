@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    CHECK_PREPARED, DISCARD, EXEC, EXEC_PREPARED, PREPARE,
+    CHECK_PREPARED, DISCARD, EXEC, EXEC_PREPARED, PREPARE, STATUS, STOP,
     isolation::{Selection, Snapshot},
     process::{Process, Shell},
     snapshot_worker::SnapshotWorker,
@@ -49,6 +49,12 @@ struct Input {
     wait_ms: Option<u64>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Status {
+    session_id: String,
+}
+
 #[derive(Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Action {
@@ -81,6 +87,8 @@ enum Call {
     ExecPrepared(Ticket),
     Discard(Ticket),
     Input(Input),
+    Status(Status),
+    Stop(Status),
 }
 
 type Result = std::result::Result<Value, Error>;
@@ -128,6 +136,8 @@ impl Supervisor {
                 serde_json::from_value(params).map(Call::ExecPrepared)
             }
             op if op == DISCARD.operation => serde_json::from_value(params).map(Call::Discard),
+            op if op == STATUS.operation => serde_json::from_value(params).map(Call::Status),
+            op if op == STOP.operation => serde_json::from_value(params).map(Call::Stop),
             _ => serde_json::from_value(params).map(Call::Input),
         }
         .map_err(|_| invalid("Invalid terminal parameters."))?;
@@ -221,6 +231,21 @@ impl State {
                 let review = self.validated(request)?;
                 let (id, wait) = self.start(review)?;
                 (id, wait, 0, 0, "none")
+            }
+            Call::Status(request) => {
+                let id = request.session_id;
+                harmony_core::permissions::LocalPolicy::load()?
+                    .unprompted("terminal.observe", &[id.as_str()])?;
+                let session = self.sessions.get(&id).ok_or_else(unknown)?;
+                return Ok(session.status(&id));
+            }
+            Call::Stop(request) => {
+                let id = request.session_id;
+                harmony_core::permissions::LocalPolicy::load()?
+                    .unprompted("terminal.cancel", &[id.as_str()])?;
+                let session = self.sessions.get_mut(&id).ok_or_else(unknown)?;
+                session.finish("cancelled");
+                return Ok(session.redacted_status(&id));
             }
             Call::Input(request) => self.input(request)?,
         };

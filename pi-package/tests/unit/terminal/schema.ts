@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseTerminalResult, parseTerminalReview, supportsTerminalReview } from "../../../src/terminal/schema.ts";
+import { hasLegacyTerminalOutput, POLICY_CHANGED, RESERVED_OUTPUT } from "../../../src/terminal/delivery.ts";
+import { parseTerminalResult, parseTerminalReview, parseTerminalStatus, parseTerminalStop, supportsTerminalJobs, supportsTerminalReview } from "../../../src/terminal/schema.ts";
 
 test("terminal control acknowledgments match the expected review and session", () => {
 	const expected = { cwd: "/work", command: "printf fixture", shell: "sh", tty: false, timeout_ms: 100 } as const;
@@ -36,4 +37,25 @@ test("isolated review requires a matching runtime and exact exposed file list", 
 	assert.throws(() => parseTerminalReview(review, expected), /No command was started/);
 	assert.throws(() => parseTerminalReview({ ...review, isolation: { mode: "bubblewrap-v1", files: ["secret"] } }, expected));
 	assert.doesNotThrow(() => parseTerminalReview({ ...review, isolation: { mode: "bubblewrap-v1", files: ["note.txt"] } }, expected));
+});
+
+test("terminal background notices require a status-only response for the exact session", () => {
+	const status = { session_id: "a-b-2", state: "exited", exit_code: 7, signal: null };
+	assert.deepEqual(parseTerminalStatus(status, "a-b-2"), status);
+	assert.throws(() => parseTerminalStatus({ ...status, output: "untrusted" }, "a-b-2"), /Invalid terminal status/);
+	assert.throws(() => parseTerminalStatus(status, "a-b-3"), /Invalid terminal status/);
+	const cap = { operations: [{ operation: "terminal.status" }, { operation: "terminal.stop" }] };
+	const stop = { session_id: "a-b-2", state: "stopping", output_redacted: true };
+	assert.deepEqual(parseTerminalStop(stop, "a-b-2"), stop);
+	assert.throws(() => parseTerminalStop({ ...stop, state: "running" }, "a-b-2"), /Invalid terminal stop/);
+	assert.throws(() => parseTerminalStop({ ...stop, output: "untrusted" }, "a-b-2"), /Invalid terminal stop/);
+	assert.ok(supportsTerminalJobs(cap));
+	assert.equal(supportsTerminalJobs({ ...cap, operations: [] }), false);
+	assert.equal(supportsTerminalJobs({ operations: "terminal.status" }), false);
+	for (const text of [POLICY_CHANGED, RESERVED_OUTPUT]) {
+		const result = { role: "toolResult", toolName: "harmony_write_stdin", isError: true,
+			content: [{ type: "text", text }], details: {} };
+		assert.equal(hasLegacyTerminalOutput(result), false);
+		assert.equal(hasLegacyTerminalOutput({ ...result, content: [{ type: "text", text: text + " output" }] }), true);
+	}
 });

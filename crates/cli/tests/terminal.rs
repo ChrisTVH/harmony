@@ -242,6 +242,85 @@ fn prepared_terminal_commands_run_once_in_the_reviewed_directory() {
 }
 
 #[test]
+fn status_reports_completion_without_reading_or_consuming_output() {
+    let mut fixture = Fixture::new(true);
+    let running = fixture.exec(json!({
+        "command": "printf first; sleep 0.1; printf second; exit 7",
+        "wait_ms": 0, "timeout_ms": 5000
+    }));
+    let id = running["session_id"].as_str().unwrap();
+    let mut status = Value::Null;
+    for _ in 0..100 {
+        status = fixture.call("terminal.status", json!({"session_id":id}));
+        assert!(status.get("output").is_none());
+        if status["state"] == "exited" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        status,
+        json!({"session_id":id,"state":"exited","exit_code":7,"signal":null})
+    );
+    assert_eq!(
+        format!(
+            "{}{}",
+            running["output"].as_str().unwrap(),
+            fixture.input(json!({"session_id":id,"wait_ms":1000}))["output"]
+                .as_str()
+                .unwrap()
+        ),
+        "firstsecond"
+    );
+    assert_eq!(
+        fixture.exec(json!({"command":"exit 0","wait_ms":1001}))["error"]["code"],
+        "invalid_request"
+    );
+}
+
+#[test]
+fn operator_stop_checks_cancel_and_does_not_consume_output() {
+    let command = json!({"command":"printf retained; sleep 15","wait_ms":0});
+    let mut denied = Fixture::with_policy(
+        true,
+        Some(r#"{"rules":[{"action":"terminal.cancel","resource":"*","effect":"deny"}]}"#),
+    );
+    let started = denied.exec(command.clone());
+    assert_eq!(
+        denied.call("terminal.stop", json!({"session_id":started["session_id"]}))["error"]["code"],
+        "permission_denied"
+    );
+
+    let mut fixture = Fixture::new(true);
+    let started = fixture.exec(command);
+    let id = started["session_id"].as_str().unwrap();
+    let first = fixture.input(json!({"session_id":id,"wait_ms":100}));
+    let stopped = fixture.call("terminal.stop", json!({"session_id":id}));
+    assert_eq!(stopped["output_redacted"], true);
+    assert!(stopped.get("output").is_none());
+    assert!(stopped.get("exit_code").is_none());
+    let result = fixture.input(json!({"session_id":id,"wait_ms":500}));
+    assert_eq!(result["state"], "cancelled");
+    let output: String = [&started, &first, &result]
+        .into_iter()
+        .map(|item| item["output"].as_str().unwrap())
+        .collect();
+    assert_eq!(output, "retained");
+
+    let mut fixture = Fixture::with_policy(
+        true,
+        Some(r#"{"rules":[{"action":"terminal.observe","resource":"*","effect":"deny"}]}"#),
+    );
+    let started = fixture.exec(json!({"command":"sleep 15","wait_ms":0}));
+    let stopped = fixture.call("terminal.stop", json!({"session_id":started["session_id"]}));
+    assert!(matches!(
+        stopped["state"].as_str(),
+        Some("stopping" | "cancelled")
+    ));
+    assert_eq!(stopped["output_redacted"], true);
+}
+
+#[test]
 fn can_cancel_a_session_without_observing_its_output() {
     let mut fixture = Fixture::with_policy(
         true,
@@ -253,6 +332,10 @@ fn can_cancel_a_session_without_observing_its_output() {
     let id = started["session_id"].as_str().unwrap();
     assert_eq!(
         fixture.input(json!({"session_id":id}))["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        fixture.call("terminal.status", json!({"session_id":id}))["error"]["code"],
         "permission_denied"
     );
     let stopped = fixture.input(json!({"session_id":id,"action":"cancel","wait_ms":500}));

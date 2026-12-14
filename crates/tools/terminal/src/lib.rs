@@ -40,6 +40,18 @@ pub const DISCARD: Capability = Capability {
     summary: "Release a prepared command without executing it.",
     permissions: &["process"],
 };
+pub const STATUS: Capability = Capability {
+    operation: "terminal.status",
+    summary: "Observe the state and exit code of one command without consuming output.",
+    permissions: &["process"],
+};
+
+pub const STOP: Capability = Capability {
+    operation: "terminal.stop",
+    summary: "Stop one command without reading its output.",
+    permissions: &["process"],
+};
+
 pub const INPUT: Capability = Capability {
     operation: "terminal.write_stdin",
     summary: "Write, poll, close pipe input, or cancel an existing command session.",
@@ -121,6 +133,14 @@ impl Terminal {
 
     pub fn discard_prepared(&self, params: Option<Value>) -> Result<Value, Error> {
         self.invoke(DISCARD.operation, params)
+    }
+
+    pub fn status(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(STATUS.operation, params)
+    }
+
+    pub fn stop(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(STOP.operation, params)
     }
 
     pub fn input(&self, params: Option<Value>) -> Result<Value, Error> {

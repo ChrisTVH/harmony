@@ -66,6 +66,39 @@ enable trusted mode. Pi checks the isolated ticket before and after review.
 {"id":"start","version":1,"operation":"terminal.exec_command","params":{"command":"printf 'Hello from Harmony\\n'"}}
 ```
 
+## Foreground and background in Pi
+
+Harmony keeps the initial wait separate from the maximum process lifetime.
+The Pi start tool (`harmony_exec_command`) waits up to five seconds by default,
+with an optional `waitMs` of 0–15,000 ms. It returns as soon as it has output
+or the command exits. Set `background: true` to return without waiting.
+If the command is still running when the call returns, Pi gives it a
+background job number. The process is the same one; the reviewed
+`timeoutMs` still applies from the original start. Neither polling nor
+moving into the background renews it.
+
+Pi shows a completion notice with the result state and, when available, its
+exit code or signal. The notice is a chat entry for the operator, not a model
+message; it does not start a new turn or consume the process's output. It waits
+until the current turn is idle and requires observation permission. Changing
+branches, manually selecting another model, or changing the terminal policy
+closes the old connection and cancels its active jobs.
+
+When Harmony temporarily selects a primary model for a turn and restores the
+session model, its jobs keep running within their original limits. The
+operator can still stop them. Only the model approved at launch can receive
+terminal output; returning to that model does not renew the process lifetime.
+
+Use `/harmony-terminal-stop` to select a job, or
+`/harmony-terminal-stop 2` to stop job 2 directly. This does not ask the model or
+stop other jobs. The local `terminal.cancel` policy must allow it. A policy
+requiring approval blocks the stop because this command has no approval
+channel. The agent can continue to use `harmony_write_stdin` with the original session ID
+for output, input, or cancellation. Empty polls in Pi can wait up to 15
+seconds; calls that send input, EOF or cancel wait at most 750 ms. Pi collects
+longer waits in short backend requests to keep cancellation and disconnect
+cleanup responsive. Update the backend and Pi extension together.
+
 ## Review operations
 
 | Operation | Input | Behavior |
@@ -87,7 +120,7 @@ Monitoring and deadlines for running processes continue during preparation.
 
 The review names the physical model that receives the output. Terminal
 output is delivered once to that recipient and is not stored in reusable
-tool history. Selecting another model retires the connection and its
+tool history. Manually selecting another model retires the connection and its
 session IDs. Older raw terminal results are withheld from model replay;
 existing session files are not rewritten. Commands and submitted input are still tool arguments in the
 conversation; do not put confidential values in them.
@@ -108,6 +141,14 @@ result reports `bytes_accepted` for it: Harmony retains any unwritten suffix.
 The result distinguishes `bytes_written`, `pending_input_bytes` and
 `discarded_input_bytes`. With `input_status: "would_block"`, poll before
 sending new bytes; EOF waits for accepted input to drain.
+
+## Status and operator stop
+
+`terminal.status` checks `terminal.observe` and returns only the session ID,
+state, exit code and signal. It does not advance the output cursor.
+`terminal.stop` checks `terminal.cancel` and returns only the session ID and
+redacted state. It neither requires observation permission nor drains output.
+Both take only `session_id` and are scoped to the active backend connection.
 
 ## Results and cleanup
 

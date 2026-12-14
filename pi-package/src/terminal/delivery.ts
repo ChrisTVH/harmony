@@ -4,6 +4,9 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { restrictedDelivery, type Destination, type Transcript } from "../interaction/delivery.ts";
 import type { TerminalResult } from "./schema.ts";
 
+export const RESERVED_OUTPUT = "Terminal output is reserved for the previously approved model.";
+export const POLICY_CHANGED = "The terminal policy changed. Request a new command.";
+
 const MARKER = "harmony_terminal_delivery";
 const WITHHELD = "[Harmony: terminal output was not retained for replay.]";
 const sources = new Set(["harmony_exec_command", "harmony_write_stdin"]);
@@ -26,6 +29,8 @@ const SafeError = Type.Object({
 			Type.Literal("Terminal requires a verified physical model recipient."),
 			Type.Literal("This terminal belongs to a different model recipient."),
 			Type.Literal("The terminal branch or model recipient changed."),
+			Type.Literal(RESERVED_OUTPUT),
+			Type.Literal(POLICY_CHANGED),
 			Type.Literal("terminal_snapshot_timeout: Preparing the isolated file snapshot timed out. Terminal did not start."),
 			Type.Literal("terminal_snapshot_busy: The previous file snapshot is still stopping. Terminal did not start."),
 			Type.Literal("permission_denied: Operation blocked by the local permission policy."),
@@ -40,8 +45,8 @@ export function hasLegacyTerminalOutput(message: Transcript): boolean {
 export const terminalDelivery = restrictedDelivery(MARKER, WITHHELD, isSource, hasLegacyTerminalOutput);
 
 export function transientTerminal(ctx: ExtensionContext, name: string, id: string, destination: Destination,
-	result: TerminalResult): ReturnType<typeof terminalDelivery.stage> {
-	const text = JSON.stringify(result).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+	result: TerminalResult, job?: number): ReturnType<typeof terminalDelivery.stage> {
+	const text = JSON.stringify(job === undefined ? result : { ...result, background_job: job }).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 	return terminalDelivery.stage(ctx, name, id, destination, [{ type: "text", text }]);
 }

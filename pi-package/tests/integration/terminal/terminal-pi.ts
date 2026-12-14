@@ -1,20 +1,35 @@
-import { terminalEvents, captureTool, type FixtureTool, checked, fixtureModel, terminalFixtureCall, toolContext } from "../../fixtures/pi.ts";
+import { terminalEvents, captureTool, registeredTool, type FixtureTool, checked, fixtureModel, terminalFixtureCall, toolContext } from "../../fixtures/pi.ts";
 import { Type } from "typebox";
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import terminal from "../../../extensions/terminal.ts";
 
 const Output = Type.Object({ output: Type.String() });
 const Session = Type.Object({ state: Type.String(), session_id: Type.String() });
+const Job = Type.Object({ session_id: Type.String(), state: Type.String(), background_job: Type.Number() });
 const OutputPage = Type.Object({ session_id: Type.String(), output: Type.String(), more_output: Type.Boolean() });
 
 export default function (pi: ExtensionAPI) {
 	const tools = new Map<string, FixtureTool>();
 	const events = terminalEvents(pi);
+	const notices: unknown[] = [];
+	let stop: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
+	let idle = false;
+
 	terminal({
 		...events.api,
+		appendEntry(type, data) {
+			if (type === "harmony-terminal-completed") notices.push(data);
+			pi.appendEntry(type, data);
+		},
+		registerCommand(name, command) {
+			if (name === "harmony-terminal-stop") {
+				stop = async (args, ctx) => { await command.handler(args, ctx); };
+			}
+			pi.registerCommand(name, command);
+		},
 		registerTool(tool) {
 			tools.set(tool.name, captureTool(tool));
 			pi.registerTool(tool);
@@ -32,9 +47,10 @@ export default function (pi: ExtensionAPI) {
 			let approve = false;
 			let beforeAccept: (() => void) | undefined;
 			const reviews: string[] = [];
+			const toasts: string[] = [];
 			const operator = {
-				...ctx, hasUI: true,
-				ui: { ...ctx.ui, async select(title: string, options: string[]) {
+				...ctx, hasUI: true, isIdle: () => idle,
+				ui: { ...ctx.ui, notify(message: string) { toasts.push(message); }, async select(title: string, options: string[]) {
 					reviews.push(title);
 					const choice = approve ? options.at(-1) : options[0];
 					if (choice === "Allow exactly this action") beforeAccept?.();
@@ -101,7 +117,78 @@ export default function (pi: ExtensionAPI) {
 			const cancelled = await input({ sessionId: checked(Session, cancellable.details).session_id, action: "cancel", waitMs: 100 });
 			await settle(cancelled.details, "cancelled");
 
-			const processResult = await exec({ command: "IFS= read -r line; printf 'received:%s' \"$line\"; exit 7", tty: true });
+			const slow = await exec({ command: "sleep 1.1", waitMs: 3500 });
+			assert.equal(checked(Session, slow.details).state, "exited");
+			const stoppedJob = checked(Job, (await exec({
+				command: "sleep 30; printf NEVER", background: true,
+			})).details);
+			const job = checked(Job, (await exec({
+				command: "sleep 0.2; printf RETAINED; exit 7", background: true, waitMs: 2000,
+			})).details);
+			assert.ok(stop);
+			const commandCtx: ExtensionCommandContext = {
+				...operator,
+				getSystemPromptOptions() { throw new Error("The stop command must not inspect the prompt."); },
+				async waitForIdle() { throw new Error("The stop command must not wait for the model."); },
+				async newSession() { throw new Error("Unexpected session replacement."); },
+				async fork() { throw new Error("Unexpected session fork."); },
+				async navigateTree() { throw new Error("Unexpected branch change."); },
+				async switchSession() { throw new Error("Unexpected session switch."); },
+				async reload() { throw new Error("Unexpected reload."); },
+			};
+			await stop(String(stoppedJob.background_job), commandCtx);
+			const stopped = checked(Session, (await input({ sessionId: stoppedJob.session_id })).details);
+			assert.equal(stopped.state, "cancelled");
+			assert.equal(job.state, "running");
+			assert.match(reviews.join("\n"), /Start in background/);
+			await new Promise(resolve => setTimeout(resolve, 550));
+			const completion = `Harmony Terminal #${job.background_job}: exited (code 7).`;
+			assert.ok(!notices.includes(completion), "no transcript mutation during the turn");
+			idle = true;
+			for (let i = 0; i < 30 && !notices.includes(completion); i++) {
+				await new Promise(resolve => setTimeout(resolve, 50));
+			}
+			idle = false;
+			assert.equal(notices.filter(item => item === completion).length, 1);
+			assert.equal(notices.filter(item => item === `Harmony Terminal #${stoppedJob.background_job}: cancelled.`).length, 1);
+			assert.ok(ctx.sessionManager.getBranch().some(entry => entry.type === "custom" &&
+				entry.customType === "harmony-terminal-completed" && entry.data === completion));
+			assert.equal(checked(Output, (await input({ sessionId: job.session_id })).details).output, "RETAINED");
+			assert.ok(!JSON.stringify(notices).includes("RETAINED"));
+
+			const continued = checked(Job, (await exec({
+				command: "sleep 15", waitMs: 25, timeoutMs: 250,
+			})).details);
+			assert.equal(continued.state, "running");
+			await settle(continued, "timed_out");
+
+			const interrupted = new AbortController();
+			const toastStart = toasts.length;
+			const pending = registeredTool(tools, "harmony_exec_command").execute("interrupted", {
+				command: "printf started > terminal-interrupted; sleep 30", waitMs: 4000,
+			}, interrupted.signal, undefined, operator);
+			const rejected = assert.rejects(pending, { name: "AbortError" });
+			for (let i = 0; i < 80 && !existsSync(join(ctx.cwd, "terminal-interrupted")); i++) {
+				await new Promise(resolve => setTimeout(resolve, 25));
+			}
+			assert.ok(existsSync(join(ctx.cwd, "terminal-interrupted")));
+			interrupted.abort();
+			await rejected;
+			const interruptedJob = toasts.slice(toastStart).join("\n").match(/Stop: \/harmony-terminal-stop (\d+)/)?.[1];
+			assert.ok(interruptedJob, "an interrupted wait must not orphan a running job");
+			await stop(interruptedJob, commandCtx);
+			assert.match(toasts.at(-1) ?? "", /Stop requested|no longer running/);
+
+			const modelJob = checked(Job, (await exec({
+				command: "sleep 30", background: true,
+			})).details);
+			await events.changeModel(toolContext(base, { model: fixtureModel("another-model", ["text"]) }));
+			idle = true;
+			await new Promise(resolve => setTimeout(resolve, 400));
+			idle = false;
+			assert.ok(!notices.some(n => typeof n === "string" && n.startsWith(`Harmony Terminal #${modelJob.background_job}:`)));
+
+			const processResult = await exec({ command: "IFS= read -r line; printf 'received:%s' \"$line\"; exit 7", tty: true, waitMs: 100 });
 			const result = checked(Session, processResult.details);
 			assert.equal(result.state, "running");
 			const reviewCount = reviews.length;
