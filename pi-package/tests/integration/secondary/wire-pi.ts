@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import interaction from "../../../extensions/interaction.ts";
@@ -23,7 +24,13 @@ export default function (pi: ExtensionAPI): void {
 			process.env.HARMONY_SECONDARY_MODEL = model + "-changed";
 		}
 	});
-	pi.on("tool_result", event => {
+	pi.on("tool_result", async event => {
+		const definition = process.env.HARMONY_FIXTURE_REVOKE_AT_DELIVERY;
+		if (definition && event.toolName === "harmony_delegate" &&
+			Value.Check(Type.Object({ harmony_secondary_delivery: Type.String() }), event.details)) {
+			await writeFile(definition, "Operator withdrew the old definition.\n");
+			delete process.env.HARMONY_FIXTURE_REVOKE_AT_DELIVERY;
+		}
 		if (changed && event.toolName === "harmony_delegate") {
 			changed = false;
 			process.env.HARMONY_SECONDARY_MODEL = model;

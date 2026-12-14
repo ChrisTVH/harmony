@@ -26,6 +26,9 @@ import "./integration/read/loadout.ts";
 import "./integration/permissions/primary-wire.ts";
 import "./integration/permissions/sources-wire.ts";
 import "./integration/secondary/wire.ts";
+import "./integration/secondary/catalog-wire.ts";
+import "./integration/secondary/policy-wire.ts";
+import "./integration/secondary/revocation-wire.ts";
 import "./integration/smoke.ts";
 
 import "./integration/goals/wire.ts";
