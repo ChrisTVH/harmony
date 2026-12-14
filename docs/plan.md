@@ -1,28 +1,40 @@
-# Plan by session branch
+# Session plan in Pi
 
-Enable Harmony's experimental orchestration tools for one Pi launch:
+Enable `harmony_plan` with `HARMONY_ORCHESTRATION_ENABLED=1`. The tool
+stores a checklist on the current Pi session branch. It does not schedule
+work, execute steps, or provide authorization.
 
-    HARMONY_ORCHESTRATION_ENABLED=1 pi
+## Parameters
 
-`harmony_plan` maintains a checklist on the current Pi session branch. It does
-not create persistent goals, submit background jobs, or grant tool permission.
-The plan is stored in Pi session entries, not in a separate project file.
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `action` | string | yes | — | `"list"` or `"replace"`. |
+| `revision` | string or null | for replace | — | Current revision from `list`, or null when there is no stored plan. Do not send it for `list`. |
+| `steps` | array<object> | for replace | — | Entire checklist, up to 12 entries. Use an empty array to clear it. Do not send it for `list`. |
 
-- `{"action":"list"}` returns the current steps and their revision; `null`
-  means that the branch has no stored plan yet.
-- `replace` takes the current `revision` and the complete `steps` list. Each
-  step has a stable `id`, a short `text`, and a `status` of `pending`,
-  `in_progress`, `completed`, or `blocked`. There can be at most 12 steps and
-  one in progress. Replacing with an empty list clears the branch's plan.
-- A stale revision returns the current plan without writing. A submission
-  identical to the saved plan does not append a new entry.
+Each entry has a stable `id` (1–32 chars: lowercase initial, lowercase
+letters, digits, hyphens or underscores after it), nonempty `text` (up to 160 UTF-8 bytes) and a
+`status`: `pending`, `in_progress`, `completed` or `blocked`. IDs must be
+unique. At most one step may be in progress.
 
-The widget shows the completion count and up to four remaining steps.
-`/harmony-plan` shows the full checklist in an interactive UI. Moving to
-another branch or reopening a saved session restores that branch's plan.
-A launch with `--no-session` does not persist it on disk.
+```json
+{"action":"list"}
+```
 
-To exercise plan updates, the widget, and a saved session against a local mock
-provider:
+If the result has no revision, the first replacement can be:
 
-    HARMONY_PI_CLI="$(command -v pi)" bun test pi-package/tests/plan-wire.test.ts
+```json
+{"action":"replace","revision":null,"steps":[{"id":"check-docs","text":"Verify the documentation examples","status":"in_progress"}]}
+```
+
+The result contains `steps`, `revision` and a status of `current`,
+`updated`, `unchanged`, or `stale`. A stale revision returns the latest
+plan without writing; reread it before deciding how to reconcile. Identical
+steps do not create another entry.
+
+## View and resume
+
+The widget shows progress and up to four remaining steps. Use
+`/harmony-plan` for the full read-only list. Switching branches or reopening
+a session restores the checklist represented in its entries. A
+`--no-session` launch does not persist it on disk.

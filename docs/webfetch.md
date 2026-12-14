@@ -1,66 +1,57 @@
-# Fetch one public web page
+# Web fetch
 
-Use web search to discover URLs and web fetch to read one known URL. The
-OpenCode reference is its webfetch flow at commit `d98c6c183c`: validate
-the target, obtain permission, bound the download, and present the result.
-Harmony does not replicate its redirect behavior or Markdown converter.
+Read a known public HTTPS URL after explicit review. Set
+`HARMONY_WEBFETCH_ENABLED=1` in the launcher to enable the backend routes and
+the Pi tool `harmony_webfetch`. They are disabled by default.
 
-## Enable in Pi
+## `webfetch.prepare`
 
-Launch from the Harmony checkout after building the binary:
+Validate and canonicalize `url` without DNS or HTTP. The result contains
+the canonical URL without its fragment. The required `url` string has the
+same 2,048-byte cap as a fetch. This is a preview, not an approval.
 
-    cargo build --locked
-    HARMONY_BIN="$PWD/target/debug/harmony" HARMONY_WEBFETCH_ENABLED=1 pi
+```jsonl
+{"id":"preview","version":1,"operation":"webfetch.prepare","params":{"url":"https://example.org/#about"}}
+```
 
-Without this opt-in, Pi does not register `harmony_webfetch`. Each call shows
-the canonical URL and requires explicit approval before DNS resolution or HTTP.
-There is no approval countdown. Cancelling or closing the session before
-approval sends nothing.
-Pi requires an interactive UI or a trusted RPC client that obtains real
-operator consent. Query parameters go to the remote host after approval, and
-tool arguments may be saved in Pi history even when rejected. Do not include
-tokens or private data.
+## `webfetch.get`
 
-## JSONL operations
+Fetch the approved URL once.
 
-- `webfetch.prepare` accepts `{"url":"https://example.org/#section"}` and
-  returns the canonical URL without the fragment. It makes no network request.
-- `webfetch.get` accepts the URL and returns a bounded source preview by
-  default, with `url`, `content_type`, `text`, `truncated`, and the trust
-  label `untrusted_external`. Passing `"complete": true` starts a paged
-  response with `offset`, `total_bytes`, and `next_offset`. Offsets
-  are zero-based UTF-8 byte positions.
-- `webfetch.next` accepts `{"offset": next_offset}` on the same JSONL
-  connection. It only reads the cached body and does not contact the host
-  again. A new get replaces the cached result.
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `url` | string | yes | — | Public HTTPS URL, up to 2,048 UTF-8 bytes. |
+| `complete` | boolean | no | `false` | Start a paged response instead of a single bounded preview. |
 
-The Pi adapter assembles the bounded document, extracts text on Bun, then
-limits the output. HTML fails closed if the parser is unavailable or fails;
-Pi does not silently return HTML source. The extractor skips script, style,
-and explicitly hidden content without evaluating CSS or loading resources.
-Text extraction and the provenance label do not eliminate prompt injection.
-External content never confers approval to write, execute, or send data.
-When Pi builds context, Harmony re-labels old web results and warns that
-compaction and branch summaries may contain untrusted external evidence.
-This works on resumed sessions even when fetching is disabled and does not
-rewrite session files. It is a model-facing precaution, not an enforced
-isolation boundary.
+Both modes return the canonical `url`, `content_type`, `text`, and trust
+label `untrusted_external`. Preview mode reports `truncated`; paged mode adds `offset`, `total_bytes` and `next_offset`. A direct client
+must obtain consent for the canonical destination before invoking this
+operation. Pi shows that destination, including its query string if present.
+A rejected URL can still appear in Pi history; do not pass secrets.
 
-All operations require local opt-in. Direct JSONL callers must obtain
-operator approval themselves; `prepare` is not an authorization token.
+## `webfetch.next`
 
-## Destination and output limits
+Send the previous `next_offset` as the integer `offset` on the same
+connection. Offsets are zero-based UTF-8 byte positions. Stop at a null
+`next_offset`. Continuation reads the cached body without contacting the
+remote host. A new fetch replaces the cache.
 
-Only HTTPS on port 443 with a public DNS hostname is accepted. Credentials,
-literal IP addresses, local names, nonpublic/special-use address ranges, and
-mixed public/nonpublic DNS answers are rejected. Harmony connects only to
-validated DNS addresses while checking TLS against the original hostname.
-It does not use proxies, retry a failed fetch, or follow redirects. These are
-destination checks, not an OS-level network sandbox.
+## Destination and content checks
 
-An eight-second deadline includes DNS and download. Fetches require a full
-HTTP 200 response in one of the supported UTF-8 types. Compressed or binary
-payloads are not accepted. Downloads are limited to 256 KiB. Wire pages have at most 36 KiB of encoded
-text and end at a UTF-8 boundary. In Pi, presented text is independently
-bounded after extraction, escaping, and indentation; it is marked incomplete
-if clipped.
+Harmony accepts public DNS hostnames over HTTPS on port 443. It rejects
+credentials, literal addresses, local names and DNS answers containing
+nonpublic addresses. Connections use the validated addresses and verify TLS
+against the original hostname. Harmony does not use configured proxies,
+follow redirects, or retry the request. These checks are not OS isolation.
+
+The eight-second backend deadline includes lookup and download. A response
+must be HTTP 200 and uncompressed. Accepted UTF-8 content types are plain
+text, Markdown, HTML, and XHTML. The download limit is 256 KiB; a wire page
+carries up to 36 KiB of JSON-encoded text.
+
+Pi assembles the bounded document and extracts readable HTML text with Bun
+without executing scripts or loading resources. It does not silently
+substitute HTML source if extraction fails. Output has its own presentation
+limit and marks truncation. Extracted text and resumed web results remain
+untrusted. Provenance labels help the model distinguish external data from
+instructions; they do not eliminate prompt injection.

@@ -1,27 +1,43 @@
 # Questions in Pi
 
-Enable the experimental orchestration tools for one Pi launch:
+Enable `harmony_ask_question` with `HARMONY_ORCHESTRATION_ENABLED=1`.
+Use it when work requires an operator decision. It is a Pi tool, not a JSONL
+route, and its answers cannot authorize another tool.
 
-    HARMONY_ORCHESTRATION_ENABLED=1 pi
+## Parameters
 
-`harmony_ask_question` accepts one to six prompts in `questions`. Each
-has a stable `id`, short `header`, `question`, optional described
-choices with their own IDs, and optional `multiple: true`. Prompts without
-choices can take a typed answer.
+Send the multipage form or the legacy fields, never both.
 
-The operator can select choices or type an answer, move between pages
-without losing their draft, and review all answers before selecting
-**Send answers**. Selecting a choice or leaving the input editor does not
-send the questionnaire. The result contains question IDs, selected option
-IDs and any typed answer. Escape on a question page cancels the form; Escape
-from text input returns to the current page. Cancellation sends no draft
-answers, and headless mode cannot answer for the operator.
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `questions` | array<object> | for a multipage form | — | 1–6 questions, shown in order. |
+| `question` | string | for legacy mode | — | Single question, at most 280 UTF-8 bytes after trimming. |
+| `options` | array<string> | no, legacy only | no options | 2–5 distinct choices when supplied, at most 64 UTF-8 bytes each. Omit for free-form input. |
 
-The legacy single-question arguments, `question` and `options`, remain
-available for clients that expect a single choice or typed answer directly.
+### Multipage question fields
 
-A questionnaire does not grant file, command, network or publishing
-permission. A [local policy](permissions.md) can separately require
-permission to present a questionnaire or disallow it. Avoid requesting
-credentials: submitted answers can be saved to Pi history and sent to the
-model provider.
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `id` | string | yes | — | Unique ID in the form; 1–32 ASCII characters, starts with a lowercase letter, then lowercase letters, digits, hyphens or underscores. |
+| `header` | string | yes | — | Short heading, up to 64 UTF-8 bytes. |
+| `question` | string | yes | — | Visible prompt, up to 280 UTF-8 bytes. |
+| `options` | array<object> | if `multiple` is true | no options | 1–6 choices if included. Each has `id` (same syntax as the question ID, unique within the question), `label` (up to 80 bytes) and optional `description` (up to 160 bytes). Labels must be distinct ignoring case and Unicode canonical equivalents. |
+| `multiple` | boolean | no | `false` | Allow choosing multiple supplied options. |
+
+```json
+{"questions":[{"id":"docs","header":"Documentation","question":"Which guide should be reviewed first?","options":[{"id":"setup","label":"Setup"},{"id":"protocol","label":"Protocol","description":"Check JSONL examples and errors."}]}]}
+```
+
+## Submission and cancellation
+
+Choose an option or type an answer, move through the pages, then review all
+answers and select **Send answers**. Drafts stay in the live form while
+navigating. Escape in the editor returns to the current page; cancelling the
+form sends no draft. A submitted multipage result contains `status:
+"answered"` and `answers` with each `questionId`, `optionIds` and optional
+`text`. Legacy mode returns `source` and `answer` after one selection or entry.
+Typed answers are capped at 4,096 UTF-8 bytes.
+
+[Local policy](permissions.md) can separately deny the dialogue or ask
+whether it may be shown. Do not ask for credentials: submitted answers
+can enter Pi history and the model context.

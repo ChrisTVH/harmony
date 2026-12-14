@@ -1,0 +1,74 @@
+# Set up Harmony in Pi
+
+Start with Pi's native tools still available. This guide assumes a locally
+installed Pi and a checkout of Harmony. Bun is needed for the web fetch HTML
+adapter and the Pi verification suite.
+
+## Check the binary and adapter
+
+Run from the Harmony checkout:
+
+```sh
+cargo build --locked -p harmony
+HARMONY_BIN="$PWD/target/debug/harmony" \
+  pi -e "$PWD/pi-package/extensions/status.ts"
+```
+
+Ask Pi to run `harmony_status`. It reports that the local backend responds.
+This checks the adapter without enabling shell commands, patch writes, or
+outbound web tools. Exit Pi before proceeding.
+
+## Load the full package
+
+From the checkout, record its path and register the local package in Pi:
+
+```sh
+harmony_repo="$PWD"
+pi install "$harmony_repo/pi-package"
+```
+
+Then launch Pi from the project you want to work in. In the same shell:
+
+```sh
+cd /path/to/your/project
+HARMONY_BIN="$harmony_repo/target/debug/harmony" \
+  HARMONY_READ_ROOT="$PWD" HARMONY_REQUIRE_READ_ROOT=1 pi
+```
+
+Use an actual project, not your home directory. You can read and discover
+files from a subdirectory inside the configured root. Keep the adapter and
+backend from the same checkout. A named permission policy requires a
+compatible backend; an outdated binary can decline gated calls.
+
+## Add only the capabilities you need
+
+Set these environment variables on the Pi launch, not in an untrusted
+project file.
+
+| Capability | Settings | Guide |
+| --- | --- | --- |
+| Web search | `HARMONY_WEBSEARCH_MODE=firecrawl` to select one provider | [Providers and cost controls](websearch.md) |
+| Fetch a public page | `HARMONY_WEBFETCH_ENABLED=1` | [Destination and approval rules](webfetch.md) |
+| Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Trusted patch workflow](patch.md) |
+| Local commands | `HARMONY_TERMINAL_TRUSTED=1` and an absolute `HARMONY_TERMINAL_ROOT` | [Terminal trust boundary](terminal.md) |
+| Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](question.md), [Session plan](plan.md) |
+
+When a protected operation requires review, Pi can wait without a countdown
+while the session and turn are live. Use an interactive Pi session or an
+RPC client that obtains real operator consent. A headless client must not
+stand in for the operator. See [permissions](permissions.md).
+
+## Launch without native tools
+
+After verifying your workflow, append these flags to a Harmony launch:
+
+```sh
+pi --no-builtin-tools --no-mcp \
+  --exclude-tools read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search
+```
+
+Use the same environment settings as before. The exclusions also apply to
+resumed tool selections. Keep a separate normal launch for rollback. Do not
+use `--no-tools` to replace native tools: it also disables Harmony. Pi's
+shell shortcut and other extensions have their own entry points. A filtered
+tool list does not confine processes or replace OS policy.

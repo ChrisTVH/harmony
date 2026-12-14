@@ -1,131 +1,103 @@
-# Permissions and operator interactions
+# Permissions and operator review
 
-Harmony evaluates trusted-launcher rules in Rust. File and discovery
-handlers check the paths they actually open or expose; patch, terminal and
-web handlers check the resources they will act on. Pi owns the live
-approval dialog. Existing workspace checks, tool opt-ins, DNS/TLS
-validation and exact mutation reviews remain in place.
+Set permission rules in the trusted launcher via `HARMONY_PERMISSION_RULES`.
+Omit it for the default local policy. Rules constrain Harmony operations;
+they are not OS permissions, and they cannot bypass tool opt-ins or mandatory
+reviews. Restart Pi after editing launch configuration.
 
-This is not an OS sandbox or an agent delegation runtime. JSONL connections
-are trusted local clients. A caller that starts a reviewed operation must
-obtain real operator consent itself; `permissions.check` is a query, not an
-authorization token. Do not expose such a connection to an untrusted caller.
+## Policy configuration
 
-## Configure the primary Pi session
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `rules` | array<rule> | no | `[]` | First ordinary rule layer. |
+| `profiles` | object | no | `{}` | Up to 32 named rule sets. |
+| `profile` | string | no | no named profile | Select one configured rule set; unlisted actions default to deny in a named profile. |
+| `session` | array<rule> | no | `[]` | Last ordinary layer, supplied only by the launcher. |
+| `hard_deny` | array<rule> | no | `[]` | Matching `deny` rules override all layers. |
+| `force_ask` | array<rule> | no | `[]` | Matching `ask` rules require a prompt unless already denied. |
+| `no_save` | array<rule> | no | `[]` | Matching `deny` entries prevent use of standing grants, not the operation itself. |
+| `saved` | array<object> | no | `[]` | Exact grants supplied by the launcher; see below. |
 
-Build the binary and launch the full Harmony Pi package from the checkout:
-
-    cargo build --locked
-    HARMONY_BIN="$PWD/target/debug/harmony" \
-      HARMONY_ORCHESTRATION_ENABLED=1 \
-      HARMONY_PERMISSION_RULES='{"rules":[{"action":"question","resource":"operator","effect":"ask"}]}' \
-      pi
-
-Set the policy in the trusted launcher, not in an untrusted project file,
-prompt or tool argument. Restart Pi to change the launch configuration.
-An incompatible binary is refused before gated tools run. Terminal
-additionally checks that its review lifetime matches Pi's untimed dialog.
-
-### Ordering and named profiles
-
-`rules`, the selected entry under `profiles`, and `session` are ordered
-layers. The last matching rule wins; multiple resources resolve to the
-strictest effect. `hard_deny` always blocks. `force_ask` cannot grant access;
-it turns otherwise allowed activity into an approval request. `no_save`
-confines an existing decision to its configured policy and ignores matching
-stored grants. The effects of rules in those three layers must respectively
-be `deny`, `ask` and `deny`.
-
-A named `profile` denies unlisted operations by default. An unknown
-profile, invalid configuration or action pattern that matches no supported
-action fails closed. The action diagnostic gives the policy layer and
-zero-based rule index. Without a named profile,
-the original defaults and mandatory tool reviews are preserved. Profile
-and session rules are launch settings controlled by the operator; a tool
-request cannot select a different actor or change rules.
+Each rule requires `action`, `resource`, and an `effect` of `allow`,
+`ask`, or `deny`. Action patterns are limited to 128 UTF-8 bytes, and
+resource patterns to 1,024. Patterns are case-sensitive, match the whole
+value, and use `*` for any sequence (including slashes), `?` for one Unicode scalar.
+Action patterns must match a known action. Last match wins across
+`rules → selected profile → session`; multiple resources resolve to the
+strictest decision. Invalid configuration and unknown profiles fail closed.
+An invalid action pattern reports its layer and zero-based index.
 
 ```json
 {
-  "profile": "primary",
-  "profiles": {
-    "primary": [
-      { "action": "read", "resource": "*", "effect": "allow" },
-      { "action": "discover", "resource": "*", "effect": "allow" },
-      { "action": "question", "resource": "operator", "effect": "ask" }
-    ]
-  },
+  "rules": [
+    {"action":"read","resource":"docs/review.md","effect":"ask"}
+  ],
   "hard_deny": [
-    { "action": "read", "resource": "private", "effect": "deny" }
+    {"action":"discover","resource":"private","effect":"deny"},
+    {"action":"read","resource":"private","effect":"deny"}
   ]
 }
 ```
 
-Match a whole value: `*` matches a sequence, including separators, and
-`?` matches one Unicode scalar. Rules are case-sensitive. OpenCode action
-names, shell pattern normalization and platform path rules are **not**
-imported automatically.
+Policy JSON is limited to 32 KiB. Global and managed layers together allow
+up to 128 rules; each profile, the session layer and saved grants have
+their own 128-entry cap. Profile names use lowercase ASCII letters,
+digits, hyphens or underscores, up to 48 bytes.
 
-### Saved grants
+### Standing grants
 
-The operator can retain exact grants in the launch configuration's
-`saved` list as `{project, profile, action, resource}`. The project is the
-absolute, canonical `HARMONY_READ_ROOT`, or the physical working directory
-if no root is configured. A grant applies only with the matching named
-profile and project. Only `question`, `read` and `discover` support saved
-grants. They settle an `ask` and cannot override a deny or a managed
-`force_ask` or `no_save`. Remove an entry and restart to revoke it.
-There is no automatic “Allow always” persistence or approval-management UI.
+A saved entry uses `project`, `profile`, `action`, and exact `resource`
+(no wildcards). The project must be the canonical `HARMONY_READ_ROOT` or,
+if none is configured, the working directory. The run must be inside that
+project and use the matching named profile. Only `question`, `read` and
+`discover` can use a saved grant. Grants only settle `ask` and cannot
+override a deny, `force_ask` or `no_save`. Remove an entry and restart to
+revoke it. There is no persistent-grant UI yet.
 
-## Effect boundaries
+## Action catalogue
 
-| Action | What Rust checks | Interactive decision |
+| Action | Resource | Where a decision applies |
 | --- | --- | --- |
-| `read`, `discover` | Normalized paths and ancestors. Listing/walking omits entries hidden by either policy. If `HARMONY_READ_ROOT` is set with a local policy, paths are relative to that root even from a subdirectory. | An exact text read with `ask` on the file can be approved once. Discovery still fails closed when it would need a prompt. |
-| `view` | An independent rule for image attachments and rendered PDF/SVG. Both `read` and `view` are checked for visual content. | An image or page can get an exact review. Named profiles must explicitly allow or ask for `view`; standing grants do not cover it. |
-| `patch.apply` | Normalized source, destination and ancestors before planning or applying, plus read policy on preimages. The reviewed plan still has to match before writing. | Always exact approval in Pi. |
-| `terminal.exec` | Exact command and trusted backend work directory. Named profiles and conflicting access restrictions disable unrestricted terminal execution; command text matching is not isolation. | Always exact review in Pi. |
-| `terminal.observe`, `terminal.input`, `terminal.cancel` | Backend-local terminal session, including observation permission before returning output. Switching the Pi branch closes the previous terminal connection and retires its process IDs. | Nonempty input and closing stdin require approval. An allowed cancel without observation returns status only. |
-| `web.fetch`, `web.search` | Canonical URL before DNS/HTTP, or exact trimmed query before a provider call. | Always explicit approval in Pi. |
-| `question` | Local policy on the operator interaction, before displaying a validated form. | A rule can deny presentation or require a separate permission dialog. Answers do not authorize operations. |
+| `read` | Workspace path | Ancestors must already allow traversal; an exact file and range can be reviewed once. |
+| `view` | Workspace path | Independent decision on image data; ordinary read policy still applies. No standing grants. |
+| `discover` | Workspace path | Listing and recursive searches do not prompt. Hidden or denied entries are not exposed. |
+| `patch.apply` | Sources, destinations and ancestors | Pi reviews the exact plan. The backend also checks read access to preimages. |
+| `terminal.exec` | Exact command and trusted work directory | Pi reviews shell, starting directory and options. Named profiles and conflicting rules block the unrestricted terminal. |
+| `terminal.observe` | Connection-local command session | Determines whether replies can disclose process output. |
+| `terminal.input` | Connection-local command session | Pi reviews nonempty input and pipe EOF. |
+| `terminal.cancel` | Connection-local command session | Cancellation without observation permission returns status, not output. |
+| `web.fetch` | Normalized HTTPS URL | Pi requires exact-destination review before lookup or fetch. |
+| `web.search` | Exact trimmed query | Pi requires review before sending to any provider. |
+| `question` | `operator` | Controls whether a form may be presented. Answers cannot confer any other permission. |
 
-Recursive discovery fails closed if policy prevents it from consulting the
-corresponding ignore rules; it does not silently drop the exclusions.
-Listings fail with a limit error if they cannot produce an ordered page
-within the time or entry budget.
+When `HARMONY_READ_ROOT` is configured with a local policy, workspace rules
+are relative to that root, including when Pi starts in a subdirectory.
+The requested path itself is still relative to the working directory.
+See [read](read.md#workspace-boundary) for pathname restrictions.
 
-For an interactive read, Pi shows the workspace, file and text range or
-visual page and the selected model and endpoint. The prepared
-review contains no file content. Approval is single-use on the same JSONL
-connection, with file identity and metadata rechecked before and after
-reading. The backend can return the next expected fragment of the same
-approved image or rendered page; a different page requires a new review.
-Cancellation drops the review. This is not a filesystem snapshot or a
-replacement for workspace confinement. Direct JSONL clients must not
-call `read.approve` without real operator consent.
+## `permissions.check`
 
-Reviewed text and all Harmony visual attachments are delivered from
-memory to the verified model's current request. Pi history stores a
-receipt rather than the original bytes or excerpts. Later turns cannot
-replay the attachment from that receipt. Pi cache warming is stopped for
-sessions with a restricted delivery. The model's own responses may still
-quote or describe the material.
+Submit `action` (string) and `resources` (array<string>) to query a policy
+decision. The result is `effect`. This route does not normalize a path for a
+specific tool, start a review, or grant access. Use the operation's own
+checks for actual enforcement.
 
-The Harmony package withholds older file output whose approval provenance
-cannot be established instead of forwarding it, and blocks compaction or
-branch summaries that would send that old output. This does not rewrite
-old session files or remove material already quoted or summarized; use a
-new session when changing providers after sensitive work in an older
-version. Existing, unreviewed text reads remain ordinary history when
-the policy allows them.
+```jsonl
+{"id":"policy","version":1,"operation":"permissions.check","params":{"action":"question","resources":["operator"]}}
+```
 
-## Pause, resume and cancellation
+## Operator lifecycle
 
-With the full package, a protected tool must be a single top-level call.
-A mixed batch is rejected before any sibling executes. The operator can
-take as long as needed while the session and turn remain live. Policy
-denial is reported separately from cancellation. A cancelled or closed
-interaction provides no approval, and late responses do not authorize
-another branch. Requests do not survive a restart. Operation deadlines
-after approval are unchanged.
+With the full Pi package, protected calls must run alone. Mixed batches
+are rejected before any sibling executes. The operator can take as long
+as needed while the current turn and branch remain live. Switching
+branches, aborting, or closing the session retires the interaction. Denying
+policy and cancelling a prompt are different outcomes. Human review has no
+countdown; processing deadlines after approval are unchanged.
 
-See [Questions](question.md) and [Terminal](terminal.md).
+A JSONL connection is a trusted local interface, not an authenticated API.
+A client must obtain genuine consent before using a reviewed route.
+File approvals bind the specific requested data and the selected model
+destination; see [read delivery](read.md#reviewed-delivery) for what is and
+is not retained. Terminal and patch trust limits are independent of Pi's
+dialogue and tool catalogue.
