@@ -1,4 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
+import { StandingScopeSchema } from "../permissions/schema.ts";
 import { realpathSync } from "node:fs";
 import { HarmonyError } from "../transport/request.ts";
 import type { JsonlSessionClient } from "../transport/session.ts";
@@ -9,29 +12,36 @@ import { decideStanding, saveStanding } from "../permissions/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import type { Destination } from "../interaction/delivery.ts";
 
-type ReadRequest = {
+interface ReadRequest {
 	path: string; view: "text" | "image"; page?: number;
 	offset?: number; limit?: number; line_byte_offset?: number;
 };
 
-type Review = {
-	review_id: string; path: string; workspace: string; view: "text" | "image"; offset: number; limit: number;
-	line_byte_offset: number | null; page: number | null; standing?: unknown;
-};
+const Review = Type.Object({
+	review_id: Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-[0-9]+$" }),
+	path: Type.String({ minLength: 1 }), workspace: Type.String({ minLength: 1 }),
+	view: Type.Union([Type.Literal("text"), Type.Literal("image")]),
+	offset: Type.Integer({ minimum: -16777216, maximum: 16777216 }),
+	limit: Type.Integer({ minimum: 1, maximum: 2000 }),
+	line_byte_offset: Type.Union([Type.Integer({ minimum: 0, maximum: 16777215 }), Type.Null()]),
+	page: Type.Union([Type.Integer({ minimum: 1, maximum: 1000000 }), Type.Null()]),
+	standing: Type.Optional(StandingScopeSchema),
+}, { additionalProperties: false });
+interface ReadRecipient { label: () => string; assertCurrent: () => void; destination?: Destination }
+interface ReadResponse { result: unknown; active: AbortSignal }
+type ReadOutcome = (ReadResponse & { kind: "ordinary" }) |
+	(ReadResponse & { kind: "reviewed"; reviewId: string; remember?: () => void });
 
-type ReadRecipient = { label: () => string; assertCurrent: () => void; destination?: Destination };
-
-function exactReview(value: unknown, input: ReadRequest, cwd: string): Review {
-	if (!value || typeof value !== "object") throw new Error("Invalid exact file review.");
-	const result = value as Review;
+export function parseReadReview(value: unknown, input: ReadRequest, workspace: string): Static<typeof Review> {
 	const expected = input.path.split("/").filter(part => !!part && part !== ".").join("/");
-	if (typeof result.review_id !== "string" || !/^[0-9a-f]+-[0-9a-f]+-[0-9]+$/u.test(result.review_id) ||
-		result.path !== expected || result.workspace !== realpathSync(cwd) || result.view !== input.view ||
-		result.offset !== (input.offset ?? 1) || result.limit !== (input.limit ?? 2_000) ||
-		result.line_byte_offset !== (input.line_byte_offset ?? null) || result.page !== (input.page ?? null)) {
+	if (!Value.Check(Review, value) ||
+		value.path !== expected || value.workspace !== workspace || value.view !== input.view ||
+		value.offset !== (input.offset ?? 1) || value.limit !== (input.limit ?? 2_000) ||
+		value.line_byte_offset !== (input.line_byte_offset ?? null) || value.page !== (input.page ?? null) ||
+		(value.view === "image" && value.standing !== undefined)) {
 		throw new Error("The file review did not match the requested read.");
 	}
-	return result;
+	return value;
 }
 
 function timedRead(signal?: AbortSignal): AbortSignal {
@@ -43,18 +53,18 @@ function timedRead(signal?: AbortSignal): AbortSignal {
 export async function readWithApproval(
 	client: JsonlSessionClient, input: ReadRequest, ctx: ExtensionContext,
 	signal?: AbortSignal, recipient?: ReadRecipient,
-): Promise<{ result: unknown; active: AbortSignal; reviewId?: string; remember?: () => void }> {
+): Promise<ReadOutcome> {
 	const visual = input.view === "image";
 	if (visual && !recipient) throw new Error("Visual reads require a verified model recipient.");
 	recipient?.assertCurrent();
 	const initial = timedRead(signal);
 	try {
-		return { result: await client.request("read.file", input, initial), active: initial };
+		return { kind: "ordinary", result: await client.request("read.file", input, initial), active: initial };
 	} catch (error) {
 		if (!(error instanceof HarmonyError && error.code === "permission_required") || !ctx.hasUI) throw error;
 	}
 	if (!recipient) throw new Error("An approved read requires a verified model recipient.");
-	const preview = exactReview(await client.request("read.prepare", input, timedRead(signal)), input, ctx.cwd);
+	const preview = parseReadReview(await client.request("read.prepare", input, timedRead(signal)), input, realpathSync(ctx.cwd));
 	recipient?.assertCurrent();
 	const grant = !visual && recipient.destination ? exactGrant(preview.standing, ctx.cwd, "read.text",
 		[preview.path, preview.offset, preview.limit, preview.line_byte_offset, preview.page, recipient.destination],
@@ -80,7 +90,7 @@ export async function readWithApproval(
 	recipient?.assertCurrent();
 	const active = timedRead(signal);
 	const result = await client.request("read.approve", { review_id: preview.review_id }, active);
-	return { result, active, reviewId: preview.review_id, remember: choice === "remember" ? () => {
+	return { kind: "reviewed", result, active, reviewId: preview.review_id, remember: choice === "remember" ? () => {
 		signal?.throwIfAborted();
 		ctx.signal?.throwIfAborted();
 		recipient.assertCurrent();

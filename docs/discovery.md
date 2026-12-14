@@ -3,7 +3,8 @@
 List entries, find paths, or match file content on Linux. Paths are relative
 to the backend working directory and subject to [workspace policy](read.md#workspace-boundary).
 Discovery does not traverse symlinks or mounts. It excludes protected paths
-and only the exact listing described below can prompt. Recursive search\nnever requests approval.
+and only the exact listing described below can prompt. Recursive search
+never requests approval.
 
 - [List entries](#fslist)
 - [Review one page](#review-one-directory-page)
@@ -29,7 +30,9 @@ The result provides `path`, `entries` with `name` and `kind`,
 directories, symlinks or other types. Symlinks are identified, not resolved.
 Dotfiles are eligible, but protected names remain hidden. This operation does
 not apply Git ignore rules. It fails instead of returning an unordered
-partial page if the 100,000-entry or two-second scan budget is exceeded.
+partial page if the 100,000-entry or two-second scan budget is exceeded. Pi rejects a
+response outside the requested directory or page, or with an invalid cursor.
+Find and grep results must stay within the requested search scope.
 
 ## Review one directory page
 

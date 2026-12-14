@@ -1,8 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { discover, registerListing } from "../src/discovery/listing.ts";
+import { registerListing } from "../src/discovery/listing.ts";
+import { discover } from "../src/discovery/search.ts";
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI): void {
 	registerListing(pi);
 	pi.registerTool({
 		name: "harmony_find",

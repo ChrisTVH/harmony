@@ -2,9 +2,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 import { JsonlSessionClient } from "../transport/session.ts";
-import { readDestination, recipientLabel, sameDestination, transientRead } from "./delivery.ts";
+import { readDestination, readDeliveryFence, recipientLabel, sameDestination, transientRead } from "./delivery.ts";
 import { readWithApproval } from "./approval.ts";
-import { assembleImage, isImage, validPdfPage } from "./image.ts";
+import { assembleImage } from "./image.ts";
+import { parseImagePage } from "./schema.ts";
 
 const NAME = "harmony_view";
 // A virtual selection can route follow-up requests to a physical text-only model.
@@ -14,7 +15,7 @@ function hasVision(model: ExtensionContext["model"]): boolean {
 	return !!model && model.api !== VIRTUAL_API && model.input.includes("image");
 }
 
-export function registerVisualRead(pi: ExtensionAPI) {
+export function registerVisualRead(pi: ExtensionAPI): void {
 	let model: ExtensionContext["model"];
 	const refresh = (_event: unknown, ctx: ExtensionContext) => { model = ctx.model; };
 	pi.on("session_start", refresh);
@@ -37,8 +38,13 @@ export function registerVisualRead(pi: ExtensionAPI) {
 		async execute(id, params, signal, _onUpdate, ctx) {
 			const selected = ctx.model;
 			if (!selected || !hasVision(selected)) throw new Error("The selected model does not accept image input.");
-			const destination = readDestination(selected)!;
-			const assertCurrent = () => {
+			const destination = readDestination(selected);
+			if (!destination) throw new Error("The selected model has no verified image destination.");
+			const sameBranch = readDeliveryFence(ctx);
+			const assertCurrent = (): void => {
+				signal?.throwIfAborted();
+				ctx.signal?.throwIfAborted();
+				if (!sameBranch()) throw new Error("The image review no longer belongs to this session branch.");
 				if (!hasVision(ctx.model) || !sameDestination(ctx.model, destination)) {
 					throw new Error("The selected model changed; request the image again.");
 				}
@@ -50,30 +56,24 @@ export function registerVisualRead(pi: ExtensionAPI) {
 				const read = await readWithApproval(client, { ...params, view: "image" }, ctx, signal, {
 					label: () => recipientLabel(destination), assertCurrent,
 				});
-				result = read.result;
+				result = parseImagePage(read.result, params.page);
 				assertCurrent();
-				if (!isImage(result)) throw new Error("Invalid Harmony visual result.");
-				if (result.source_mime === "application/pdf") {
-					if (!validPdfPage(result) || result.page !== (params.page ?? 1)) {
-						throw new Error("Harmony returned a different PDF page than requested.");
-					}
-				} else if (params.page !== undefined) {
-					throw new Error("Harmony returned a non-PDF image for a PDF page request.");
-				}
-				image = await assembleImage(result, client, params.path, read.active, read.reviewId);
+				image = await assembleImage(result, client, params.path, read.active,
+					read.kind === "reviewed" ? read.reviewId : undefined);
 				read.active.throwIfAborted();
 			} finally {
 				await client.close(true);
 			}
 			signal?.throwIfAborted();
 			assertCurrent();
-			const pdf = result.source_mime === "application/pdf" && validPdfPage(result);
-			const title = pdf ? `Rendered PDF page ${result.page}/${result.page_count} as PNG.` :
-				result.source_mime ? "Rendered SVG as PNG." : `Read image (${image.mimeType}).`;
+			const frame = result;
+			const pdf = frame.source_mime === "application/pdf";
+			const title = pdf ? `Rendered PDF page ${frame.page}/${frame.page_count} as PNG.` :
+				frame.source_mime ? "Rendered SVG as PNG." : `Read image (${image.mimeType}).`;
 			return transientRead(ctx, id, destination, [{ type: "text", text: title }, image], {
-				kind: "image", mime: image.mimeType, bytes: result.total_bytes,
-				...(result.source_mime ? { source_mime: result.source_mime } : {}),
-				...(pdf ? { page: result.page, page_count: result.page_count, next_page: result.next_page } : {}),
+				kind: "image", mime: image.mimeType, bytes: frame.total_bytes,
+				...(frame.source_mime ? { source_mime: frame.source_mime } : {}),
+				...(pdf ? { page: frame.page, page_count: frame.page_count, next_page: frame.next_page } : {}),
 			});
 		},
 	});

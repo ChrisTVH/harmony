@@ -3,47 +3,13 @@ import { Type } from "typebox";
 import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 
 import { JsonlSessionClient } from "../src/transport/session.ts";
-import { validPdfPage } from "../src/read/image.ts";
-import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readDestination, recipientLabel, sameDestination, transientRead } from "../src/read/delivery.ts";
+import { parseTextPage, type TextPage } from "../src/read/schema.ts";
+import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readDeliveryFence, readDestination, recipientLabel, sameDestination, transientRead } from "../src/read/delivery.ts";
 import { registerVisualRead } from "../src/read/visual.ts";
-
-const positive = (value: unknown): value is number =>
-	typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-
-type TextPage = {
-	kind: "text" | "pdf_text" | "docx_text";
-	offset: number;
-	content: string;
-	next: number | null;
-	oversized: {
-		line: number;
-		bytes: number;
-		excerpt: string;
-		line_byte_offset: number;
-		next_line_byte_offset: number | null;
-	} | null;
-};
-
-function textPage(value: unknown): value is TextPage {
-	if (!value || typeof value !== "object") return false;
-	const page = value as TextPage;
-	return (page.kind === "text" || page.kind === "docx_text" || (page.kind === "pdf_text" && validPdfPage(page))) && positive(page.offset) && typeof page.content === "string" &&
-		(page.next === null || (positive(page.next) && page.next > page.offset)) &&
-		(page.oversized === null || validFragment(page.oversized, page.offset));
-}
-
-function validFragment(fragment: TextPage["oversized"], offset: number): boolean {
-	if (!fragment || fragment.line !== offset || !positive(fragment.bytes) ||
-		!Number.isSafeInteger(fragment.line_byte_offset) || fragment.line_byte_offset < 0 ||
-		typeof fragment.excerpt !== "string" || !fragment.excerpt) return false;
-	const end = fragment.line_byte_offset + Buffer.byteLength(fragment.excerpt, "utf8");
-	return end <= fragment.bytes &&
-		fragment.next_line_byte_offset === (end < fragment.bytes ? end : null);
-}
 
 function visible(text: string): string {
 	return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
-		(char === "\n" || char === "\t") ? char : `\\u{${char.codePointAt(0)!.toString(16)}}`);
+		(char === "\n" || char === "\t") ? char : `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
 }
 
 function render(page: TextPage): string {
@@ -63,7 +29,20 @@ function render(page: TextPage): string {
 	return listing.join("\n") || "[Empty file]";
 }
 
-export default function (pi: ExtensionAPI) {
+function renderPage(page: TextPage): string {
+	switch (page.kind) {
+		case "text": return render(page);
+		case "docx_text": return `DOCX document body (text only)\n${render(page)}`;
+		case "pdf_text": {
+			const body = page.content || page.oversized ? render(page) :
+				"[No extractable text. A vision-capable model can inspect this page with harmony_view.]";
+			const next = page.next_page === null ? "" : `\n[Next PDF page: ${page.next_page}]`;
+			return `PDF page ${page.page}/${page.page_count}\n${body}${next}`;
+		}
+	}
+}
+
+export default function (pi: ExtensionAPI): void {
 	if (process.platform !== "linux") return;
 	pi.on("context", (event, ctx) => {
 		const messages = projectReadDelivery(event.messages, ctx);
@@ -104,38 +83,34 @@ export default function (pi: ExtensionAPI) {
 		async execute(id, params, signal, _onUpdate, ctx) {
 			const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony read", true);
 			const destination = readDestination(ctx.model);
-			const assertCurrent = () => {
+			const sameBranch = readDeliveryFence(ctx);
+			const assertCurrent = (): void => {
+				signal?.throwIfAborted();
+				ctx.signal?.throwIfAborted();
+				if (!sameBranch()) throw new Error("The file review no longer belongs to this session branch.");
 				if (!destination || !sameDestination(ctx.model, destination)) {
 					throw new Error("The selected model changed; request the file again.");
 				}
 			};
+			let read;
 			try {
-				const { result, reviewId, active, remember } = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
+				read = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
 					destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined);
-				if (!textPage(result)) throw new Error("Invalid Harmony text page.");
-				const { content: _source, ...details } = result;
-				let text: string;
-				if (result.kind === "pdf_text" && validPdfPage(result)) {
-					if (result.page !== (params.page ?? 1)) throw new Error("Harmony returned a different PDF page than requested.");
-					const body = result.content || result.oversized ? render(result) :
-						"[No extractable text. A vision-capable model can inspect this page with harmony_view.]";
-					const next = result.next_page !== null ? `\n[Next PDF page: ${result.next_page}]` : "";
-					text = `PDF page ${result.page}/${result.page_count}\n${body}${next}`;
-				} else {
-					text = result.kind === "docx_text" ? `DOCX document body (text only)\n${render(result)}` : render(result);
-				}
-				active.throwIfAborted();
-				const content = [{ type: "text" as const, text }];
-				if (reviewId !== undefined) {
-					assertCurrent();
-					const staged = transientRead(ctx, id, destination!, content);
-					remember?.();
-					return staged;
-				}
-				return { content, details: { ...details, harmony_read_unreviewed: true } };
 			} finally {
 				await client.close(true);
 			}
+			read.active.throwIfAborted();
+			const result = parseTextPage(read.result, params);
+			const content = [{ type: "text" as const, text: renderPage(result) }];
+			if (read.kind === "reviewed") {
+				assertCurrent();
+				if (!destination) throw new Error("An approved file read requires a verified model recipient.");
+				const staged = transientRead(ctx, id, destination, content);
+				read.remember?.();
+				return staged;
+			}
+			const { content: _source, ...details } = result;
+			return { content, details: { ...details, harmony_read_unreviewed: true } };
 		},
 	});
 	registerVisualRead(pi);

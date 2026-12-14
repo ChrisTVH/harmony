@@ -5,6 +5,8 @@ import "./unit/permissions/schema.ts";
 import "./unit/permissions/store.ts";
 import "./unit/transport/client.ts";
 import "./unit/transport/frame.ts";
+import "./unit/read/response.ts";
+import "./unit/discovery/response.ts";
 import "./unit/web/provenance.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";

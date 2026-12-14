@@ -3,7 +3,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 
 const closed = { additionalProperties: false } as const;
-const Scope = Type.Object({
+export const StandingScopeSchema = Type.Object({
 	project: Type.String({ minLength: 1 }),
 	profile: Type.String({ pattern: "^[a-z0-9_-]{1,48}$" }),
 }, closed);
@@ -14,16 +14,16 @@ export const EntrySchema = Type.Object({
 const Decision = Type.Union([
 	Type.Object({ effect: Type.Literal("allow") }, closed),
 	Type.Object({ effect: Type.Literal("deny") }, closed),
-	Type.Object({ effect: Type.Literal("ask"), standing: Type.Optional(Scope) }, closed),
+	Type.Object({ effect: Type.Literal("ask"), standing: Type.Optional(StandingScopeSchema) }, closed),
 ]);
 const Capabilities = Type.Object({ permission_enforcement: Type.Literal("backend-v1") });
 
-export type StandingScope = Static<typeof Scope>;
+export type StandingScope = Static<typeof StandingScopeSchema>;
 export type GrantEntry = Static<typeof EntrySchema>;
 export type PolicyDecision = Static<typeof Decision>;
 
 export function parseStandingScope(value: unknown): StandingScope {
-	if (!Value.Check(Scope, value) || !isAbsolute(value.project) || value.project.includes("\0")) {
+	if (!Value.Check(StandingScopeSchema, value) || !isAbsolute(value.project) || value.project.includes("\0")) {
 		throw new Error("Invalid Harmony standing permission scope.");
 	}
 	return value;
