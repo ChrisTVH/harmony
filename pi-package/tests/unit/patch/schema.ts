@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { parsePartialApply, parsePatchApplied, parsePatchPreview, parsePatchSyntax, syntaxErrorLine } from "../../../src/patch/schema.ts";
+
+test("patch reports bind the workspace and the same changes and diff the operator saw", () => {
+	const change = { kind: "moved", from: "docs/a", path: "docs/b" };
+	const raw = { workspace: "/fixture", approval: "a".repeat(64), diffs: [{ change, diff: "reviewed" }] };
+	const preview = parsePatchPreview(raw, "/fixture");
+	assert.deepEqual(preview, raw);
+	assert.deepEqual(parsePatchPreview(raw, "/fixture/./"), raw);
+	assert.throws(() => parsePatchPreview(raw, "/elsewhere"), /No files were changed/);
+	assert.throws(() => parsePatchPreview({ ...raw, diffs: [{ change: { ...change, from: "../outside" }, diff: "reviewed" }] },
+		"/fixture"), /Invalid Harmony patch preview/);
+	const result = { changes: [change], diffs: raw.diffs };
+	assert.deepEqual(parsePatchApplied(result, preview), result);
+	assert.throws(() => parsePatchApplied({ ...result, diffs: [{ change, diff: "different" }] }, preview), /Verify the workspace/);
+	assert.throws(() => parsePatchApplied({ ...result, changes: [{ ...change, path: "docs/c" }] }, preview), /Verify the workspace/);
+	const partial = { completed: [], failed: { change, step: "move_source", destination_written: true, code: "stale_patch" } };
+	assert.deepEqual(parsePartialApply(partial), partial);
+	assert.equal(parsePartialApply({ ...partial, untrusted_extra: "not a report field" }), undefined);
+});
+
+test("syntax reports preserve raw paths but reject invalid operation variants", () => {
+	const raw = { operations: [{ kind: "move", line: 2, path: "../unresolved", to: "./later", hunks: 1 }] };
+	assert.deepEqual(parsePatchSyntax(raw), raw);
+	assert.throws(() => parsePatchSyntax({ operations: [{ kind: "move", line: 2, path: "note", hunks: 1 }] }), /Invalid/);
+	assert.equal(syntaxErrorLine({ line: 2 }), 2);
+	assert.equal(syntaxErrorLine({ line: 0 }), undefined);
+});

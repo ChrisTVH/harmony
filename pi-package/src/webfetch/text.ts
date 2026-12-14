@@ -1,10 +1,3 @@
-type Element = { getAttribute(name: string): string | null; remove(): void; before(value: string): void; after(value: string): void };
-type Rewriter = {
-	on(selector: string, handlers: { element(value: Element): void }): Rewriter;
-	onDocument(handlers: { text(chunk: { text: string }): void }): Rewriter;
-	transform(value: string): string;
-};
-
 const basicEntities: Record<string, string> = {
 	amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
 };
@@ -22,12 +15,11 @@ function decode(text: string): string {
 
 export function readableText(contentType: string, source: string): { text: string; mode: "text" } {
 	if (contentType !== "text/html" && contentType !== "application/xhtml+xml") return { text: source, mode: "text" };
-	const HTMLRewriter = (globalThis as unknown as { HTMLRewriter?: new () => Rewriter }).HTMLRewriter;
-	if (!HTMLRewriter) throw new Error("Reading HTML requires Pi running on Bun. Raw HTML was not returned.");
+	if (typeof HTMLRewriter !== "function") throw new Error("Reading HTML requires Pi running on Bun. Raw HTML was not returned.");
 	try {
 		const cleaned = new HTMLRewriter()
 			.on("title,script,style,template,noscript,iframe,object,embed,svg,[hidden],[aria-hidden=true]", {
-				element: node => node.remove(),
+				element(node) { node.remove(); },
 			})
 			.on("[style]", {
 				element(node) {
@@ -40,7 +32,7 @@ export function readableText(contentType: string, source: string): { text: strin
 			})
 			.transform(source);
 		const chunks: string[] = [];
-		new HTMLRewriter().onDocument({ text: chunk => chunks.push(chunk.text) }).transform(cleaned);
+		new HTMLRewriter().onDocument({ text(chunk) { chunks.push(chunk.text); } }).transform(cleaned);
 		const text = decode(chunks.join(""))
 			.replace(/[^\S\n]+/gu, " ")
 			.split("\n").map(line => line.trim()).filter(Boolean).join("\n");

@@ -52,6 +52,7 @@ for (const fixture of fixtures) {
 	test.skipIf(!piCli || (fixture.linux === true && process.platform !== "linux"))(
 		"Pi offline smoke: " + fixture.name,
 		async () => {
+			assert.ok(piCli);
 			const sandbox = await mkdtemp(join(tmpdir(), "harmony-pi-smoke-"));
 			try {
 				const cwd = join(sandbox, "project");
@@ -60,7 +61,7 @@ for (const fixture of fixtures) {
 				await fixture.setup?.(cwd);
 				const extension = fileURLToPath(new URL(fixture.extension, import.meta.url));
 				const child = Bun.spawn([
-					process.execPath, piCli!, "--mode", "rpc", "--no-session", "--no-extensions",
+					process.execPath, piCli, "--mode", "rpc", "--no-session", "--no-extensions",
 					"--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates",
 					"-e", extension, ...(fixture.args ?? []),
 				], {

@@ -1,7 +1,7 @@
 export const UNTRUSTED_WEB = "untrusted_external" as const;
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const MAX_PRESENTED_BYTES = 36 * 1024;
-const scalarEscape = (char: string) => "\\u{" + char.codePointAt(0)!.toString(16) + "}";
+const scalarEscape = (char: string): string => "\\u{" + (char.codePointAt(0) ?? 0).toString(16) + "}";
 
 export function visibleWebField(value: string | undefined): string | undefined {
 	return value?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, scalarEscape);
@@ -21,7 +21,7 @@ export function literalWeb(source: string): { body: string; truncated: boolean }
 	return { body: parts.join(""), truncated: false };
 }
 
-export function webEvidence(source: string, body: string, incomplete = false) {
+export function webEvidence(source: string, body: string, incomplete = false): { text: string; truncated: boolean } {
 	const presented = literalWeb(body || "[No text returned]");
 	const truncated = incomplete || presented.truncated;
 	const notice = truncated ? "\nThe displayed material is incomplete." : "";

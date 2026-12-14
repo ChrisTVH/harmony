@@ -1,16 +1,21 @@
+import { Type } from "typebox";
+import { checked } from "../../fixtures/pi.ts";
 import { createServer } from "node:http";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import read from "../../../extensions/read.ts";
 
 /** RPC fixture: capture what is sent over HTTP, not the configured tool list. */
-export default async function (pi: ExtensionAPI) {
+const Payload = Type.Object({
+	model: Type.String(),
+	tools: Type.Optional(Type.Array(Type.Object({ function: Type.Optional(Type.Object({ name: Type.String() })) }))),
+});
+
+export default async function (pi: ExtensionAPI): Promise<void> {
 	const server = createServer(async (request, response) => {
-		const payload = JSON.parse(await Array.fromAsync(request).then(chunks => Buffer.concat(chunks).toString("utf8"))) as {
-			model: string; tools?: { function?: { name: string } }[];
-		};
+		const payload = checked(Payload, JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString("utf8")));
 		console.log("FIXTURE_TOOLS " + JSON.stringify({
 			model: payload.model,
-			names: (payload.tools ?? []).map(tool => tool.function?.name),
+			names: (payload.tools ?? []).flatMap(tool => tool.function ? [tool.function.name] : []),
 		}));
 		const chunk = (delta: object, finish_reason: string | null) =>
 			`data: ${JSON.stringify({
@@ -24,14 +29,15 @@ export default async function (pi: ExtensionAPI) {
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("Missing fixture port.");
 	pi.on("session_shutdown", () => { server.close(); server.closeAllConnections(); });
+	const models: Pick<ProviderModelConfig, "id" | "name" | "input">[] = [
+		{ id: "plain", name: "Fixture Text", input: ["text"] },
+		{ id: "vision", name: "Fixture Vision", input: ["text", "image"] },
+	];
 	pi.registerProvider("harmony-fixture", {
 		baseUrl: `http://127.0.0.1:${address.port}/v1`,
 		apiKey: "fixture",
 		api: "openai-completions",
-		models: [
-			{ id: "plain", name: "Fixture Text", input: ["text"] as ("text" | "image")[] },
-			{ id: "vision", name: "Fixture Vision", input: ["text", "image"] as ("text" | "image")[] },
-		].map(model => ({
+		models: models.map(model => ({
 			...model, reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			contextWindow: 8192, maxTokens: 1024,
 		})),

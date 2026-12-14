@@ -2,7 +2,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { HarmonyError, request } from "../transport/request.ts";
 
-export function registerPatchSyntax(pi: ExtensionAPI) {
+import { parsePatchSyntax, syntaxErrorLine } from "./schema.ts";
+
+export function registerPatchSyntax(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "harmony_check_patch_syntax",
 		label: "Check Patch Syntax",
@@ -10,10 +12,10 @@ export function registerPatchSyntax(pi: ExtensionAPI) {
 		parameters: Type.Object({ patchText: Type.String() }, { additionalProperties: false }),
 		async execute(id, { patchText }, signal, _onUpdate, ctx) {
 			try {
-				const result = await request("patch.check_syntax", ctx.cwd, signal, {
+				const result = parsePatchSyntax(await request("patch.check_syntax", ctx.cwd, signal, {
 					id,
 					params: { patchText },
-				});
+				}));
 				return {
 					content: [{
 						type: "text",
@@ -23,8 +25,8 @@ export function registerPatchSyntax(pi: ExtensionAPI) {
 				};
 			} catch (error) {
 				if (error instanceof HarmonyError && error.code === "invalid_patch") {
-					const line = (error.data as { line?: unknown } | null)?.line;
-					if (typeof line === "number" && Number.isSafeInteger(line) && line > 0) {
+					const line = syntaxErrorLine(error.data);
+					if (line !== undefined) {
 						throw new Error(`Line ${line}: ${error.message}`, { cause: error });
 					}
 				}

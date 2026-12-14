@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { Type } from "typebox";
+import { checked } from "../../fixtures/pi.ts";
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -10,13 +14,14 @@ import { fileURLToPath } from "node:url";
 import { piCli as cli } from "../../fixtures/paths.ts";
 
 test.skipIf(!cli)("Pi projects visual declarations without changing the branch loadout", async () => {
+	assert.ok(cli);
 	const temp = await mkdtemp(join(tmpdir(), "harmony-vision-"));
 	const home = join(temp, "home");
 	const cwd = join(temp, "project");
 	await Promise.all([mkdir(home), mkdir(cwd)]);
 	const fixture = fileURLToPath(new URL("./loadout-pi.ts", import.meta.url));
 	const child = spawn(process.execPath, [
-		"run", "--bun", cli!, "--mode", "rpc", "--provider", "harmony-fixture", "--model", "plain",
+		"run", "--bun", cli, "--mode", "rpc", "--provider", "harmony-fixture", "--model", "plain",
 		"--no-session", "--no-extensions", "--no-mcp", "--no-builtin-tools", "-e", fixture,
 	], {
 		env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1" },
@@ -35,15 +40,16 @@ test.skipIf(!cli)("Pi projects visual declarations without changing the branch l
 			const line = await lines.next();
 			if (line.done) throw new Error("Pi RPC fixture exited before completing the test.");
 			if (line.value.startsWith("FIXTURE_TOOLS ")) {
-				const payload = JSON.parse(line.value.slice("FIXTURE_TOOLS ".length));
+				const payload = checked(Type.Object({ names: Type.Array(Type.String()) }), JSON.parse(line.value.slice("FIXTURE_TOOLS ".length)));
 				expect(payload.names).toContain("harmony_read");
+				assert.ok(typeof expectView === "boolean");
 				expect(payload.names.includes("harmony_view")).toBe(expectView);
 				sent = true;
 				requests++;
 				continue;
 			}
-			let event;
-			try { event = JSON.parse(line.value); } catch { continue; }
+			const event = parseRpcEvent(line.value);
+			if (!event) continue;
 			if (event.type === "response" && event.id === id) {
 				if (!event.success) throw new Error(event.error);
 				accepted = true;

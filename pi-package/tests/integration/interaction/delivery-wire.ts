@@ -8,12 +8,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
 import { testPng } from "../../fixtures/read/png.ts";
 
 import { harmonyBin, piCli as cli } from "../../fixtures/paths.ts";
 const note = "Harmony private fixture for the approved recipient only.";
 
 test.skipIf(!cli)("reviewed text, images and directory entries reach the selected provider but not history or a later provider", async () => {
+	assert.ok(cli);
 	const root = await mkdtemp(join(tmpdir(), "harmony-read-delivery-"));
 	const sessions = join(root, "sessions");
 	await mkdir(sessions);
@@ -55,13 +57,15 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 		}
 	});
 	await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-	const { port } = server.address() as { port: number };
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const { port } = address;
 	const fixture = fileURLToPath(new URL("./delivery-wire-pi.ts", import.meta.url));
 	let dialogs = 0;
 	try {
 		let session: string | undefined;
 		for (const mode of ["initial", "reopen"]) {
-			const child = spawn(process.execPath, [cli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp", "--no-skills",
+			const child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp", "--no-skills",
 				"--no-context-files", "--no-prompt-templates", "-e", fixture, "--session-dir", sessions,
 				"--provider", mode === "initial" ? "harmony-one" : "harmony-two", "--model", "vision", ...(session ? ["--session", session] : [])], {
 				cwd: root, stdio: ["pipe", "pipe", "inherit"],
@@ -82,13 +86,14 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 				send({ type: "prompt", id: mode, message: "Run the offline fixture." });
 				let settled = false;
 				for await (const line of lines) {
-					let event;
-					try { event = JSON.parse(line); } catch { continue; }
+					const event = parseRpcEvent(line);
+					if (!event) continue;
 					if (event.type === "agent_settled") { settled = true; break; }
 					if (event.type !== "extension_ui_request" || event.method !== "select") continue;
 					assert.equal(mode, "initial");
 					assert.equal(event.timeout, undefined);
-					let value: string;
+					assert.ok(event.id && event.options);
+					let value: string | undefined;
 					assert.ok(!JSON.stringify(event).includes(entry), "review must not disclose entries");
 					if (event.options.includes("Next page")) value = "Next page";
 					else {
@@ -96,6 +101,7 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 						value = event.options.find((option: string) => option.endsWith("once"));
 						assert.ok(value);
 					}
+					assert.ok(value);
 					send({ type: "extension_ui_response", id: event.id, value });
 				}
 				if (failure) throw failure;
@@ -110,7 +116,9 @@ test.skipIf(!cli)("reviewed text, images and directory entries reach the selecte
 			}
 			const files = (await readdir(sessions)).filter(name => name.endsWith(".jsonl"));
 			assert.equal(files.length, 1);
-			session = join(sessions, files[0]!);
+			const [saved] = files;
+			assert.ok(saved);
+			session = join(sessions, saved);
 			const transcript = await readFile(session, "utf8");
 			assert.ok(transcript.includes("file content was not retained"));
 			assert.ok(transcript.includes("approved directory entries were not retained"));

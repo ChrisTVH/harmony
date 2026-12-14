@@ -8,6 +8,9 @@ import "./unit/transport/frame.ts";
 import "./unit/read/response.ts";
 import "./unit/discovery/response.ts";
 import "./unit/web/provenance.ts";
+import "./unit/web/schema.ts";
+import "./unit/patch/schema.ts";
+import "./unit/terminal/schema.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
 

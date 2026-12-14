@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
 import { piCli as cli } from "../../fixtures/paths.ts";
 
 test.skipIf(!cli)("Pi saves and restores the model-facing plan and summary provenance", async () => {
@@ -18,7 +19,8 @@ test.skipIf(!cli)("Pi saves and restores the model-facing plan and summary prove
 	await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
 	const fixture = fileURLToPath(new URL("./wire-pi.ts", import.meta.url));
 	async function run(mode: "seed" | "first" | "resume", session?: string): Promise<string> {
-		const child = spawn(process.execPath, [cli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools",
+		assert.ok(cli);
+		const child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools",
 			"--no-skills", "--no-context-files", "--no-prompt-templates", "-e", fixture,
 			...(session ? ["--session", session, "--provider", "harmony-plan-fixture", "--model", "local"] : ["--no-session"]),
 		], {
@@ -36,8 +38,8 @@ test.skipIf(!cli)("Pi saves and restores the model-facing plan and summary prove
 			for await (const line of lines) {
 				if (mode === "seed" && line.startsWith("HARMONY_PLAN_SEED ")) return line.slice("HARMONY_PLAN_SEED ".length);
 				if (line === `HARMONY_PLAN_WIRE ${mode}`) confirmed = true;
-				let event;
-				try { event = JSON.parse(line); } catch { continue; }
+				const event = parseRpcEvent(line);
+				if (!event) continue;
 				if (event.method === "setWidget" && event.widgetKey === "harmony-plan" && event.widgetLines?.[0]) {
 					widgets.push(event.widgetLines[0]);
 				}

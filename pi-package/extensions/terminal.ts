@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type } from "typebox";
@@ -7,36 +7,20 @@ import { request } from "../src/transport/request.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { TerminalClient } from "../src/terminal/client.ts";
 
-// JSON quoting distinguishes literal backslashes, spaces, tabs and newlines.
-function quoted(text: string): string {
-	return JSON.stringify(text).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
-		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
-}
+import { parseTerminalResult, parseTerminalReview, supportsTerminalReview, type TerminalResult } from "../src/terminal/schema.ts";
+import { quotedField as quoted } from "../src/interaction/quote.ts";
 
-type Shell = "sh" | "bash";
-
-type Preview = { shell: Shell; ticket: string; cwd: string; command: string; tty: boolean; timeout_ms: number };
-
-function validatePreview(value: unknown, command: string, shell: Shell, tty: boolean, timeout: number): Preview {
-	if (!value || typeof value !== "object") throw new Error("Invalid terminal review.");
-	const preview = value as Preview;
-	if (typeof preview.ticket !== "string" || !/^[0-9a-f-]+-review-[0-9]+$/u.test(preview.ticket) ||
-		typeof preview.cwd !== "string" || !isAbsolute(preview.cwd) || preview.command !== command ||
-		preview.shell !== shell || preview.tty !== tty || preview.timeout_ms !== timeout) throw new Error("Invalid terminal review.");
-	return preview;
-}
-
-function asToolResult(result: unknown) {
+function asToolResult(result: TerminalResult): AgentToolResult<TerminalResult> {
 	const text = JSON.stringify(result).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
-	return { content: [{ type: "text" as const, text }], details: result };
+	return { content: [{ type: "text", text }], details: result };
 }
 
-function bytes(value: string, limit: number, field: string) {
+function bytes(value: string, limit: number, field: string): void {
 	if (Buffer.byteLength(value, "utf8") > limit) throw new Error(`${field} exceeds ${limit} UTF-8 bytes.`);
 }
 
-async function ask(ctx: ExtensionContext, title: string, message: string, scope: NonNullable<Parameters<typeof reviewPages>[5]>, signal?: AbortSignal) {
+async function ask(ctx: ExtensionContext, title: string, message: string, scope: NonNullable<Parameters<typeof reviewPages>[5]>, signal?: AbortSignal): Promise<void> {
 	if (!ctx.hasUI) throw new Error("Terminal action requires operator approval in an interactive Pi session.");
 	if (!await reviewPages(ctx, title, message, "Allow exactly this action", signal, scope)) throw new Error("Terminal action declined.");
 }
@@ -48,7 +32,7 @@ function contained(root: string, cwd: string): boolean {
 
 const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: 1000, description: "Milliseconds to collect output before returning (default: 100)." }));
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI): void {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
 	if (process.platform !== "linux" || process.env.HARMONY_TERMINAL_TRUSTED !== "1" || !configured || !isAbsolute(configured)) return;
 	let root: string;
@@ -93,19 +77,19 @@ export default function (pi: ExtensionAPI) {
 			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
 			const scopeEpoch = epoch;
 			if (!compatible) {
-				const caps = await request("capabilities", ctx.cwd, signal) as { terminal_review_lifetime?: unknown };
+				const caps = await request("capabilities", ctx.cwd, signal);
 				if (scopeEpoch !== epoch) throw new Error("Terminal workspace view changed.");
-				if (caps?.terminal_review_lifetime !== "connection") {
+				if (!supportsTerminalReview(caps)) {
 					throw new Error("Harmony binary does not support untimed terminal reviews. Set HARMONY_BIN to a matching build.");
 				}
 				compatible = true;
 			}
 			const shell = params.shell ?? "bash";
 			const connection = client ??= new TerminalClient(ctx.cwd, root);
-			const preview = validatePreview(await connection.request("terminal.prepare", {
+			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
 				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
 				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
-			}, signal), params.command, shell, params.tty ?? false, params.timeoutMs ?? 120000);
+			}, signal), { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: params.timeoutMs ?? 120000 });
 			const ticket = { ticket: preview.ticket };
 			try {
 				await ask(ctx, "Allow this local command?", [
@@ -116,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 					`Command (quoted): ${quoted(preview.command)}`,
 				].join("\n"), { action: "terminal.exec", resources: [preview.command] }, signal);
 				if (signal?.aborted || scopeEpoch !== epoch) throw new DOMException("Terminal command cancelled.", "AbortError");
-				return asToolResult(await connection.request("terminal.exec_prepared", ticket, signal));
+				return asToolResult(parseTerminalResult(await connection.request("terminal.exec_prepared", ticket, signal), 0));
 			} finally {
 				await connection.request("terminal.discard_prepared", ticket).catch(() => {});
 			}
@@ -146,9 +130,9 @@ export default function (pi: ExtensionAPI) {
 				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, { action: "terminal.input", resources: [params.sessionId] }, signal);
 			}
 			if (scopeEpoch !== epoch || signal?.aborted) throw new DOMException("Terminal input cancelled.", "AbortError");
-			return asToolResult(await connection.request("terminal.write_stdin", {
+			return asToolResult(parseTerminalResult(await connection.request("terminal.write_stdin", {
 				session_id: params.sessionId, chars, action: params.action, wait_ms: params.waitMs,
-			}, signal));
+			}, signal), Buffer.byteLength(chars, "utf8"), params.sessionId));
 		},
 	});
 }
