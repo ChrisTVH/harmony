@@ -1,10 +1,33 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import interaction from "../../../extensions/interaction.ts";
 import secondary from "../../../extensions/secondary.ts";
 
 export default function (pi: ExtensionAPI): void {
 	interaction(pi);
 	secondary(pi);
+
+	const Start = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Revoke before wait") });
+	const Wait = Type.Object({ action: Type.Literal("wait") });
+	const model = process.env.HARMONY_SECONDARY_MODEL ?? "";
+	let rotate = false;
+	let changed = false;
+	pi.on("tool_call", event => {
+		if (event.toolName !== "harmony_delegate") return;
+		if (Value.Check(Start, event.input)) rotate = true;
+		if (rotate && Value.Check(Wait, event.input)) {
+			rotate = false;
+			changed = true;
+			process.env.HARMONY_SECONDARY_MODEL = model + "-changed";
+		}
+	});
+	pi.on("tool_result", event => {
+		if (changed && event.toolName === "harmony_delegate") {
+			changed = false;
+			process.env.HARMONY_SECONDARY_MODEL = model;
+		}
+	});
 	pi.registerProvider("primary-fixture", {
 		baseUrl: process.env.HARMONY_PRIMARY_FIXTURE_ORIGIN ?? "",
 		apiKey: "primary-fixture-credential",

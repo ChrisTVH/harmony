@@ -2,10 +2,52 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
 
 const AGENT_ID = /^[a-z0-9-]{1,48}$/u;
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u;
 const DEFINITION_BYTES = 8192;
+
+export const SecondaryId = Type.String({ pattern: AGENT_ID.source });
+const Profile = Type.Object({
+	id: SecondaryId,
+	files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32, uniqueItems: true }),
+	question: Type.Boolean(),
+}, { additionalProperties: false });
+const ProfileList = Type.Array(Profile, { minItems: 1, maxItems: 16 });
+type Profile = Static<typeof Profile>;
+export type Selection =
+	| { kind: "legacy"; id: string }
+	| { kind: "selectable"; profiles: readonly Profile[] };
+
+export function secondarySelection(raw: string | undefined, legacy: string | undefined): Selection | undefined {
+	if (raw === undefined) return legacy && AGENT_ID.test(legacy) ? { kind: "legacy", id: legacy } : undefined;
+	if (legacy !== undefined || Buffer.byteLength(raw) > 16 * 1024) return;
+	try {
+		const value: unknown = JSON.parse(raw);
+		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
+			value.some(profile => profile.files.some(path => Buffer.byteLength(path) > 512 ||
+				/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) ||
+				path.split("/").some(part => !part || part === "." || part === "..")))) return;
+		return { kind: "selectable", profiles: value };
+	} catch { return; }
+}
+
+export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[]): {
+	id: string; question: boolean;
+} {
+	if (selection.kind === "legacy" && (id === undefined || id === selection.id)) {
+		return { id: selection.id, question: true };
+	}
+	if (selection.kind === "selectable") {
+		const profile = selection.profiles.find(candidate => candidate.id === id);
+		if (profile && requested.every(path => profile.files.includes(path))) {
+			return { id: profile.id, question: profile.question };
+		}
+	}
+	throw new Error("The secondary profile or requested files are not allowed.");
+}
 
 export interface Endpoint {
 	url: string;
@@ -34,6 +76,10 @@ export function secondaryEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoin
 		throw new Error("Use an HTTPS chat completions endpoint or an explicit IPv4 loopback endpoint.");
 	}
 	return { url: url.href, model, label: url.origin + url.pathname, ...(bearer ? { bearer } : {}) };
+}
+
+export function sameSecondaryEndpoint(left: Endpoint, right: Endpoint): boolean {
+	return left.url === right.url && left.model === right.model && left.bearer === right.bearer;
 }
 
 export function parseDefinition(id: string, text: string): Definition {

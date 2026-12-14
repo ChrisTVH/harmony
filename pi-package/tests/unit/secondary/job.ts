@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseDefinition, secondaryEndpoint } from "../../../src/secondary/config.ts";
+import { parseDefinition, secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/secondary/config.ts";
 import { SecondaryJob } from "../../../src/secondary/job.ts";
 import { parseReply, type ToolCall } from "../../../src/secondary/provider.ts";
 
 const definition = parseDefinition("reader", "---\nrole: secondary\nname: Reviewer\n---\nReview evidence.");
 const endpoint = secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "http://127.0.0.1:1234/v1/chat/completions", HARMONY_SECONDARY_MODEL: "fixture" });
 const owner = { manager: {}, cwd: "/fixture", model: { api: "openai-completions", provider: "fixture", id: "primary", baseUrl: "http://127.0.0.1:1" } };
-const make = () => new SecondaryJob("fixture", owner, endpoint, definition, "Review the note", [{ path: "public.txt", text: "fixture snapshot" }]);
+const make = (mayAsk = true) => new SecondaryJob("fixture", owner, endpoint, definition, "Review the note", [{ path: "public.txt", text: "fixture snapshot" }], mayAsk);
 
 test("secondary accepts only a dedicated endpoint, Markdown profile and fixed operations", () => {
 	assert.throws(() => secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "http://example.org/v1/chat/completions", HARMONY_SECONDARY_MODEL: "fixture" }));
@@ -51,4 +51,58 @@ test("secondary cannot read a snapshot index that the operator did not approve",
 	const job = make();
 	const call: ToolCall = { id: "r", type: "function", function: { name: "read_snapshot", arguments: '{"index":2}' } };
 	await assert.rejects(job.wait(new AbortController().signal, async () => ({ kind: "read", index: 2, call })), /without a usable answer/);
+});
+
+test("selectable profiles keep file and question permissions independent of agent instructions", () => {
+	const raw = JSON.stringify([
+		{ id: "reviewer", files: ["src/main.rs"], question: true },
+		{ id: "triage", files: [], question: false },
+	]);
+	const selection = secondarySelection(raw, undefined);
+	assert.ok(selection);
+	assert.deepEqual(selectSecondary(selection, "reviewer", ["src/main.rs"]), { id: "reviewer", question: true });
+	assert.deepEqual(selectSecondary(selection, "triage", []), { id: "triage", question: false });
+	assert.throws(() => selectSecondary(selection, "triage", ["src/main.rs"]));
+	assert.throws(() => selectSecondary(selection, "reviewer", ["src/./main.rs"]));
+	assert.throws(() => selectSecondary(selection, "unconfigured", []));
+	assert.throws(() => selectSecondary(selection, undefined, []));
+	assert.equal(secondarySelection(raw, "reader"), undefined);
+	for (const malformed of [
+		"[", "[]", '[{"id":"triage","files":["../private"],"question":false}]',
+		'[{"id":"triage","files":[],"question":false,"write":true}]',
+		'[{"id":"triage","files":[],"question":false},{"id":"triage","files":[],"question":true}]',
+	]) assert.equal(secondarySelection(malformed, undefined), undefined);
+
+	const legacy = secondarySelection(undefined, "reader");
+	assert.ok(legacy);
+	assert.deepEqual(selectSecondary(legacy, undefined, ["note.txt"]), { id: "reader", question: true });
+	assert.throws(() => selectSecondary(legacy, "triage", []));
+});
+
+test("secondary refuses a question from a provider when the profile disallows it", async () => {
+	const job = make(false);
+	const call: ToolCall = { id: "q", type: "function", function: { name: "ask_operator", arguments: '{"question":"Which case?"}' } };
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, _messages, _signal, available) => {
+		assert.deepEqual(available, { read: true, question: false });
+		return { kind: "question", call, question: "Which case?" };
+	}), /without a usable answer/);
+	assert.throws(() => job.question(), /not waiting/);
+});
+
+test("revocation between provider replies closes the job before additional disclosure", async () => {
+	const job = make();
+	const signal = new AbortController().signal;
+	const call: ToolCall = { id: "r", type: "function", function: { name: "read_snapshot", arguments: '{"index":1}' } };
+	let calls = 0;
+	let revoked = false;
+	await assert.rejects(job.wait(signal, async (_endpoint, messages) => {
+		calls++;
+		assert.doesNotMatch(JSON.stringify(messages), /fixture snapshot/);
+		revoked = true;
+		return { kind: "read", index: 1, call };
+	}, () => {
+		if (revoked) throw new Error("Revoked");
+	}), /without a usable answer/);
+	assert.equal(calls, 1);
+	await assert.rejects(job.wait(signal), /not available/);
 });

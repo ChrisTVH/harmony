@@ -1,6 +1,6 @@
 import type { Destination } from "../interaction/delivery.ts";
-import type { Definition, Endpoint } from "./config.ts";
-import { askSecondary, type Message, type Reply, type ToolCall } from "./provider.ts";
+import { sameSecondaryEndpoint, type Definition, type Endpoint } from "./config.ts";
+import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
 
 export interface Snapshot { path: string; text: string }
 export interface Owner { manager: object; cwd: string; model: Destination }
@@ -13,7 +13,7 @@ type Phase =
 	| { kind: "running" }
 	| { kind: "awaiting_operator"; call: ToolCall; question: string }
 	| { kind: "closed" };
-type Provider = (endpoint: Endpoint, messages: Message[], signal: AbortSignal) => Promise<Reply>;
+type Provider = (endpoint: Endpoint, messages: Message[], signal: AbortSignal, available: AvailableTools) => Promise<Reply>;
 
 const MAX_STEPS = 6;
 const SLICE_MS = 25_000;
@@ -25,9 +25,13 @@ export class SecondaryJob {
 	private readonly calls = new Set<string>();
 	private remaining = MAX_STEPS;
 	private asked = false;
+	readonly agent: string;
+	readonly recipient: string;
 
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
-		definition: Definition, task: string, private readonly snapshots: Snapshot[]) {
+		definition: Definition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean) {
+		this.agent = definition.id;
+		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
 		this.messages = [
 			{ role: "system", content: [
 				"You are a read-only Harmony secondary. Only the supplied snapshots may be read.",
@@ -39,6 +43,10 @@ export class SecondaryJob {
 			].join("\n") },
 			{ role: "user", content: JSON.stringify({ task, snapshots: snapshots.map(({ path }, index) => ({ index: index + 1, path })) }) },
 		];
+	}
+
+	public matchesEndpoint(endpoint: Endpoint): boolean {
+		return sameSecondaryEndpoint(this.endpoint, endpoint);
 	}
 
 	public question(): string {
@@ -62,7 +70,8 @@ export class SecondaryJob {
 		this.snapshots.length = 0;
 	}
 
-	public async wait(signal: AbortSignal, provider: Provider = askSecondary): Promise<Result> {
+	public async wait(signal: AbortSignal, provider: Provider = askSecondary,
+		assertCurrent: () => void = () => {}): Promise<Result> {
 		if (this.phase.kind === "awaiting_operator") return { kind: "awaiting_operator", question: this.phase.question };
 		if (this.phase.kind !== "ready") throw new Error("The secondary is not available to wait.");
 		const active = AbortSignal.any([signal, this.cancelled.signal, AbortSignal.timeout(SLICE_MS)]);
@@ -72,8 +81,12 @@ export class SecondaryJob {
 			while (this.remaining > 0) {
 				this.remaining--;
 				active.throwIfAborted();
-				const reply = await provider(this.endpoint, this.messages, active);
+				assertCurrent();
+				const reply = await provider(this.endpoint, this.messages, active, {
+					read: this.snapshots.length > 0, question: this.mayAsk && !this.asked,
+				});
 				active.throwIfAborted();
+				assertCurrent();
 				if (reply.kind === "answer") {
 					this.close();
 					return { kind: "completed", text: reply.text };
@@ -82,7 +95,7 @@ export class SecondaryJob {
 				this.calls.add(reply.call.id);
 				this.messages.push({ role: "assistant", content: null, tool_calls: [reply.call] });
 				if (reply.kind === "question") {
-					if (this.asked || this.remaining === 0) throw new Error("The secondary question budget was exhausted.");
+					if (!this.mayAsk || this.asked || this.remaining === 0) throw new Error("The secondary question budget was exhausted.");
 					this.asked = true;
 					this.phase = { kind: "awaiting_operator", call: reply.call, question: reply.question };
 					return { kind: "awaiting_operator", question: reply.question };

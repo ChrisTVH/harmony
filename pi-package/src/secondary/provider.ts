@@ -80,9 +80,13 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 	return JSON.parse(text);
 }
 
-export async function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal): Promise<Reply> {
+export interface AvailableTools { read: boolean; question: boolean }
+
+export async function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
+	available: AvailableTools): Promise<Reply> {
+	const tools = Tools.filter(tool => tool.function.name === "read_snapshot" ? available.read : available.question);
 	const body = JSON.stringify({
-		model: endpoint.model, messages, tools: Tools, parallel_tool_calls: false, stream: false,
+		model: endpoint.model, messages, ...(tools.length ? { tools, parallel_tool_calls: false } : {}), stream: false,
 		max_tokens: 2048,
 	});
 	if (Buffer.byteLength(body) > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
