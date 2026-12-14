@@ -43,4 +43,9 @@ inherit the primary's conversation or credentials.
    [Manually resumed persistent goals](persistent-goals.md) are local
    operator records. A future pilot must not inherit goal or session authority.
 
+4. The [primary orchestration mode design](primary-orchestration.md)
+   separates normal sessions from an opt-in root orchestrator. Define
+   branch authorization and prove the child lifecycle in Pi before
+   enabling it.
+
 These next steps are not available capabilities until implemented and verified.
