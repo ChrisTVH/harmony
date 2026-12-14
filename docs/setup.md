@@ -1,5 +1,12 @@
 # Set up Harmony in Pi
 
+The Pi package loads `pi-package/index.ts` and registers one operator command:
+`/harmony`. Press Tab after it to find a group, after the group to find an
+action, or after an action with an ID to see available values. For example,
+`/harmony terminal stop 2` stops job 2. Native Pi commands and model-facing
+Harmony tool names are unchanged. The previous hyphenated operator commands display
+migration guidance locally instead of sending their text to the model.
+
 Start with Pi's native tools still available. This guide assumes a locally
 installed Pi and a checkout of Harmony. Bun is needed for the web fetch HTML
 adapter and the Pi verification suite.

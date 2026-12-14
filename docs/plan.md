@@ -36,6 +36,6 @@ steps do not create another entry.
 ## View and resume
 
 The widget shows progress and up to four remaining steps. Use
-`/harmony-plan` for the full read-only list. Switching branches or reopening
+`/harmony plan show` for the full read-only list. Switching branches or reopening
 a session restores the checklist represented in its entries. A
 `--no-session` launch does not persist it on disk.

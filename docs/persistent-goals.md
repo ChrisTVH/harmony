@@ -13,15 +13,21 @@ so a replaced directory cannot be mistaken for the original.
 
 | Command | What it does |
 | --- | --- |
-| `/harmony-goal new` | Enter a non-secret objective and up to eight acceptance criteria; attach the record locally. |
-| `/harmony-goal list` | List unarchived goal IDs and states for this worktree and profile. |
-| `/harmony-goal attach ID` | Reattach an open or paused goal in this session. |
-| `/harmony-goal show [ID]` | Inspect the attached goal, or inspect a specific record including a closed goal. |
-| `/harmony-goal evidence` | Record a short test or commit reference for a criterion on the attached open goal. |
-| `/harmony-goal pause`, `resume` | Pause or reopen work on an active goal; pausing marks old evidence as stale. |
-| `/harmony-goal complete`, `abandon` | Review the exact revision and explicitly confirm closure. |
-| `/harmony-goal archive ID` | Review and archive a closed goal. It keeps its ID and is still available with `show ID`. |
-| `/harmony-goal detach` | Forget the attachment in this session without changing the saved record. |
+| `/harmony goal new` | Enter a non-secret objective and up to eight acceptance criteria; attach the record locally. |
+| `/harmony goal list` | List unarchived goal IDs and states for this worktree and profile. |
+| `/harmony goal attach ID` | Reattach an open or paused goal in this session. |
+| `/harmony goal show [ID]` | Inspect the attached goal, or inspect a specific record including a closed goal. |
+| `/harmony goal evidence` | Record a short test or commit reference for a criterion on the attached open goal. |
+| `/harmony goal pause`, `resume` | Pause or reopen work on an active goal; pausing marks old evidence as stale. |
+| `/harmony goal complete`, `abandon` | Review the exact revision and explicitly confirm closure. |
+| `/harmony goal archive ID` | Review and archive a closed goal. It keeps its ID and is still available with `show ID`. |
+| `/harmony goal detach` | Forget the attachment in this session without changing the saved record. |
+
+Tab suggests IDs from this worktree and profile. `attach` suggests open or
+paused goals; `archive` suggests closed goals. Archived IDs are not
+suggested, but `show ID` can still inspect them. The suggestions show only
+the ID and state, not the objective or evidence.
+
 
 An attachment never starts work. New sessions and changes in the session
 tree close pending goal dialogs and do not carry over an attachment. Input is entered in local dialogs;

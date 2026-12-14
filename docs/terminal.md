@@ -89,8 +89,10 @@ session model, its jobs keep running within their original limits. The
 operator can still stop them. Only the model approved at launch can receive
 terminal output; returning to that model does not renew the process lifetime.
 
-Use `/harmony-terminal-stop` to select a job, or
-`/harmony-terminal-stop 2` to stop job 2 directly. This does not ask the model or
+Use `/harmony terminal stop` to select a job, or
+`/harmony terminal stop 2` to stop job 2 directly. Press Tab after
+`/harmony terminal stop ` to suggest active jobs you can observe in the current session.
+This does not ask the model or
 stop other jobs. The local `terminal.cancel` policy must allow it. A policy
 requiring approval blocks the stop because this command has no approval
 channel. The agent can continue to use `harmony_write_stdin` with the original session ID

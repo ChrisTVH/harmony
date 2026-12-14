@@ -19,7 +19,9 @@ Other trusted clients ───────────────────�
 | `crates/core/` | Wire types, structured errors, common workspace restrictions, ordered permission decisions, and trusted launch policy. |
 | `crates/generic/` | Reusable infrastructure without policy: bounded I/O, encoding, Linux descriptor reopening, and short-lived subprocess capture. |
 | `crates/tools/<name>/` | One tool family per crate; the request contract, data access and tool behavior stay with the owner. |
-| `pi-package/extensions/` | Pi's flat registration directory. Extensions supply tool schemas, presentation and host lifecycle hooks. |
+| `pi-package/index.ts` | Package entry point. Composes extensions and registers one operator command. |
+| `pi-package/extensions/` | Feature adapters: tool schemas, presentation and host lifecycle hooks. |
+| `pi-package/src/commands/` | Operator-only subcommand routing and argument completion. |
 | `pi-package/src/transport/` | One-shot and session-based JSONL clients with their respective process lifetimes. |
 | `pi-package/src/interaction/` | Operator prompts, review pages, cancellation and session ownership. |
 | `pi-package/src/web/` | Shared display and provenance for external evidence. Feature-specific code stays with the adapter, such as `src/webfetch/`. |

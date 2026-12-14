@@ -75,7 +75,8 @@ Visual reads, web requests, patch writes and terminal operations cannot
 save an approval. Subsequent reviewed text and listings still go to the
 selected model only and are withheld from session history.
 
-Run `/harmony-permissions` to review and revoke a saved scope. Revocation
+Use `/harmony permissions list` to review saved scopes, or
+`/harmony permissions revoke` to select and confirm revocation. Revocation
 takes effect on the next use without restarting Pi and does not recall
 data already delivered. Pi stores these scopes, not file contents or
 question answers, in user-private files under `~/.pi/harmony/permissions/`.
