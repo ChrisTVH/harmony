@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { setTemporaryModel } from "./model-transition.ts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { physicalDestination, sameDestination, type Destination } from "../interaction/delivery.ts";
@@ -142,7 +143,7 @@ export function registerPrimaryGeneration(pi: ExtensionAPI): GenerationControl {
 				if (modelOverride || (thinking !== undefined && thinking !== nativeThinking)) {
 					recovery.record(nativeModel, model, nativeThinking, thinking);
 				}
-				if (modelOverride && !await pi.setModel(model)) throw new PrimaryGenerationError("Pi could not authenticate the requested model.");
+				if (modelOverride && !await setTemporaryModel(pi, ctx, model)) throw new PrimaryGenerationError("Pi could not authenticate the requested model.");
 				if (thinking !== undefined && thinking !== pi.getThinkingLevel()) pi.setThinkingLevel(thinking);
 				if (refusal(ctx)) throw new PrimaryGenerationError("Pi could not apply the requested model and thinking level exactly.");
 			} catch (error) {

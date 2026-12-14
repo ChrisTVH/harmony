@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { setTemporaryModel } from "./model-transition.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { modelIdentity } from "../interaction/delivery.ts";
@@ -66,7 +67,7 @@ export function generationRecovery(pi: ExtensionAPI): GenerationRecovery {
 			const modelChanged = recovery.native.identity !== recovery.temporary.identity;
 			if (current.identity !== recovery.native.identity) {
 				const model = ctx.modelRegistry.find(recovery.native.provider, recovery.native.id);
-				if (!model || reference(model)?.identity !== recovery.native.identity || !await pi.setModel(model) ||
+				if (!model || reference(model)?.identity !== recovery.native.identity || !await setTemporaryModel(pi, ctx, model) ||
 					reference(ctx.model)?.identity !== recovery.native.identity) {
 					throw new PrimaryGenerationError("Pi could not restore the previous primary model. No request was sent.");
 				}
