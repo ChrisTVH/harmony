@@ -62,7 +62,9 @@ fn params<T: serde::de::DeserializeOwned>(input: Option<Value>) -> Result<T, Err
 pub fn prepare(input: Option<Value>) -> Result<Value, Error> {
     enabled()?;
     let input: Input = params(input)?;
-    Ok(json!({"url":target::parse(&input.url)?.as_str()}))
+    let url = target::parse(&input.url)?;
+    harmony_core::permissions::LocalPolicy::load()?.reviewed("web.fetch", &[url.as_str()])?;
+    Ok(json!({"url":url.as_str()}))
 }
 
 #[derive(Default)]
@@ -75,7 +77,9 @@ impl Fetcher {
         enabled()?;
         self.pending = None;
         let input: FetchInput = params(input)?;
-        let document = transport::fetch(target::parse(&input.url)?)?;
+        let url = target::parse(&input.url)?;
+        harmony_core::permissions::LocalPolicy::load()?.reviewed("web.fetch", &[url.as_str()])?;
+        let document = transport::fetch(url)?;
         if input.complete {
             Ok(self.page(document, 0))
         } else {

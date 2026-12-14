@@ -58,6 +58,10 @@ impl<P: Provider> Search<P> {
         if query.is_empty() || query.len() > MAX_QUERY_BYTES {
             return Err(ErrorKind::InvalidRequest.into());
         }
+        harmony_core::permissions::LocalPolicy::load()
+            .map_err(|_| ErrorKind::InvalidPermissionPolicy)?
+            .reviewed("web.search", &[query])
+            .map_err(|_| ErrorKind::PermissionDenied)?;
         let mode = self
             .settings
             .mode

@@ -144,6 +144,26 @@ pub(crate) fn review_or_apply(
     approval: Option<&str>,
 ) -> Result<Outcome, Error> {
     let operations = parse_patch(patch_text)?;
+    let policy = harmony_core::permissions::LocalPolicy::load_workspace(Some(workspace))?;
+    for operation in &operations {
+        let mut paths = vec![operation.path.as_str()];
+        if let Action::Update { to: Some(to), .. } = &operation.action {
+            paths.push(to);
+        }
+        let mut resources = BTreeMap::new();
+        for path in paths {
+            validate_path(path).map_err(fs_error)?;
+            policy.workspace_path("read", path)?;
+            for (offset, _) in path.match_indices('/') {
+                resources.insert(&path[..offset], ());
+            }
+            resources.insert(path, ());
+        }
+        policy.reviewed_paths(
+            "patch.apply",
+            &resources.keys().copied().collect::<Vec<_>>(),
+        )?;
+    }
     let root = Root::open(workspace).map_err(fs_error)?;
     let mut plan = Plan::build(&root.reader(), operations)?;
     if let Some(formatter) = formatter {

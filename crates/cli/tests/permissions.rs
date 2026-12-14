@@ -1,0 +1,280 @@
+use serde_json::{Value, json};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+
+fn check(policy: &str, action: &str, resources: Value) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .env("HARMONY_PERMISSION_RULES", policy)
+        .env_remove("HARMONY_READ_ROOT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        child.stdin.take().unwrap(),
+        "{}",
+        json!({
+            "id": "review", "version": 1, "operation": "permissions.check",
+            "params": { "action": action, "resources": resources }
+        })
+    )
+    .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn operator_policy_restricts_but_cannot_waive_tool_approval() {
+    let rules = r#"{
+        "rules": [
+            {"action":"question","resource":"operator","effect":"ask"},
+            {"action":"web.*","resource":"*","effect":"allow"},
+            {"action":"patch.apply","resource":"private/*","effect":"deny"}
+        ],
+        "hard_deny": [{"action":"web.fetch","resource":"https://example.org/private/*","effect":"deny"}]
+    }"#;
+    assert_eq!(
+        check(rules, "question", json!(["operator"]))["result"]["effect"],
+        "ask"
+    );
+    assert_eq!(
+        check(rules, "web.search", json!(["test"]))["result"]["effect"],
+        "ask"
+    );
+    assert_eq!(
+        check(rules, "web.fetch", json!(["https://example.org/private/a"]))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        check(rules, "patch.apply", json!(["public/a", "private/a"]))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        check(rules, "other", json!(["resource"]))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        check(rules, "question", json!([]))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        check("bad", "question", json!(["operator"]))["error"]["code"],
+        "invalid_permission_policy"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn action_handlers_enforce_normalized_scope_without_network_or_mutations() {
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp =
+        Temp(std::env::temp_dir().join(format!("harmony-permissions-{}", std::process::id())));
+    std::fs::create_dir(&temp.0).unwrap();
+    let root = temp.0.as_path();
+    std::fs::create_dir(root.join("reserved")).unwrap();
+    std::fs::write(root.join("reserved/fixture.txt"), "reserved fixture").unwrap();
+    std::fs::write(root.join("visible.txt"), "visible fixture").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .current_dir(root)
+        .env(
+            "HARMONY_PERMISSION_RULES",
+            r#"{"rules":[
+            {"action":"read","resource":"reserved","effect":"deny"},
+            {"action":"patch.apply","resource":"planned.txt","effect":"deny"},
+            {"action":"web.fetch","resource":"https://example.org/","effect":"deny"},
+            {"action":"web.search","resource":"fixture","effect":"deny"}
+        ]}"#,
+        )
+        .env("HARMONY_APPLY_PATCH_TRUSTED", "1")
+        .env("HARMONY_APPLY_PATCH_ROOT", root)
+        .env("HARMONY_TERMINAL_TRUSTED", "1")
+        .env("HARMONY_TERMINAL_ROOT", root)
+        .env("HARMONY_WEBFETCH_ENABLED", "1")
+        .env_remove("HARMONY_REQUIRE_READ_ROOT")
+        .env_remove("HARMONY_READ_ROOT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let cases = [
+        ("read.file", json!({"path":"reserved/./fixture.txt"})),
+        ("read.file", json!({"path":"visible.txt"})),
+        ("fs.list", json!({"path":"."})),
+        ("fs.find", json!({"path":".","pattern":"*.txt"})),
+        (
+            "fs.grep",
+            json!({"path":".","pattern":"fixture","literal":true}),
+        ),
+        (
+            "patch.preview",
+            json!({"patchText":"*** Begin Patch\n*** Add File: planned.txt\n+planned\n*** End Patch\n"}),
+        ),
+        ("terminal.prepare", json!({"command":"printf harmless"})),
+        (
+            "webfetch.get",
+            json!({"url":"https://example.org/#ignored"}),
+        ),
+        ("websearch.query", json!({"query":" fixture "})),
+    ];
+    let count = cases.len();
+    for (i, (op, params)) in cases.into_iter().enumerate() {
+        writeln!(
+            input,
+            "{}",
+            json!({"id":i.to_string(),"version":1,"operation":op,"params":params})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let results: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(results.len(), count);
+    for i in [0, 5, 6, 7, 8] {
+        assert_eq!(
+            results[i]["error"]["code"], "permission_denied",
+            "{i}: {:?}",
+            results[i]
+        );
+    }
+    for result in &results[1..=4] {
+        assert_eq!(result["status"], "ok", "{result:?}");
+        assert!(result.to_string().contains("visible"));
+        assert!(!result.to_string().contains("reserved"));
+    }
+    assert!(!root.join("planned.txt").exists());
+
+    let mut sub = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .current_dir(root.join("reserved"))
+        .env_clear()
+        .env("HARMONY_READ_ROOT", root)
+        .env(
+            "HARMONY_PERMISSION_RULES",
+            r#"{"rules":[{"action":"read","resource":"reserved","effect":"deny"}]}"#,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        sub.stdin.take().unwrap(),
+        "{}",
+        json!({
+            "id":"normalized","version":1,"operation":"read.file","params":{"path":"fixture.txt"}
+        })
+    )
+    .unwrap();
+    let output = sub.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["error"]["code"], "permission_denied");
+}
+
+#[test]
+fn profiles_and_session_rules_are_ordered_and_unknown_profiles_fail_closed() {
+    let policy = r#"{
+        "profile":"primary",
+        "rules":[{"action":"read","resource":"*","effect":"deny"}],
+        "profiles":{"primary":[{"action":"read","resource":"guide.md","effect":"allow"}]},
+        "session":[{"action":"question","resource":"operator","effect":"ask"}],
+        "hard_deny":[{"action":"read","resource":"blocked.md","effect":"deny"}]
+    }"#;
+    assert_eq!(
+        check(policy, "read", json!(["guide.md"]))["result"]["effect"],
+        "allow"
+    );
+    assert_eq!(
+        check(policy, "read", json!(["blocked.md"]))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        check(policy, "question", json!(["operator"]))["result"]["effect"],
+        "ask"
+    );
+    assert_eq!(
+        check(r#"{"profile":"missing"}"#, "question", json!(["operator"]))["error"]["code"],
+        "invalid_permission_policy"
+    );
+}
+
+#[test]
+fn exact_saved_grants_settle_only_ask_and_managed_policy_can_forbid_replay() {
+    let project = std::env::current_dir().unwrap();
+    let mut policy = json!({
+        "profile":"primary",
+        "profiles":{"primary":[{"action":"question","resource":"operator","effect":"ask"}]},
+        "saved":[{"project":project,"profile":"primary","action":"question","resource":"operator"}]
+    });
+    let effect = |policy: &Value| {
+        check(&policy.to_string(), "question", json!(["operator"]))["result"]["effect"].clone()
+    };
+    assert_eq!(effect(&policy), "allow");
+    policy["no_save"] = json!([{"action":"question","resource":"operator","effect":"deny"}]);
+    assert_eq!(effect(&policy), "ask");
+    policy["no_save"] = json!([]);
+    policy["force_ask"] = json!([{"action":"question","resource":"operator","effect":"ask"}]);
+    assert_eq!(effect(&policy), "ask");
+    policy["force_ask"] = json!([]);
+    policy["hard_deny"] = json!([{"action":"question","resource":"operator","effect":"deny"}]);
+    assert_eq!(effect(&policy), "deny");
+    policy["hard_deny"] = json!([]);
+    policy["saved"][0]["project"] = json!("/nonmatching-harmony-project");
+    assert_eq!(effect(&policy), "ask");
+    policy["saved"] = json!([]);
+    assert_eq!(effect(&policy), "ask");
+}
+
+#[test]
+fn unknown_action_is_reported_with_layer_and_index() {
+    let policy = r#"{"hard_deny":[{"action":"read.file","resource":"*","effect":"deny"}]}"#;
+    let result = check(policy, "read", json!(["note.txt"]));
+    assert_eq!(result["error"]["code"], "invalid_permission_policy");
+    assert_eq!(
+        result["error"]["data"],
+        json!({"layer":"hard_deny","index":0})
+    );
+}
+
+#[test]
+fn question_grant_needs_the_runner_to_be_inside_its_configured_root() {
+    let here = std::env::current_dir().unwrap();
+    let policy = json!({
+        "profile":"primary",
+        "profiles":{"primary":[{"action":"question","resource":"operator","effect":"ask"}]},
+        "saved":[{"project":here,"profile":"primary","action":"question","resource":"operator"}]
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .current_dir(here.parent().unwrap())
+        .env("HARMONY_READ_ROOT", &here)
+        .env("HARMONY_PERMISSION_RULES", policy.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        child.stdin.take().unwrap(),
+        "{}",
+        json!({
+            "id":"question","version":1,"operation":"permissions.check",
+            "params":{"action":"question","resources":["operator"]}
+        })
+    )
+    .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["result"]["effect"], "ask");
+}

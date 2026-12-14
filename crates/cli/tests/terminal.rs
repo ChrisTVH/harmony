@@ -17,6 +17,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(enabled: bool) -> Self {
+        Self::with_policy(enabled, None)
+    }
+
+    fn with_policy(enabled: bool, policy: Option<&str>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "harmony-terminal-{}-{}",
@@ -24,7 +28,12 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_harmony"));
+        command.env_remove("HARMONY_PERMISSION_RULES");
+        if let Some(policy) = policy {
+            command.env("HARMONY_PERMISSION_RULES", policy);
+        }
+        let mut child = command
             .env("HARMONY_TERMINAL_TRUSTED", if enabled { "1" } else { "0" })
             .env("HARMONY_TERMINAL_ROOT", &root)
             .env("HARMONY_TEST_SECRET", "do-not-inherit")
@@ -200,4 +209,24 @@ fn prepared_terminal_commands_run_once_in_the_reviewed_directory() {
     assert_eq!(discarded["discarded"], true);
     let result = client.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
     assert_eq!(result["error"]["code"], "terminal_stale_review");
+}
+
+#[test]
+fn can_cancel_a_session_without_observing_its_output() {
+    let mut fixture = Fixture::with_policy(
+        true,
+        Some(r#"{"rules":[{"action":"terminal.observe","resource":"*","effect":"deny"}]}"#),
+    );
+    let started = fixture.exec(json!({"command":"printf fixture-output; sleep 15","wait_ms":100}));
+    assert_eq!(started["output_redacted"], true);
+    assert!(started.get("output").is_none());
+    let id = started["session_id"].as_str().unwrap();
+    assert_eq!(
+        fixture.input(json!({"session_id":id}))["error"]["code"],
+        "permission_denied"
+    );
+    let stopped = fixture.input(json!({"session_id":id,"action":"cancel","wait_ms":500}));
+    assert_eq!(stopped["state"], "cancelled");
+    assert_eq!(stopped["output_redacted"], true);
+    assert!(stopped.get("output").is_none());
 }

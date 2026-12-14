@@ -4,6 +4,8 @@ use serde_json::json;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
     InvalidRequest,
+    PermissionDenied,
+    InvalidPermissionPolicy,
     ProviderNotAvailable,
     SearchDisabled,
     RateLimited,
@@ -18,6 +20,14 @@ pub enum ErrorKind {
 impl ErrorKind {
     pub const fn public_error(self) -> (&'static str, &'static str) {
         match self {
+            Self::PermissionDenied => (
+                "permission_denied",
+                "Web search blocked by the local permission policy.",
+            ),
+            Self::InvalidPermissionPolicy => (
+                "invalid_permission_policy",
+                "Invalid local permission policy.",
+            ),
             Self::InvalidRequest => (
                 "invalid_request",
                 "Expected a non-empty search query of at most 2000 UTF-8 bytes and an optional provider ID.",

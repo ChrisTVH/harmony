@@ -103,7 +103,14 @@ impl Walk<'_> {
     }
 
     fn push_rule(&mut self, dir: &str) -> Result<(), Error> {
-        let file = match self.workspace.regular(&child(dir, ".gitignore")) {
+        let path = child(dir, ".gitignore");
+        if !self.workspace.visible(&path) {
+            return Err(Error::new(
+                "ignore_policy_unavailable",
+                "Cannot verify this tree's ignore rules under the local policy.",
+            ));
+        }
+        let file = match self.workspace.regular(&path) {
             Ok(file) => file,
             Err(error)
                 if matches!(
@@ -181,7 +188,10 @@ impl Walk<'_> {
                 continue;
             }
             let path = child(dir, name);
-            if path.len() <= MAX_PATH && self.permitted(&path, kind == FileType::Directory) {
+            if path.len() <= MAX_PATH
+                && self.workspace.visible(&path)
+                && self.permitted(&path, kind == FileType::Directory)
+            {
                 entries.push((name.to_owned(), kind));
             }
         }

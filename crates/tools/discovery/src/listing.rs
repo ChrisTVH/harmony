@@ -3,7 +3,10 @@ use harmony_core::Error;
 use rustix::fs::FileType;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 const MAX_ENTRIES_SCANNED: usize = 100_000;
 const MAX_PAGE: usize = 500;
@@ -38,11 +41,12 @@ pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
     let workspace = Workspace::open()?;
     let mut kept = BTreeMap::new();
     let mut skipped_non_utf8 = 0;
+    let deadline = Instant::now() + Duration::from_secs(2);
     for (index, entry) in workspace.directory(&path)?.enumerate() {
-        if index == MAX_ENTRIES_SCANNED {
+        if index == MAX_ENTRIES_SCANNED || Instant::now() >= deadline {
             return Err(Error::new(
                 "limit_exceeded",
-                "Directory exceeds the listing scan limit.",
+                "Directory exceeds the time or entry budget for an ordered listing.",
             ));
         }
         let entry = entry.map_err(denied)?;
@@ -58,6 +62,14 @@ pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
                 .as_deref()
                 .is_some_and(|cursor| name <= cursor)
         {
+            continue;
+        }
+        let resource = if path == "." {
+            name.to_owned()
+        } else {
+            format!("{path}/{name}")
+        };
+        if !workspace.visible_child(&resource) {
             continue;
         }
         let kind = match entry.file_type() {

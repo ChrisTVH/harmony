@@ -262,3 +262,23 @@ fn scoped_tools_require_a_project_and_share_credential_path_rules() {
         "sensitive_path"
     );
 }
+
+#[test]
+fn denied_ignore_rules_close_recursive_discovery() {
+    let root = Workspace::new();
+    fs::write(root.0.join(".gitignore"), "draft.txt\n").unwrap();
+    fs::write(root.0.join("draft.txt"), "fixture text\n").unwrap();
+    let policy = std::path::Path::new(
+        r#"{"rules":[{"action":"read","resource":".gitignore","effect":"deny"}]}"#,
+    );
+    for op in ["fs.find", "fs.grep"] {
+        let result = run_with_env(
+            &root.0,
+            op,
+            json!({"pattern":"draft"}),
+            &[("HARMONY_PERMISSION_RULES", policy)],
+        );
+        assert_eq!(result["error"]["code"], "ignore_policy_unavailable");
+        assert!(result.get("result").is_none());
+    }
+}

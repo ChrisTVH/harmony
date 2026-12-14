@@ -64,17 +64,32 @@ pub(crate) fn normalize(path: &str) -> Result<String, Error> {
     }
 }
 
-pub(crate) struct Workspace(OwnedFd);
+pub(crate) struct Workspace {
+    root: OwnedFd,
+    policy: harmony_core::permissions::LocalPolicy,
+}
 
 impl Workspace {
     pub(crate) fn open() -> Result<Self, Error> {
+        let policy = harmony_core::permissions::LocalPolicy::load_workspace(None)?;
         fs::open(
             ".",
             OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map(Self)
+        .map(|root| Self { root, policy })
         .map_err(denied)
+    }
+
+    pub(crate) fn visible(&self, path: &str) -> bool {
+        self.policy.workspace_path("discover", path).is_ok()
+            && self.policy.workspace_path("read", path).is_ok()
+    }
+
+    /// Call only for a child of a directory already opened through this workspace.
+    pub(crate) fn visible_child(&self, path: &str) -> bool {
+        self.policy.workspace_child("discover", path).is_ok()
+            && self.policy.workspace_child("read", path).is_ok()
     }
 
     pub(crate) fn directory(&self, path: &str) -> Result<fs::Dir, Error> {
@@ -83,8 +98,10 @@ impl Workspace {
     }
 
     pub(crate) fn open_entry(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
+        self.policy.workspace_path("discover", path)?;
+        self.policy.workspace_path("read", path)?;
         fs::openat2(
-            &self.0,
+            &self.root,
             path,
             flags | OFlags::CLOEXEC,
             Mode::empty(),

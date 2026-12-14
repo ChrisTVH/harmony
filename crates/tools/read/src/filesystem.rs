@@ -3,9 +3,12 @@ use std::{
     path::{Component, Path},
 };
 
-use harmony_core::Error;
+use harmony_core::{
+    Error,
+    permissions::{Effect, LocalPolicy},
+};
 use rustix::{
-    fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat2},
+    fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open as open_root, openat2},
     io::Errno,
 };
 
@@ -13,8 +16,16 @@ pub(super) fn open_file_error() -> Error {
     Error::new("read_failed", "Could not read the workspace file.")
 }
 
-pub(super) fn open_file<P: AsRef<Path>>(path: P) -> Result<File, Error> {
-    let path = path.as_ref();
+pub(super) fn open_file(path: &str, visual: bool) -> Result<File, Error> {
+    open(path, false, visual).map(|(file, _)| file)
+}
+
+pub(super) fn review_file(path: &str, visual: bool) -> Result<(File, String), Error> {
+    open(path, true, visual)
+}
+
+fn open(path: &str, review: bool, visual: bool) -> Result<(File, String), Error> {
+    let path = Path::new(path);
     if path.as_os_str().is_empty()
         || path.as_os_str().len() > 4096
         || !path
@@ -34,7 +45,22 @@ pub(super) fn open_file<P: AsRef<Path>>(path: P) -> Result<File, Error> {
             "Workspace policy blocks this file.",
         ));
     }
-    let root = open(
+    let resource = resource_name(path);
+    let policy = LocalPolicy::load_workspace(None)?;
+    if review {
+        if policy.read_review_effect(&resource, visual)? != Effect::Ask {
+            return Err(Error::new(
+                "read_review_not_required",
+                "An exact file review is not required by policy.",
+            ));
+        }
+    } else {
+        policy.workspace_path("read", &resource)?;
+        if visual {
+            policy.workspace_path("view", &resource)?;
+        }
+    }
+    let root = open_root(
         ".",
         OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
@@ -71,6 +97,26 @@ pub(super) fn open_file<P: AsRef<Path>>(path: P) -> Result<File, Error> {
         ));
     }
     harmony_generic::io::descriptor::reopen_readable(&inode, false)
-        .map(File::from)
+        .map(|fd| (File::from(fd), resource))
         .map_err(|_| open_file_error())
+}
+
+fn resource_name(path: &Path) -> String {
+    let resource = path
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(value) => value.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    if resource.is_empty() {
+        ".".to_owned()
+    } else {
+        resource
+    }
+}
+
+pub(super) fn check_implicit_view(path: &str) -> Result<(), Error> {
+    LocalPolicy::load_workspace(None)?.workspace_path("view", &resource_name(Path::new(path)))
 }

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+pub mod permissions;
 pub mod workspace;
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -11,6 +12,8 @@ pub struct Request {
     pub version: u32,
     pub operation: String,
     pub params: Option<serde_json::Value>,
+    #[serde(default)]
+    pub require_policy: bool,
 }
 
 #[derive(Serialize)]

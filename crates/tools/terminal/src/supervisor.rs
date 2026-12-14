@@ -21,7 +21,6 @@ const RETENTION: Duration = Duration::from_secs(60);
 const MAX_PROCESSES: usize = 8;
 const MAX_RETAINED: usize = 32;
 const MAX_PREPARED: usize = 8;
-const REVIEW_LIFETIME: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +68,6 @@ struct Prepared {
     wait: Duration,
     timeout: Duration,
     tty: bool,
-    expires: Instant,
 }
 
 enum Call {
@@ -176,8 +174,6 @@ impl State {
     }
 
     fn tick(&mut self) {
-        let now = Instant::now();
-        self.prepared.retain(|_, review| now < review.expires);
         for process in self.sessions.values_mut() {
             process.tick();
         }
@@ -193,9 +189,6 @@ impl State {
             }
             Call::ExecPrepared(ticket) => {
                 let review = self.prepared.remove(&ticket.ticket).ok_or_else(stale)?;
-                if Instant::now() >= review.expires {
-                    return Err(stale());
-                }
                 let (id, wait) = self.start(review)?;
                 (id, wait, 0, 0, "none")
             }
@@ -207,12 +200,19 @@ impl State {
             }
             Call::Input(request) => self.input(request)?,
         };
+        let can_observe = harmony_core::permissions::LocalPolicy::load()?
+            .unprompted("terminal.observe", &[id.as_str()])
+            .is_ok();
         let until = Instant::now() + wait;
         loop {
             self.tick();
             let session = self.sessions.get_mut(&id).ok_or_else(unknown)?;
             if session.finished.is_some() || Instant::now() >= until {
-                return Ok(session.snapshot(&id, accepted, before, input_status));
+                return Ok(if can_observe {
+                    session.snapshot(&id, accepted, before, input_status)
+                } else {
+                    session.redacted_status(&id)
+                });
             }
             thread::sleep(TICK.min(until.saturating_duration_since(Instant::now())));
         }
@@ -242,6 +242,8 @@ impl State {
             .workdir
             .as_deref()
             .unwrap_or_else(|| std::path::Path::new("."));
+        harmony_core::permissions::LocalPolicy::load()?
+            .reviewed("terminal.exec", &[&request.command])?;
         let cwd = self.root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))?;
         Ok(Prepared {
             command: request.command,
@@ -250,7 +252,6 @@ impl State {
             wait,
             timeout: Duration::from_millis(timeout),
             tty: request.tty,
-            expires: Instant::now() + REVIEW_LIFETIME,
         })
     }
 
@@ -282,6 +283,8 @@ impl State {
     }
 
     fn start(&mut self, review: Prepared) -> std::result::Result<(String, Duration), Error> {
+        harmony_core::permissions::LocalPolicy::load()?
+            .reviewed("terminal.exec", &[&review.command])?;
         if !self.root.still_current(&review.cwd) {
             return Err(stale());
         }
@@ -330,6 +333,17 @@ impl State {
             .sessions
             .get_mut(&request.session_id)
             .ok_or_else(unknown)?;
+        let policy = harmony_core::permissions::LocalPolicy::load()?;
+        let resource = &[request.session_id.as_str()];
+        match request.action {
+            Action::Cancel => policy.unprompted("terminal.cancel", resource)?,
+            _ => {
+                policy.unprompted("terminal.observe", resource)?;
+                if request.action != Action::Send || !request.chars.is_empty() {
+                    policy.reviewed("terminal.input", resource)?;
+                }
+            }
+        }
         let before = session.input_total();
         let (accepted, input_status) = match request.action {
             Action::Cancel => {
@@ -384,6 +398,6 @@ fn unknown() -> Error {
 fn stale() -> Error {
     Error::new(
         "terminal_stale_review",
-        "The approved working directory or review changed or expired; review again before starting.",
+        "The reviewed working directory changed or the review is no longer pending; review again before starting.",
     )
 }

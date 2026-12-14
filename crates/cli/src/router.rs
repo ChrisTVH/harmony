@@ -26,12 +26,14 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 19] = [
+    const OPERATIONS: [Operation<P>; 23] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
                 let operations = Self::OPERATIONS.map(|operation| operation.capability);
-                Ok(json!({"protocol_version": PROTOCOL_VERSION, "operations": operations}))
+                Ok(
+                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations, "terminal_review_lifetime": "connection", "permission_enforcement": "backend-v1"}),
+                )
             },
         },
         Operation {
@@ -116,6 +118,26 @@ impl<P: Provider> Router<P> {
             capability: harmony_discovery::GREP,
             handler: |_, params| harmony_discovery::grep(params),
         },
+        Operation {
+            capability: Capability {
+                operation: "permissions.check",
+                summary: "Evaluate the local primary Pi policy; does not authorize an operation.",
+                permissions: &[],
+            },
+            handler: |_, params| check_permission(params),
+        },
+        Operation {
+            capability: harmony_read::PREPARE,
+            handler: |router, params| router.reader.prepare(params),
+        },
+        Operation {
+            capability: harmony_read::APPROVE,
+            handler: |router, params| router.reader.approve(params),
+        },
+        Operation {
+            capability: harmony_read::CONTINUE,
+            handler: |router, params| router.reader.continue_image(params),
+        },
     ];
 
     pub(crate) fn new(
@@ -138,6 +160,11 @@ impl<P: Provider> Router<P> {
                 "unsupported_version",
                 "Unsupported protocol version.",
             ))
+        } else if request.require_policy && std::env::var_os("HARMONY_PERMISSION_RULES").is_none() {
+            Err(Error::new(
+                "permission_policy_required",
+                "A local policy is required for this request.",
+            ))
         } else if (request.operation == harmony_patch::apply::CAPABILITY.operation
             || request.operation.starts_with("terminal."))
             && request.id.len() > 256
@@ -147,7 +174,7 @@ impl<P: Provider> Router<P> {
                 "invalid_request",
                 "Mutation and terminal IDs must be at most 256 UTF-8 bytes.",
             ))
-        } else if (request.operation == harmony_read::CAPABILITY.operation
+        } else if (request.operation.starts_with("read.")
             || request.operation.starts_with("webfetch."))
             && request.id.len() > 256
         {
@@ -186,7 +213,8 @@ impl<P: Provider> Router<P> {
 
 fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -> bool {
     let patch = matches!(operation, "patch.preview" | "apply_patch");
-    let read = matches!(operation, "read.file" | "fs.list" | "fs.find" | "fs.grep");
+    let read =
+        operation.starts_with("read.") || matches!(operation, "fs.list" | "fs.find" | "fs.grep");
     if !(patch || read) || std::env::var("HARMONY_REQUIRE_READ_ROOT").as_deref() != Ok("1") {
         return true;
     }
@@ -221,4 +249,12 @@ fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -
             || patch_root
                 .and_then(|path| path.canonicalize().ok())
                 .is_some_and(|path| within(&path)))
+}
+
+fn check_permission(params: Option<Value>) -> Result<Value, Error> {
+    use harmony_core::permissions::{Check, LocalPolicy};
+    let input: Check = serde_json::from_value(params.unwrap_or(Value::Null))
+        .map_err(|_| Error::new("invalid_request", "Invalid permission check."))?;
+    let effect = LocalPolicy::load()?.effect(&input.action, &input.resources);
+    Ok(json!({"effect": effect}))
 }

@@ -283,6 +283,22 @@ impl Process {
         self.pending_input.clear();
     }
 
+    fn state(&self) -> &'static str {
+        match (self.reason, self.finished) {
+            (Some(reason), Some(_)) => reason,
+            (Some(_), None) => "stopping",
+            _ => "running",
+        }
+    }
+
+    pub(super) fn redacted_status(&self, session_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "session_id": session_id,
+            "state": self.state(),
+            "output_redacted": true,
+        })
+    }
+
     pub(super) fn snapshot(
         &mut self,
         session_id: &str,
@@ -321,11 +337,7 @@ impl Process {
         };
         serde_json::json!({
             "session_id": session_id,
-            "state": match (self.reason, self.finished) {
-                (Some(reason), Some(_)) => reason,
-                (Some(_), None) => "stopping",
-                _ => "running",
-            },
+            "state": self.state(),
             "exit_code": self.exit.as_ref().and_then(ExitStatus::code),
             "signal": self.exit.as_ref().and_then(ExitStatusExt::signal),
             "output": String::from_utf8_lossy(&output),
