@@ -49,3 +49,35 @@ Keep Rust unit tests in their owning crate and public CLI contract tests
 under `crates/cli/tests/`. Put standalone Rust test binaries under
 `crates/cli/examples/fixtures/` and register each as a Cargo example, not
 an installed command. Test observable outcomes, not help-text wording.
+
+## TypeScript checks for the Pi package
+
+Run from `pi-package/` with Bun:
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bunx tsc --noEmit
+bun test
+```
+
+The compiler checks the adapter, extensions, and test fixtures. The local
+TypeBox development version matches Pi 1.10.0 so fixtures and the Pi API
+share the same schema types. For the
+Pi integration tests, use the installed Pi CLI and the local Rust build
+as described above.
+
+### Dependency declaration compatibility
+
+The Bun lockfile applies two version-specific declaration patches from
+`pi-package/patches/`. Neither patch changes executable dependency code.
+
+- Pi 1.10.0 references the unavailable `path.PlatformPath` alias. Its
+  declaration now requires only the three path members its implementation
+  uses: `sep`, `isAbsolute`, and `relative`.
+- Gaxios 7.3.1 checks its instance method against Bun's entire global
+  `fetch` object, which also has `preconnect`. The declaration now checks
+  the call parameters and return type, without claiming that static member
+  exists on the method.
+
+When upgrading either package, test a clean install without its patch.
+Remove the patch only after the strict check and Pi integration tests pass.

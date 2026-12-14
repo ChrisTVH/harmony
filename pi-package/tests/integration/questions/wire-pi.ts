@@ -13,11 +13,13 @@ export default function (pi: ExtensionAPI): void {
 		parameters: Type.Object({}),
 		async execute() {
 			console.log("FIXTURE_SIBLING_EXECUTED");
-			return { content: [{ type: "text", text: "Sibling executed" }] };
+			return { content: [{ type: "text", text: "Sibling executed" }], details: {} };
 		},
 	});
+	const origin = process.env.HARMONY_FIXTURE_ORIGIN;
+	if (!origin) throw new Error("Missing fixture origin.");
 	pi.registerProvider("harmony-question-fixture", {
-		baseUrl: process.env.HARMONY_FIXTURE_ORIGIN!,
+		baseUrl: origin,
 		apiKey: "fixture", api: "openai-completions",
 		models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 }],

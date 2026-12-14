@@ -1,0 +1,13 @@
+diff --git a/dist/core/tools/find.d.ts b/dist/core/tools/find.d.ts
+index 988c216c21d9106924d65a89bef932ceb3101377..0ef57cebe52a509956b4018b422b6fe186aa2bf5 100644
+--- a/dist/core/tools/find.d.ts
++++ b/dist/core/tools/find.d.ts
+@@ -4,7 +4,7 @@ import type { ToolDefinition } from "../extensions/types.ts";
+ import { type TypeBoxAgentTool } from "./tool-definition-wrapper.ts";
+ import { type TruncationResult } from "./truncate.ts";
+ /** Relativize a find result against the search root and normalize it to posix separators. */
+-export declare function relativizeFindResultPath(resultPath: string, searchPath: string, pathModule?: path.PlatformPath): string;
++export declare function relativizeFindResultPath(resultPath: string, searchPath: string, pathModule?: Pick<typeof path, "sep" | "isAbsolute" | "relative">): string;
+ declare const findSchema: Type.TObject<{
+     pattern: Type.TString;
+     path: Type.TOptional<Type.TString>;

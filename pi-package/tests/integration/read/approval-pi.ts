@@ -1,15 +1,16 @@
+import { captureTool, type FixtureTool, fixtureModel, registeredTool, toolContext } from "../../fixtures/pi.ts";
 // Run in a disposable Pi workspace with a matching Harmony binary.
 import assert from "node:assert/strict";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
 import installRead from "../../../extensions/read.ts";
 import { registerQuestion } from "../../../extensions/question.ts";
 
 export default function (pi: ExtensionAPI): void {
-	const tools = new Map<string, ToolDefinition>();
-	const register = { on: pi.on.bind(pi), registerTool(tool: ToolDefinition) { tools.set(tool.name, tool); } } as ExtensionAPI;
+	const tools = new Map<string, FixtureTool>();
+	const register: ExtensionAPI = { ...pi, registerTool(tool) { tools.set(tool.name, captureTool(tool)); } };
 	installRead(register);
 	registerQuestion(register);
 	pi.on("session_start", async (_event, ctx) => {
@@ -26,17 +27,15 @@ export default function (pi: ExtensionAPI): void {
 			let mode: "reject" | "approve" | "change" = "reject";
 			let dialogs = 0;
 			let confirms = 0;
-			const operator = {
-				...ctx,
+			const operator = toolContext(ctx, {
 				hasUI: true,
-				model: { id: "approved-text", provider: "fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", input: ["text"] },
+				model: fixtureModel("approved-text", ["text"]),
 				ui: {
 					...ctx.ui,
-					async confirm() { confirms++; return "invalid confirmation"; },
-					async select(title: string, options: string[], opts: { timeout?: number; blockedKind: string }) {
+					async select(title: string, options: string[], opts?: { timeout?: number; blockedKind?: string }) {
 						dialogs++;
-						assert.equal(opts.timeout, undefined);
-						assert.equal(opts.blockedKind, "permission");
+						assert.equal(opts?.timeout, undefined);
+						assert.equal(opts?.blockedKind, "permission");
 						assert.doesNotMatch(title, /apricot fixture|changed after review/);
 						if (mode === "reject") return "Cancel";
 						if (options.includes("Next page")) return "Next page";
@@ -45,8 +44,10 @@ export default function (pi: ExtensionAPI): void {
 						return "Read this file once";
 					},
 				},
-			} as unknown as ExtensionContext;
-			const read = (context = operator) => tools.get("harmony_read")!.execute("file", { path:"read-approval-fixture.txt", limit:1 }, undefined, undefined, context);
+			});
+			// Inject a malformed runtime reply across the otherwise typed Pi UI boundary.
+			Object.defineProperty(operator.ui, "confirm", { value: async () => { confirms++; return "invalid confirmation"; } });
+			const read = (context = operator) => registeredTool(tools, "harmony_read").execute("file", { path:"read-approval-fixture.txt", limit:1 }, undefined, undefined, context);
 			await assert.rejects(read({ ...operator, hasUI: false }), /permission_required/);
 			assert.equal(dialogs, 0);
 			await assert.rejects(read(), /read declined/);
@@ -60,7 +61,7 @@ export default function (pi: ExtensionAPI): void {
 			await assert.rejects(read(), /stale_read_review/);
 
 			const before = dialogs;
-			const result = await tools.get("harmony_ask_question")!.execute("question", {question:"Which colour?", options:["Red","Blue"]}, undefined, undefined, operator);
+			const result = await registeredTool(tools, "harmony_ask_question").execute("question", {question:"Which colour?", options:["Red","Blue"]}, undefined, undefined, operator);
 			assert.deepEqual(result.details, {status:"cancelled"});
 			assert.equal(confirms, 1);
 			assert.equal(dialogs, before, "malformed consent must not open a questionnaire");

@@ -1,28 +1,27 @@
+import { terminalEvents, captureTool, type FixtureTool, checked, registeredTool, toolContext } from "../../fixtures/pi.ts";
+import { Type } from "typebox";
 import assert from "node:assert/strict";
 import { mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import terminal from "../../../extensions/terminal.ts";
 
+const Output = Type.Object({ output: Type.String() });
+const Session = Type.Object({ state: Type.String(), session_id: Type.String() });
+const OutputPage = Type.Object({ session_id: Type.String(), output: Type.String(), more_output: Type.Boolean() });
+
 export default function (pi: ExtensionAPI) {
-	const tools = new Map<string, ToolDefinition>();
-	const cleanup: (() => Promise<void>)[] = [];
+	const tools = new Map<string, FixtureTool>();
+	const events = terminalEvents(pi);
 	terminal({
-		registerTool(tool: ToolDefinition) {
-			tools.set(tool.name, tool);
+		...events.api,
+		registerTool(tool) {
+			tools.set(tool.name, captureTool(tool));
 			pi.registerTool(tool);
 		},
-		on(event: string, callback: () => Promise<void>) {
-			if (event === "session_shutdown") {
-				cleanup.push(callback);
-				pi.on("session_shutdown", callback);
-			} else if (event === "session_tree") {
-				cleanup.push(callback);
-				pi.on("session_tree", callback);
-			} else throw new Error("Unexpected terminal lifecycle hook.");
-		},
-	} as ExtensionAPI);
-	pi.on("session_start", async (_event, ctx) => {
+	});
+	pi.on("session_start", async (_event, base) => {
+		const ctx = toolContext(base);
 		try {
 			if (process.env.HARMONY_TERMINAL_TRUSTED !== "1") {
 				assert.equal(tools.size, 0);
@@ -41,9 +40,9 @@ export default function (pi: ExtensionAPI) {
 					if (choice === "Allow exactly this action") beforeAccept?.();
 					return choice;
 				} },
-			} as ExtensionContext;
-			const exec = (params: object, context = operator) => tools.get("harmony_exec_command")!.execute("test", params, undefined, undefined, context);
-			const input = (params: object) => tools.get("harmony_write_stdin")!.execute("input", params, undefined, undefined, operator);
+			};
+			const exec = (params: object, context = operator) => registeredTool(tools, "harmony_exec_command").execute("test", params, undefined, undefined, context);
+			const input = (params: object) => registeredTool(tools, "harmony_write_stdin").execute("input", params, undefined, undefined, operator);
 			if (process.env.HARMONY_TEST_STALE_TERMINAL === "1") {
 				await assert.rejects(exec({ command: "printf NOT_STARTED" }), /matching build/);
 				assert.equal(reviews.length, 0);
@@ -74,36 +73,36 @@ export default function (pi: ExtensionAPI) {
 			assert.match(quotedReview, /;\\n/);
 			assert.match(quotedReview, /Shell: \/bin\/bash/);
 			const bash = await exec({ command: 'values=(one two); [[ ${values[1]} == two ]] && printf BASH_OK', waitMs: 300 });
-			assert.equal((bash.details as { output: string }).output, "BASH_OK");
+			assert.equal(checked(Output, bash.details).output, "BASH_OK");
 			const posix = await exec({ command: "printf SH_OK", shell: "sh", waitMs: 300 });
-			assert.equal((posix.details as { output: string }).output, "SH_OK");
+			assert.equal(checked(Output, posix.details).output, "SH_OK");
 			assert.match(reviews.at(-1) ?? "", /Shell: \/bin\/sh|quoted/);
 			const paging = await exec({ command: "printf '%020000d' 0", waitMs: 300 });
-			const first = paging.details as { session_id: string; output: string; more_output: boolean };
+			const first = checked(OutputPage, paging.details);
 			assert.equal(first.more_output, true);
 			let length = first.output.length;
 			let more: boolean = first.more_output;
 			while (more) {
-				const page = (await input({ sessionId: first.session_id, waitMs: 300 })).details as typeof first;
+				const page = checked(OutputPage, (await input({ sessionId: first.session_id, waitMs: 300 })).details);
 				length += page.output.length;
 				more = page.more_output;
 			}
 			assert.equal(length, 20_000);
 			async function settle(snapshot: unknown, desired: string) {
-				let state = snapshot as { state: string; session_id: string };
+				let state = checked(Session, snapshot);
 				for (let i = 0; i < 12 && state.state !== desired; i++) {
-					state = (await input({ sessionId: state.session_id, waitMs: 100 })).details as typeof state;
+					state = checked(Session, (await input({ sessionId: state.session_id, waitMs: 100 })).details);
 				}
 				assert.equal(state.state, desired);
 			}
 			const timed = await exec({ command: "sleep 20", timeoutMs: 150, waitMs: 10 });
 			await settle(timed.details, "timed_out");
 			const cancellable = await exec({ command: "sleep 20", waitMs: 10 });
-			const cancelled = await input({ sessionId: (cancellable.details as { session_id: string }).session_id, action: "cancel", waitMs: 100 });
+			const cancelled = await input({ sessionId: checked(Session, cancellable.details).session_id, action: "cancel", waitMs: 100 });
 			await settle(cancelled.details, "cancelled");
 
 			const processResult = await exec({ command: "IFS= read -r line; printf 'received:%s' \"$line\"; exit 7", tty: true });
-			const result = processResult.details as { session_id: string; state: string };
+			const result = checked(Session, processResult.details);
 			assert.equal(result.state, "running");
 			const reviewCount = reviews.length;
 			await input({ sessionId: result.session_id, waitMs: 0 });
@@ -113,20 +112,20 @@ export default function (pi: ExtensionAPI) {
 			approve = true;
 			const done = await input({ sessionId: result.session_id, chars: "from Pi\n", waitMs: 500 });
 			assert.match(JSON.stringify(done.details), /received:from Pi/);
-			assert.equal((done.details as { exit_code: number }).exit_code, 7);
+			assert.equal(checked(Type.Object({ exit_code: Type.Number() }), done.details).exit_code, 7);
 			await assert.rejects(input({ sessionId: "wrong-session" }), /terminal_session_not_found/);
 			const running = await exec({ command: "echo $$; sleep 30", waitMs: 200 });
-			const pid = Number((running.details as { output: string }).output.trim());
+			const pid = Number(checked(Output, running.details).output.trim());
 			assert.ok(pid > 1);
-			await cleanup[1]();
+			await events.tree(ctx);
 			assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-			await assert.rejects(input({ sessionId: (running.details as { session_id: string }).session_id }), /Pi branch/);
-			assert.equal((await exec({ command: "printf NEW_BRANCH", waitMs: 300 })).details.output, "NEW_BRANCH");
-			await cleanup[0]();
+			await assert.rejects(input({ sessionId: checked(Type.Object({ session_id: Type.String() }), running.details).session_id }), /Pi branch/);
+			assert.equal(checked(Output, (await exec({ command: "printf NEW_BRANCH", waitMs: 300 })).details).output, "NEW_BRANCH");
+			await events.shutdown(ctx);
 			console.log("Base Pi → Harmony: approval, PTY input, result and session cleanup OK");
 			process.exit(0);
 		} catch (error) {
-			await Promise.all(cleanup.map(close => close()));
+			await events.shutdown(ctx);
 			console.error(error);
 			process.exit(1);
 		}

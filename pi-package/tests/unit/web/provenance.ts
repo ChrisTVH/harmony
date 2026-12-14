@@ -14,9 +14,10 @@ test("preserves source labels in the provider projection without modifying histo
 	const projected = annotateWebContext(original);
 	assert.ok(projected);
 	const restored = projected[1];
-	assert.equal(restored.role, "toolResult");
-	assert.equal(restored.content[0]?.type, "text");
-	assert.equal(restored.content[0]?.text, WEB_CONTEXT_NOTE);
+	assert.ok(restored?.role === "toolResult");
+	const note = restored.content[0];
+	assert.ok(note?.type === "text");
+	assert.equal(note.text, WEB_CONTEXT_NOTE);
 	for (const item of projected.slice(2,4)) {
 		assert.ok(item.role === "branchSummary" || item.role === "compactionSummary");
 		assert.match(item.summary, /^\[Harmony provenance\]/u);
@@ -25,6 +26,10 @@ test("preserves source labels in the provider projection without modifying histo
 	assert.strictEqual(projected[0], original[0]);
 	assert.strictEqual(projected[4], original[4]);
 	assert.equal(annotateWebContext(projected), undefined);
-	assert.equal(original[2].summary, "Boundary notes");
-	assert.equal(original[1].content.length, 1);
+	const summary = original[2];
+	const web = original[1];
+	assert.ok(summary?.role === "compactionSummary");
+	assert.ok(web?.role === "toolResult");
+	assert.equal(summary.summary, "Boundary notes");
+	assert.equal(web.content.length, 1);
 });

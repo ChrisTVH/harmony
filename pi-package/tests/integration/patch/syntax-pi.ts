@@ -1,20 +1,23 @@
+import { registeredTool, captureTool, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
 import assert from "node:assert/strict";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import patch from "../../../extensions/patch.ts";
 import { HarmonyError } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
-	const tools = new Map<string, ToolDefinition>();
+	const tools = new Map<string, FixtureTool>();
 	patch({
-		registerTool(tool: ToolDefinition) {
-			tools.set(tool.name, tool);
+		...pi,
+		registerTool(tool) {
+			tools.set(tool.name, captureTool(tool));
 			pi.registerTool(tool);
 		},
-	} as ExtensionAPI);
-	pi.on("session_start", async (_event, ctx) => {
+	});
+	pi.on("session_start", async (_event, base) => {
+		const ctx = toolContext(base);
 		try {
 			assert.deepEqual([...tools.keys()], ["harmony_check_patch_syntax"]);
-			const tool = tools.get("harmony_check_patch_syntax")!;
+			const tool = registeredTool(tools, "harmony_check_patch_syntax");
 			const call = (patchText: string, id = "patch-test") => tool.execute(id, { patchText }, undefined, undefined, ctx);
 			const result = await call("*** Begin Patch\n*** Delete File: nonexistent-target.txt\n*** End Patch");
 			assert.deepEqual(result.details, { operations: [{ kind: "delete", path: "nonexistent-target.txt", line: 2 }] });

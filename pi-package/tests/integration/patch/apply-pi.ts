@@ -1,20 +1,23 @@
+import { Type } from "typebox";
+import { checked, captureTool, type FixtureTool, registeredTool, toolContext } from "../../fixtures/pi.ts";
 // Explicitly load in an isolated base Pi session; no model or external provider.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import patch from "../../../extensions/patch.ts";
 import status from "../../../extensions/status.ts";
 import websearch from "../../../extensions/websearch.ts";
 import { HarmonyError, request } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
-	const tools = new Map<string, ToolDefinition>();
-	const register = { registerTool(tool: ToolDefinition) { tools.set(tool.name, tool); pi.registerTool(tool); } } as ExtensionAPI;
+	const tools = new Map<string, FixtureTool>();
+	const register: ExtensionAPI = { ...pi, registerTool(tool) { tools.set(tool.name, captureTool(tool)); pi.registerTool(tool); } };
 	status(register);
 	websearch(register);
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", async (_event, base) => {
+		const ctx = toolContext(base);
 		const workspace = await mkdtemp(join(tmpdir(), "harmony-pi-patch-"));
 		const oldRoot = process.env.HARMONY_APPLY_PATCH_ROOT;
 		const oldTrusted = process.env.HARMONY_APPLY_PATCH_TRUSTED;
@@ -35,8 +38,9 @@ export default function (pi: ExtensionAPI) {
 					return options.includes("Next page") ? "Next page" : answer;
 				} },
 			};
-			const run = (patchText: string) => tools.get("harmony_apply_patch")!.execute("patch", { patchText }, undefined, undefined, interactive);
-			const config = await request("capabilities", ctx.cwd) as { operations: Array<{operation: string; permissions: string[]}> };
+			const run = (patchText: string) => registeredTool(tools, "harmony_apply_patch").execute("patch", { patchText }, undefined, undefined, interactive);
+			const config = checked(Type.Object({ operations: Type.Array(Type.Object({ operation: Type.String(), permissions: Type.Array(Type.String()) })) }),
+				await request("capabilities", ctx.cwd));
 			assert.deepEqual(config.operations.find((item) => item.operation === "apply_patch")?.permissions, ["write"]);
 			const plan = "*** Begin Patch\n*** Update File: note.txt\n@@\n-old\n+new\n*** End Patch";
 			await writeFile(join(workspace, "note.txt"), "old\r\n");
@@ -44,27 +48,31 @@ export default function (pi: ExtensionAPI) {
 			await assert.rejects(run(plan), (error) => error instanceof HarmonyError && error.code === "permission_denied");
 			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "old\r\n");
 			process.env.HARMONY_APPLY_PATCH_TRUSTED = "1";
-			const preview = await tools.get("harmony_preview_patch")!.execute("review", { patchText: plan }, undefined, undefined, ctx);
-			assert.match((preview.content[0] as {text:string}).text, /-old/);
+			const preview = await registeredTool(tools, "harmony_preview_patch").execute("review", { patchText: plan }, undefined, undefined, ctx);
+			const previewText = preview.content[0];
+			assert.ok(previewText?.type === "text");
+			assert.match(previewText.text, /-old/);
 			await assert.rejects(run(plan), /not approved/);
 			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "old\r\n");
 			answer = "Apply exactly this plan";
-			const applied = (await run(plan)).details as { changes: unknown[]; diffs: Array<{diff:string}> };
+			const applied = checked(Type.Object({ changes: Type.Array(Type.Unknown()), diffs: Type.Array(Type.Object({ diff: Type.String() })) }), (await run(plan)).details);
 			assert.deepEqual(applied.changes, [{ kind: "updated", path: "note.txt" }]);
 			assert.equal(applied.diffs.length, 1);
 			assert.match(pages.join("\n"), /\+new/);
 			assert.deepEqual(await readdir(workspace), ["note.txt"]);
 			assert.equal(await readFile(join(workspace, "note.txt"), "utf8"), "new\r\n");
 			const nested = "*** Begin Patch\n*** Add File: docs/examples/intro.txt\n+hello\n*** End Patch";
-			const nestedPreview = await tools.get("harmony_preview_patch")!.execute("review", { patchText: nested }, undefined, undefined, ctx);
-			assert.match((nestedPreview.content[0] as { text: string }).text, /create directory "docs\/examples"/);
+			const nestedPreview = await registeredTool(tools, "harmony_preview_patch").execute("review", { patchText: nested }, undefined, undefined, ctx);
+			const nestedText = nestedPreview.content[0];
+			assert.ok(nestedText?.type === "text");
+			assert.match(nestedText.text, /create directory "docs\/examples"/);
 			assert.deepEqual(await readdir(workspace), ["note.txt"]);
 			answer = "Cancel";
 			await assert.rejects(run(nested), /not approved/);
 			assert.deepEqual(await readdir(workspace), ["note.txt"]);
 			answer = "Apply exactly this plan";
 			pages.length = 0;
-			const nestedResult = (await run(nested)).details as { changes: unknown[] };
+			const nestedResult = checked(Type.Object({ changes: Type.Array(Type.Unknown()) }), (await run(nested)).details);
 			assert.deepEqual(nestedResult.changes, [
 				{ kind: "created_directory", path: "docs" },
 				{ kind: "created_directory", path: "docs/examples" },
@@ -72,9 +80,9 @@ export default function (pi: ExtensionAPI) {
 			]);
 			assert.match(pages.join("\n"), /create directory "docs\/examples"/);
 			assert.equal(await readFile(join(workspace, "docs/examples/intro.txt"), "utf8"), "hello\n");
-			const ready = await tools.get("harmony_status")!.execute("status", {}, undefined, undefined, ctx);
-			assert.equal((ready.details as { ready: boolean }).ready, true);
-			await assert.rejects(tools.get("harmony_websearch")!.execute("search", { query: "fixture" }, undefined, undefined, ctx),
+			const ready = await registeredTool(tools, "harmony_status").execute("status", {}, undefined, undefined, ctx);
+			assert.equal(checked(Type.Object({ ready: Type.Boolean() }), ready.details).ready, true);
+			await assert.rejects(registeredTool(tools, "harmony_websearch").execute("search", { query: "fixture" }, undefined, undefined, ctx),
 				(error) => error instanceof HarmonyError && error.code === "search_disabled");
 			console.log("Base Pi → Harmony apply_patch: discovery, denied, authorized change, status and search compatibility OK");
 			exit = 0;

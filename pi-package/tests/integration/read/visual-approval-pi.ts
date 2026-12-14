@@ -1,19 +1,20 @@
+import { captureTool, type FixtureTool, fixtureModel, toolContext } from "../../fixtures/pi.ts";
 // Run in a disposable workspace through Pi base using a matching Harmony binary.
 import assert from "node:assert/strict";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
 import { registerVisualRead } from "../../../src/read/visual.ts";
 import { testPng } from "../../fixtures/read/png.ts";
 import { testPdf } from "../../fixtures/read/pdf.ts";
 
 export default function (pi: ExtensionAPI): void {
-	let tool: ToolDefinition | undefined;
+	let tool: FixtureTool | undefined;
 	registerVisualRead({
-		on: pi.on.bind(pi),
-		registerTool(definition: ToolDefinition) { tool = definition; },
-	} as ExtensionAPI);
+		...pi,
+		registerTool(definition) { tool = captureTool(definition); },
+	});
 	pi.on("session_start", async (_event, ctx) => {
 		const fixture = "visual-approval-fixture.png";
 		const pdf = "visual-approval-fixture.pdf";
@@ -33,15 +34,14 @@ export default function (pi: ExtensionAPI): void {
 				{ action: "read", resource: pdf, effect: "ask" },
 			]});
 			let mode: "reject" | "approve" | "change-model" = "reject";
-			const vision = { id: "image-a", provider: "fixture", api: "openai-completions", baseUrl: "http://127.0.0.1:1", input: ["text", "image"] };
+			const vision = fixtureModel("image-a", ["text", "image"]);
 			let current = vision;
 			const seen: string[] = [];
-			const op = {
-				...ctx, hasUI: true,
-				get model() { return current; },
-				ui: { ...ctx.ui, async select(title: string, options: string[], opts: { timeout?: number; blockedKind: string }) {
-					assert.equal(opts.timeout, undefined);
-					assert.equal(opts.blockedKind, "permission");
+			const op = toolContext(ctx, {
+				hasUI: true,
+				ui: { ...ctx.ui, async select(title: string, options: string[], opts?: { timeout?: number; blockedKind?: string }) {
+					assert.equal(opts?.timeout, undefined);
+					assert.equal(opts?.blockedKind, "permission");
 					seen.push(title);
 					if (options.includes("Next page") && mode !== "reject") return "Next page";
 					prompts++;
@@ -50,9 +50,11 @@ export default function (pi: ExtensionAPI): void {
 					assert.ok(options.includes("Show this image once"));
 					return "Show this image once";
 				}},
-			} as unknown as ExtensionContext;
+			});
+			Object.defineProperty(op, "model", { get: () => current });
+			const view = tool;
 			const run = async (params: {path: string; page?: number}, context = op) => {
-				const result = await tool!.execute("view", params, undefined, undefined, context);
+				const result = await view.execute("view", params, undefined, undefined, context);
 				assert.deepEqual(result.content, [{ type: "text", text: WITHHELD }]);
 				const messages = [{ role: "toolResult", toolName: "harmony_view", toolCallId: "view", ...result }];
 				const projected = projectReadDelivery(messages, context);
@@ -60,7 +62,7 @@ export default function (pi: ExtensionAPI): void {
 				assert.equal(projectReadDelivery(messages, context), undefined);
 				return { ...result, content: projected[0].content };
 			};
-			await assert.rejects(run({ path: fixture }, { ...op, model: { ...vision, input: ["text"] } } as ExtensionContext), /does not accept image input/);
+			await assert.rejects(run({ path: fixture }, { ...op, model: { ...vision, input: ["text"] } }), /does not accept image input/);
 			await assert.rejects(run({ path: fixture }, { ...op, hasUI: false }), /permission_required/);
 			assert.equal(prompts, 0);
 			await assert.rejects(run({ path: fixture }), /read declined/);

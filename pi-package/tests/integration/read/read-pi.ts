@@ -1,7 +1,9 @@
+import { Type } from "typebox";
+import { checked, emptyLoadout, captureTool, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
 import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition, ToolLoadout } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import read from "../../../extensions/read.ts";
 import { projectReadDelivery } from "../../../src/read/delivery.ts";
 import { testDocx } from "../../fixtures/read/docx.ts";
@@ -9,11 +11,12 @@ import { testPdf } from "../../fixtures/read/pdf.ts";
 import { testPng } from "../../fixtures/read/png.ts";
 
 export default function (pi: ExtensionAPI) {
-	const tools = new Map<string, ToolDefinition>();
-	const models = [
-		{ id: "text-only", name: "Fixture Text", input: ["text"] as ("text" | "image")[] },
-		{ id: "vision", name: "Fixture Vision", input: ["text", "image"] as ("text" | "image")[] },
-	].map(model => ({
+	const tools = new Map<string, FixtureTool>();
+	const modelInputs: Pick<ProviderModelConfig, "id" | "name" | "input">[] = [
+		{ id: "text-only", name: "Fixture Text", input: ["text"] },
+		{ id: "vision", name: "Fixture Vision", input: ["text", "image"] },
+	];
+	const models = modelInputs.map(model => ({
 		...model, reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 8192, maxTokens: 1024,
 	}));
@@ -22,12 +25,13 @@ export default function (pi: ExtensionAPI) {
 	});
 	read({
 		...pi,
-		registerTool(definition: ToolDefinition) {
-			tools.set(definition.name, definition);
+		registerTool(definition) {
+			tools.set(definition.name, captureTool(definition));
 			pi.registerTool(definition);
 		},
-	} as ExtensionAPI);
-	pi.on("session_start", async (_event, ctx) => {
+	});
+	pi.on("session_start", async (_event, base) => {
+		const ctx = toolContext(base);
 		try {
 			const textTool = tools.get("harmony_read");
 			const viewTool = tools.get("harmony_view");
@@ -35,7 +39,9 @@ export default function (pi: ExtensionAPI) {
 			assert.equal(ctx.model?.id, "text-only");
 			const excluded = process.env.HARMONY_TEST_VIEW_EXCLUDED === "1";
 			assert.deepEqual(new Set(pi.getActiveTools()), new Set(excluded ? ["harmony_read"] : ["harmony_read", "harmony_view"]));
-			const hidden = () => viewTool.prepareLoadout!({} as ToolLoadout)?.hiddenDeclarations ?? [];
+			const prepareLoadout = viewTool.prepareLoadout;
+			assert.ok(prepareLoadout);
+			const hidden = () => prepareLoadout(emptyLoadout)?.hiddenDeclarations ?? [];
 			assert.deepEqual(hidden(), ["harmony_view"]);
 			const visionModel = ctx.modelRegistry.find("harmony-fixture", "vision");
 			const textModel = ctx.modelRegistry.find("harmony-fixture", "text-only");
@@ -85,11 +91,12 @@ export default function (pi: ExtensionAPI) {
 					const offset: number | null = cursor;
 					const response = await call(offset === null ? { path: "fixture-long.txt" } :
 						{ path: "fixture-long.txt", offset: 1, line_byte_offset: offset });
-					const part = (response.details as { oversized: { excerpt: string; line_byte_offset: number; next_line_byte_offset: number | null } }).oversized;
+					const part = checked(Type.Object({ oversized: Type.Object({ excerpt: Type.String(), line_byte_offset: Type.Number(), next_line_byte_offset: Type.Union([Type.Number(), Type.Null()]) }) }), response.details).oversized;
 					assert.equal(part.line_byte_offset, offset ?? 0);
 					const shown = response.content[0];
 					assert.ok(shown?.type === "text");
-					const quoted = shown.text.split("\n", 1)[0]!.split("] ", 2)[1]!;
+					const quoted = shown.text.split("\n", 1)[0]?.split("] ", 2)[1];
+					assert.ok(quoted);
 					assert.equal(JSON.parse(quoted), part.excerpt);
 					combined += part.excerpt;
 					cursor = part.next_line_byte_offset;
@@ -106,19 +113,19 @@ export default function (pi: ExtensionAPI) {
 			const imagePath = join(ctx.cwd, "fixture-image.txt");
 			writeFileSync(imagePath, png, { flag: "wx" });
 			try {
-				const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
+				const vision = { ...ctx, model: visionModel } satisfies ExtensionToolContext;
 				const image = await view({ path: "fixture-image.txt" }, vision);
 				assert.deepEqual(image.content[1], { type: "image", data: png.toString("base64"), mimeType: "image/png" });
-				assert.deepEqual({ ...(image.details as object), harmony_read_delivery: undefined },
+				assert.deepEqual({ ...checked(Type.Object({ kind: Type.String(), mime: Type.String(), bytes: Type.Number() }), image.details), harmony_read_delivery: undefined },
 					{ kind: "image", mime: "image/png", bytes: png.length, harmony_read_delivery: undefined });
-				const textOnly = { ...ctx, model: { ...ctx.model, input: ["text"] } } as ExtensionContext;
+				const textOnly = { ...ctx, model: textModel } satisfies ExtensionToolContext;
 				await assert.rejects(view({ path: "fixture-image.txt" }, textOnly), /does not accept image input/);
 				let modelReads = 0;
 				const switching = { ...ctx, get model() {
 					return ++modelReads === 1 ? visionModel : textModel;
-				} } as ExtensionContext;
+				} } satisfies ExtensionToolContext;
 				await assert.rejects(view({ path: "fixture-image.txt" }, switching), /selected model changed/);
-				const virtual = { ...ctx, model: { ...visionModel, api: "pi-virtual" } } as ExtensionContext;
+				const virtual = { ...ctx, model: { ...visionModel, api: "pi-virtual" } } satisfies ExtensionToolContext;
 				await assert.rejects(view({ path: "fixture-image.txt" }, virtual), /does not accept image input/);
 				await assert.rejects(call({ path: "fixture-image.txt", limit: 1 }), /image_requires_view/);
 			} finally {
@@ -128,11 +135,11 @@ export default function (pi: ExtensionAPI) {
 			const svgPath = join(ctx.cwd, "fixture.SVG");
 			writeFileSync(svgPath, svg, { flag: "wx" });
 			try {
-				const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
+				const vision = { ...ctx, model: visionModel } satisfies ExtensionToolContext;
 				const rendered = await view({ path: "fixture.SVG" }, vision);
 				const source = await call({ path: "fixture.SVG" });
 				assert.deepEqual(rendered.content[0], { type: "text", text: "Rendered SVG as PNG." });
-				assert.equal((rendered.details as { source_mime?: string }).source_mime, "image/svg+xml");
+				assert.equal(checked(Type.Object({ source_mime: Type.String() }), rendered.details).source_mime, "image/svg+xml");
 				const attachment = rendered.content[1];
 				assert.ok(attachment?.type === "image");
 				assert.equal(attachment.mimeType, "image/png");
@@ -151,8 +158,8 @@ export default function (pi: ExtensionAPI) {
 				const first = await call({ path: "fixture.DOCX", limit: 2 });
 				assert.match(JSON.stringify(first.content), /El faro abre los martes/);
 				assert.match(JSON.stringify(first.content), /Plazas\\t37/);
-				assert.equal((first.details as { kind: string }).kind, "docx_text");
-				assert.equal((first.details as { next: number }).next, 3);
+				assert.equal(checked(Type.Object({ kind: Type.String() }), first.details).kind, "docx_text");
+				assert.equal(checked(Type.Object({ next: Type.Number() }), first.details).next, 3);
 				const tail = await call({ path: "fixture.DOCX", offset: -1 });
 				assert.match(JSON.stringify(tail.content), /Reserva por adelantado 🦀/);
 				await assert.rejects(call({ path: "fixture.DOCX", page: 1 }), /only to PDF/);
@@ -168,10 +175,10 @@ export default function (pi: ExtensionAPI) {
 				try {
 					const text = await call({ path: "fixture-pdf.bin" });
 					assert.match(JSON.stringify(text.content), /Harmony PDF text fixture/);
-					assert.equal((text.details as { next_page: number }).next_page, 2);
+					assert.equal(checked(Type.Object({ next_page: Type.Number() }), text.details).next_page, 2);
 					const blank = await call({ path: "fixture-pdf.bin", page: 2 });
 					assert.match(JSON.stringify(blank.content), /No extractable text/);
-					const vision = { ...ctx, model: { ...ctx.model, input: ["text", "image"] } } as ExtensionContext;
+					const vision = { ...ctx, model: visionModel } satisfies ExtensionToolContext;
 					const image = await view({ path: "fixture-pdf.bin", page: 2 }, vision);
 					assert.match(JSON.stringify(image.content[0]), /PDF page 2\/2/);
 					const attachment = image.content[1];
