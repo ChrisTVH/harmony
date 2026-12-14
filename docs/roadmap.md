@@ -39,9 +39,11 @@ inherit the primary's conversation or credentials.
 2. The [native JSON syntax check](secondary-checks.md) works on approved
    snapshots. Evaluate external validators and brokered application
    separately; neither is exposed by textual review.
-3. Evaluate a [read-only automation pilot](automation-evaluation.md).
-   [Manually resumed persistent goals](persistent-goals.md) are local
-   operator records. A future pilot must not inherit goal or session authority.
+3. The [read-only automation evaluation](automation-evaluation.md)
+   now has offline fixtures. Keep the pilot disabled until real wake,
+   project and profile authorization, and crash-recovery gates are met.
+   [Manually resumed persistent goals](persistent-goals.md) remain separate
+   and do not grant automation authority.
 
 4. The [primary orchestration mode design](primary-orchestration.md)
    separates normal sessions from an opt-in root orchestrator. Define

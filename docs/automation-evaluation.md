@@ -58,5 +58,26 @@ branch-plan tests.
 4. Verify that an offline host or an unknown outcome does not launch a
    replacement agent or silently retry a mutation.
 
-No scheduler, recurring task, or notification is created by this
-evaluation.
+## Offline evaluation
+
+The [test-only pilot](../pi-package/tests/integration/automation/pilot.ts)
+uses a temporary SQLite database, a supplied clock and the native bounded
+JSON syntax check on synthetic text. It does not read project files.
+Only the typed status, occurrence and lease metadata enter the database.
+The first changed invalid result creates one local row; duplicate wakes
+and unchanged results do not create another. SQLite is an evaluation
+fixture, not a choice of backend for the storage crate.
+
+The tests use separate database connections to check contention over an
+occurrence, reopening after commit, and no retry for an unknown outcome.
+They also check revocation before dispatch and before opening the operator
+view, cancellation, stale leases, missed occurrences, and the run/expiry
+limits. The fixture uses fixed UTC occurrences; changing the configured
+time zone invalidates old approvals. It does not resolve civil schedules
+or handle daylight-saving transitions.
+
+Keep the production pilot disabled. This evaluation does not verify
+real host wake, simultaneous workers in separate processes, crash
+recovery under power loss, or binding grants to a real project and profile.
+Those remain gates before an operator can opt in. No scheduler, real
+recurring task, operator command, or external notification is created.

@@ -39,3 +39,5 @@ import "./integration/secondary/revocation-wire.ts";
 import "./integration/smoke.ts";
 
 import "./integration/goals/wire.ts";
+
+import "./integration/automation/pilot.ts";
