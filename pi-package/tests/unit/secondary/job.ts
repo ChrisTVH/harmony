@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseDefinition, secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/secondary/config.ts";
+import { parseAgentDefinition, requireSecondary } from "../../../src/agents/definition.ts";
+import { secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/secondary/config.ts";
 import { SecondaryJob } from "../../../src/secondary/job.ts";
 import { parseReply, type ToolCall } from "../../../src/secondary/provider.ts";
 
-const definition = parseDefinition("reader", "---\nrole: secondary\nname: Reviewer\n---\nReview evidence.");
+const definition = requireSecondary(parseAgentDefinition("reader", "---\nrole: secondary\nname: Reviewer\ndescription: Review approved evidence.\n---\nReview evidence."));
 const endpoint = secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "http://127.0.0.1:1234/v1/chat/completions", HARMONY_SECONDARY_MODEL: "fixture" });
 const owner = { manager: {}, cwd: "/fixture", model: { api: "openai-completions", provider: "fixture", id: "primary", baseUrl: "http://127.0.0.1:1" } };
 const make = (mayAsk = true) => new SecondaryJob("fixture", owner, endpoint, definition, "Review the note", [{ path: "public.txt", text: "fixture snapshot" }], mayAsk);
@@ -12,7 +13,7 @@ const make = (mayAsk = true) => new SecondaryJob("fixture", owner, endpoint, def
 test("secondary accepts only a dedicated endpoint, Markdown profile and fixed operations", () => {
 	assert.throws(() => secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "http://example.org/v1/chat/completions", HARMONY_SECONDARY_MODEL: "fixture" }));
 	assert.throws(() => secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "https://worker.example/v1/chat/completions?token=sample", HARMONY_SECONDARY_MODEL: "fixture" }));
-	assert.throws(() => parseDefinition("../outside", "---\nrole: secondary\nname: Reviewer\n---\nReview."));
+	assert.throws(() => parseAgentDefinition("../outside", "---\nrole: secondary\nname: Reviewer\n---\nReview."));
 	assert.throws(() => parseReply({ choices: [{ finish_reason: "tool_calls", message: {
 		role: "assistant", content: null, tool_calls: [{ id: "wrong", type: "function", function: { name: "write", arguments: "{}" } }],
 	} }] }));

@@ -2,7 +2,8 @@ import { evidenceRevision, reviewRevision, type Candidate, type EvidenceFile } f
 import type { JsonCheckRunner } from "./checks.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 import type { Destination } from "../interaction/delivery.ts";
-import { sameSecondaryEndpoint, type Definition, type Endpoint } from "./config.ts";
+import type { SecondaryDefinition } from "../agents/definition.ts";
+import { sameSecondaryEndpoint, type Endpoint } from "./config.ts";
 import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
 
 export type Snapshot = EvidenceFile;
@@ -37,7 +38,7 @@ export class SecondaryJob {
 	readonly reviewedRevision: string | undefined;
 
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
-		definition: Definition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
+		definition: SecondaryDefinition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
 		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace,
 		private readonly jsonIndices: readonly number[] = []) {
 		this.agent = definition.id;

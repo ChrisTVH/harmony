@@ -39,8 +39,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	const home = join(dir, "home");
 	const agents = join(home, ".pi", "harmony", "agents");
 	await Promise.all([mkdir(cwd, { recursive: true }), mkdir(agents, { recursive: true })]);
-	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\n---\nAnalyze snapshots only.");
+	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\ndescription: Review approved snapshots.\n---\nAnalyze snapshots only.");
 	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\n---\nSummarize the task without questions.");
+	await writeFile(join(agents, "coordinator.md"), "---\nrole: primary\nname: Fixture coordinator\ndescription: Coordinate approved work.\n---\nDo not activate this role.");
 	await writeFile(join(agents, "blocked.md"), "---\nrole: secondary\nname: Blocked fixture\n---\nUse no files.");
 	await writeFile(join(agents, "implementer.md"), "---\nrole: secondary\nname: Implementer fixture\n---\nPropose text only.");
 	await writeFile(join(agents, "reviewer.md"), "---\nrole: secondary\nname: Reviewer fixture\n---\nReview sealed text only.");
@@ -192,6 +193,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 						json_check_snapshots: [1], json_read_snapshots: [1] }; break;
 				case 23: next = { action: "wait", job_id: checked(Job, JSON.parse(previous)).job_id }; break;
 				case 24: assert.match(previous, /Explicit read permitted/);
+					assert.equal(workerTurn, 9);
+					next = { action: "start", agent: "coordinator", task: "Primary role must not be delegated to" }; break;
+				case 25: assert.match(previous, /secondary operation refused/);
 					assert.equal(workerTurn, 9); break;
 				default: assert.fail("Unexpected primary turn");
 			}
@@ -224,13 +228,15 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					{ id: "reader", files: ["note.txt"], question: true },
 					{ id: "triage", files: [], question: false },
 					{ id: "blocked", files: [], question: false },
+					{ id: "coordinator", files: [], question: false },
 					{ id: "implementer", files: [], question: false, proposal_targets: ["draft.txt", "other.txt"] },
 					{ id: "reviewer", files: ["evidence.json", "blocked.json"], question: false, review: true, json_check: true },
 				]),
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_TOKEN: "secondary-fixture-credential",
 				HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "primary", profiles: { primary: [
-					{ action: "delegate", resource: "reader", effect: "ask" },
+					{ action: "subagent", resource: "reader", effect: "ask" },
 					{ action: "delegate", resource: "triage", effect: "ask" },
+					{ action: "delegate", resource: "coordinator", effect: "ask" },
 					{ action: "delegate", resource: "implementer", effect: "ask" },
 					{ action: "delegate", resource: "reviewer", effect: "ask" },
 					{ action: "delegate.propose", resource: "src/draft.txt", effect: "ask" },
@@ -292,7 +298,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			}
 			if (failure) throw failure;
 			assert.ok(done);
-			assert.equal(modelTurn, 25);
+			assert.equal(modelTurn, 26);
 			assert.equal(approvals, 7);
 			assert.deepEqual((await readdir(cwd)).sort(), ["blocked.json", "evidence.json", "note.txt"]);
 			assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "sealed fixture evidence");

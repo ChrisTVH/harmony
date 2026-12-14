@@ -9,7 +9,9 @@ import { checkPolicy, interact } from "../src/interaction/lifecycle.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { quotedField as quote } from "../src/interaction/quote.ts";
 import { request } from "../src/transport/request.ts";
-import { loadDefinition, SecondaryId, sameSecondaryEndpoint, secondaryEndpoint, secondarySelection, selectSecondary } from "../src/secondary/config.ts";
+import { AgentId, requireSecondary } from "../src/agents/definition.ts";
+import { loadAgentDefinition } from "../src/agents/store.ts";
+import { sameSecondaryEndpoint, secondaryEndpoint, secondarySelection, selectSecondary } from "../src/secondary/config.ts";
 import { exactSecondaryPath, proposalText, sealCandidate, type Candidate } from "../src/secondary/artifact.ts";
 import { authorizeJsonChecks, checkJsonSnapshot } from "../src/secondary/checks.ts";
 import { authorizeSecondaryEffect } from "../src/secondary/authorization.ts";
@@ -31,7 +33,7 @@ function sameOwner(a: Owner, b: Owner): boolean {
 const JsonIndices = Type.Array(Type.Integer({ minimum: 1, maximum: 4 }), { minItems: 1, maxItems: 4, uniqueItems: true });
 const Start = Type.Object({
 	action: Type.Literal("start"),
-	agent: Type.Optional(SecondaryId),
+	agent: Type.Optional(AgentId),
 	proposal_targets: Type.Optional(Targets),
 	candidate_id: Type.Optional(CandidateId),
 	json_check_snapshots: Type.Optional(JsonIndices),
@@ -227,7 +229,7 @@ export default function (pi: ExtensionAPI): void {
 				const mayAsk = chosen.question && await checkPolicy(ctx, "question", ["operator"], active) !== "deny";
 				const endpoint = secondaryEndpoint();
 				matchesWorker = () => sameSecondaryEndpoint(endpoint, secondaryEndpoint());
-				const definition = await loadDefinition(agent);
+				const definition = requireSecondary(await loadAgentDefinition(agent, undefined, "secondary-compatibility"));
 				const files: Snapshot[] = [];
 				for (const [offset, path] of paths.entries()) {
 					const response = await request("read.delegated", ctx.cwd, active, { params: { path, agent } });
