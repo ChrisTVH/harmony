@@ -29,7 +29,7 @@ impl Drop for Workspace {
 fn revalidates_all_originals_before_creating_any_file() {
     let workspace = Workspace::new();
     fs::write(workspace.0.join("before"), b"old\n").unwrap();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let plan = Plan::build(&root.reader(), parser::parse("*** Begin Patch\n*** Add File: new\n+ok\n*** Update File: before\n@@\n-old\n+after\n*** End Patch").ok().unwrap()).ok().unwrap();
     fs::write(workspace.0.join("before"), b"changed outside Harmony\n").unwrap();
     let error = plan
@@ -50,7 +50,7 @@ fn reports_an_applied_prefix_and_both_halves_of_a_partial_move() {
     let source = workspace.0.join("source");
     fs::write(&source, b"\xef\xbb\xbfmove me\r\n").unwrap();
     fs::set_permissions(&source, fs::Permissions::from_mode(0o4750)).unwrap();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let plan = Plan::build(&root.reader(), parser::parse("*** Begin Patch\n*** Add File: first\n+done\n*** Update File: source\n*** Move to: dest\n*** End Patch").ok().unwrap()).ok().unwrap();
     let error = plan
         .commit(&root, |step| {
@@ -88,7 +88,7 @@ fn budget_rejection_does_not_apply_a_prefix() {
         patch.push_str(&format!("*** Delete File: file-{index}\n"));
     }
     patch.push_str("*** End Patch");
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let Err(error) = prepare(&root.reader(), &patch) else {
         panic!("oversized plan was accepted");
     };
@@ -102,7 +102,7 @@ fn budget_rejection_does_not_apply_a_prefix() {
 fn preparation_is_read_only_and_execution_is_a_separate_step() {
     let workspace = Workspace::new();
     let path = workspace.0.join("note");
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let plan = prepare(
         &root.reader(),
         "*** Begin Patch\n*** Add File: note\n+draft\n*** End Patch",
@@ -127,7 +127,7 @@ fn late_context_mismatch_leaves_the_entire_workspace_unchanged() {
     let workspace = Workspace::new();
     let existing = workspace.0.join("existing");
     fs::write(&existing, b"original\n").unwrap();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let patch = concat!(
         "*** Begin Patch\n",
         "*** Add File: new\n",
@@ -173,7 +173,7 @@ fn rejects_default_acl_before_creating_any_planned_file() {
         XattrFlags::empty(),
     )
     .unwrap();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let Err(error) = prepare(
         &root.reader(),
         "*** Begin Patch\n*** Add File: first\n+ok\n*** Add File: acl/second\n+blocked\n*** End Patch",
@@ -188,7 +188,7 @@ fn rejects_default_acl_before_creating_any_planned_file() {
 #[test]
 fn preserves_distinct_case_variants_on_a_bytewise_directory() {
     let workspace = Workspace::new();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let plan = prepare(
         &root.reader(),
         "*** Begin Patch\n*** Add File: Note\n+upper\n*** Add File: note\n+lower\n*** End Patch",
@@ -204,7 +204,7 @@ fn preserves_distinct_case_variants_on_a_bytewise_directory() {
 #[test]
 fn directory_creation_is_part_of_the_reported_applied_prefix() {
     let workspace = Workspace::new();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let plan = prepare(
         &root.reader(),
         "*** Begin Patch\n*** Add File: a/b/file\n+text\n*** End Patch",
@@ -238,7 +238,7 @@ fn refuses_to_plan_a_replacement_that_would_discard_an_xattr() {
     let file = workspace.0.join("notebook");
     fs::write(&file, b"original\n").unwrap();
     setxattr(&file, "user.harmony_test", b"keep", XattrFlags::empty()).unwrap();
-    let root = Root::open(&workspace.0).ok().unwrap();
+    let root = Root::open(&workspace.0, false).ok().unwrap();
     let result = prepare(
         &root.reader(),
         "*** Begin Patch\n*** Add File: untouched\n+first\n*** Update File: notebook\n@@\n-original\n+revised\n*** End Patch",

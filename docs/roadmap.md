@@ -30,8 +30,9 @@ do not inherit the primary's conversation or credentials.
 
 ## Next work
 
-1. Treat Patch write confinement under concurrent external renames
-   separately from the Terminal sandbox.
+1. Extend [Patch confinement](patch.md#optional-confinement-on-a-dedicated-tmpfs)
+   beyond dedicated tmpfs if a suitable boundary is available. Ordinary
+   project directories still require a trusted workspace.
 2. Make secondary profiles selectable. Keep Markdown instructions separate
    from permissions, and intersect each profile's capabilities with the
    primary policy and the approved delegation scope before offering

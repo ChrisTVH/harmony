@@ -30,13 +30,44 @@ New directories are part of the review. Nothing is written.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `HARMONY_APPLY_PATCH_TRUSTED` | unset | Set to `1` to enable workspace patching on Linux. |
+| `HARMONY_APPLY_PATCH_TRUSTED` | unset | `1` enables the existing trusted workspace mode; `tmpfs` requires the dedicated filesystem boundary described below. |
 | `HARMONY_APPLY_PATCH_ROOT` | unset | Absolute, existing project directory other than `/`. The launcher supplies it, not the model. |
 | `HARMONY_PATCH_RUSTFMT` | unset | Absolute executable path to trusted rustfmt. It formats surviving touched Rust files before preview, using Rust edition 2024 and default configuration. A formatter failure prevents writes. |
 
 ```jsonl
 {"id":"preview","version":1,"operation":"patch.preview","params":{"patchText":"*** Begin Patch\n*** Add File: notes.txt\n+Example\n*** End Patch"}}
 ```
+
+### Optional confinement on a dedicated tmpfs
+
+Set `HARMONY_APPLY_PATCH_TRUSTED=tmpfs` and point
+`HARMONY_APPLY_PATCH_ROOT` at the **root of an independent temporary tmpfs
+mount**, not a directory within it. The launcher must provision the mount:
+Harmony does not mount, unmount, copy back, or migrate a workspace.
+Use a private mount without visible aliases or nested mounts. Leave
+`HARMONY_PATCH_RUSTFMT` unset: strict mode does not run external formatters.
+
+This mode verifies the opened directory against the kernel mount table.
+It requires the entire tmpfs, private propagation, the requested mount
+point, and unique mount IDs (Linux 6.8 or newer). A folder on an existing
+filesystem, a bind mount of only part of a filesystem, or missing
+kernel support is refused. The approval binds the strict mode, unique
+mount identity and boot ID. There is no fallback to trusted mode, and a
+legacy approval cannot be used here.
+
+Under a stable mount topology, the kernel prevents moving an opened
+workspace directory to a different filesystem. Together with
+descriptor-relative operations that cannot cross mounts, this bounds
+writes and cleanup to the dedicated tmpfs. Concurrent renames *inside*
+that filesystem are still concurrent edits: there is no guarantee of
+path-level atomicity or full rollback. This is not a defense against
+administrators changing mount topology or exposing the same filesystem
+through another namespace. A tmpfs is temporary, not a durable project
+store.
+
+The normal `1` mode is unchanged: use it only in a controlled,
+trusted workspace. A bind mount or another name for an ordinary project
+directory is not a substitute for this filesystem-wide boundary.
 
 ## `apply_patch`
 
@@ -64,6 +95,7 @@ diffs must be split, not truncated.
 | `conflict` | Collision, stale preimage, missing expected entry, or busy root. |
 | `limit_exceeded` | Planning or frame limit. |
 | `approval_required`, `stale_plan` | Missing approval or a plan that is no longer the approved one. |
+| `patch_boundary_unavailable` | The requested dedicated tmpfs could not be verified. No fallback. |
 | `formatter_failed`, `io_error` | Formatter or filesystem failure. |
 | `partial_apply` | Some changes occurred. Inspect `error.data.completed` and `error.data.failed` before retrying. |
 
@@ -71,8 +103,8 @@ Harmony serializes its own writers, plans before mutating, and checks
 preimages. Individual replacements are atomic, not the whole patch. A move
 creates its destination before removing its source. External processes do
 not share Harmony's lock: use patch writes only in a workspace you control.
-They are not confined against concurrent external directory relocation, nor
-can Harmony guarantee rollback. Pi does not kill an in-flight write on
+In trusted mode they are not confined against concurrent external directory
+relocation. Neither mode guarantees rollback. Pi does not kill an in-flight write on
 cancellation. Inspect the workspace if completion is partial or unknown.
 
 ## Patch dialect

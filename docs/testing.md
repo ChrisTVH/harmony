@@ -40,6 +40,22 @@ Filter by test name with Bun's `-t`. For example:
 HARMONY_PI_CLI="$(command -v pi)" bun test pi-package/tests/suite.test.ts -t "Pi offline smoke: web search"
 ```
 
+## Verify the dedicated patch filesystem
+
+Use this explicit CI check on a Linux 6.8+ runner with Bubblewrap and
+working user namespaces. It fails if the fixture cannot run; it does not
+silently skip. With cached dependencies:
+
+```sh
+./ci/check-patch-confinement.sh --offline
+```
+
+The test uses private temporary filesystems in Bubblewrap. It checks
+cross-filesystem rename rejection and applies a reviewed patch only to
+the selected filesystem. It then opens a fresh mount at the same path and
+checks that the old approval is refused without writing. The normal suite
+also rejects an ordinary directory when strict mode is requested.
+
 ## Place new tests
 
 Add pure adapter cases under `pi-package/tests/unit/`, and subprocess or

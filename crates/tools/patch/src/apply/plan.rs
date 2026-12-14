@@ -142,6 +142,7 @@ pub(crate) fn review_or_apply(
     patch_text: &str,
     formatter: Option<&Path>,
     approval: Option<&str>,
+    dedicated_tmpfs: bool,
 ) -> Result<Outcome, Error> {
     let operations = parse_patch(patch_text)?;
     let policy = harmony_core::permissions::LocalPolicy::load_workspace(Some(workspace))?;
@@ -164,7 +165,7 @@ pub(crate) fn review_or_apply(
             &resources.keys().copied().collect::<Vec<_>>(),
         )?;
     }
-    let root = Root::open(workspace).map_err(fs_error)?;
+    let root = Root::open(workspace, dedicated_tmpfs).map_err(fs_error)?;
     let mut plan = Plan::build(&root.reader(), operations)?;
     if let Some(formatter) = formatter {
         plan.format_final_files(formatter)?;
@@ -179,6 +180,7 @@ pub(crate) fn review_or_apply(
             "The approved plan no longer matches. Preview it again before writing.",
         ));
     }
+    root.verify_boundary(workspace).map_err(fs_error)?;
     let mut result = plan.commit(&root, |_| Ok(()))?;
     result.diffs = review.diffs;
     Ok(Outcome::Applied(result))
@@ -438,6 +440,10 @@ fn fs_error(error: FsError) -> Error {
         FsError::Outside => Error::new(
             "path_outside_workspace",
             "Path is not an allowed workspace path.",
+        ),
+        FsError::Boundary => Error::new(
+            "patch_boundary_unavailable",
+            "Confined patching requires a private, dedicated tmpfs mounted at the workspace root. No trusted-mode fallback.",
         ),
         FsError::Conflict => conflict(),
         FsError::Limit => limit(),

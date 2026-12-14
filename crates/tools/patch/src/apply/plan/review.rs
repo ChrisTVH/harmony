@@ -89,6 +89,13 @@ impl Plan {
             &serde_json::to_vec(&root.fingerprint_identity().map_err(fs_error)?)
                 .expect("root identity serializes"),
         );
+        if let Some(boundary) = root.boundary_fingerprint() {
+            field(&mut digest, b"dedicated-tmpfs");
+            field(
+                &mut digest,
+                &serde_json::to_vec(&boundary).expect("boundary serializes"),
+            );
+        }
         let mut diffs = Vec::new();
         let mut budget = MAX_REVIEW_BYTES;
         field(&mut digest, &(self.directories.len() as u64).to_be_bytes());

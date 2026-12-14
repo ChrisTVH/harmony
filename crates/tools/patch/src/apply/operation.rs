@@ -25,6 +25,7 @@ pub const PREVIEW: Capability = Capability {
 pub struct TrustedWorkspace {
     root: PathBuf,
     formatter: Option<PathBuf>,
+    dedicated_tmpfs: bool,
 }
 
 impl TrustedWorkspace {
@@ -41,7 +42,16 @@ impl TrustedWorkspace {
         (cfg!(target_os = "linux") && trusted && valid_root).then_some(Self {
             root,
             formatter: None,
+            dedicated_tmpfs: false,
         })
+    }
+
+    /// Strict mode is explicit; neither missing support nor an unsafe mount may
+    /// fall back to the existing trusted workspace mode.
+    pub fn from_launch_mode(mode: Option<&str>, root: Option<PathBuf>) -> Option<Self> {
+        let mut workspace = Self::from_opt_in(matches!(mode, Some("1" | "tmpfs")), root)?;
+        workspace.dedicated_tmpfs = mode == Some("tmpfs");
+        Some(workspace)
     }
 
     pub fn root(&self) -> &Path {
@@ -144,6 +154,12 @@ fn run(
     patch_text: &str,
     approval: Option<&str>,
 ) -> Result<crate::apply::plan::Outcome, Error> {
+    if workspace.dedicated_tmpfs && workspace.formatter.is_some() {
+        return Err(Error::new(
+            "formatter_failed",
+            "Confined patching does not run external formatters.",
+        ));
+    }
     if workspace
         .formatter
         .as_ref()
@@ -159,6 +175,7 @@ fn run(
         patch_text,
         workspace.formatter.as_deref(),
         approval,
+        workspace.dedicated_tmpfs,
     )
 }
 

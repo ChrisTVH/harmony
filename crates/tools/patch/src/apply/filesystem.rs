@@ -1,5 +1,6 @@
 //! Descriptor-backed snapshots and workspace identity for candidate tests.
 
+mod boundary;
 mod directories;
 mod metadata;
 mod mutation;
@@ -23,6 +24,7 @@ const ORDINARY_MODE: u32 = 0o777;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FsError {
     Outside,
+    Boundary,
     Conflict,
     Limit,
     Denied,
@@ -130,6 +132,7 @@ impl FileImage {
 /// The open directory description pins the authorized root and holds its flock.
 pub(crate) struct Root {
     fd: OwnedFd,
+    boundary: Option<boundary::Boundary>,
 }
 
 /// Read capability passed to the planner; no mutation methods are exposed.
@@ -156,7 +159,21 @@ impl Root {
         WorkspaceReader(self)
     }
 
-    pub(crate) fn open(path: &Path) -> Result<Self, FsError> {
+    pub(crate) fn boundary_fingerprint(&self) -> Option<impl Serialize + '_> {
+        self.boundary.as_ref()
+    }
+
+    pub(crate) fn verify_boundary(&self, path: &Path) -> Result<(), FsError> {
+        if let Some(expected) = &self.boundary {
+            let actual = boundary::Boundary::verify(&self.fd, path)?;
+            if expected != &actual {
+                return Err(FsError::Boundary);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn open(path: &Path, dedicated_tmpfs: bool) -> Result<Self, FsError> {
         if !path.is_absolute() {
             return Err(FsError::Outside);
         }
@@ -170,10 +187,13 @@ impl Root {
             NO_LINKS,
         )
         .map_err(open_error)?;
+        let boundary = dedicated_tmpfs
+            .then(|| boundary::Boundary::verify(&fd, path))
+            .transpose()?;
         let start = Instant::now();
         loop {
             match fs::flock(&fd, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => return Ok(Self { fd }),
+                Ok(()) => return Ok(Self { fd, boundary }),
                 Err(Errno::WOULDBLOCK | Errno::INTR) => {
                     let left = LOCK_WAIT.saturating_sub(start.elapsed());
                     if left.is_zero() {
@@ -344,7 +364,7 @@ mod tests {
     #[test]
     fn readable_handle_opens_the_checked_inode_not_a_substituted_path() {
         let dir = Scratch::new();
-        let root = Root::open(&dir.0).unwrap();
+        let root = Root::open(&dir.0, false).unwrap();
         fs::write(dir.0.join("file"), b"checked").unwrap();
         let (checked, _) = entry_handle(&root.fd, "file").unwrap().unwrap();
         fs::rename(dir.0.join("file"), dir.0.join("moved")).unwrap();
@@ -447,18 +467,18 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            Root::open(Path::new("workspace")),
+            Root::open(Path::new("workspace"), false),
             Err(FsError::Outside)
         ));
         assert!(matches!(
-            Root::open(&scratch.0.join("alias")),
+            Root::open(&scratch.0.join("alias"), false),
             Err(FsError::Outside)
         ));
         assert!(matches!(
-            Root::open(&scratch.0.join("alias/dir")),
+            Root::open(&scratch.0.join("alias/dir"), false),
             Err(FsError::Outside)
         ));
-        let root = Root::open(&workspace).unwrap();
+        let root = Root::open(&workspace, false).unwrap();
         for path in [
             "leaf",
             "middle/new",
@@ -498,8 +518,8 @@ mod tests {
             return;
         }
         // Separate scopes: the lock is on the selected root, never a file in it.
-        assert!(Root::open(proc).is_ok());
-        let root = Root::open(Path::new("/")).unwrap();
+        assert!(Root::open(proc, false).is_ok());
+        let root = Root::open(Path::new("/"), false).unwrap();
         assert_eq!(root.read("proc/version", 1), Err(FsError::Outside));
         assert_eq!(root.read("proc", 1), Err(FsError::Outside));
     }
@@ -514,7 +534,7 @@ mod tests {
             .unwrap()
             .set_times(fs::FileTimes::new().set_accessed(old_access))
             .unwrap();
-        let root = Root::open(&scratch.0).unwrap();
+        let root = Root::open(&scratch.0, false).unwrap();
         assert_eq!(root.read("file", 2), Err(FsError::Limit));
         assert_eq!(root.read("file", 3).unwrap().file.unwrap().bytes, b"abc");
         assert_eq!(root.read("missing", 0).unwrap().file, None);
@@ -527,7 +547,7 @@ mod tests {
     #[test]
     fn create_update_and_delete_revalidate_preimages_and_preserve_ordinary_mode() {
         let scratch = Scratch::new();
-        let root = Root::open(&scratch.0).unwrap();
+        let root = Root::open(&scratch.0, false).unwrap();
         let missing = root.read("file", 0).unwrap();
         root.write("file", &missing, b"first", 0o7651, None, None)
             .unwrap();
@@ -564,7 +584,7 @@ mod tests {
         let scratch = Scratch::new();
         fs::create_dir(scratch.0.join("dir")).unwrap();
         fs::write(scratch.0.join("dir/file"), b"same").unwrap();
-        let root = Root::open(&scratch.0).unwrap();
+        let root = Root::open(&scratch.0, false).unwrap();
         let snapshot = root.read("dir/file", 4).unwrap();
         let missing = root.read("dir/new", 0).unwrap();
         fs::write(scratch.0.join("dir/file"), b"else").unwrap();
@@ -597,13 +617,13 @@ mod tests {
     fn competing_process_is_bounded_and_leaves_no_lockfile() {
         if let Some(path) = std::env::var_os("HARMONY_PATCH_TEST_LOCK_CHILD") {
             assert!(matches!(
-                Root::open(Path::new(&path)),
+                Root::open(Path::new(&path), false),
                 Err(FsError::Conflict)
             ));
             return;
         }
         let scratch = Scratch::new();
-        let root = Root::open(&scratch.0).unwrap();
+        let root = Root::open(&scratch.0, false).unwrap();
         let output = Command::new(std::env::current_exe().unwrap())
             .arg("--exact")
             .arg(
@@ -624,6 +644,6 @@ mod tests {
         );
         assert!(scratch.entries().is_empty());
         drop(root);
-        assert!(Root::open(&scratch.0).is_ok());
+        assert!(Root::open(&scratch.0, false).is_ok());
     }
 }

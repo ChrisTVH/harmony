@@ -30,12 +30,15 @@ export default function (pi: ExtensionAPI) {
 			assert.equal(tools.has("harmony_apply_patch"), true);
 			let answer = "Cancel";
 			const pages: string[] = [];
+			let beforeAccept: (() => void) | undefined;
 			const interactive = {
 				...ctx, hasUI: true,
 				ui: { ...ctx.ui, async select(title: string, options: string[]) {
 					pages.push(title);
 					if (answer === "Cancel") return answer;
-					return options.includes("Next page") ? "Next page" : answer;
+					if (options.includes("Next page")) return "Next page";
+					beforeAccept?.();
+					return answer;
 				} },
 			};
 			const run = (patchText: string) => registeredTool(tools, "harmony_apply_patch").execute("patch", { patchText }, undefined, undefined, interactive);
@@ -80,6 +83,16 @@ export default function (pi: ExtensionAPI) {
 			]);
 			assert.match(pages.join("\n"), /create directory "docs\/examples"/);
 			assert.equal(await readFile(join(workspace, "docs/examples/intro.txt"), "utf8"), "hello\n");
+			beforeAccept = () => { process.env.HARMONY_APPLY_PATCH_TRUSTED = "tmpfs"; };
+			const modeSwitch = "*** Begin Patch\n*** Add File: no-mode-switch\n+guarded\n*** End Patch";
+			await assert.rejects(run(modeSwitch), (error) => error instanceof HarmonyError && error.code === "permission_denied");
+			beforeAccept = undefined;
+			assert.ok(!(await readdir(workspace)).includes("no-mode-switch"));
+			patch(register);
+			const promptsBeforeRefusal = pages.length;
+			await assert.rejects(run(modeSwitch), (error) => error instanceof HarmonyError && error.code === "patch_boundary_unavailable");
+			assert.equal(pages.length, promptsBeforeRefusal, "Unsafe configuration must fail before approval");
+			assert.ok(!(await readdir(workspace)).includes("no-mode-switch"));
 			const ready = await registeredTool(tools, "harmony_status").execute("status", {}, undefined, undefined, ctx);
 			assert.equal(checked(Type.Object({ ready: Type.Boolean() }), ready.details).ready, true);
 			await assert.rejects(registeredTool(tools, "harmony_websearch").execute("search", { query: "fixture" }, undefined, undefined, ctx),

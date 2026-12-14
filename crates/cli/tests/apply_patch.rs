@@ -56,10 +56,26 @@ fn run_with_formatter(
     formatter: Option<&Path>,
     requests: Vec<Value>,
 ) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+    run_in_backend(
+        Path::new(env!("CARGO_BIN_EXE_harmony")),
+        root,
+        trusted.then_some("1"),
+        formatter,
+        requests,
+    )
+}
+
+fn run_in_backend(
+    binary: &Path,
+    root: Option<&Path>,
+    mode: Option<&str>,
+    formatter: Option<&Path>,
+    requests: Vec<Value>,
+) -> Vec<Value> {
+    let mut child = Command::new(binary)
         .env_clear()
         .envs(root.map(|root| ("HARMONY_APPLY_PATCH_ROOT", root)))
-        .envs(trusted.then_some(("HARMONY_APPLY_PATCH_TRUSTED", "1")))
+        .envs(mode.map(|mode| ("HARMONY_APPLY_PATCH_TRUSTED", mode)))
         .envs(formatter.map(|formatter| ("HARMONY_PATCH_RUSTFMT", formatter)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -449,4 +465,202 @@ fn nested_targets_reject_invalid_parents_and_conflicting_planned_names() {
         assert!(!root.0.join("new").exists());
     }
     assert_eq!(fs::read(root.0.join("file")).unwrap(), b"original\n");
+}
+
+#[test]
+fn dedicated_mode_rejects_an_ordinary_directory_without_trusted_fallback() {
+    let root = Workspace::new();
+    let change = "*** Begin Patch\n*** Add File: created.txt\n+text\n*** End Patch";
+    let old = run(Some(&root.0), vec![review("old", change)]).remove(0);
+    let result = run_in_backend(
+        Path::new(env!("CARGO_BIN_EXE_harmony")),
+        Some(&root.0),
+        Some("tmpfs"),
+        None,
+        vec![review("strict", change), approved("apply", change, &old)],
+    );
+    assert_eq!(result[0]["error"]["code"], "patch_boundary_unavailable");
+    assert_eq!(result[1]["error"]["code"], "patch_boundary_unavailable");
+    assert!(!root.0.join("created.txt").exists());
+}
+
+#[test]
+#[ignore = "requires Bubblewrap, user namespaces and Linux with unique mount IDs"]
+fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
+    const INNER: &str = "HARMONY_PATCH_PRIVATE_TMPFS_TEST";
+    const PREVIOUS: &str = "HARMONY_PATCH_PREVIOUS_TMPFS_APPROVAL";
+    if std::env::var_os(INNER).is_some() {
+        let root = Path::new("/patch workspace");
+        let outside = Path::new("/external");
+        fs::write(outside.join("sentinel"), "untouched").unwrap();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("nested/note"), "inside\n").unwrap();
+        let cross = fs::rename(root.join("nested"), outside.join("nested")).unwrap_err();
+        assert_eq!(cross.kind(), std::io::ErrorKind::CrossesDevices);
+
+        let binary = Path::new("/harmony");
+        let change = "*** Begin Patch\n*** Update File: nested/note\n@@\n-inside\n+updated\n*** Add File: new/sub/created\n+inside\n*** End Patch";
+        let trusted = run_in_backend(
+            binary,
+            Some(root),
+            Some("1"),
+            None,
+            vec![review("old", change)],
+        )
+        .remove(0);
+        assert_eq!(trusted["status"], "ok", "{trusted}");
+        let first = run_in_backend(
+            binary,
+            Some(root),
+            Some("tmpfs"),
+            None,
+            vec![review("strict", change)],
+        )
+        .remove(0);
+        assert_eq!(first["status"], "ok", "{first}");
+        if let Ok(previous) = std::env::var(PREVIOUS) {
+            assert_ne!(first["result"]["approval"], previous);
+            let stale = run_in_backend(
+                binary,
+                Some(root),
+                Some("tmpfs"),
+                None,
+                vec![json!({
+                    "id": "old-mount", "version": 1, "operation": "apply_patch",
+                    "params": { "patchText": change, "approval": previous }
+                })],
+            )
+            .remove(0);
+            assert_eq!(stale["error"]["code"], "stale_plan");
+            assert!(!root.join("new").exists());
+            assert_eq!(
+                fs::read_to_string(root.join("nested/note")).unwrap(),
+                "inside\n"
+            );
+            println!("rejected replaced tmpfs");
+            return;
+        }
+        assert_ne!(first["result"]["approval"], trusted["result"]["approval"]);
+        let stale = run_in_backend(
+            binary,
+            Some(root),
+            Some("tmpfs"),
+            None,
+            vec![approved("stale", change, &trusted)],
+        )
+        .remove(0);
+        assert_eq!(stale["error"]["code"], "stale_plan");
+        assert!(!root.join("new").exists());
+        let refused = run_in_backend(
+            binary,
+            Some(&root.join("nested")),
+            Some("tmpfs"),
+            None,
+            vec![review("subdirectory", change)],
+        )
+        .remove(0);
+        assert_eq!(refused["error"]["code"], "patch_boundary_unavailable");
+        let formatted = run_in_backend(
+            binary,
+            Some(root),
+            Some("tmpfs"),
+            Some(Path::new("/nowhere")),
+            vec![review("formatter", change)],
+        )
+        .remove(0);
+        assert_eq!(formatted["error"]["code"], "formatter_failed");
+        let done = run_in_backend(
+            binary,
+            Some(root),
+            Some("tmpfs"),
+            None,
+            vec![approved("done", change, &first)],
+        )
+        .remove(0);
+        assert_eq!(done["status"], "ok", "{done}");
+        assert_eq!(
+            fs::read_to_string(root.join("nested/note")).unwrap(),
+            "updated\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("new/sub/created")).unwrap(),
+            "inside\n"
+        );
+        assert_eq!(
+            fs::read_to_string(outside.join("sentinel")).unwrap(),
+            "untouched"
+        );
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
+        println!(
+            "strict-approval:{}",
+            first["result"]["approval"].as_str().unwrap()
+        );
+        return;
+    }
+    let host_test = std::env::current_exe().unwrap();
+    let run_private_mount = |previous: Option<&str>| {
+        let mut bwrap = Command::new("/usr/bin/bwrap");
+        bwrap
+            .args([
+                "--clearenv",
+                "--unshare-all",
+                "--unshare-user",
+                "--disable-userns",
+                "--die-with-parent",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--proc",
+                "/proc",
+                "--tmpfs",
+                "/patch workspace",
+                "--tmpfs",
+                "/external",
+                "--chdir",
+                "/",
+                "--ro-bind",
+                env!("CARGO_BIN_EXE_harmony"),
+                "/harmony",
+                "--ro-bind",
+            ])
+            .arg(&host_test)
+            .args(["/fixture", "--setenv", INNER, "1"]);
+        if let Some(previous) = previous {
+            bwrap.args(["--setenv", PREVIOUS, previous]);
+        }
+        let output = bwrap
+            .args([
+                "--",
+                "/fixture",
+                "--ignored",
+                "--exact",
+                "dedicated_tmpfs_confines_the_patch_to_its_filesystem",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        stdout
+    };
+    let original = run_private_mount(None);
+    let approval = original
+        .lines()
+        .find_map(|line| line.split_once("strict-approval:").map(|(_, token)| token))
+        .expect("the first mount must produce an approval");
+    let replacement = run_private_mount(Some(approval));
+    assert!(
+        replacement.contains("rejected replaced tmpfs"),
+        "{replacement}"
+    );
 }
