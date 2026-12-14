@@ -1,13 +1,12 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { HarmonyError } from "../transport/request.ts";
-import { checkPolicy, interact, stopTurn } from "./lifecycle.ts";
+import { checkPolicy, interact, stopTurn, type InteractionContext } from "./lifecycle.ts";
 
-type ReviewScope = {
+interface ReviewScope {
 	action: Exclude<Parameters<typeof checkPolicy>[1], "question">;
 	resources: readonly string[];
-};
+}
 
-async function assertReviewPolicy(ctx: ExtensionContext, scope?: ReviewScope, signal?: AbortSignal): Promise<void> {
+async function assertReviewPolicy(ctx: InteractionContext, scope?: ReviewScope, signal?: AbortSignal): Promise<void> {
 	if (scope && await checkPolicy(ctx, scope.action, scope.resources, signal) === "deny") {
 		throw new HarmonyError("review", "permission_denied", "Operation blocked by the local permission policy.");
 	}
@@ -15,7 +14,7 @@ async function assertReviewPolicy(ctx: ExtensionContext, scope?: ReviewScope, si
 
 /** Require a positive action after every page has been shown; no user-response timer. */
 export async function reviewChoice(
-	ctx: ExtensionContext,
+	ctx: InteractionContext,
 	title: string,
 	body: string,
 	accept: string,
@@ -23,7 +22,6 @@ export async function reviewChoice(
 	scope?: ReviewScope,
 	always?: string,
 ): Promise<"once" | "remember" | undefined> {
-	await assertReviewPolicy(ctx, scope, signal);
 	const rows = body.split("\n").flatMap((line) => {
 		const chars = Array.from(line);
 		const pieces: string[] = [];
@@ -34,7 +32,8 @@ export async function reviewChoice(
 	});
 	const perPage = 7;
 	const pageCount = Math.max(1, Math.ceil(rows.length / perPage));
-	const accepted = await interact(ctx, signal, async review => {
+	return await interact(ctx, signal, async review => {
+		await assertReviewPolicy(ctx, scope, review);
 		let page = 0;
 		for (;;) {
 			if (review.aborted) return undefined;
@@ -56,10 +55,9 @@ export async function reviewChoice(
 			}
 		}
 	});
-	return accepted;
 }
 
-export async function reviewPages(ctx: ExtensionContext, title: string, body: string, accept: string,
+export async function reviewPages(ctx: InteractionContext, title: string, body: string, accept: string,
 	signal?: AbortSignal, scope?: ReviewScope): Promise<boolean> {
 	const accepted = await reviewChoice(ctx, title, body, accept, signal, scope);
 	if (!accepted) stopTurn(ctx);

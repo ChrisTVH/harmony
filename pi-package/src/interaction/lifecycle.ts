@@ -1,23 +1,31 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { request } from "../transport/request.ts";
+import { sameDestination, modelIdentity } from "./delivery.ts";
+export { checkPolicy, policyDecision } from "../permissions/policy.ts";
 
-type Action = "question" | "patch.apply" | "terminal.exec" | "terminal.input" | "web.fetch" | "web.search";
-type Effect = "allow" | "ask" | "deny";
+export interface InteractionContext {
+	hasUI: boolean;
+	cwd: string;
+	ui: Pick<ExtensionContext["ui"], "select">;
+	sessionManager?: Pick<ExtensionContext["sessionManager"], "getLeafId">;
+	signal?: AbortSignal;
+	model?: unknown;
+	abort?: () => void;
+}
 
 const active = new WeakMap<object, AbortController>();
-const owner = (ctx: ExtensionContext) => ctx.sessionManager ?? ctx.ui;
+const owner = (ctx: InteractionContext): object => ctx.sessionManager ?? ctx.ui;
 
-export function cancelInteraction(ctx: ExtensionContext): void {
+export function cancelInteraction(ctx: InteractionContext): void {
 	active.get(owner(ctx))?.abort();
 }
 
-export function stopTurn(ctx: ExtensionContext): void {
+export function stopTurn(ctx: InteractionContext): void {
 	ctx.abort?.();
 }
 
 /** One live request per session. Cancellation beats a late or duplicated response. */
 export async function interact<T>(
-	ctx: ExtensionContext,
+	ctx: InteractionContext,
 	signal: AbortSignal | undefined,
 	run: (signal: AbortSignal) => Promise<T>,
 ): Promise<T | undefined> {
@@ -26,40 +34,28 @@ export async function interact<T>(
 	const key = owner(ctx);
 	const manager = ctx.sessionManager;
 	const leaf = manager?.getLeafId();
+	const initial = ctx.model;
+	const model = modelIdentity(initial);
+	if (initial !== undefined && !model) return undefined;
 	if (active.has(key)) throw new Error("Another operator interaction is already pending in this session.");
 	const controller = new AbortController();
 	const combined = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), ...(ctx.signal ? [ctx.signal] : [])]);
 	active.set(key, controller);
-	let release!: () => void;
-	const stopped = new Promise<undefined>(resolve => { release = () => resolve(undefined); });
+	const { promise: stopped, resolve } = Promise.withResolvers<undefined>();
+	const release = (): void => resolve(undefined);
 	combined.addEventListener("abort", release, { once: true });
 	try {
 		if (combined.aborted) return undefined;
 		const result = await Promise.race([stopped, run(combined)]);
 		if (combined.aborted || ctx.sessionManager !== manager || manager?.getLeafId() !== leaf) return undefined;
+		if (model ? !sameDestination(ctx.model, model) : ctx.model !== undefined) {
+			stopTurn(ctx);
+			throw new Error("The selected model changed; request approval again.");
+		}
 		return result;
 	} finally {
 		combined.removeEventListener("abort", release);
 		controller.abort();
 		active.delete(key);
 	}
-}
-
-export async function policyDecision(
-	ctx: ExtensionContext,
-	action: Action,
-	resources: readonly string[],
-	signal?: AbortSignal,
-): Promise<{ effect: Effect; standing?: unknown }> {
-	signal?.throwIfAborted();
-	// Preserve operation-specific defaults with older binaries unless the operator opted into policy.
-	if (process.env.HARMONY_PERMISSION_RULES === undefined) return { effect: action === "question" ? "allow" : "ask" };
-	const result = await request("permissions.check", ctx.cwd, signal, { params: { action, resources } }) as { effect?: unknown; standing?: unknown };
-	if (result?.effect === "deny" || result?.effect === "ask" || result?.effect === "allow") return { effect: result.effect, standing: result.standing };
-	throw new Error("Invalid Harmony permission policy result.");
-}
-
-
-export async function checkPolicy(ctx: ExtensionContext, action: Action, resources: readonly string[], signal?: AbortSignal): Promise<Effect> {
-	return (await policyDecision(ctx, action, resources, signal)).effect;
 }

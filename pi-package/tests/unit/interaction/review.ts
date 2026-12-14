@@ -1,66 +1,68 @@
 import { restrictedDelivery } from "../../../src/interaction/delivery.ts";
 import assert from "node:assert/strict";
 import { expect, test } from "bun:test";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { fixtureModel } from "../../fixtures/pi.ts";
 import { reviewPages } from "../../../src/interaction/review.ts";
-import { cancelInteraction } from "../../../src/interaction/lifecycle.ts";
+import { cancelInteraction, type InteractionContext } from "../../../src/interaction/lifecycle.ts";
 
 test("approval stays open without a UI deadline and requires an exact choice", async () => {
-	let reply!: (value: string) => void;
-	const ctx = { hasUI: true, ui: { select(_title: string, _options: string[], opts: { signal: AbortSignal; timeout?: number }) {
-		assert.equal(opts.timeout, undefined);
-		assert.equal(opts.signal.aborted, false);
-		return new Promise<string>(resolve => { reply = resolve; });
-	} } } as ExtensionContext;
+	const input = Promise.withResolvers<string>();
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, ui: { select(_title, _options, opts) {
+		assert.equal(opts?.timeout, undefined);
+		assert.equal(opts?.signal?.aborted, false);
+		return input.promise;
+	} } };
 	const decision = reviewPages(ctx, "Review", "Example", "Allow");
 	const marker = Symbol();
 	assert.equal(await Promise.race([decision, new Promise(resolve => setTimeout(() => resolve(marker), 35))]), marker);
-	reply("Allow");
+	input.resolve("Allow");
 	assert.equal(await decision, true);
 });
 
 test("cancellation discards a pending decision and releases a session", async () => {
-	let late!: (value: string) => void;
+	const first = Promise.withResolvers<string>();
+	const second = Promise.withResolvers<string>();
+	const replies = [first.promise, second.promise];
 	let aborts = 0;
-	const ctx = { hasUI: true, abort() { aborts++; }, ui: {
-		select() { return new Promise(resolve => { late = resolve; }); },
-	} } as unknown as ExtensionContext;
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, abort() { aborts++; }, ui: {
+		async select() { return replies.shift(); },
+	} };
 	const decision = reviewPages(ctx, "Review", "Example", "Allow");
 	await Promise.resolve();
 	await assert.rejects(reviewPages(ctx, "Review", "Second", "Allow"), /already pending/);
 	cancelInteraction(ctx);
 	assert.equal(await decision, false);
-	late("Allow");
+	first.resolve("Allow");
 	assert.equal(aborts, 1);
 	const next = reviewPages(ctx, "Review", "Next", "Allow");
 	await Promise.resolve();
-	late("Allow");
+	second.resolve("Allow");
 	assert.equal(await next, true);
 });
 
 test("the caller cannot reply affirmatively after abort", async () => {
 	const caller = new AbortController();
-	const ctx = { hasUI: true, ui: { async select() { caller.abort(); return "Allow"; } } } as unknown as ExtensionContext;
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, ui: { async select() { caller.abort(); return "Allow"; } } };
 	assert.equal(await reviewPages(ctx, "Review", "Example", "Allow", caller.signal), false);
 });
 
 test("a reply from the previous branch is not an approval", async () => {
 	let leaf = "before";
-	let reply!: (value: string) => void;
-	const ctx = { hasUI: true, sessionManager: { getLeafId: () => leaf }, ui: {
-		select() { return new Promise<string>(resolve => { reply = resolve; }); },
-	} } as unknown as ExtensionContext;
+	const input = Promise.withResolvers<string>();
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, sessionManager: { getLeafId: () => leaf }, ui: {
+		select: () => input.promise,
+	} };
 	const decision = reviewPages(ctx, "Review", "Example", "Allow");
 	await Promise.resolve();
 	leaf = "after";
-	reply("Allow");
+	input.resolve("Allow");
 	assert.equal(await decision, false);
 });
 
 
 test("delivery fences cannot survive a branch or destination reset", () => {
 	let leaf = "a";
-	const ctx = { sessionManager: { getLeafId: () => leaf } } as Parameters<ReturnType<typeof restrictedDelivery>["fence"]>[0];
+	const ctx = { sessionManager: { getLeafId: () => leaf } };
 	const delivery = restrictedDelivery("marker", "withheld", () => true);
 	const start = delivery.fence(ctx);
 	expect(start()).toBe(true);
@@ -70,4 +72,24 @@ test("delivery fences cannot survive a branch or destination reset", () => {
 	delivery.clear(ctx);
 	expect(start()).toBe(false);
 	expect(delivery.fence(ctx)()).toBe(true);
+});
+
+
+test("changing the model invalidates a pending approval", async () => {
+	const input = Promise.withResolvers<string>();
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, model: fixtureModel("one", ["text"]), ui: {
+		select: () => input.promise,
+	} };
+	const decision = reviewPages(ctx, "Review", "Example", "Allow");
+	await Promise.resolve();
+	ctx.model = fixtureModel("two", ["text"]);
+	input.resolve("Allow");
+	await assert.rejects(decision, /selected model changed/);
+});
+
+test("approval cannot skip unread pages or accept a choice that was not offered", async () => {
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, ui: { async select() { return "Allow"; } } };
+	assert.equal(await reviewPages(ctx, "Review", "Line\n".repeat(9), "Allow"), false);
+	ctx.ui.select = async () => "unexpected";
+	assert.equal(await reviewPages(ctx, "Review", "Line", "Allow"), false);
 });

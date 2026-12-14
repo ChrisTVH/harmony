@@ -1,3 +1,5 @@
+import { Value } from "typebox/value";
+import { EntrySchema, parseStandingScope, type GrantEntry } from "./schema.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -6,9 +8,18 @@ import { isAbsolute, join, relative, sep } from "node:path";
 const KEY = /^[0-9a-f]{64}$/u;
 const MAX_BYTES = 32 * 1024;
 const MAX_ENTRIES = 128;
-type Entry = { key: string; label: string };
-type StoredEntry = Entry & { unreadable?: true };
-const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+interface StoredEntry extends GrantEntry { unreadable?: true }
+interface GrantStore {
+	has(key: string): boolean;
+	save(key: string, label: string): void;
+	list(): StoredEntry[];
+	revoke(key: string): boolean;
+}
+export type GrantOperation = "question" | "read.text" | "list.page";
+const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+function hasCode(error: unknown, code: string): boolean {
+	return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
 
 function checkDirectory(path: string, privateStore: boolean): void {
 	const info = lstatSync(path);
@@ -18,6 +29,8 @@ function checkDirectory(path: string, privateStore: boolean): void {
 	}
 }
 
+function directory(home: string, create: true): string;
+function directory(home: string, create: false): string | undefined;
 function directory(home: string, create: boolean): string | undefined {
 	if (process.platform !== "linux" || !isAbsolute(home)) {
 		throw new Error("Persistent Harmony permissions require a local Linux home.");
@@ -30,21 +43,21 @@ function directory(home: string, create: boolean): string | undefined {
 			path = join(path, part);
 			if (create) {
 				try { mkdirSync(path, { mode: 0o700 }); }
-				catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+				catch (error) { if (!hasCode(error, "EEXIST")) throw error; }
 			}
 			checkDirectory(path, part === "permissions");
 		}
 		return path;
 	} catch (error) {
-		if (!create && missing(error)) return;
+		if (!create && hasCode(error, "ENOENT")) return;
 		throw error;
 	}
 }
 
-function readEntry(path: string, key: string): Entry | undefined {
+function readEntry(path: string, key: string): GrantEntry | undefined {
 	let fd: number;
 	try { fd = openSync(join(path, key), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-	catch (error) { if (missing(error)) return; throw error; }
+	catch (error) { if (hasCode(error, "ENOENT")) return; throw error; }
 	try {
 		const info = fstatSync(fd);
 		if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 || info.nlink !== 1 || info.size > MAX_BYTES) {
@@ -58,14 +71,15 @@ function readEntry(path: string, key: string): Entry | undefined {
 			size += n;
 		}
 		if (size > MAX_BYTES) throw new Error("Invalid Harmony permission file.");
-		const entry = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data.subarray(0, size)));
-		if (entry?.key !== key || typeof entry.label !== "string" || !entry.label ||
-			/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(entry.label)) throw new Error("Invalid Harmony permission file.");
+		const entry: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data.subarray(0, size)));
+		if (!Value.Check(EntrySchema, entry) || entry.key !== key || hidden.test(entry.label)) {
+			throw new Error("Invalid Harmony permission file.");
+		}
 		return { key, label: entry.label };
 	} finally { closeSync(fd); }
 }
 
-export function grantStore(home = homedir()) {
+export function grantStore(home = homedir()): GrantStore {
 	function listAt(path: string): StoredEntry[] {
 		const entries: StoredEntry[] = [];
 		const dir = opendirSync(path);
@@ -95,10 +109,10 @@ export function grantStore(home = homedir()) {
 			return path !== undefined && !!readEntry(path, key);
 		},
 		save(key: string, label: string): void {
-			if (!KEY.test(key) || !label || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)) throw new Error("Invalid Harmony permission.");
+			if (!Value.Check(EntrySchema, { key, label }) || hidden.test(label)) throw new Error("Invalid Harmony permission.");
 			const data = JSON.stringify({ key, label });
 			if (Buffer.byteLength(data) > MAX_BYTES) throw new Error("Harmony permission is too large to save.");
-			const path = directory(home, true)!;
+			const path = directory(home, true);
 			if (readEntry(path, key)) return;
 			if (listAt(path).length >= MAX_ENTRIES) throw new Error("Revoke a saved Harmony permission first.");
 			const temp = join(path, ".pending-" + randomUUID());
@@ -107,8 +121,8 @@ export function grantStore(home = homedir()) {
 				try { writeFileSync(fd, data); fsyncSync(fd); } finally { closeSync(fd); }
 				try { linkSync(temp, join(path, key)); } finally { unlinkSync(temp); }
 			} catch (error) {
-				try { unlinkSync(temp); } catch (cleanup) { if (!missing(cleanup)) throw cleanup; }
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !readEntry(path, key)) throw error;
+				try { unlinkSync(temp); } catch (cleanup) { if (!hasCode(cleanup, "ENOENT")) throw cleanup; }
+				if (!hasCode(error, "EEXIST") || !readEntry(path, key)) throw error;
 			}
 		},
 		list(): StoredEntry[] {
@@ -120,17 +134,16 @@ export function grantStore(home = homedir()) {
 			const path = directory(home, false);
 			if (!path) return false;
 			try { unlinkSync(join(path, key)); return true; }
-			catch (error) { if (missing(error)) return false; throw error; }
+			catch (error) { if (hasCode(error, "ENOENT")) return false; throw error; }
 		},
 	};
 }
 
-export function exactGrant(scope: unknown, cwd: string, operation: "question" | "read.text" | "list.page",
-	request: readonly unknown[], label: string): Entry | undefined {
-	if (process.platform !== "linux" || !scope || typeof scope !== "object") return;
-	const { project, profile } = scope as { project?: unknown; profile?: unknown };
-	if (typeof project !== "string" || !isAbsolute(project) || typeof profile !== "string" ||
-		!/^[a-z0-9_-]{1,48}$/u.test(profile)) return;
+export function exactGrant(scope: unknown, cwd: string, operation: GrantOperation,
+	request: readonly unknown[], label: string): GrantEntry | undefined {
+	if (scope === undefined) return;
+	const { project, profile } = parseStandingScope(scope);
+	if (process.platform !== "linux") return;
 	try {
 		const working = realpathSync(cwd);
 		const root = relative(project, working);
@@ -140,7 +153,7 @@ export function exactGrant(scope: unknown, cwd: string, operation: "question" | 
 		const key = createHash("sha256").update(JSON.stringify([1, project, identity.dev.toString(), identity.ino.toString(),
 			profile, working, workspace.dev.toString(), workspace.ino.toString(), operation, request])).digest("hex");
 		return { key, label: `${operation} · ${JSON.stringify([project, profile, working])} · ${label}`.replace(
-			/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ch => `\\u{${ch.codePointAt(0)!.toString(16)}}`,
+			/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ch => `\\u{${(ch.codePointAt(0) ?? 0).toString(16)}}`,
 		) };
 	} catch { return undefined; }
 }

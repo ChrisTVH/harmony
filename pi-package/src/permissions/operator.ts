@@ -1,12 +1,13 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { grantStore, exactGrant } from "./store.ts";
+import type { GrantEntry } from "./schema.ts";
+import { grantStore } from "./store.ts";
 import { reviewChoice } from "../interaction/review.ts";
 
-type Grant = NonNullable<ReturnType<typeof exactGrant>>;
+type StandingDecision = "once" | "remember" | "saved";
 const ALWAYS = "Always allow this exact scope";
 
-export function useStanding(ctx: ExtensionContext, grant?: Grant): boolean {
-	if (!ctx.hasUI || !grant) return false;
+export function useStanding(ctx: ExtensionContext, grant?: GrantEntry): boolean {
+	if (!ctx.hasUI || !grant || ctx.signal?.aborted) return false;
 	try { return grantStore().has(grant.key); }
 	catch {
 		ctx.ui.notify("Saved Harmony permissions unavailable. A fresh approval is required.", "warning");
@@ -14,7 +15,7 @@ export function useStanding(ctx: ExtensionContext, grant?: Grant): boolean {
 	}
 }
 
-export function saveStanding(ctx: ExtensionContext, grant?: Grant): void {
+export function saveStanding(ctx: ExtensionContext, grant?: GrantEntry): void {
 	if (!ctx.hasUI || !grant || ctx.signal?.aborted) return;
 	try {
 		grantStore().save(grant.key, grant.label);
@@ -25,7 +26,8 @@ export function saveStanding(ctx: ExtensionContext, grant?: Grant): void {
 }
 
 export async function decideStanding(ctx: ExtensionContext, title: string, detail: string, once: string,
-	signal?: AbortSignal, grant?: Grant): Promise<"once" | "remember" | "saved" | undefined> {
+	signal?: AbortSignal, grant?: GrantEntry): Promise<StandingDecision | undefined> {
+	if (signal?.aborted || ctx.signal?.aborted) return undefined;
 	if (useStanding(ctx, grant)) return "saved";
 	return await reviewChoice(ctx, title, detail, once, signal, undefined, grant ? ALWAYS : undefined);
 }

@@ -122,7 +122,11 @@ are rejected before any sibling executes. The operator can take as long
 as needed while the current turn and branch remain live. Switching
 branches, aborting, or closing the session retires the interaction. Denying
 policy and cancelling a prompt are different outcomes. Human review has no
-countdown; processing deadlines after approval are unchanged.
+countdown; processing deadlines after approval are unchanged. A model change also retires a
+pending review. Pi rejects malformed policy decisions and never treats an
+invalid stored grant as consent. A reviewed delivery receipt is single-use
+on its matching call and model; invalid or repeated receipts do not expose
+the approved content.
 
 A JSONL connection is a trusted local interface, not an authenticated API.
 A client must obtain genuine consent before using a reviewed route.

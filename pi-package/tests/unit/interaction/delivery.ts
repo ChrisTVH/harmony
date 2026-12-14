@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { physicalDestination, restrictedDelivery } from "../../../src/interaction/delivery.ts";
+import { fixtureModel } from "../../fixtures/pi.ts";
+
+test("a reviewed result is delivered at most once even with duplicate receipts", () => {
+	const model = fixtureModel("A", ["text"]);
+	const destination = physicalDestination(model);
+	assert.ok(destination);
+	const ctx = { model, sessionManager: { getLeafId: () => "branch" } };
+	const delivery = restrictedDelivery("marker", "withheld", () => true);
+	const content = [{ type: "text", text: "reviewed fixture" }] as const;
+	const receipt = delivery.stage(ctx, "read", "call", destination, [...content]);
+	const message = { role: "toolResult", toolName: "read", toolCallId: "call", ...receipt };
+	const projected = delivery.project([message, { ...message, content: [...content] }], ctx);
+	assert.equal(projected?.[0]?.content[0]?.text, "reviewed fixture");
+	assert.equal(projected?.[1]?.content[0]?.text, "withheld");
+	assert.equal(delivery.project([message], ctx), undefined);
+});
+
+test("invalid receipts and destination changes do not disclose reviewed content", () => {
+	const model = fixtureModel("A", ["text"]);
+	const destination = physicalDestination(model);
+	assert.ok(destination);
+	const ctx = { model, sessionManager: { getLeafId: () => "branch" } };
+	const delivery = restrictedDelivery("marker", "withheld", () => true);
+	const fixture = [{ type: "text", text: "private fixture" }] as const;
+	const create = () => ({ role: "toolResult", toolName: "read", toolCallId: "call",
+		...delivery.stage(ctx, "read", "call", destination, [...fixture]) });
+	const receipt = create();
+	const invalid = { ...receipt, details: { marker: 5 }, content: [...fixture] };
+	const projected = delivery.project([invalid, receipt], ctx);
+	assert.deepEqual(projected?.map(item => item.content[0]?.text), ["withheld", "withheld"]);
+	const next = create();
+	const switched = { ...ctx, model: fixtureModel("B", ["text"]) };
+	assert.equal(delivery.project([next], switched)?.[0]?.content[0]?.text, "withheld");
+	assert.equal(delivery.project([next], ctx), undefined);
+	assert.equal(physicalDestination({ ...model, baseUrl: "file:///tmp" }), undefined);
+});

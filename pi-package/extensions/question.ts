@@ -68,7 +68,9 @@ export function registerQuestion(pi: ExtensionAPI): void {
 			if (signal?.aborted) return response({ status: "cancelled" });
 			if (!ctx.hasUI) throw new Error("This question requires an interactive Pi session.");
 			const input = parseInput(params);
-			const { effect, standing } = await policyDecision(ctx, "question", ["operator"], signal);
+			const decision = await policyDecision(ctx, "question", ["operator"], signal);
+			const { effect } = decision;
+			const standing = decision.effect === "ask" ? decision.standing : undefined;
 			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
 			const destination = standing ? physicalDestination(ctx.model) : undefined;
 			const grant = effect === "ask" && destination ? exactGrant(standing, ctx.cwd, "question",

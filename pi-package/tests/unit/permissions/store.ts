@@ -11,7 +11,7 @@ test("operator grants survive a new store, stay exact, and revoke immediately", 
 		const project = join(home, "repo");
 		mkdirSync(project);
 		const actor = { project, profile: "primary" };
-		const grant = exactGrant(actor, project, "list.page", ["docs", null, 1, "model-a"], "docs")!;
+		const grant = exactGrant(actor, project, "list.page", ["docs", null, 1, "model-a"], "docs");
 		assert.ok(grant);
 		const store = grantStore(home);
 		assert.equal(store.has(grant.key), false);
@@ -26,11 +26,15 @@ test("operator grants survive a new store, stay exact, and revoke immediately", 
 			["list.page", "secondary", ["docs", null, 1, "model-a"]],
 			["read.text", "primary", ["docs", null, 1, "model-a"]],
 		] as const) {
-			assert.equal(reopened.has(exactGrant({ project, profile }, project, kind, args, "docs")!.key), false);
+			const other = exactGrant({ project, profile }, project, kind, args, "docs");
+			assert.ok(other);
+			assert.equal(reopened.has(other.key), false);
 		}
 		renameSync(project, join(home, "old"));
 		mkdirSync(project);
-		assert.equal(store.has(exactGrant(actor, project, "list.page", ["docs", null, 1, "model-a"], "docs")!.key), false);
+		const replacement = exactGrant(actor, project, "list.page", ["docs", null, 1, "model-a"], "docs");
+		assert.ok(replacement);
+		assert.equal(store.has(replacement.key), false);
 		assert.equal(reopened.revoke(grant.key), true);
 		assert.equal(store.has(grant.key), false);
 	} finally { rmSync(home, { recursive: true, force: true }); }
@@ -57,6 +61,8 @@ test("operator storage refuses shared directories, symlinks, and invalid entries
 		assert.throws(() => store.save(key, "test"));
 		assert.equal(store.revoke(key), true);
 		writeFileSync(file, "{bad", { mode: 0o600 });
+		assert.throws(() => store.has(key));
+		writeFileSync(file, JSON.stringify({ key, label: "Unreadable", allow: true }));
 		assert.throws(() => store.has(key));
 		const other = "b".repeat(64);
 		store.save(other, "valid");

@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerPermissions } from "../src/permissions/operator.ts";
+import { hasPolicyEnforcement } from "../src/permissions/schema.ts";
 import { request } from "../src/transport/request.ts";
 import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
@@ -31,8 +32,8 @@ export default function (pi: ExtensionAPI): void {
 			const binary = process.env.HARMONY_BIN || "harmony";
 			if (checkedBinary !== binary) {
 				try {
-					const caps = await request("capabilities", ctx.cwd, ctx.signal) as { permission_enforcement?: unknown };
-					if (caps?.permission_enforcement !== "backend-v1") {
+					const caps = await request("capabilities", ctx.cwd, ctx.signal);
+					if (!hasPolicyEnforcement(caps)) {
 						return { block: true, terminate: true, reason: "Harmony binary cannot enforce the configured policy. Set HARMONY_BIN to a matching build." };
 					}
 					checkedBinary = binary;
@@ -43,5 +44,6 @@ export default function (pi: ExtensionAPI): void {
 		}
 	});
 	pi.on("session_shutdown", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); checkedBinary = undefined; });
+	pi.on("model_select", (_event, ctx) => { cancelInteraction(ctx); });
 	pi.on("session_tree", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); });
 }

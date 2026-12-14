@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 
@@ -76,7 +76,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("model_select", (_event, ctx) => { clearReadDelivery(ctx); });
 	pi.on("session_tree", (_event, ctx) => { clearReadDelivery(ctx); });
 	pi.on("session_shutdown", (_event, ctx) => { clearReadDelivery(ctx); });
-	const stopLegacySummary = (ctx: Parameters<typeof clearReadDelivery>[0]) => {
+	const stopLegacySummary = (ctx: ExtensionContext) => {
 		ctx.ui.notify("Summary blocked: this branch contains older file results without a verified recipient. Use a new session or switch branches without summarizing.", "warning");
 		return { cancel: true };
 	};
