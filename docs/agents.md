@@ -21,8 +21,8 @@ nonempty Markdown body follows the closing delimiter. LF and CRLF line
 endings are accepted.
 
 The description explains when to choose the agent. The body contains the
-agent's instructions. Neither grants permissions. Descriptions are not
-yet shown to the primary when choosing a secondary.
+agent's instructions. Neither grants permissions. The primary sees
+eligible descriptions in the secondary catalog, never the agent body.
 
 The format is not a general YAML configuration. Files with unknown
 roles, duplicate fields, missing instructions, or extra fields are
@@ -38,9 +38,10 @@ permissions: ["*"]
 Review the requested evidence.
 ```
 
-`permission_profile`, `deny`, `tools`, and `model` are not accepted
-frontmatter fields today. Files must be UTF-8, at most 8 KiB, and regular
-files owned by the operator. Symlinks, hard links, and group- or
+After `description`, both roles may specify `permission_profile` and a
+secondary may then specify `deny`. `tools` and `model` are not accepted
+frontmatter fields. Files must be UTF-8, at most 8 KiB, and regular files
+owned by the operator. Symlinks, hard links, and group- or
 world-writable files are rejected.
 
 ## Primary agent: current declaration
@@ -132,6 +133,67 @@ Secondaries cannot access live files, run Terminal, use Web tools,
 delegate again, or write to the project. A proposal or textual review
 does not authorize a later write.
 
+### Restrict a secondary with a permission profile
+
+An optional `permission_profile` in the Markdown must exactly match the
+same field in that agent's entry in the trusted
+`HARMONY_SECONDARY_PROFILES` launcher list. The referenced name must exist
+in `HARMONY_PERMISSION_RULES.profiles`. Leaving both fields absent preserves
+the previous mode; specifying only one or an unknown profile blocks the
+secondary. A primary's reference is parsed but does not yet select a
+profile: the primary still runs under the launcher's selection.
+
+For example, a secondary Markdown header can contain:
+
+```markdown
+---
+role: secondary
+name: Evidence Reviewer
+description: Review approved snapshots.
+permission_profile: review-worker
+deny: [{"action":"read","resource":"private/*"},{"action":"question","resource":"operator"}]
+---
+Review only the provided evidence.
+```
+
+Add `"permission_profile":"review-worker"` to this agent's launcher entry
+and define `review-worker` in the launcher policy. Give that profile an
+explicit `delegate` rule for this agent ID and explicit rules for any
+other permitted actions. An unmatched named-profile action is denied.
+Harmony takes the more restrictive of the effective primary decision
+and the worker profile. In the worker profile, a matching Deny or Ask
+is not overridden by an Allow. A matching frontmatter denial blocks
+regardless of either decision. Neither a named profile nor Markdown can
+grant tools, exceed the launcher allowlist, or waive job approval.
+
+The optional `deny` field is a one-line JSON array of up to 16 objects
+with exactly `action` and `resource` keys. Actions are `delegate`,
+`delegate.propose`, `delegate.review`, `delegate.check`, `patch.syntax`,
+`read`, and `question`; use `*` for all these actions. Resources use the
+policy matcher's whole-value `*` and `?` wildcards. Use project-root-relative
+file paths for Read and proposal targets. Snapshot capture and syntax
+check require Allow because they have no separate approval channel;
+Questions and delegated effects still use operator review.
+Saved primary approvals are not used. Harmony revalidates the policy
+and definition before and after worker calls; changing or removing the
+definition invalidates the approved job.
+
+### Discover eligible secondaries
+
+Call `harmony_delegate` with `{"action":"catalog"}` for the eligible
+secondary IDs, names and descriptions. Harmony checks the launcher
+selection and the effective delegation policy before loading metadata.
+Unconfigured, denied, missing, invalid, and primary definitions are not
+listed. A legacy secondary without a description returns `null` in that
+field. Markdown instructions are never included.
+
+Harmony verifies the selected definitions again before exposing the catalog
+or a worker report to the current primary model. A changed definition
+withholds the pending result. Neither result is stored as a reusable tool
+result. An entry is not a grant: `start` checks
+the requested ID and scope again and requires operator approval for the
+specific job even if the policy says Allow.
+
 ### Update a legacy secondary definition
 
 A secondary file with `role` and `name` but no `description` is a legacy
@@ -190,18 +252,9 @@ describes the exact saved scope and how to revoke it.
 
 - [ ] Select a primary Markdown definition from the trusted launcher
   and use it in Pi. Keep the definition independent of permission rules.
-- [ ] Let an agent reference a launcher-authorized `permission_profile`.
-  A secondary's frontmatter may add denials by action and resource, not
-  grants. The primary's effective policy is a ceiling: inherited or
-  declared denials block, and an `ask` cannot become `allow`. The
-  secondary's capability limits and the approved job scope also apply.
-  Saved approvals do not transfer to the secondary.
 - [ ] Load a global `~/.pi/harmony/AGENTS.md` for shared system guidance
   and a separate behavior prompt for working style. The behavior prompt's
   path and precedence are not yet a configuration contract.
-- [ ] Advertise the ID, name, and description of eligible secondaries under
-  the current delegation policy. Keep authorization at execution time
-  and do not use the definition body as a catalog description.
 - [ ] Verify prompt composition and safe session boundaries before
   enabling primary definitions: changing agents must not silently adopt
   another profile's conversation, and private goal records must not be

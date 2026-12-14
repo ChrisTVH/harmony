@@ -1,6 +1,7 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { AgentId, isAgentId } from "../agents/definition.ts";
+import { PermissionProfile } from "../agents/permission-fields.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u;
@@ -9,6 +10,7 @@ const Profile = Type.Object({
 	id: AgentId,
 	files: PathList,
 	question: Type.Boolean(),
+	permission_profile: Type.Optional(PermissionProfile),
 	proposal_targets: Type.Optional(PathList),
 	review: Type.Optional(Type.Boolean()),
 	json_check: Type.Optional(Type.Boolean()),
@@ -33,7 +35,7 @@ export function secondarySelection(raw: string | undefined, legacy: string | und
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean;
+	id: string; question: boolean; permission_profile?: string;
 } {
 	if (!capability && !jsonCheck && selection.kind === "legacy" && (id === undefined || id === selection.id)) {
 		return { id: selection.id, question: true };
@@ -43,7 +45,8 @@ export function selectSecondary(selection: Selection, id: string | undefined, re
 		if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
 			(!capability || (capability.kind === "review" ? profile.review === true :
 				capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
-			return { id: profile.id, question: profile.question };
+			return { id: profile.id, question: profile.question,
+				...(profile.permission_profile === undefined ? {} : { permission_profile: profile.permission_profile }) };
 		}
 	}
 	throw new Error("The secondary profile or requested files are not allowed.");

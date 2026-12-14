@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { secondaryAuthority } from "../../../src/secondary/authority.ts";
 import { Value } from "typebox/value";
 import {
 	AgentId, MAX_AGENT_DEFINITION_BYTES, parseAgentDefinition, requireSecondary,
@@ -62,4 +63,37 @@ test("agent IDs and definition limits are enforced before accepting instructions
 	const bounded = prefix + "x".repeat(MAX_AGENT_DEFINITION_BYTES - Buffer.byteLength(prefix));
 	assert.equal(parseAgentDefinition("x".repeat(48), bounded).role, "secondary");
 	assert.throws(() => parseAgentDefinition("reader", bounded + "é"), /Invalid agent definition/);
+});
+
+test("agent permission metadata references profiles and only secondaries may add denials", () => {
+	const extend = (body: string, fields: string): string => body.replace("\n---\n", "\n" + fields + "\n---\n");
+	const parsed = parseAgentDefinition("reviewer", extend(secondary,
+		'permission_profile: review-worker\ndeny: [{"action":"read","resource":"private/*"}]'));
+	assert.equal(parsed.permission_profile, "review-worker");
+	assert.deepEqual(parsed.deny, [{ action: "read", resource: "private/*" }]);
+	assert.equal(parseAgentDefinition("coordinator", extend(primary, "permission_profile: primary")).permission_profile, "primary");
+	for (const input of [
+		extend(primary, 'deny: [{"action":"*","resource":"*"}]'),
+		extend(secondary, 'deny: [{"action":"read","resource":"*","effect":"allow"}]'),
+		extend(secondary, 'deny: [{"action":"terminal.exec","resource":"*"}]'),
+		extend(secondary, 'deny: [{"action":"read","resource":"\\n"}]'),
+		extend(secondary, "permission_profile: ../reviewer"),
+		extend(secondary, "permission_profile: reviewer\npermission_profile: other"),
+		extend(legacy, "permission_profile: reviewer"),
+	]) {
+		assert.throws(() => parseAgentDefinition("fixture", input, "secondary-compatibility"), /agent/i);
+	}
+});
+
+
+test("Markdown cannot select a different or unassigned permission profile", () => {
+	const ctx = { cwd: "/fixture" };
+	const agent = requireSecondary(parseAgentDefinition("reviewer",
+		secondary.replace("\n---\n", "\npermission_profile: documented\n---\n")));
+	for (const profile of ["different", undefined]) {
+		assert.throws(() => secondaryAuthority(ctx, agent, profile, "/fixture"), /trusted launcher entry/);
+	}
+	assert.throws(() => secondaryAuthority(ctx, requireSecondary(parseAgentDefinition("reviewer", secondary)),
+		"documented", "/fixture"), /trusted launcher entry/);
+	assert.doesNotThrow(() => secondaryAuthority(ctx, agent, "documented", "/fixture"));
 });

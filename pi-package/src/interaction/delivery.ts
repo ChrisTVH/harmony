@@ -13,7 +13,15 @@ interface Text { type: "text"; text: string }
 interface Image { type: "image"; mimeType: string; data: string }
 export type Content = Text | Image;
 export type Destination = Static<typeof Identity>;
-interface Delivery { token: string; callId: string; tool: string; model: Destination; content: Content[] }
+interface Delivery {
+	token: string;
+	callId: string;
+	tool: string;
+	model: Destination;
+	content: Content[];
+	authorize?: () => Promise<void>;
+}
+interface StageOptions { metadata?: object; authorize?: () => Promise<void> }
 interface DeliveryContext {
 	sessionManager: Pick<ExtensionContext["sessionManager"], "getLeafId">;
 	model?: unknown;
@@ -25,7 +33,10 @@ interface RestrictedDelivery {
 	clear(ctx: DeliveryContext): void;
 	fence(ctx: DeliveryContext): () => boolean;
 	stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[], metadata?: object): Receipt;
+	stageChecked(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
+		authorize: () => Promise<void>): Receipt;
 	project<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): T[] | undefined;
+	projectChecked<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): Promise<T[] | undefined>;
 }
 
 export function modelIdentity(model: unknown): Destination | undefined {
@@ -71,6 +82,22 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 	const pending = new WeakMap<object, Delivery>();
 	const generations = new WeakMap<object, object>();
 	const restrictedHistory = new WeakSet<object>();
+	function stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
+		{ metadata, authorize }: StageOptions): Receipt {
+		if (!physicalDestination(model) || !sameDestination(ctx.model, model) || ctx.signal?.aborted || !ctx.sessionManager) {
+			throw new Error("The destination for this restricted result is no longer available.");
+		}
+		const token = randomUUID();
+		pending.set(ctx.sessionManager, { token, callId, tool, model, content, authorize });
+		return { content: [{ type: "text", text: withheld }], details: { ...metadata, [marker]: token } };
+	}
+
+	function receiptMatches(message: Transcript, ctx: DeliveryContext, delivery: Delivery): boolean {
+		return message.toolName === delivery.tool && message.toolCallId === delivery.callId &&
+			Value.Check(Marker, message.details) && Object.hasOwn(message.details, marker) &&
+			message.details[marker] === delivery.token && sameDestination(ctx.model, delivery.model) && !ctx.signal?.aborted;
+	}
+
 	return {
 		used: ctx => restrictedHistory.has(ctx.sessionManager),
 		clear(ctx) {
@@ -84,38 +111,53 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 			return () => ctx.sessionManager === manager && generations.get(manager) === generation &&
 				manager.getLeafId() === leaf;
 		},
-		stage(ctx, tool, callId, model, content, metadata = {}) {
-			if (!physicalDestination(model) || !sameDestination(ctx.model, model) || ctx.signal?.aborted || !ctx.sessionManager) {
-				throw new Error("The destination for this restricted result is no longer available.");
+		stage: (ctx, tool, callId, model, content, metadata) => stage(ctx, tool, callId, model, content, { metadata }),
+		stageChecked: (ctx, tool, callId, model, content, authorize) => stage(ctx, tool, callId, model, content, { authorize }),
+		project: (messages, ctx) => project(messages, ctx, pending.get(ctx.sessionManager)),
+		async projectChecked(messages, ctx) {
+			const manager = ctx.sessionManager;
+			const delivery = pending.get(manager);
+			if (!delivery?.authorize || !messages.some(msg => isSource(msg) && receiptMatches(msg, ctx, delivery))) {
+				return project(messages, ctx, delivery);
 			}
-			const token = randomUUID();
-			pending.set(ctx.sessionManager, { token, callId, tool, model, content });
-			return { content: [{ type: "text", text: withheld }], details: { ...metadata, [marker]: token } };
-		},
-		project<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): T[] | undefined {
-			const delivery = pending.get(ctx.sessionManager);
-			let consumed = false;
-			let changed = false;
-			const scoped = messages.map(msg => {
-				if (!isSource(msg)) return msg;
-				if (delivery && msg.toolName === delivery.tool && msg.toolCallId === delivery.callId) {
-					const approved = !consumed && Value.Check(Marker, msg.details) &&
-						Object.hasOwn(msg.details, marker) && msg.details[marker] === delivery.token &&
-						sameDestination(ctx.model, delivery.model) && !ctx.signal?.aborted;
-					consumed = true;
-					pending.delete(ctx.sessionManager);
-					changed = true;
-					if (approved) {
-						restrictedHistory.add(ctx.sessionManager);
-						return { ...msg, details: undefined, content: delivery.content };
-					}
-					return { ...msg, details: undefined, content: [{ type: "text", text: withheld }] };
-				}
-				if (!redact(msg)) return msg;
-				changed = true;
-				return { ...msg, details: undefined, content: [{ type: "text", text: withheld }] };
-			});
-			return changed ? scoped : undefined;
+			const current = this.fence(ctx);
+			let approved = false;
+			try {
+				await delivery.authorize();
+				approved = current();
+			} catch {
+				// Keep the durable receipt redacted when the authority is gone or unverifiable.
+			}
+			if (pending.get(manager) !== delivery) return project(messages, ctx, undefined);
+			if (!approved) {
+				pending.delete(manager);
+				return project(messages, ctx, undefined);
+			}
+			return project(messages, ctx, delivery, true);
 		},
 	};
+
+	function project<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext,
+		delivery: Delivery | undefined, checked = false): T[] | undefined {
+		let consumed = false;
+		let changed = false;
+		const scoped = messages.map(msg => {
+			if (!isSource(msg)) return msg;
+			if (delivery && msg.toolName === delivery.tool && msg.toolCallId === delivery.callId) {
+				const approved = !consumed && (!delivery.authorize || checked) && receiptMatches(msg, ctx, delivery);
+				consumed = true;
+				pending.delete(ctx.sessionManager);
+				changed = true;
+				if (approved) {
+					restrictedHistory.add(ctx.sessionManager);
+					return { ...msg, details: undefined, content: delivery.content };
+				}
+				return { ...msg, details: undefined, content: [{ type: "text", text: withheld }] };
+			}
+			if (!redact(msg)) return msg;
+			changed = true;
+			return { ...msg, details: undefined, content: [{ type: "text", text: withheld }] };
+		});
+		return changed ? scoped : undefined;
+	}
 }

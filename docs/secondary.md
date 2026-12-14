@@ -76,6 +76,10 @@ intended ID in the named primary policy. The primary model supplies the
 the job can ask a question in the approval dialog. A job never switches
 profiles after approval.
 
+Use an optional matching `permission_profile` to narrow a secondary
+under the launcher policy, and `deny` in that secondary's Markdown to
+block specific resources. See [agent permissions](agents.md#restrict-a-secondary-with-a-permission-profile).
+
 The profile's paths are exact and relative to the Pi working directory;
 no globs, absolute paths, empty components, `.` or `..`. A path must
 also pass the primary's ordinary Read policy and appear in that job's
@@ -89,6 +93,7 @@ configuration does not enable the tool.
 
 | Action | Input | Behavior |
 | --- | --- | --- |
+| catalog | None | List eligible launcher-configured IDs, names, and descriptions for the current primary. No worker call or permission grant. |
 | start | task; agent (required in selectable mode); optional files, json_check_snapshots and json_read_snapshots; either proposal_targets or candidate_id | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
 | wait | job_id | Run the job until completion or a question. It requests an approved snapshot by index, not by a live path. |
 | resume | job_id | Open the pending question in Pi. Pi shows the approved profile, endpoint and model receiving the answer. Only the operator can supply it; it stays in memory and grants no permissions. Use wait to continue. |

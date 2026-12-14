@@ -66,3 +66,22 @@ test("recipient labels distinguish endpoints on the same origin without showing 
 	assert.doesNotMatch(recipientLabel(a), /team-a|private-path|private-query|private-fragment/);
 	assert.equal(physicalDestination({ ...model, baseUrl: "https://user:password@example.test/v1" }), undefined);
 });
+
+test("a checked delivery cannot release a replaced receipt", async () => {
+	const model = fixtureModel("A", ["text"]);
+	const destination = physicalDestination(model);
+	assert.ok(destination);
+	const ctx = { model, sessionManager: { getLeafId: () => "branch" } };
+	const delivery = restrictedDelivery("marker", "withheld", () => true);
+	const gate = Promise.withResolvers<void>();
+	const content = [{ type: "text", text: "restricted fixture" }] as const;
+	const old = { role: "toolResult", toolName: "read", toolCallId: "old",
+		...delivery.stageChecked(ctx, "read", "old", destination, [...content], () => gate.promise) };
+	const projected = delivery.projectChecked([old], ctx);
+	const fresh = { role: "toolResult", toolName: "read", toolCallId: "new",
+		...delivery.stageChecked(ctx, "read", "new", destination, [...content], async () => {}) };
+	gate.resolve();
+	assert.doesNotMatch(JSON.stringify((await projected) ?? [old]), /restricted fixture/);
+	assert.equal((await delivery.projectChecked([fresh], ctx))?.[0]?.content[0]?.text, "restricted fixture");
+	assert.equal(await delivery.projectChecked([fresh], ctx), undefined);
+});

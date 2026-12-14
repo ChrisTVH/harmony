@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { relative } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { checkPolicy } from "../permissions/policy.ts";
+import { projectResource, type SecondaryAuthority } from "./authority.ts";
 import { request } from "../transport/request.ts";
 import type { EvidenceFile } from "./artifact.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
@@ -29,13 +28,12 @@ interface CheckReceipt {
 
 export type JsonCheckRunner = (index: number, file: EvidenceFile, signal: AbortSignal) => Promise<CheckReceipt>;
 
-export async function authorizeJsonChecks(ctx: Pick<ExtensionContext, "cwd">, workspace: DelegationWorkspace,
+export async function authorizeJsonChecks(authority: SecondaryAuthority, workspace: DelegationWorkspace,
 	paths: readonly string[], signal: AbortSignal): Promise<void> {
 	if (!paths.length) return;
-	const prefix = relative(workspace.root, workspace.cwd);
-	const resources = paths.map(path => JSON_CHECK + ":" + (prefix ? prefix + "/" + path : path));
-	if (await checkPolicy(ctx, "delegate.check", resources, signal) === "deny") {
-		throw new Error("The primary policy refuses a JSON check on this evidence.");
+	const resources = paths.map(path => JSON_CHECK + ":" + projectResource(workspace, path));
+	if (await authority.check("delegate.check", resources, signal) === "deny") {
+		throw new Error("The delegation policy refuses a JSON check on this evidence.");
 	}
 }
 
