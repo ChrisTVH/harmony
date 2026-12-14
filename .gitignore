@@ -9,5 +9,3 @@
 !/Cargo.lock
 
 /target/
-
-!/ci/check-patch-confinement.sh

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 test_name=dedicated_tmpfs_confines_the_patch_to_its_filesystem
 output=$(cargo test --locked "$@" -p harmony --test apply_patch -- \
   --ignored --exact "$test_name") || {

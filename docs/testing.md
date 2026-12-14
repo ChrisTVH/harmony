@@ -48,7 +48,7 @@ working user namespaces. It fails if the fixture cannot run; it does not
 silently skip. With cached dependencies:
 
 ```sh
-./ci/check-patch-confinement.sh --offline
+./tools/ci/check-patch-confinement.sh --offline
 ```
 
 The test uses private temporary filesystems in Bubblewrap. It checks
