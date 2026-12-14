@@ -4,7 +4,8 @@ import type { DelegationWorkspace } from "./workspace.ts";
 import type { Destination } from "../interaction/delivery.ts";
 import { normalizeGuidance, type Guidance } from "../agents/guidance.ts";
 import type { SecondaryDefinition } from "../agents/definition.ts";
-import { sameSecondaryEndpoint, type Endpoint } from "./config.ts";
+import type { Endpoint } from "./config.ts";
+import { secondaryStepBudget, type SecondaryControls } from "./generation.ts";
 import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
 
 export type Snapshot = EvidenceFile;
@@ -20,9 +21,8 @@ type Phase =
 	| { kind: "running" }
 	| { kind: "awaiting_operator"; call: ToolCall; question: string }
 	| { kind: "closed" };
-type Provider = (endpoint: Endpoint, messages: Message[], signal: AbortSignal, available: AvailableTools) => Promise<Reply>;
+type Provider = (endpoint: Endpoint, messages: Message[], signal: AbortSignal, available: AvailableTools, controls?: SecondaryControls) => Promise<Reply>;
 
-const MAX_STEPS = 6;
 const SLICE_MS = 25_000;
 
 export class SecondaryJob {
@@ -31,7 +31,7 @@ export class SecondaryJob {
 	private readonly cancelled = new AbortController();
 	private readonly calls = new Set<string>();
 	private readonly checked = new Set<number>();
-	private remaining = MAX_STEPS;
+	private remaining: number;
 	private asked = false;
 	readonly agent: string;
 	readonly recipient: string;
@@ -41,7 +41,8 @@ export class SecondaryJob {
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
 		definition: SecondaryDefinition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
 		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace,
-		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance) {
+		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance, private readonly controls?: SecondaryControls) {
+		this.remaining = secondaryStepBudget(controls?.maxSteps);
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
 		this.evidence = evidenceRevision(snapshots);
@@ -69,10 +70,6 @@ export class SecondaryJob {
 				...(intent.kind === "review" ? { proposal: { id: intent.candidate.id, patch: intent.candidate.patch } } : {}),
 			}) },
 		];
-	}
-
-	public matchesEndpoint(endpoint: Endpoint): boolean {
-		return sameSecondaryEndpoint(this.endpoint, endpoint);
 	}
 
 	public question(): string {
@@ -114,7 +111,7 @@ export class SecondaryJob {
 					read: canContinue && this.snapshots.some(snapshot => snapshot.disclose !== false),
 					question: canContinue && this.mayAsk && !this.asked,
 					...(canContinue && checkJson && this.jsonIndices.some(index => !this.checked.has(index)) ? { jsonCheck: true } : {}),
-				});
+				}, this.controls);
 				active.throwIfAborted();
 				await assertCurrent();
 				if (reply.kind === "answer") {

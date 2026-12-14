@@ -172,3 +172,20 @@ test("the last model turn exposes no tools and never starts a JSON check", async
 	}, undefined, async () => assert.fail("no check may run without a continuation turn")), /without a usable answer/);
 	assert.equal(calls, 6);
 });
+
+test("a secondary configured for one step receives a final-only request and cannot run a requested tool", async () => {
+	assert.throws(() => new SecondaryJob("fixture", owner, endpoint, definition, "Out of budget",
+		[], false, undefined, undefined, [], undefined, { maxSteps: 7 }), /one and six/);
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Return a final answer",
+		[{ path: "public.txt", text: "fixture evidence" }], true, { kind: "analysis" }, undefined, [], undefined,
+		{ maxSteps: 1 });
+	let calls = 0;
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, _messages, _signal, available) => {
+		calls++;
+		assert.deepEqual(available, { read: false, question: false });
+		return {
+			kind: "read", index: 1, call: { id: "last", type: "function", function: { name: "read_snapshot", arguments: '{"index":1}' } },
+		};
+	}), /without a usable answer/);
+	assert.equal(calls, 1);
+});

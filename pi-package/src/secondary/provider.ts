@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { Endpoint } from "./config.ts";
+import type { SecondaryControls } from "./generation.ts";
 
 const MAX_RESPONSE = 32 * 1024;
 const MAX_REQUEST = 80 * 1024;
@@ -9,7 +10,7 @@ const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" })
 		name: Type.Union([Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json")]),
 		arguments: Type.String({ maxLength: 2048 }),
 	}) });
-const Response = Type.Object({ choices: Type.Tuple([Type.Object({
+const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Type.Tuple([Type.Object({
 	finish_reason: Type.Union([Type.Literal("tool_calls"), Type.Literal("stop")]),
 	message: Type.Object({
 		role: Type.Literal("assistant"), content: Type.Union([Type.String({ maxLength: 8192 }), Type.Null()]),
@@ -38,8 +39,11 @@ export type Reply =
 	| { kind: "read" | "json-check"; call: ToolCall; index: number }
 	| { kind: "question"; call: ToolCall; question: string };
 
-export function parseReply(value: unknown): Reply {
+export function parseReply(value: unknown, expectedModel?: string): Reply {
 	if (!Value.Check(Response, value)) throw new Error("Invalid secondary model response.");
+	if (expectedModel !== undefined && value.model !== expectedModel) {
+		throw new Error("The secondary endpoint did not confirm the explicitly selected model.");
+	}
 	const response = value.choices[0];
 	const call = response.message.tool_calls?.[0];
 	if (response.finish_reason === "stop" && !call && response.message.content?.trim()) {
@@ -87,7 +91,7 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true }
 
 export async function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
-	available: AvailableTools): Promise<Reply> {
+	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
 	const tools = Tools.filter(({ function: { name } }) => {
 		switch (name) {
 			case "read_snapshot": return available.read;
@@ -98,7 +102,10 @@ export async function askSecondary(endpoint: Endpoint, messages: Message[], sign
 	});
 	const body = JSON.stringify({
 		model: endpoint.model, messages, ...(tools.length ? { tools, parallel_tool_calls: false } : {}), stream: false,
-		max_tokens: 2048,
+		[controls?.tokenField ?? "max_tokens"]: 2048,
+		...(controls?.temperature !== undefined ? { temperature: controls.temperature } : {}),
+		...(controls?.topP !== undefined ? { top_p: controls.topP } : {}),
+		...(controls?.reasoningEffort !== undefined ? { reasoning_effort: controls.reasoningEffort } : {}),
 	});
 	if (Buffer.byteLength(body) > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
 	const response = await fetch(endpoint.url, {
@@ -113,5 +120,5 @@ export async function askSecondary(endpoint: Endpoint, messages: Message[], sign
 		void response.body?.cancel().catch(() => {});
 		throw new Error("The secondary endpoint rejected the request.");
 	}
-	return parseReply(await boundedJson(response));
+	return parseReply(await boundedJson(response), controls?.explicitModel === undefined ? undefined : endpoint.model);
 }

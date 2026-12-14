@@ -36,6 +36,20 @@ export default function (pi: ExtensionAPI): void {
 			process.env.HARMONY_SECONDARY_MODEL = model;
 		}
 	});
+	const workerUrl = process.env.HARMONY_WORKER_FIXTURE_BASE;
+	if (workerUrl) {
+		const common = { input: ["text" as const], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 16384, maxTokens: 2048 };
+		pi.registerProvider("worker-fixture", {
+			baseUrl: workerUrl, apiKey: "registry-only-fixture-credential", api: "openai-completions",
+			models: [
+				{ ...common, id: "precise", name: "Precise worker", reasoning: false },
+				{ ...common, id: "reasoning", name: "Reasoning worker", reasoning: true,
+					compat: { thinkingFormat: "openai", supportsReasoningEffort: true, maxTokensField: "max_completion_tokens" },
+					thinkingLevelMap: { high: "max" } },
+			],
+		});
+	}
 	pi.registerProvider("primary-fixture", {
 		baseUrl: process.env.HARMONY_PRIMARY_FIXTURE_ORIGIN ?? "",
 		apiKey: "primary-fixture-credential",

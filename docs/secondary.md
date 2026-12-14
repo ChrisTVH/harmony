@@ -56,8 +56,8 @@ Summarize what is supported by the provided snapshots. Cite each source.
 
 The file name determines the ID. See [legacy definitions](agents.md#update-a-legacy-secondary-definition)
 if your file does not yet have a description. No extension code or skills are loaded
-into the secondary. The launcher always chooses the endpoint and model.
-Use a dedicated credential if the endpoint requires one.
+into the secondary. The launcher always chooses the endpoint, optional credential, and default
+model. Use a dedicated credential if the endpoint requires one.
 
 ### Allow selection among profiles
 
@@ -88,6 +88,40 @@ requires both the profile flag and the primary Questions policy.
 Markdown is guidance, not authority. Neither mode offers secondary writes,
 shell execution, or subdelegation. Malformed or conflicting launcher
 configuration does not enable the tool.
+
+### Configure model and generation settings
+
+A secondary with a description may add these fields after any permission
+profile and denials. For example, these lines select a non-reasoning model
+and reserve two calls for tools and one for the final answer:
+
+```yaml
+model: worker-provider/reviewer
+temperature: 0.2
+max_steps: 3
+```
+
+| Setting | Behavior |
+| --- | --- |
+| `model` | Exact `provider/model` in Pi's registry, using the OpenAI Chat Completions adapter and the same endpoint as the launcher. Harmony sends the registered model ID to the dedicated endpoint. An explicit selection requires that the response report that exact ID; configure an exact ID rather than an alias that reports a different model. If omitted, use `HARMONY_SECONDARY_MODEL`. |
+| `thinking` | A level the registered model supports. For reasoning models, the transport supports only flat `reasoning_effort` (OpenAI's API, or a registry entry declaring OpenAI thinking format and reasoning-effort support). `off` for a reasoning model requires an explicit mapping. If omitted, the provider chooses. |
+| `temperature`, `top_p` | Optional sampling on non-reasoning Chat Completions models only. Omitted fields are not sent. |
+| `max_steps` | Integer from 1 to 6. Omitting it keeps six calls per job, including calls before and after an operator answer. No tools are offered on the last call. |
+
+Without an explicit `model`, sampling or thinking requires a unique match
+for the launcher's model ID and endpoint in Pi's registry. The registry
+is used only for the model ID and compatibility metadata. Harmony never
+inherits the primary's endpoint, credentials, history, thinking setting,
+or sampling preferences. The launcher profile and snapshot permissions
+remain unchanged. Models with OpenRouter or Vercel AI Gateway routing
+restrictions are rejected before dispatch: the secondary transport
+cannot enforce their upstream provider selection.
+
+Pi displays the effective destination, model, optional settings, and step
+limit before operator approval. An unsupported combination is refused
+before dispatch. If the definition or effective settings change, approve a
+new job. Legacy secondary files without a description still use the
+launcher model and original generation defaults.
 
 ## Use a secondary
 

@@ -10,7 +10,7 @@ import { interact } from "../src/interaction/lifecycle.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { quotedField as quote } from "../src/interaction/quote.ts";
 import { request } from "../src/transport/request.ts";
-import { AgentId, requireSecondary } from "../src/agents/definition.ts";
+import { AgentId, requireSecondary, type SecondaryDefinition } from "../src/agents/definition.ts";
 import { loadGuidance } from "../src/agents/guidance.ts";
 import { loadAgentDefinition } from "../src/agents/store.ts";
 import { sameSecondaryEndpoint, secondaryEndpoint, secondarySelection, selectSecondary } from "../src/secondary/config.ts";
@@ -20,6 +20,7 @@ import { authorizeSecondaryEffect } from "../src/secondary/authorization.ts";
 import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "../src/secondary/workspace.ts";
 import { authorizeSecondaryInputs, secondaryAuthority, type SecondaryAuthority } from "../src/secondary/authority.ts";
 import { secondaryCatalog } from "../src/secondary/catalog.ts";
+import { sameSecondaryRun, secondaryRun } from "../src/secondary/generation.ts";
 import { SecondaryJob, type Intent, type Owner, type Snapshot } from "../src/secondary/job.ts";
 
 const NAME = "harmony_delegate";
@@ -39,6 +40,7 @@ interface JobAuthority {
 	paths: readonly string[];
 	jsonPaths: readonly string[];
 	guidanceRevision: string;
+	matchesWorker(): boolean;
 }
 const JsonIndices = Type.Array(Type.Integer({ minimum: 1, maximum: 4 }), { minItems: 1, maxItems: 4, uniqueItems: true });
 const Start = Type.Object({
@@ -181,7 +183,7 @@ export default function (pi: ExtensionAPI): void {
 			const bound = jobAuthority;
 			const held = candidate;
 			let workspace = current?.workspace ?? held?.workspace;
-			let matchesWorker = current ? () => current.matchesEndpoint(secondaryEndpoint()) : held?.matchesWorker;
+			let matchesWorker = current ? bound?.matchesWorker : held?.matchesWorker;
 			const refuseScope = (): never => {
 				if (generation === epoch && (current === job || (held && held === candidate))) retire(ctx);
 				throw new Error("The delegation scope changed.");
@@ -233,7 +235,14 @@ export default function (pi: ExtensionAPI): void {
 				const endpoint = secondaryEndpoint();
 				matchesWorker = () => sameSecondaryEndpoint(endpoint, secondaryEndpoint());
 				await verifyWorkspace();
-				const catalog = await secondaryCatalog(ctx, selection, home, active, validate);
+				const catalog = await secondaryCatalog(ctx, selection, home, active, validate, (definition: SecondaryDefinition) => {
+					const approved = secondaryRun(endpoint, definition.generation, ctx.modelRegistry);
+					return () => {
+						if (!sameSecondaryRun(approved, secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry))) {
+							refuseScope();
+						}
+					};
+				});
 				await verifyWorkspace();
 				validate();
 				return delivery.stageChecked(ctx, NAME, id, model,
@@ -280,9 +289,13 @@ export default function (pi: ExtensionAPI): void {
 				const definition = requireSecondary(await loadAgentDefinition(agent, home, "secondary-compatibility"));
 				const policy = secondaryAuthority(ctx, definition, chosen.permission_profile, home);
 				const guidance = await loadGuidance("secondary", home);
-				const scope = { policy, paths, jsonPaths, guidanceRevision: guidance.revision };
-				const endpoint = secondaryEndpoint();
-				matchesWorker = () => sameSecondaryEndpoint(endpoint, secondaryEndpoint());
+				const execution = secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry);
+				const candidateWorker = intent.kind === "review" ? held?.matchesWorker : undefined;
+				const matchesApprovedWorker = (): boolean => (candidateWorker?.() ?? true) &&
+					sameSecondaryRun(execution, secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry));
+				const scope = { policy, paths, jsonPaths, guidanceRevision: guidance.revision, matchesWorker: matchesApprovedWorker };
+				matchesWorker = matchesApprovedWorker;
+				const { endpoint, controls } = execution;
 				await authorize(scope, agent, intent);
 				const mayAsk = chosen.question && await policy.check("question", ["operator"], active) !== "deny";
 				const files: Snapshot[] = [];
@@ -301,7 +314,13 @@ export default function (pi: ExtensionAPI): void {
 					...(definition.permission_profile ? ["Permission profile: " + quote(definition.permission_profile)] : []),
 					"Operator questions: " + (mayAsk ? "one allowed" : "not allowed"),
 					"Destination: " + quote(endpoint.label + " / " + endpoint.model),
-					...(guidance.layers.length ? ["Operator guidance sent to this destination:", ...guidance.layers.map(layer =>
+					"Model source: " + (controls.explicitModel ? quote(controls.explicitModel) : "trusted launcher default"),
+					"Maximum model calls: " + controls.maxSteps,
+					"Temperature: " + (controls.temperature ?? "provider default"),
+					"Top P: " + (controls.topP ?? "provider default"),
+					"Thinking: " + (definition.generation?.thinking === undefined ? "provider default" :
+						quote(definition.generation.thinking) + (controls.reasoningEffort ? " (wire value " + quote(controls.reasoningEffort) + ")" : "")),
+					...(guidance.layers.length ? ["Harmony guidance sent to this destination:", ...guidance.layers.map(layer =>
 						layer.file + " (JSON-escaped): " + quote(layer.content))] : []),
 					"Primary result recipient: " + quote(recipientLabel(model)),
 					"Project: " + quote(verified.root),
@@ -324,7 +343,7 @@ export default function (pi: ExtensionAPI): void {
 				assertCurrent();
 				if (!authorized) throw new Error("Delegation was not approved.");
 				await authorize(scope, agent, intent, mayAsk);
-				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified, jsonIndices, guidance);
+				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified, jsonIndices, guidance, controls);
 				job = created;
 				jobAuthority = scope;
 				return status(created.id, "ready");
@@ -390,7 +409,7 @@ export default function (pi: ExtensionAPI): void {
 					assertCurrent();
 					const draft = sealCandidate(result.text, syntax, current.intent.targets, current.evidence, current.id);
 					await revalidate(draft.resources);
-					candidate = { owner, draft, workspace: await verifyWorkspace(), matchesWorker: () => current.matchesEndpoint(secondaryEndpoint()) };
+					candidate = { owner, draft, workspace: await verifyWorkspace(), matchesWorker: bound.matchesWorker };
 					job = undefined;
 					jobAuthority = undefined;
 					const details = { job_id: current.id, status: "proposal_ready", candidate_id: draft.id };

@@ -98,14 +98,17 @@ test("Markdown cannot select a different or unassigned permission profile", () =
 	assert.doesNotThrow(() => secondaryAuthority(ctx, agent, "documented", "/fixture"));
 });
 
-test("primary generation fields are optional, bounded and never accepted for inactive secondary execution", () => {
+test("both strict roles accept bounded generation fields but legacy files do not", () => {
 	const extend = (base: string, fields: string): string => base.replace("\n---\n", "\n" + fields + "\n---\n");
 	const settings = "model: fixture/local\nthinking: low\ntemperature: 0\ntop_p: 0.8\nmax_steps: 2";
 	assert.deepEqual(parseAgentDefinition("primary", extend(primary, settings)).generation, {
 		model: "fixture/local", thinking: "low", temperature: 0, top_p: 0.8, max_steps: 2,
 	});
 	assert.equal(parseAgentDefinition("primary", primary).generation, undefined);
-	assert.throws(() => parseAgentDefinition("secondary", extend(secondary, settings)), /Secondary agent generation/);
+	assert.deepEqual(parseAgentDefinition("secondary", extend(secondary, settings)).generation,
+		parseAgentDefinition("primary", extend(primary, settings)).generation);
+	assert.throws(() => parseAgentDefinition("secondary", extend(legacy, settings), "secondary-compatibility"),
+		/require a description/);
 	for (const fields of ["model: model-only", "model: scheme://site", "thinking: default", "thinking: high\nthinking: low",
 		"top_p: 0", "top_p: 1.2", "temperature: -0.1", "temperature: Infinity", "temperature: 2.01",
 		"max_steps: 0", "max_steps: 129", "max_steps: 2.0", "max_steps: 2.5"]) {

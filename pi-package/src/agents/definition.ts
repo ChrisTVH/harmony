@@ -56,7 +56,6 @@ export function parseAgentDefinition(id: string, text: string, mode: AgentDefini
 	const { role, name, description, permission_profile } = header;
 	const rawDenials = match?.[5];
 	const generation = parseGeneration(match?.[6] ?? "");
-	if (generation && role !== "primary") throw new Error("Secondary agent generation settings are not supported yet.");
 	let deny: AgentDenials | undefined;
 	if (rawDenials !== undefined) {
 		if (role !== "secondary") throw new Error("Only a secondary agent can declare denials.");
@@ -68,7 +67,7 @@ export function parseAgentDefinition(id: string, text: string, mode: AgentDefini
 		deny = parsed;
 	}
 	if (description === undefined) {
-		if (mode === "secondary-compatibility" && role === "secondary" && permission_profile === undefined && deny === undefined) {
+		if (mode === "secondary-compatibility" && role === "secondary" && permission_profile === undefined && deny === undefined && generation === undefined) {
 			return { id, role, name, description: null, instructions };
 		}
 		throw new Error("Agent definitions require a description.");

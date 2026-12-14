@@ -28,6 +28,9 @@ const JsonReceipt = Type.Object({
 const Request = Type.Object({
 	model: Type.String(), messages: Type.Array(Type.Unknown()),
 	parallel_tool_calls: Type.Optional(Type.Boolean()),
+	temperature: Type.Optional(Type.Number()), top_p: Type.Optional(Type.Number()),
+	reasoning_effort: Type.Optional(Type.String()), max_tokens: Type.Optional(Type.Integer()),
+	max_completion_tokens: Type.Optional(Type.Integer()),
 	tools: Type.Optional(Type.Array(Type.Object({ function: Type.Object({ name: Type.String() }) }))),
 });
 
@@ -42,12 +45,13 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	await writeFile(join(agents, "..", "AGENTS.md"), "SHARED-WORKER-GUIDANCE-FIXTURE");
 	await writeFile(join(agents, "..", "secondary-behavior.md"), "SECONDARY-WORKER-GUIDANCE-FIXTURE");
 	await writeFile(join(agents, "..", "primary-behavior.md"), "PRIMARY-ONLY-GUIDANCE-FIXTURE");
-	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\ndescription: Review approved snapshots.\n---\nAnalyze snapshots only.");
+	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\ndescription: Review approved snapshots.\nmodel: worker-fixture/precise\ntemperature: 0\ntop_p: 0.75\nmax_steps: 3\n---\nAnalyze snapshots only.");
 	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\n---\nSummarize the task without questions.");
 	await writeFile(join(agents, "coordinator.md"), "---\nrole: primary\nname: Fixture coordinator\ndescription: Coordinate approved work.\n---\nDo not activate this role.");
 	await writeFile(join(agents, "blocked.md"), "---\nrole: secondary\nname: Blocked fixture\n---\nUse no files.");
 	await writeFile(join(agents, "implementer.md"), "---\nrole: secondary\nname: Implementer fixture\n---\nPropose text only.");
-	await writeFile(join(agents, "reviewer.md"), "---\nrole: secondary\nname: Reviewer fixture\n---\nReview sealed text only.");
+	await writeFile(join(agents, "reviewer.md"), "---\nrole: secondary\nname: Reviewer fixture\ndescription: Review approved proposals.\nmodel: worker-fixture/reasoning\nthinking: high\nmax_steps: 2\n---\nReview sealed text only.");
+	await writeFile(join(agents, "wrong-route.md"), "---\nrole: secondary\nname: Foreign route\ndescription: Incompatible fixture.\nmodel: primary-fixture/primary\n---\nNever disclose this.");
 	await writeFile(join(cwd, "note.txt"), "sealed fixture evidence");
 	await writeFile(join(cwd, "evidence.json"), jsonEvidence);
 	await writeFile(join(cwd, "blocked.json"), "{}");
@@ -62,26 +66,35 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	let sawExactReview = false;
 	let sawJsonConsent = false;
 	let sawDualConsent = false;
+	let sawTunedConsent = false;
 	const provider = createServer(async (req, res) => {
 		try {
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			const body = checked(Request, JSON.parse(raw));
 			if (req.url === "/worker/chat/completions") {
 				assert.equal(req.headers.authorization, "Bearer secondary-fixture-credential");
-				assert.doesNotMatch(raw, /primary-history-marker|primary-fixture-credential|secondary-fixture-credential/);
+				assert.doesNotMatch(raw, /primary-history-marker|primary-fixture-credential|secondary-fixture-credential|registry-only-fixture-credential/);
 				assert.equal((raw.match(/SHARED-WORKER-GUIDANCE-FIXTURE/gu) ?? []).length, 1);
 				assert.equal((raw.match(/SECONDARY-WORKER-GUIDANCE-FIXTURE/gu) ?? []).length, 1);
 				assert.ok(raw.indexOf("SHARED-WORKER-GUIDANCE-FIXTURE") < raw.indexOf("SECONDARY-WORKER-GUIDANCE-FIXTURE"));
 				assert.doesNotMatch(raw, /PRIMARY-ONLY-GUIDANCE-FIXTURE/);
 				const turn = workerTurn++;
+				assert.equal(body.model, turn < 3 ? "precise" : turn >= 5 ? "reasoning" : "secondary");
+				assert.equal(body.temperature, turn < 3 ? 0 : undefined);
+				assert.equal(body.top_p, turn < 3 ? 0.75 : undefined);
+				assert.equal(body.reasoning_effort, turn >= 5 ? "max" : undefined);
+				assert.equal(body.max_tokens, turn >= 5 ? undefined : 2048);
+				assert.equal(body.max_completion_tokens, turn >= 5 ? 2048 : undefined);
+				assert.ok(sawTunedConsent);
+
 				if (turn < 3) {
-					assert.equal(body.parallel_tool_calls, false);
+					assert.equal(body.parallel_tool_calls, turn < 2 ? false : undefined);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),
-						turn < 2 ? ["read_snapshot", "ask_operator"] : ["read_snapshot"]);
+						turn < 2 ? ["read_snapshot", "ask_operator"] : undefined);
 				} else if (turn >= 5) {
-					assert.equal(body.parallel_tool_calls, turn === 6 ? undefined : false);
+					assert.equal(body.parallel_tool_calls, turn === 5 || turn === 7 ? false : undefined);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),
-						turn === 5 ? ["check_snapshot_json"] : turn === 6 ? undefined : ["check_snapshot_json", "read_snapshot"]);
+						turn === 5 ? ["check_snapshot_json"] : turn === 7 ? ["check_snapshot_json", "read_snapshot"] : undefined);
 					if (turn !== 8) assert.doesNotMatch(raw, /check-raw-fixture/);
 				} else {
 					assert.equal(body.tools, undefined);
@@ -136,7 +149,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					assert.match(checked(Content, body.messages.at(-1)).content, /check-raw-fixture/);
 					choice = { finish_reason: "stop", message: { role: "assistant", content: "Explicit read permitted." } };
 				}
-				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [choice] }));
+				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [choice] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
@@ -203,6 +216,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					assert.equal(workerTurn, 9);
 					next = { action: "start", agent: "coordinator", task: "Primary role must not be delegated to" }; break;
 				case 25: assert.match(previous, /secondary operation refused/);
+					next = { action: "start", agent: "wrong-route", task: "Refuse an incompatible configured route" }; break;
+				case 26: assert.match(previous, /secondary operation refused/);
 					assert.equal(workerTurn, 9); break;
 				default: assert.fail("Unexpected primary turn");
 			}
@@ -230,12 +245,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
 				HARMONY_BIN: harmonyBin, HARMONY_READ_ROOT: project,
 				HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
+				HARMONY_WORKER_FIXTURE_BASE: origin + "/worker",
 				HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: "secondary",
 				HARMONY_SECONDARY_PROFILES: JSON.stringify([
 					{ id: "reader", files: ["note.txt"], question: true },
 					{ id: "triage", files: [], question: false },
 					{ id: "blocked", files: [], question: false },
 					{ id: "coordinator", files: [], question: false },
+					{ id: "wrong-route", files: [], question: false },
 					{ id: "implementer", files: [], question: false, proposal_targets: ["draft.txt", "other.txt"] },
 					{ id: "reviewer", files: ["evidence.json", "blocked.json"], question: false, review: true, json_check: true },
 				]),
@@ -244,6 +261,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					{ action: "subagent", resource: "reader", effect: "ask" },
 					{ action: "delegate", resource: "triage", effect: "ask" },
 					{ action: "delegate", resource: "coordinator", effect: "ask" },
+					{ action: "delegate", resource: "wrong-route", effect: "ask" },
 					{ action: "delegate", resource: "implementer", effect: "ask" },
 					{ action: "delegate", resource: "reviewer", effect: "ask" },
 					{ action: "delegate.propose", resource: "src/draft.txt", effect: "ask" },
@@ -273,6 +291,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				if (event.method === "select") {
 					const option = event.options?.at(-1);
 					assert.ok(option === "Next page" || option === "Approve this delegation");
+					if (line.includes("worker-fixture/precise")) {
+						assert.equal(workerTurn, 0);
+						assert.match(line, /Maximum model calls: 3/);
+						assert.match(line, /Temperature: 0/);
+						sawTunedConsent = true;
+					}
 					if (line.includes("sealed fixture evidence")) {
 						assert.equal(approvals, 0);
 						assert.equal(workerTurn, 0);
@@ -297,7 +321,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 					send({ type: "extension_ui_response", id: event.id, value: option });
 				} else if (event.method === "input") {
 					assert.equal(workerTurn, 2);
-					assert.match(line, /Fixture reader.*reader.*\/worker\/chat\/completions.*secondary/);
+					assert.match(line, /Fixture reader.*reader.*\/worker\/chat\/completions.*precise/);
 					assert.doesNotMatch(line, /secondary-fixture-credential/);
 					operatorAnswered = true;
 					send({ type: "extension_ui_response", id: event.id, value: "operator-fixture-answer" });
@@ -305,7 +329,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			}
 			if (failure) throw failure;
 			assert.ok(done);
-			assert.equal(modelTurn, 26);
+			assert.equal(modelTurn, 27);
 			assert.equal(approvals, 7);
 			assert.deepEqual((await readdir(cwd)).sort(), ["blocked.json", "evidence.json", "note.txt"]);
 			assert.equal(await readFile(join(cwd, "note.txt"), "utf8"), "sealed fixture evidence");

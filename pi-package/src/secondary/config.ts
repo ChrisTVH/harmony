@@ -4,7 +4,11 @@ import { AgentId, isAgentId } from "../agents/definition.ts";
 import { PermissionProfile } from "../agents/permission-fields.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 
-const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u;
+const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}(?![\s\S])/u;
+
+export function isSecondaryModelId(model: string): boolean {
+	return MODEL_ID.test(model);
+}
 const PathList = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32, uniqueItems: true });
 const Profile = Type.Object({
 	id: AgentId,
@@ -63,7 +67,7 @@ export function secondaryEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoin
 	const endpoint = env.HARMONY_SECONDARY_ENDPOINT;
 	const model = env.HARMONY_SECONDARY_MODEL;
 	const bearer = env.HARMONY_SECONDARY_TOKEN;
-	if (!endpoint || endpoint.length > 1024 || !model || !MODEL_ID.test(model) ||
+	if (!endpoint || endpoint.length > 1024 || !model || !isSecondaryModelId(model) ||
 		(bearer !== undefined && !/^[!-~]{1,4096}$/u.test(bearer))) {
 		throw new Error("Configure a dedicated secondary endpoint and model in the launcher.");
 	}
