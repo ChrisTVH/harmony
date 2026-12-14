@@ -61,6 +61,8 @@ export default function (pi: ExtensionAPI): void {
 			} };
 			const exec = (params: object) => terminalFixtureCall(tools, "harmony_exec_command", "test", params, operator);
 			const input = (params: object) => terminalFixtureCall(tools, "harmony_write_stdin", "test-input", params, operator);
+			await assert.rejects(exec({ command: "printf denied" }), /permission_denied/);
+			assert.equal(reviews.length, 0);
 			await assert.rejects(exec({ command: "printf blocked" }), /declined/);
 			approve = true;
 			beforeAccept = () => writeFileSync(note, "changed after approval prompt");

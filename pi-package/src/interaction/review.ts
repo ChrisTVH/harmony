@@ -1,12 +1,15 @@
 import { HarmonyError } from "../transport/request.ts";
 import { checkPolicy, interact, stopTurn, type InteractionContext } from "./lifecycle.ts";
 
-interface ReviewScope {
+export interface ReviewScope {
 	action: Exclude<Parameters<typeof checkPolicy>[1], "question">;
 	resources: readonly string[];
 }
 
-async function assertReviewPolicy(ctx: InteractionContext, scope?: ReviewScope, signal?: AbortSignal): Promise<void> {
+export type ReviewAuthority = ReviewScope | ((signal: AbortSignal) => Promise<void>);
+
+async function assertReviewPolicy(ctx: InteractionContext, signal: AbortSignal, scope?: ReviewAuthority): Promise<void> {
+	if (typeof scope === "function") return scope(signal);
 	if (scope && await checkPolicy(ctx, scope.action, scope.resources, signal) === "deny") {
 		throw new HarmonyError("review", "permission_denied", "Operation blocked by the local permission policy.");
 	}
@@ -19,7 +22,7 @@ export async function reviewChoice(
 	body: string,
 	accept: string,
 	signal?: AbortSignal,
-	scope?: ReviewScope,
+	scope?: ReviewAuthority,
 	always?: string,
 ): Promise<"once" | "remember" | undefined> {
 	const rows = body.split("\n").flatMap((line) => {
@@ -33,7 +36,7 @@ export async function reviewChoice(
 	const perPage = 7;
 	const pageCount = Math.max(1, Math.ceil(rows.length / perPage));
 	return await interact(ctx, signal, async review => {
-		await assertReviewPolicy(ctx, scope, review);
+		await assertReviewPolicy(ctx, review, scope);
 		let page = 0;
 		for (;;) {
 			if (review.aborted) return undefined;
@@ -50,7 +53,7 @@ export async function reviewChoice(
 			else if (choice === next && !last) page++;
 			else {
 				if (!last || (choice !== next && (!always || choice !== always))) return undefined;
-				await assertReviewPolicy(ctx, scope, review);
+				await assertReviewPolicy(ctx, review, scope);
 				return review.aborted ? undefined : choice === next ? "once" as const : "remember" as const;
 			}
 		}
@@ -58,7 +61,7 @@ export async function reviewChoice(
 }
 
 export async function reviewPages(ctx: InteractionContext, title: string, body: string, accept: string,
-	signal?: AbortSignal, scope?: ReviewScope): Promise<boolean> {
+	signal?: AbortSignal, scope?: ReviewAuthority): Promise<boolean> {
 	const accepted = await reviewChoice(ctx, title, body, accept, signal, scope);
 	if (!accepted) stopTurn(ctx);
 	return accepted === "once";

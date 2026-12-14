@@ -325,6 +325,15 @@ fn named_profile_can_review_isolated_commands_but_not_trusted_shells() {
         json!({"command":"printf ok","wait_ms":750}),
     );
     assert_eq!(review["isolation"]["mode"], "bubblewrap-v1", "{review}");
-    let result = isolated.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+    let ticket = json!({"ticket":review["ticket"]});
+    for _ in 0..2 {
+        assert_eq!(
+            isolated.call("terminal.check_prepared", ticket.clone()),
+            json!({"checked": true})
+        );
+    }
+    let result = isolated.call("terminal.exec_prepared", ticket.clone());
     assert_eq!(result["output"], "ok", "{result}");
+    let stale = isolated.call("terminal.check_prepared", ticket);
+    assert_eq!(stale["error"]["code"], "terminal_stale_review");
 }

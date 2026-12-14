@@ -29,7 +29,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 32] = [
+    const OPERATIONS: [Operation<P>; 33] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -100,6 +100,10 @@ impl<P: Provider> Router<P> {
         Operation {
             capability: harmony_terminal::PREPARE,
             handler: |router, params| router.terminal.prepare(params),
+        },
+        Operation {
+            capability: harmony_terminal::CHECK_PREPARED,
+            handler: |router, params| router.terminal.check_prepared(params),
         },
         Operation {
             capability: harmony_terminal::EXEC_PREPARED,

@@ -49,7 +49,9 @@ LC_ALL, TZ, and TERM for a PTY when present). This is not isolation.
 ## `terminal.exec_command`
 
 Start one command. Direct clients must obtain operator consent themselves.
-Pi instead uses the prepared operations below.
+Pi instead uses the prepared operations below. A named profile can permit an
+isolated command, which still requires exact operator approval. It cannot
+enable trusted mode. Pi checks the isolated ticket before and after review.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
@@ -69,6 +71,7 @@ Pi instead uses the prepared operations below.
 | Operation | Input | Behavior |
 | --- | --- | --- |
 | `terminal.prepare` | Same fields as `terminal.exec_command` | Pin the starting directory. Return the exact `command`, `cwd`, `shell`, `tty`, `timeout_ms` and review `ticket` without starting a command. |
+| `terminal.check_prepared` | `ticket` | Check the current policy and pinned workspace for a pending review without consuming it or running the command. |
 | `terminal.exec_prepared` | `ticket` | Consume one review and run the command using the pinned directory. Reject it if the directory identity changed. |
 | `terminal.discard_prepared` | `ticket` | Release the review without executing. |
 

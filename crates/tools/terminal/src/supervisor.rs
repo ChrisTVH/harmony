@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::{
-    DISCARD, EXEC, EXEC_PREPARED, PREPARE,
+    CHECK_PREPARED, DISCARD, EXEC, EXEC_PREPARED, PREPARE,
     isolation::{Selection, Snapshot},
     process::{Process, Shell},
     snapshot_worker::SnapshotWorker,
@@ -77,6 +77,7 @@ struct Prepared {
 enum Call {
     Exec(Exec),
     Prepare(Exec),
+    CheckPrepared(Ticket),
     ExecPrepared(Ticket),
     Discard(Ticket),
     Input(Input),
@@ -120,6 +121,9 @@ impl Supervisor {
         let call = match operation {
             op if op == EXEC.operation => serde_json::from_value(params).map(Call::Exec),
             op if op == PREPARE.operation => serde_json::from_value(params).map(Call::Prepare),
+            op if op == CHECK_PREPARED.operation => {
+                serde_json::from_value(params).map(Call::CheckPrepared)
+            }
             op if op == EXEC_PREPARED.operation => {
                 serde_json::from_value(params).map(Call::ExecPrepared)
             }
@@ -194,6 +198,18 @@ impl State {
             Call::Prepare(request) => return self.prepare(request),
             Call::Discard(ticket) => {
                 return Ok(json!({"discarded": self.prepared.remove(&ticket.ticket).is_some()}));
+            }
+            Call::CheckPrepared(ticket) => {
+                let review = self.prepared.get(&ticket.ticket).ok_or_else(stale)?;
+                harmony_core::permissions::LocalPolicy::load()?
+                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                if let Some(selection) = &self.selection {
+                    Self::validate_isolated_reads(&self.root, selection)?;
+                }
+                if !self.root.still_current(&review.cwd) {
+                    return Err(stale());
+                }
+                return Ok(json!({"checked": true}));
             }
             Call::ExecPrepared(ticket) => {
                 let review = self.prepared.remove(&ticket.ticket).ok_or_else(stale)?;

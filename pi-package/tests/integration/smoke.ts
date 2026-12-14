@@ -49,6 +49,14 @@ const fixtures: Fixture[] = [
 		env: cwd => ({
 			HARMONY_TERMINAL_ROOT: cwd, HARMONY_TERMINAL_MODE: "isolated",
 			HARMONY_TERMINAL_TRUSTED: "1", HARMONY_TEST_SECRET: "synthetic-fixture",
+			HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "operator", profiles: { operator: [
+				{ action: "read", resource: "note.txt", effect: "allow" },
+				{ action: "terminal.exec", resource: "*", effect: "allow" },
+				{ action: "terminal.exec", resource: "printf denied", effect: "deny" },
+				{ action: "terminal.input", resource: "*", effect: "ask" },
+				{ action: "terminal.observe", resource: "*", effect: "allow" },
+				{ action: "terminal.cancel", resource: "*", effect: "allow" },
+			] } }),
 			HARMONY_TERMINAL_FILES: '["note.txt"]', SSH_AUTH_SOCK: "/tmp/synthetic-ssh-fixture",
 		}),
 	},

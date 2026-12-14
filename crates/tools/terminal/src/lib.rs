@@ -25,6 +25,11 @@ pub const PREPARE: Capability = Capability {
     summary: "Pin and preview an exact command and working directory without running it.",
     permissions: &["process"],
 };
+pub const CHECK_PREPARED: Capability = Capability {
+    operation: "terminal.check_prepared",
+    summary: "Recheck the policy for a connection's prepared command without executing it.",
+    permissions: &["process"],
+};
 pub const EXEC_PREPARED: Capability = Capability {
     operation: "terminal.exec_prepared",
     summary: "Start an exact, previously prepared terminal command once.",
@@ -104,6 +109,10 @@ impl Terminal {
 
     pub fn prepare(&self, params: Option<Value>) -> Result<Value, Error> {
         self.invoke(PREPARE.operation, params)
+    }
+
+    pub fn check_prepared(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(CHECK_PREPARED.operation, params)
     }
 
     pub fn exec_prepared(&self, params: Option<Value>) -> Result<Value, Error> {

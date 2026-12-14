@@ -2,9 +2,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
 
 import { request } from "../src/transport/request.ts";
-import { reviewPages } from "../src/interaction/review.ts";
+import { reviewPages, type ReviewAuthority } from "../src/interaction/review.ts";
 import { TerminalClient } from "../src/terminal/client.ts";
 
 import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalReview } from "../src/terminal/schema.ts";
@@ -15,12 +16,13 @@ import { hasLegacyTerminalOutput, terminalDelivery, transientTerminal } from "..
 
 const EXEC = "harmony_exec_command";
 const INPUT = "harmony_write_stdin";
+const TicketChecked = Type.Object({ checked: Type.Literal(true) }, { additionalProperties: false });
 
 function bytes(value: string, limit: number, field: string): void {
 	if (Buffer.byteLength(value, "utf8") > limit) throw new Error(`${field} exceeds ${limit} UTF-8 bytes.`);
 }
 
-async function ask(ctx: ExtensionContext, title: string, message: string, scope: NonNullable<Parameters<typeof reviewPages>[5]>, signal?: AbortSignal): Promise<void> {
+async function ask(ctx: ExtensionContext, title: string, message: string, scope: ReviewAuthority, signal?: AbortSignal): Promise<void> {
 	if (!ctx.hasUI) throw new Error("Terminal action requires operator approval in an interactive Pi session.");
 	if (!await reviewPages(ctx, title, message, "Allow exactly this action", signal, scope)) throw new Error("Terminal action declined.");
 }
@@ -66,6 +68,7 @@ export default function (pi: ExtensionAPI): void {
 
 	let client: TerminalClient | undefined;
 	let compatible = false;
+	let clientPolicy: string | undefined;
 	let owner: Destination | undefined;
 	let epoch = 0;
 	const retire = async (ctx: ExtensionContext, shutdown: boolean): Promise<void> => {
@@ -139,13 +142,29 @@ export default function (pi: ExtensionAPI): void {
 				if (client === previous) client = undefined;
 			}
 			assertCurrent();
+			const policy = process.env.HARMONY_PERMISSION_RULES;
+			if (client && clientPolicy !== policy) {
+				await retire(ctx, false);
+				throw new Error("The terminal policy changed. Request a new command.");
+			}
 			const connection = client ??= new TerminalClient(ctx.cwd, root, files);
+			clientPolicy = policy;
+			const assertPolicy = (): void => {
+				assertCurrent();
+				if (process.env.HARMONY_PERMISSION_RULES !== policy) throw new Error("The terminal policy changed. Request a new command.");
+			};
 			owner = destination;
 			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
 				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
 				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
 			}, signal), { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: params.timeoutMs ?? 120000, isolatedFiles: files });
 			const ticket = { ticket: preview.ticket };
+			const authority: ReviewAuthority = preview.isolation ? async review => {
+				assertPolicy();
+				const checked = await connection.request("terminal.check_prepared", ticket, review);
+				if (!Value.Check(TicketChecked, checked)) throw new Error("The backend did not verify the prepared command.");
+				assertPolicy();
+			} : { action: "terminal.exec", resources: [preview.command] };
 			try {
 				await ask(ctx, "Allow this local command?", [
 					`Directory: ${quoted(preview.cwd)}`,
@@ -159,10 +178,10 @@ export default function (pi: ExtensionAPI): void {
 					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
 					`Timeout: ${preview.timeout_ms} ms`,
 					`Command (quoted): ${quoted(preview.command)}`,
-				].join("\n"), { action: "terminal.exec", resources: [preview.command] }, signal);
-				assertCurrent();
+				].join("\n"), authority, signal);
+				assertPolicy();
 				const result = parseTerminalResult(await connection.request("terminal.exec_prepared", ticket, signal), 0);
-				assertCurrent();
+				assertPolicy();
 				return transientTerminal(ctx, EXEC, id, destination, result);
 			} finally {
 				await connection.request("terminal.discard_prepared", ticket).catch(() => {});
@@ -191,6 +210,14 @@ export default function (pi: ExtensionAPI): void {
 				throw new Error("This terminal belongs to a different model recipient.");
 			}
 			const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
+			const assertPolicy = (): void => {
+				assertCurrent();
+				if (process.env.HARMONY_PERMISSION_RULES !== clientPolicy) throw new Error("The terminal policy changed. Request a new command.");
+			};
+			if (process.env.HARMONY_PERMISSION_RULES !== clientPolicy) {
+				await retire(ctx, false);
+				throw new Error("The terminal policy changed. Request a new command.");
+			}
 			const chars = params.chars ?? "";
 			bytes(chars, 4096, "chars");
 			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");
@@ -198,11 +225,11 @@ export default function (pi: ExtensionAPI): void {
 			if (chars || params.action === "eof") {
 				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, { action: "terminal.input", resources: [params.sessionId] }, signal);
 			}
-			assertCurrent();
+			assertPolicy();
 			const result = parseTerminalResult(await connection.request("terminal.write_stdin", {
 				session_id: params.sessionId, chars, action: params.action, wait_ms: params.waitMs,
 			}, signal), Buffer.byteLength(chars, "utf8"), params.sessionId);
-			assertCurrent();
+			assertPolicy();
 			return transientTerminal(ctx, INPUT, id, destination, result);
 		},
 	});
