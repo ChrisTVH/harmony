@@ -1,4 +1,7 @@
+import { isScriptChild } from "../src/codemode/authority.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { JOB_TOOL } from "../src/codemode/jobs.ts";
+import { CODE_TOOL, requiresScriptParent } from "../src/codemode/policy.ts";
 import { registerPrimaryProfile } from "../src/permissions/primary.ts";
 import { permissionCommands } from "../src/permissions/operator.ts";
 import { hasPolicyEnforcement } from "../src/permissions/schema.ts";
@@ -8,7 +11,7 @@ import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 import { registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
 
 const guarded = new Set([
-	"harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
+	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
 	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);
 
@@ -17,8 +20,9 @@ const requiresSolitaryCall = (name: string) => guarded.has(name) ||
 
 /** Pi prepares a batch before executing it. Guarded calls must be solitary,
  * so an unrelated sibling cannot cause an effect before or after a denial. */
-export function registerInteraction(pi: ExtensionAPI): CommandRoute[] {
+export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (tool: string) => boolean) => void): CommandRoute[] {
 	const primary = registerPrimaryProfile(pi);
+	usePolicy?.(primary.permits);
 	let mixed = new Set<string>();
 	let checkedBinary: string | undefined;
 	pi.on("turn_start", () => { mixed = new Set(); });
@@ -28,6 +32,9 @@ export function registerInteraction(pi: ExtensionAPI): CommandRoute[] {
 		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name)) ? tools.map(tool => tool.id) : []);
 	});
 	pi.on("tool_call", async (event, ctx) => {
+		if (requiresScriptParent(event.toolName) && !isScriptChild(ctx.sessionManager, event.parentToolCallId)) {
+			return { block: true, reason: "This operation is private to Harmony's read-only script broker." };
+		}
 		if (!primary.permits(event.toolName)) {
 			return { block: true, reason: "This tool is outside the active Harmony primary profile." };
 		}

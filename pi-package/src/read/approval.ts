@@ -57,7 +57,7 @@ function timedRead(signal?: AbortSignal): AbortSignal {
 /** The host, not the model, may approve an exact pending read. */
 export async function readWithApproval(
 	client: JsonlSessionClient, input: ReadRequest, ctx: ExtensionContext,
-	signal?: AbortSignal, recipient?: ReadRecipient,
+	signal?: AbortSignal, recipient?: ReadRecipient, allowReview = true,
 ): Promise<ReadOutcome> {
 	const visual = input.view === "image";
 	if (visual && !recipient) throw new Error("Visual reads require a verified model recipient.");
@@ -66,7 +66,7 @@ export async function readWithApproval(
 	try {
 		return { kind: "ordinary", result: await client.request("read.file", input, initial), active: initial };
 	} catch (error) {
-		if (!(error instanceof HarmonyError && error.code === "permission_required") || !ctx.hasUI) throw error;
+		if (!(error instanceof HarmonyError && error.code === "permission_required") || !ctx.hasUI || !allowReview) throw error;
 	}
 	if (!recipient) throw new Error("An approved read requires a verified model recipient.");
 	const preview = parseReadReview(await client.request("read.prepare", input, timedRead(signal)), input, realpathSync(ctx.cwd));

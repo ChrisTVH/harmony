@@ -1,3 +1,4 @@
+import { SCRIPT_READ } from "../codemode/policy.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { realpathSync, statSync } from "node:fs";
@@ -60,7 +61,7 @@ interface SafeReadError {
 	details: Static<typeof Diagnostic>;
 }
 export function sanitizeReadError(event: Transcript): SafeReadError | undefined {
-	if (!isSourceResult(event) || event.isError !== true) return;
+	if ((!isSourceResult(event) && event.toolName !== SCRIPT_READ) || event.isError !== true) return;
 	const part: unknown = Array.isArray(event.content) && event.content.length === 1 ? event.content[0] : undefined;
 	const text = Value.Check(TextPart, part) ? part.text : undefined;
 	let code: Static<typeof Diagnostic>["harmony_read_diagnostic"] = "failed";

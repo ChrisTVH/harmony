@@ -1,3 +1,4 @@
+import { backendRules } from "../codemode/authority.ts";
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { decodeResponse, encodeRequest, MAX_LINE_BYTES, responseError } from "./frame.ts";
@@ -73,7 +74,8 @@ export class JsonlSessionClient {
 		const child = spawn(process.env.HARMONY_BIN || "harmony", [], {
 			cwd: this.cwd,
 			env: { ...process.env, HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled",
-				HARMONY_TERMINAL_TRUSTED: "0", ...this.envOverrides },
+				HARMONY_TERMINAL_TRUSTED: "0", ...this.envOverrides,
+				HARMONY_PERMISSION_RULES: backendRules(this.envOverrides.HARMONY_PERMISSION_RULES ?? process.env.HARMONY_PERMISSION_RULES) },
 			stdio: ["pipe", "pipe", "ignore"],
 		});
 		this.child = child;

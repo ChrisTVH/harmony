@@ -1,3 +1,4 @@
+import { backendRules } from "../codemode/authority.ts";
 import { spawn } from "node:child_process";
 
 import { decodeResponse, encodeRequest, MAX_LINE_BYTES, RESPONSE_TOO_LARGE, responseError } from "./frame.ts";
@@ -39,7 +40,7 @@ function exchange(operation: string, cwd: string, signal: AbortSignal | undefine
 		const unknownOutcome = (reason: string) =>
 			new MutationOutcomeUnknown(`${reason} ${channel === "goal" ? "Goal outcome is unknown; inspect the record before retrying." : "Patch outcome is unknown; verify the workspace before retrying."}`);
 		const child = spawn(process.env.HARMONY_BIN || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
-			cwd, env: { ...process.env, HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
+			cwd, env: { ...process.env, HARMONY_PERMISSION_RULES: backendRules(process.env.HARMONY_PERMISSION_RULES), HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
 			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),
 			stdio: ["pipe", "pipe", "ignore"],
 		});

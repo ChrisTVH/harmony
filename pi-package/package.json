@@ -5,6 +5,7 @@
   "type": "module",
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-codemode": "1.10.0",
     "typebox": "*"
   },
   "pi": {

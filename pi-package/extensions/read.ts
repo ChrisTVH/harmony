@@ -1,5 +1,6 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type, type Static } from "typebox";
+import { codeModeEnabled, SCRIPT_READ } from "../src/codemode/policy.ts";
 import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 
 import { JsonlSessionClient } from "../src/transport/session.ts";
@@ -49,6 +50,51 @@ function renderPage(page: TextPage): string {
 	}
 }
 
+const TextParameters = Type.Object({
+	path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path; directories and symlinks are not read." }),
+	offset: Type.Optional(Type.Integer({ minimum: -16777216, maximum: 16777216, description: "One-based line or negative offset from the end; default 1." })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page; default 2000, also subject to a byte limit." })),
+	line_byte_offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 16777215, description: "Text only: byte index within the positive offset line; follow the returned line continuation." })),
+	page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF page, PPT/PPTX slide, or XLSX sheet number (default 1)." })),
+}, { additionalProperties: false });
+
+async function executeTextRead(id: string, params: Static<typeof TextParameters>, signal: AbortSignal | undefined,
+	ctx: ExtensionContext, allowReview: boolean): Promise<AgentToolResult<unknown>> {
+	const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony read", true);
+	const destination = readDestination(ctx.model);
+	const assertAuthority = readAuthority(ctx);
+	const sameBranch = readDeliveryFence(ctx);
+	const assertCurrent = (): void => {
+		assertAuthority();
+		signal?.throwIfAborted();
+		ctx.signal?.throwIfAborted();
+		if (!sameBranch()) throw new Error("The file review no longer belongs to this session branch.");
+		if (!destination || !sameDestination(ctx.model, destination)) {
+			throw new Error("The selected model changed; request the file again.");
+		}
+	};
+	let read;
+	try {
+		read = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
+			destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined, allowReview);
+	} finally {
+		await client.close(true);
+	}
+	read.active.throwIfAborted();
+	const result = parseTextPage(read.result, params);
+	const content = [{ type: "text" as const, text: renderPage(result) }];
+	if (read.kind === "reviewed") {
+		if (!allowReview) throw new Error("Reviewed reads must be top-level calls.");
+		assertCurrent();
+		if (!destination) throw new Error("An approved file read requires a verified model recipient.");
+		const staged = transientRead(ctx, id, destination, content, { path: params.path, reviewed: true }, assertAuthority);
+		read.remember?.();
+		return staged;
+	}
+	const { content: _source, ...details } = result;
+	return { content, details: { ...details, harmony_read_unreviewed: true } };
+}
+
 export default function (pi: ExtensionAPI): void {
 	if (process.platform !== "linux") return;
 	pi.on("tool_result", event => sanitizeReadError({ ...event, role: "toolResult" }));
@@ -81,47 +127,16 @@ export default function (pi: ExtensionAPI): void {
 		label: "Harmony Read",
 		executionMode: "sequential",
 		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely.",
-		parameters: Type.Object({
-			path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path; directories and symlinks are not read." }),
-			offset: Type.Optional(Type.Integer({ minimum: -16777216, maximum: 16777216, description: "One-based line or negative offset from the end; default 1." })),
-			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page; default 2000, also subject to a byte limit." })),
-			line_byte_offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 16777215, description: "Text only: byte index within the positive offset line; follow the returned line continuation." })),
-			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF page, PPT/PPTX slide, or XLSX sheet number (default 1)." })),
-		}, { additionalProperties: false }),
-		async execute(id, params, signal, _onUpdate, ctx) {
-			const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony read", true);
-			const destination = readDestination(ctx.model);
-			const assertAuthority = readAuthority(ctx);
-			const sameBranch = readDeliveryFence(ctx);
-			const assertCurrent = (): void => {
-				assertAuthority();
-				signal?.throwIfAborted();
-				ctx.signal?.throwIfAborted();
-				if (!sameBranch()) throw new Error("The file review no longer belongs to this session branch.");
-				if (!destination || !sameDestination(ctx.model, destination)) {
-					throw new Error("The selected model changed; request the file again.");
-				}
-			};
-			let read;
-			try {
-				read = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
-					destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined);
-			} finally {
-				await client.close(true);
-			}
-			read.active.throwIfAborted();
-			const result = parseTextPage(read.result, params);
-			const content = [{ type: "text" as const, text: renderPage(result) }];
-			if (read.kind === "reviewed") {
-				assertCurrent();
-				if (!destination) throw new Error("An approved file read requires a verified model recipient.");
-				const staged = transientRead(ctx, id, destination, content, { path: params.path, reviewed: true }, assertAuthority);
-				read.remember?.();
-				return staged;
-			}
-			const { content: _source, ...details } = result;
-			return { content, details: { ...details, harmony_read_unreviewed: true } };
-		},
+		parameters: TextParameters,
+		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, true),
+	});
+	if (codeModeEnabled()) pi.registerTool({
+		name: SCRIPT_READ,
+		label: "Harmony Script Read",
+		description: "Read a workspace text page under an existing allow rule. A review or standing approval cannot be used by a script.",
+		exposure: "codemode",
+		parameters: TextParameters,
+		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, false),
 	});
 	registerVisualRead(pi);
 }

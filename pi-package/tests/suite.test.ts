@@ -15,6 +15,9 @@ import "./unit/terminal/schema.ts";
 import "./unit/agents/definition.ts";
 import "./unit/agents/store.ts";
 import "./unit/agents/guidance.ts";
+import "./unit/codemode/source.ts";
+import "./unit/codemode/jobs.ts";
+import "./unit/codemode/recovery.ts";
 import "./unit/secondary/job.ts";
 import "./unit/secondary/generation.ts";
 import "./unit/secondary/sessions.ts";
@@ -43,3 +46,5 @@ import "./integration/smoke.ts";
 import "./integration/goals/wire.ts";
 
 import "./integration/automation/pilot.ts";
+import "./integration/codemode/wire.ts";
+import "./integration/codemode/recovery-wire.ts";

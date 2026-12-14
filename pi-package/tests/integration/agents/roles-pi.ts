@@ -17,4 +17,9 @@ export default function (pi: ExtensionAPI): void {
 		models: [{ ...base, id: "precise", name: "Configured worker" }],
 	});
 	harmony(pi);
+	if (process.env.HARMONY_FIXTURE_BLOCK_NESTED_STATUS === "1") pi.on("tool_call", event => {
+		if (event.parentToolCallId && event.toolName === "harmony_status") {
+			return { block: true, reason: "Fixture read-only hook." };
+		}
+	});
 }

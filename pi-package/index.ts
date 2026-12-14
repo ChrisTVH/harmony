@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import authorizedSources from "./extensions/authorized-sources.ts";
+import codemode from "./extensions/codemode.ts";
 import discovery from "./extensions/discovery.ts";
 import guidance from "./extensions/guidance.ts";
 import { registerInteraction } from "./extensions/interaction.ts";
@@ -13,24 +14,27 @@ import { registerTerminal } from "./extensions/terminal.ts";
 import webProvenance from "./extensions/web-provenance.ts";
 import webfetch from "./extensions/webfetch.ts";
 import websearch from "./extensions/websearch.ts";
-import { registerHarmonyCommands } from "./src/commands/router.ts";
+import { scriptBroker } from "./src/codemode/broker.ts";
+import { registerHarmonyCommands, type CommandRoute } from "./src/commands/router.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
 export default function (pi: ExtensionAPI): void {
+	const broker = scriptBroker(pi);
 	authorizedSources(pi);
-	discovery(pi);
+	discovery(broker.host);
 	const goals = registerGoals(pi);
 	guidance(pi);
-	const permissions = registerInteraction(pi);
-	patch(pi);
+	const code: CommandRoute[] = [];
+	const permissions = registerInteraction(pi, permits => code.push(...codemode(pi, permits, broker)));
+	patch(broker.host);
 	const plan = planCommands(pi);
 	question(pi);
-	read(pi);
+	read(broker.host);
 	secondary(pi);
-	status(pi);
+	status(broker.host);
 	const terminal = registerTerminal(pi);
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal, ...code]);
 }

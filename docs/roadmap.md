@@ -51,3 +51,14 @@ inherit the primary's conversation or credentials.
    enabling it.
 
 These next steps are not available capabilities until implemented and verified.
+
+## Code Mode
+
+- The [opt-in Code Mode adapter](codemode.md) composes policy-allowed
+  read-only tools in Pi's native sandbox.
+- Code Mode jobs continue after the foreground wait and report completion
+  to their originating session. Stop jobs from Pi. Reopening recovers recorded
+  status only; an interrupted interpreter is not replayed.
+- Remaining OpenCode parity: resumable interpreter handoff, persistent session REPL, gated
+  write and HTTP operations, and agent/model orchestration. Preserve
+  operation-level approvals and verify each boundary before enabling it.

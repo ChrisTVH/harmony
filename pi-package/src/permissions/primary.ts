@@ -1,4 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { JOB_TOOL } from "../codemode/jobs.ts";
+import { CODE_TOOL, SCRIPT_LIST, SCRIPT_READ, codeModeEnabled } from "../codemode/policy.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-context.ts";
@@ -27,8 +29,10 @@ const tools = new Map<string, ToolRequirement>([
 	["harmony_read_external", { all: ["external_directory", "read"] }],
 	["harmony_status", { all: ["status"] }],
 	["harmony_read", { all: ["read"] }],
+	[SCRIPT_READ, { all: ["read"] }],
 	["harmony_view", { all: ["read", "view"] }],
 	["harmony_ls", { all: ["read", "discover"] }],
+	[SCRIPT_LIST, { all: ["read", "discover"] }],
 	["harmony_find", { all: ["read", "discover"] }],
 	["harmony_grep", { all: ["read", "discover"] }],
 	["harmony_check_patch_syntax", { all: ["patch.syntax"] }],
@@ -48,6 +52,8 @@ export function parsePrimaryCatalogue(value: unknown): Catalogue {
 }
 
 export function primaryToolAllowed(catalogue: Catalogue, tool: string, isolated: boolean): boolean {
+	if (tool === CODE_TOOL || tool === JOB_TOOL) return codeModeEnabled() && catalogue.profile !== null &&
+		catalogue.actions.some(action => action === "read" || action === "status" || action === "patch.syntax");
 	if (catalogue.profile === null) return true;
 	const requirement = tools.get(tool);
 	return requirement !== undefined && (!requirement.isolation || isolated) &&

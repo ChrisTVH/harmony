@@ -106,6 +106,8 @@ while the session and turn are live. Use an interactive Pi session or an
 RPC client that obtains real operator consent. A headless client must not
 stand in for the operator. See [permissions](permissions.md).
 
+Enable [Harmony Code Mode](codemode.md) for one launch with `HARMONY_CODEMODE=1 pi`.
+
 ## Launch without native tools
 
 After verifying your workflow, append these flags to a Harmony launch:

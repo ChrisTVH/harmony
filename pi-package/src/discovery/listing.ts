@@ -1,4 +1,5 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { codeModeEnabled, SCRIPT_LIST } from "../codemode/policy.ts";
 import { realpathSync } from "node:fs";
 import { HarmonyError, request } from "../transport/request.ts";
 import { JsonlSessionClient } from "../transport/session.ts";
@@ -17,13 +18,13 @@ const delivery = restrictedDelivery(MARKER, RECEIPT,
 	msg => msg.role === "toolResult" && msg.toolName === TOOL,
 	msg => !!msg.details && typeof msg.details === "object" && MARKER in msg.details);
 
-async function list(id: string, input: ListRequest, signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<AgentToolResult<unknown>> {
+async function list(id: string, input: ListRequest, signal: AbortSignal | undefined, ctx: ExtensionContext, allowReview = true): Promise<AgentToolResult<unknown>> {
 	const sameBranch = delivery.fence(ctx);
 	try {
 		const result = parseListing(await request("fs.list", ctx.cwd, signal, { id, params: input }), input);
 		return { content: [{ type: "text", text: renderDiscovery(result) }], details: result };
 	} catch (error) {
-		if (!(error instanceof HarmonyError) || error.code !== "permission_required" || !ctx.hasUI) throw error;
+		if (!(error instanceof HarmonyError) || error.code !== "permission_required" || !ctx.hasUI || !allowReview) throw error;
 	}
 	const recipient = physicalDestination(ctx.model);
 	if (!recipient) throw new Error("An approved listing requires a verified model recipient.");
@@ -89,5 +90,13 @@ export function registerListing(pi: ExtensionAPI): void {
 		parameters: ListParameters,
 		executionMode: "sequential",
 		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx),
+	});
+	if (codeModeEnabled()) pi.registerTool({
+		name: SCRIPT_LIST,
+		label: "Harmony Script List",
+		description: "List one allowed workspace directory page without following links or prompting for approval.",
+		exposure: "codemode",
+		parameters: ListParameters,
+		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx, false),
 	});
 }
