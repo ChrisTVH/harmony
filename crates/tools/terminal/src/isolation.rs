@@ -20,6 +20,7 @@ const BINARIES: &[&str] = &[
     "wc", "grep", "sed", "tr", "sort", "setsid",
 ];
 
+#[derive(Clone)]
 pub(super) struct Selection(Vec<PathBuf>);
 
 pub(super) struct Snapshot(Vec<(PathBuf, OwnedFd)>);

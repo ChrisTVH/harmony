@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -14,6 +14,7 @@ use crate::{
     DISCARD, EXEC, EXEC_PREPARED, PREPARE,
     isolation::{Selection, Snapshot},
     process::{Process, Shell},
+    snapshot_worker::SnapshotWorker,
     workdir::{WorkingDir, Workspace},
 };
 
@@ -22,6 +23,7 @@ const RETENTION: Duration = Duration::from_secs(60);
 const MAX_PROCESSES: usize = 8;
 const MAX_RETAINED: usize = 32;
 const MAX_PREPARED: usize = 8;
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,7 +155,8 @@ impl Drop for Supervisor {
 type InputResult = (String, Duration, usize, u64, &'static str);
 
 struct State {
-    root: Workspace,
+    root: Arc<Workspace>,
+    snapshot_worker: SnapshotWorker,
     selection: Option<Selection>,
     prefix: String,
     next: u64,
@@ -168,7 +171,8 @@ impl State {
             .unwrap_or_default()
             .as_nanos();
         Self {
-            root,
+            root: Arc::new(root),
+            snapshot_worker: SnapshotWorker::default(),
             selection,
             prefix: format!("{:x}-{epoch:x}", std::process::id()),
             next: 0,
@@ -222,7 +226,7 @@ impl State {
         }
     }
 
-    fn validated(&self, request: Exec) -> std::result::Result<Prepared, Error> {
+    fn validated(&mut self, request: Exec) -> std::result::Result<Prepared, Error> {
         let wait = wait(request.wait_ms)?;
         let timeout = request.timeout_ms.unwrap_or(120_000);
         if !(1..=600_000).contains(&timeout)
@@ -234,27 +238,29 @@ impl State {
                 "Command must contain 1–8192 UTF-8 bytes without NUL; timeout_ms must be 1–600000.",
             ));
         }
-        if request.shell == Shell::Bash
-            && !std::path::Path::new(request.shell.executable()).is_file()
-        {
-            return Err(Error::new(
-                "terminal_shell_unavailable",
-                "Bash is not installed at /bin/bash.",
-            ));
-        }
-        let workdir = request
-            .workdir
-            .as_deref()
-            .unwrap_or_else(|| std::path::Path::new("."));
-        harmony_core::permissions::LocalPolicy::load()?
-            .reviewed_terminal_command(&request.command, self.selection.is_some())?;
-        let cwd = self.root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))?;
-        self.validate_isolated_reads()?;
-        let snapshot = self.selection.as_ref()
-            .map(|selection| selection.snapshot(&self.root))
-            .transpose()
-            .map_err(|_| Error::new("terminal_isolation_unavailable",
-                "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start."))?;
+        let workdir = request.workdir.unwrap_or_else(|| PathBuf::from("."));
+        let (cwd, snapshot) = if let Some(selection) = self.selection.clone() {
+            let root = Arc::clone(&self.root);
+            let command = request.command.clone();
+            let shell = request.shell;
+            self.with_isolation_deadline(move || {
+                harmony_core::permissions::LocalPolicy::load()?.reviewed_terminal_command(&command, true)?;
+                let cwd = Self::resolve_workdir(&root, &workdir, shell)?;
+                Self::validate_isolated_reads(&root, &selection)?;
+                let snapshot = selection.snapshot(&root).map_err(|_| Error::new(
+                    "terminal_isolation_unavailable",
+                    "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
+                ))?;
+                Ok((cwd, Some(snapshot)))
+            })?
+        } else {
+            harmony_core::permissions::LocalPolicy::load()?
+                .reviewed_terminal_command(&request.command, false)?;
+            (
+                Self::resolve_workdir(&self.root, &workdir, request.shell)?,
+                None,
+            )
+        };
         Ok(Prepared {
             command: request.command,
             shell: request.shell,
@@ -264,6 +270,43 @@ impl State {
             timeout: Duration::from_millis(timeout),
             tty: request.tty,
         })
+    }
+
+    fn resolve_workdir(
+        root: &Workspace,
+        workdir: &std::path::Path,
+        shell: Shell,
+    ) -> std::result::Result<WorkingDir, Error> {
+        if shell == Shell::Bash && !std::path::Path::new(shell.executable()).is_file() {
+            return Err(Error::new(
+                "terminal_shell_unavailable",
+                "Bash is not installed at /bin/bash.",
+            ));
+        }
+        root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))
+    }
+
+    fn with_isolation_deadline<T: Send + 'static>(
+        &mut self,
+        task: impl FnOnce() -> std::result::Result<T, Error> + Send + 'static,
+    ) -> std::result::Result<T, Error> {
+        let mut worker = std::mem::take(&mut self.snapshot_worker);
+        let outcome = worker.run(SNAPSHOT_TIMEOUT, TICK, move || Ok(task()), || self.tick());
+        self.snapshot_worker = worker;
+        outcome.map_err(|error| match error.kind() {
+            io::ErrorKind::TimedOut => Error::new(
+                "terminal_snapshot_timeout",
+                "Preparing the isolated file snapshot timed out. Terminal did not start.",
+            ),
+            io::ErrorKind::WouldBlock => Error::new(
+                "terminal_snapshot_busy",
+                "The previous file snapshot is still stopping. Terminal did not start.",
+            ),
+            _ => Error::new(
+                "terminal_isolation_unavailable",
+                "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
+            ),
+        })?
     }
 
     fn prepare(&mut self, request: Exec) -> Result {
@@ -297,28 +340,41 @@ impl State {
         Ok(response)
     }
 
-    fn validate_isolated_reads(&self) -> std::result::Result<(), Error> {
-        if let Some(selection) = &self.selection {
-            let policy =
-                harmony_core::permissions::LocalPolicy::load_workspace(Some(self.root.root()))?;
-            for file in selection.files() {
-                policy.workspace_path(
-                    "read",
-                    file.to_str()
-                        .ok_or_else(|| invalid("Invalid snapshot path."))?,
-                )?;
-            }
+    fn validate_isolated_reads(
+        root: &Workspace,
+        selection: &Selection,
+    ) -> std::result::Result<(), Error> {
+        let policy = harmony_core::permissions::LocalPolicy::load_workspace(Some(root.root()))?;
+        for file in selection.files() {
+            policy.workspace_path(
+                "read",
+                file.to_str()
+                    .ok_or_else(|| invalid("Invalid snapshot path."))?,
+            )?;
         }
         Ok(())
     }
 
     fn start(&mut self, review: Prepared) -> std::result::Result<(String, Duration), Error> {
-        harmony_core::permissions::LocalPolicy::load()?
-            .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
-        self.validate_isolated_reads()?;
-        if !self.root.still_current(&review.cwd) {
-            return Err(stale());
-        }
+        let review = if let Some(selection) = self.selection.clone() {
+            let root = Arc::clone(&self.root);
+            self.with_isolation_deadline(move || {
+                harmony_core::permissions::LocalPolicy::load()?
+                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                Self::validate_isolated_reads(&root, &selection)?;
+                if !root.still_current(&review.cwd) {
+                    return Err(stale());
+                }
+                Ok(review)
+            })?
+        } else {
+            harmony_core::permissions::LocalPolicy::load()?
+                .reviewed_terminal_command(&review.command, false)?;
+            if !self.root.still_current(&review.cwd) {
+                return Err(stale());
+            }
+            review
+        };
         if self
             .sessions
             .values()
