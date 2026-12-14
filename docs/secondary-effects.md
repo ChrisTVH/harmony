@@ -107,7 +107,8 @@ not a retry.
    preimages: a textual review must not count as plan review. Verify no
    unapproved bytes reach the worker and no filesystem changes are
    produced by either profile.
-3. Assess named checks and brokered application separately. For checks,
+3. Treat [named checks](secondary-checks.md) and brokered application
+   separately. For checks,
    prove that authorized inputs are read-only, the host's credentials
    and writable project paths are unavailable, and stdout is not disclosed
    without approval. For writes, test cancellation before start, changed
