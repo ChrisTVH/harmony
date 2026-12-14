@@ -43,10 +43,10 @@ It does not start a process. Pi quotes those values for review; displayed
 wraps are not shell newlines.
 
 `terminal.exec_prepared` accepts only the `ticket`, consumes it once, and
-rejects expired reviews or replaced directories. The child enters the
+rejects missing reviews or replaced directories. The child enters the
 reviewed directory via the pinned descriptor. `terminal.discard_prepared`
-accepts the same ticket and releases it. Tickets are connection-local,
-expire after 120 seconds, and are not an authentication mechanism.
+accepts the same ticket and releases it. Tickets are connection-local and have no approval countdown. They are
+cleared at disconnect, limited to eight, and are not authentication.
 This verifies the reviewed starting directory's identity. It does not
 turn the shell into a filesystem sandbox.
 

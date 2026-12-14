@@ -76,6 +76,7 @@ export function registerApplyPatch(pi: ExtensionAPI) {
 		name: "harmony_apply_patch",
 		label: "Harmony Apply Patch",
 		description: "Preview an exact patch, ask the operator to approve it, and apply it in the trusted workspace. Add File and Move to can create missing parent directories in the same reviewed plan. Check workspace state before retrying a partial or unknown result.",
+		executionMode: "sequential",
 		parameters: input,
 		async execute(id, { patchText }, signal, _onUpdate, ctx) {
 			if (!ctx.hasUI) throw new Error("Patch application requires an operator approval dialog. No files were changed.");

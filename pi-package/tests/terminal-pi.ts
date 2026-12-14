@@ -13,9 +13,13 @@ export default function (pi: ExtensionAPI) {
 			pi.registerTool(tool);
 		},
 		on(event: string, callback: () => Promise<void>) {
-			assert.equal(event, "session_shutdown");
-			cleanup.push(callback);
-			pi.on("session_shutdown", callback);
+			if (event === "session_shutdown") {
+				cleanup.push(callback);
+				pi.on("session_shutdown", callback);
+			} else if (event === "session_tree") {
+				cleanup.push(callback);
+				pi.on("session_tree", callback);
+			} else throw new Error("Unexpected terminal lifecycle hook.");
 		},
 	} as ExtensionAPI);
 	pi.on("session_start", async (_event, ctx) => {
@@ -40,6 +44,12 @@ export default function (pi: ExtensionAPI) {
 			} as ExtensionContext;
 			const exec = (params: object, context = operator) => tools.get("harmony_exec_command")!.execute("test", params, undefined, undefined, context);
 			const input = (params: object) => tools.get("harmony_write_stdin")!.execute("input", params, undefined, undefined, operator);
+			if (process.env.HARMONY_TEST_STALE_TERMINAL === "1") {
+				await assert.rejects(exec({ command: "printf NOT_STARTED" }), /matching build/);
+				assert.equal(reviews.length, 0);
+				console.log("Base Pi → Harmony: old backend refused before showing an untimed review");
+				process.exit(0);
+			}
 			await assert.rejects(exec({ command: "exit 1" }, { ...operator, hasUI: false }), /operator approval/);
 			await assert.rejects(exec({ command: "exit 1" }), /declined/);
 			await assert.rejects(input({ sessionId: "missing" }), /terminal_session_not_found/);
@@ -108,8 +118,11 @@ export default function (pi: ExtensionAPI) {
 			const running = await exec({ command: "echo $$; sleep 30", waitMs: 200 });
 			const pid = Number((running.details as { output: string }).output.trim());
 			assert.ok(pid > 1);
-			await Promise.all(cleanup.map(close => close()));
+			await cleanup[1]();
 			assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+			await assert.rejects(input({ sessionId: (running.details as { session_id: string }).session_id }), /Pi branch/);
+			assert.equal((await exec({ command: "printf NEW_BRANCH", waitMs: 300 })).details.output, "NEW_BRANCH");
+			await cleanup[0]();
 			console.log("Base Pi → Harmony: approval, PTY input, result and session cleanup OK");
 			process.exit(0);
 		} catch (error) {

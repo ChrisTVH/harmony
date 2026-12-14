@@ -3,6 +3,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type } from "typebox";
 
+import { request } from "../src/client.ts";
 import { reviewPages } from "../src/review.ts";
 import { TerminalClient } from "../src/terminal/client.ts";
 
@@ -35,9 +36,9 @@ function bytes(value: string, limit: number, field: string) {
 	if (Buffer.byteLength(value, "utf8") > limit) throw new Error(`${field} exceeds ${limit} UTF-8 bytes.`);
 }
 
-async function ask(ctx: ExtensionContext, title: string, message: string, signal?: AbortSignal) {
+async function ask(ctx: ExtensionContext, title: string, message: string, scope: NonNullable<Parameters<typeof reviewPages>[5]>, signal?: AbortSignal) {
 	if (!ctx.hasUI) throw new Error("Terminal action requires operator approval in an interactive Pi session.");
-	if (!await reviewPages(ctx, title, message, "Allow exactly this action", signal)) throw new Error("Terminal action declined.");
+	if (!await reviewPages(ctx, title, message, "Allow exactly this action", signal, scope)) throw new Error("Terminal action declined.");
 }
 
 function contained(root: string, cwd: string): boolean {
@@ -59,15 +60,22 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	let client: TerminalClient | undefined;
-	pi.on("session_shutdown", async () => {
+	let compatible = false;
+	let epoch = 0;
+	const retire = async () => {
+		epoch++;
 		const current = client;
 		client = undefined;
+		compatible = false;
 		await current?.close();
-	});
+	};
+	pi.on("session_shutdown", retire);
+	pi.on("session_tree", retire);
 
 	pi.registerTool({
 		name: "harmony_exec_command",
 		label: "Harmony Terminal",
+		executionMode: "sequential",
 		description: "Run a command in the trusted local project after operator approval. Use harmony_write_stdin with the returned session ID to continue the same process.",
 		parameters: Type.Object({
 			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to the selected shell." }),
@@ -83,6 +91,15 @@ export default function (pi: ExtensionAPI) {
 			const cwd = resolve(ctx.cwd, params.workdir ?? ".");
 			if (!contained(root, cwd)) throw new Error("Working directory must be accessible inside the opted-in workspace without symlinks.");
 			if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
+			const scopeEpoch = epoch;
+			if (!compatible) {
+				const caps = await request("capabilities", ctx.cwd, signal) as { terminal_review_lifetime?: unknown };
+				if (scopeEpoch !== epoch) throw new Error("Terminal workspace view changed.");
+				if (caps?.terminal_review_lifetime !== "connection") {
+					throw new Error("Harmony binary does not support untimed terminal reviews. Set HARMONY_BIN to a matching build.");
+				}
+				compatible = true;
+			}
 			const shell = params.shell ?? "bash";
 			const connection = client ??= new TerminalClient(ctx.cwd, root);
 			const preview = validatePreview(await connection.request("terminal.prepare", {
@@ -90,7 +107,6 @@ export default function (pi: ExtensionAPI) {
 				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
 			}, signal), params.command, shell, params.tty ?? false, params.timeoutMs ?? 120000);
 			const ticket = { ticket: preview.ticket };
-			let approved = false;
 			try {
 				await ask(ctx, "Allow this local command?", [
 					`Directory: ${quoted(preview.cwd)}`,
@@ -98,12 +114,11 @@ export default function (pi: ExtensionAPI) {
 					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
 					`Timeout: ${preview.timeout_ms} ms`,
 					`Command (quoted): ${quoted(preview.command)}`,
-				].join("\n"), signal);
-				if (signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
-				approved = true;
+				].join("\n"), { action: "terminal.exec", resources: [preview.command] }, signal);
+				if (signal?.aborted || scopeEpoch !== epoch) throw new DOMException("Terminal command cancelled.", "AbortError");
 				return asToolResult(await connection.request("terminal.exec_prepared", ticket, signal));
 			} finally {
-				if (!approved) await connection.request("terminal.discard_prepared", ticket).catch(() => {});
+				await connection.request("terminal.discard_prepared", ticket).catch(() => {});
 			}
 		},
 	});
@@ -111,6 +126,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "harmony_write_stdin",
 		label: "Harmony Terminal Input",
+		executionMode: "sequential",
 		description: "Interact with a running Harmony command. Omit chars to poll; send chars (including newline when needed), close pipe input with eof, or stop it with cancel. Poll again if more_output is true. If bytes_accepted is nonzero, do not resend those bytes even while pending.",
 		parameters: Type.Object({
 			sessionId: Type.String({ minLength: 1, maxLength: 128 }),
@@ -119,15 +135,18 @@ export default function (pi: ExtensionAPI) {
 			waitMs: wait,
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
-			if (!client) throw new Error("No Harmony terminal has been started in this Pi session.");
+			const connection = client;
+			const scopeEpoch = epoch;
+			if (!connection) throw new Error("No Harmony terminal has been started in this Pi branch.");
 			const chars = params.chars ?? "";
 			bytes(chars, 4096, "chars");
 			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");
 			if (signal?.aborted) throw new DOMException("Terminal input cancelled.", "AbortError");
 			if (chars || params.action === "eof") {
-				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, signal);
+				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, { action: "terminal.input", resources: [params.sessionId] }, signal);
 			}
-			return asToolResult(await client.request("terminal.write_stdin", {
+			if (scopeEpoch !== epoch || signal?.aborted) throw new DOMException("Terminal input cancelled.", "AbortError");
+			return asToolResult(await connection.request("terminal.write_stdin", {
 				session_id: params.sessionId, chars, action: params.action, wait_ms: params.waitMs,
 			}, signal));
 		},

@@ -1,5 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { checkPolicy, interact, stopTurn } from "../src/interaction.ts";
+import { questions, runForm, validateQuestions } from "../src/questions/form.ts";
 
 const CANCEL = "Cancel question";
 const OTHER = "Type a different answer";
@@ -13,7 +15,7 @@ function label(input: string, bytes: number): string {
 	return text;
 }
 
-function response(details: { status: "cancelled" } | { status: "answered"; source: "option" | "text"; answer: string }) {
+function response(details: { status: "cancelled" } | { status: "answered"; source: "option" | "text"; answer: string } | { status: "answered"; answers: NonNullable<Awaited<ReturnType<typeof runForm>>> }) {
 	const text = JSON.stringify(details).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 	return { content: [{ type: "text" as const, text }], details };
@@ -22,39 +24,67 @@ function response(details: { status: "cancelled" } | { status: "answered"; sourc
 export function registerQuestion(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "harmony_ask_question",
-		label: "Ask the operator",
-		description: "Ask one question only when an operator decision or missing detail blocks progress. Offer concrete choices when useful; the operator can answer in their own words or cancel. Never use this tool instead of a tool's authorization or approval dialog.",
+		label: "Questions",
+		executionMode: "sequential",
+		description: "Ask the operator one or more questions when user input is needed. Use questions with stable IDs and optional choices. The operator can select choices, type an answer, review and submit. Call alone. Answers do not authorize other tools.",
 		parameters: Type.Object({
-			question: Type.String({ minLength: 1, maxLength: 280 }),
+			questions: Type.Optional(questions),
+			question: Type.Optional(Type.String({ minLength: 1, maxLength: 280 })),
 			options: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { minItems: 2, maxItems: 5 })),
 		}, { additionalProperties: false }),
 		async execute(_id, params, signal, _update, ctx) {
 			if (signal?.aborted) return response({ status: "cancelled" });
 			if (!ctx.hasUI) throw new Error("This question requires an interactive Pi session.");
-			const question = label(params.question, 280);
-			const options = params.options?.map(option => label(option, 64)) ?? [];
-			if (params.options && (options.length < 2 || options.length > 5)) {
-				throw new Error("Offer two to five choices, or omit choices for a free-form question.");
-			}
-			const distinct = new Set([CANCEL.toLowerCase(), OTHER.toLowerCase()]);
-			for (const option of options) {
-				const key = option.toLowerCase();
-				if (distinct.has(key)) throw new Error("Choose distinct options that do not duplicate the built-in actions.");
-				distinct.add(key);
-			}
-			const dialog = { signal, blockedKind: "question" as const };
-			if (options.length) {
-				const choice = await ctx.ui.select(question, [CANCEL, ...options, OTHER], dialog);
-				if (signal?.aborted || choice === undefined || choice === CANCEL) return response({ status: "cancelled" });
-				if (choice !== OTHER) {
-					if (!options.includes(choice)) throw new Error("The operator selection did not match the offered options.");
-					return response({ status: "answered", source: "option", answer: choice });
+			const form = params.questions === undefined ? undefined : validateQuestions(params.questions);
+			let question: string | undefined;
+			let options: string[] = [];
+			if (form) {
+				if (params.question !== undefined || params.options !== undefined) throw new Error("Provide questions or the legacy question, not both.");
+			} else {
+				if (params.question === undefined) throw new Error("Provide at least one question.");
+				question = label(params.question, 280);
+				options = params.options?.map(option => label(option, 64)) ?? [];
+				if (params.options && (options.length < 2 || options.length > 5)) {
+					throw new Error("Offer two to five choices, or omit choices for a free-form question.");
+				}
+				const distinct = new Set([CANCEL.toLowerCase(), OTHER.toLowerCase()]);
+				for (const option of options) {
+					const key = option.toLowerCase();
+					if (distinct.has(key)) throw new Error("Choose distinct options that do not duplicate the built-in actions.");
+					distinct.add(key);
 				}
 			}
-			const answer = await ctx.ui.input(question, "Your answer", dialog);
-			if (signal?.aborted || !answer?.trim()) return response({ status: "cancelled" });
-			if (Buffer.byteLength(answer, "utf8") > 4096) throw new Error("The operator answer exceeds 4096 UTF-8 bytes.");
-			return response({ status: "answered", source: "text", answer });
+			const effect = await checkPolicy(ctx, "question", ["operator"], signal);
+			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
+			const outcome = await interact(ctx, signal, async active => {
+				if (effect === "ask") {
+					const confirmed = await ctx.ui.confirm("Permission", "Allow this agent to present a questionnaire?", {
+						signal: active, blockedKind: "permission",
+					});
+					if (confirmed !== true) return undefined;
+				}
+				if (active.aborted) return undefined;
+				if (form) {
+					const answers = await runForm(ctx, form, active);
+					return answers && response({ status: "answered", answers });
+				}
+				if (question === undefined) throw new Error("Invalid question.");
+				const dialog = { signal: active, blockedKind: "question" as const };
+				if (options.length) {
+					const choice = await ctx.ui.select(question, [CANCEL, ...options, OTHER], dialog);
+					if (active.aborted || choice === undefined || choice === CANCEL) return undefined;
+					if (choice !== OTHER) {
+						if (!options.includes(choice)) throw new Error("The operator selection did not match the offered options.");
+						return response({ status: "answered", source: "option", answer: choice });
+					}
+				}
+				const answer = await ctx.ui.input(question, "Your answer", dialog);
+				if (active.aborted || typeof answer !== "string" || !answer.trim()) return undefined;
+				if (Buffer.byteLength(answer, "utf8") > 4096) throw new Error("The operator answer exceeds 4096 UTF-8 bytes.");
+				return response({ status: "answered", source: "text", answer });
+			});
+			if (!outcome) stopTurn(ctx);
+			return outcome ?? response({ status: "cancelled" });
 		},
 	});
 }

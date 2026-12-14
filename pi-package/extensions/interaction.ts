@@ -1,0 +1,45 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { request } from "../src/client.ts";
+import { cancelInteraction } from "../src/interaction.ts";
+
+const guarded = new Set([
+	"harmony_ask_question", "harmony_apply_patch", "harmony_exec_command",
+	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
+]);
+
+const requiresSolitaryCall = (name: string) => guarded.has(name) ||
+	(name === "harmony_read" && process.env.HARMONY_PERMISSION_RULES !== undefined);
+
+/** Pi prepares a batch before executing it. Guarded calls must be solitary,
+ * so an unrelated sibling cannot cause an effect before or after a denial. */
+export default function (pi: ExtensionAPI): void {
+	let mixed = new Set<string>();
+	let checkedBinary: string | undefined;
+	pi.on("turn_start", () => { mixed = new Set(); });
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "assistant") return;
+		const tools = message.content.filter(part => part.type === "toolCall");
+		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name)) ? tools.map(tool => tool.id) : []);
+	});
+	pi.on("tool_call", async (event, ctx) => {
+		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName))) {
+			return { block: true, reason: "Retry the Harmony interaction as a single top-level tool call." };
+		}
+		if (process.env.HARMONY_PERMISSION_RULES !== undefined && event.toolName.startsWith("harmony_")) {
+			const binary = process.env.HARMONY_BIN || "harmony";
+			if (checkedBinary !== binary) {
+				try {
+					const caps = await request("capabilities", ctx.cwd, ctx.signal) as { permission_enforcement?: unknown };
+					if (caps?.permission_enforcement !== "backend-v1") {
+						return { block: true, terminate: true, reason: "Harmony binary cannot enforce the configured policy. Set HARMONY_BIN to a matching build." };
+					}
+					checkedBinary = binary;
+				} catch {
+					return { block: true, terminate: true, reason: "Could not verify Harmony backend policy support; no tool was executed." };
+				}
+			}
+		}
+	});
+	pi.on("session_shutdown", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); checkedBinary = undefined; });
+	pi.on("session_tree", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); });
+}

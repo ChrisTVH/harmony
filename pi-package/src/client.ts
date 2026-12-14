@@ -29,7 +29,8 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 			reject(new DOMException("Harmony request cancelled.", "AbortError"));
 			return;
 		}
-		const payload = JSON.stringify({ id: WIRE_ID, version: 1, operation, params: options.params });
+		const payload = JSON.stringify({ id: WIRE_ID, version: 1, operation, params: options.params,
+			require_policy: process.env.HARMONY_PERMISSION_RULES === undefined ? undefined : true });
 		if (Buffer.byteLength(payload, "utf8") > MAX_LINE_BYTES) {
 			reject(new HarmonyError(id, "limit_exceeded", "Harmony request exceeds 65536 bytes."));
 			return;

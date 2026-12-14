@@ -1,18 +1,27 @@
-# Ask the operator in Pi
+# Questions in Pi
 
 Enable the experimental orchestration tools for one Pi launch:
 
     HARMONY_ORCHESTRATION_ENABLED=1 pi
 
-The `harmony_ask_question` tool takes one question and optionally two to five
-choices. Pi offers a free-form answer and a way to cancel. A question with no
-choices opens the input dialog directly.
+`harmony_ask_question` accepts one to six prompts in `questions`. Each
+has a stable `id`, short `header`, `question`, optional described
+choices with their own IDs, and optional `multiple: true`. Prompts without
+choices can take a typed answer.
 
-An answer returns `status: "answered"`, the text, and whether it came from a
-choice or typed input. Cancellation, an aborted request, and a blank typed
-answer return `status: "cancelled"`. A noninteractive session cannot answer
-on the operator's behalf.
+The operator can select choices or type an answer, move between pages
+without losing their draft, and review all answers before selecting
+**Send answers**. Selecting a choice or leaving the input editor does not
+send the questionnaire. The result contains question IDs, selected option
+IDs and any typed answer. Escape on a question page cancels the form; Escape
+from text input returns to the current page. Cancellation sends no draft
+answers, and headless mode cannot answer for the operator.
 
-This is a Pi adapter: the user interface owns the interaction, so no JSONL
-backend operation is needed. The tool does not grant file, command, network,
-or publishing permission. Those approvals stay in their own tools.
+The legacy single-question arguments, `question` and `options`, remain
+available for clients that expect a single choice or typed answer directly.
+
+A questionnaire does not grant file, command, network or publishing
+permission. A [local policy](permissions.md) can separately require
+permission to present a questionnaire or disallow it. Avoid requesting
+credentials: submitted answers can be saved to Pi history and sent to the
+model provider.

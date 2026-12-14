@@ -14,7 +14,8 @@ Launch from the Harmony checkout after building the binary:
 
 Without this opt-in, Pi does not register `harmony_webfetch`. Each call shows
 the canonical URL and requires explicit approval before DNS resolution or HTTP.
-Cancelling or letting the 90-second approval window expire sends nothing.
+There is no approval countdown. Cancelling or closing the session before
+approval sends nothing.
 Pi requires an interactive UI or a trusted RPC client that obtains real
 operator consent. Query parameters go to the remote host after approval, and
 tool arguments may be saved in Pi history even when rejected. Do not include

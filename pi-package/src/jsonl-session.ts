@@ -35,7 +35,8 @@ export class JsonlSessionClient {
 		if (this.closed) throw new Error(`${this.label} connection closed.`);
 		if (signal?.aborted) throw new DOMException(`${this.label} request cancelled before sending.`, "AbortError");
 		const id = `session-${++this.counter}`;
-		const frame = JSON.stringify({ id, version: 1, operation, params });
+		const frame = JSON.stringify({ id, version: 1, operation, params,
+			require_policy: process.env.HARMONY_PERMISSION_RULES === undefined ? undefined : true });
 		if (Buffer.byteLength(frame) > LIMIT) throw new HarmonyError(id, "limit_exceeded", `${this.label} request exceeds 65536 bytes.`);
 		const child = this.child ?? this.start();
 		return new Promise((resolve, reject) => {
