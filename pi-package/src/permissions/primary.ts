@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { launchProfile, primaryScope } from "./primary-context.ts";
 import { request } from "../transport/request.ts";
 
 const Action = Type.Union([
@@ -55,26 +56,55 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 	const rules = process.env.HARMONY_PERMISSION_RULES;
 	const binary = process.env.HARMONY_BIN;
 	const mode = process.env.HARMONY_TERMINAL_MODE;
+	const profile = launchProfile(rules);
+	const scope = primaryScope(pi, profile, rules);
 	let catalogue: Catalogue | undefined;
+	let contextAllowed = false;
 	const sameLaunch = (): boolean => process.env.HARMONY_PERMISSION_RULES === rules &&
 		process.env.HARMONY_BIN === binary && process.env.HARMONY_TERMINAL_MODE === mode;
-	const permits = (tool: string): boolean => sameLaunch() &&
+	const permits = (tool: string): boolean => sameLaunch() && contextAllowed &&
 		(rules === undefined || (catalogue !== undefined && primaryToolAllowed(catalogue, tool, mode === "isolated")));
 
-	async function refresh(ctx: ExtensionContext): Promise<void> {
-		if (rules === undefined && sameLaunch()) return;
+	async function refresh(ctx: ExtensionContext, running = false): Promise<void> {
 		catalogue = undefined;
-		if (sameLaunch()) {
-			try { catalogue = parsePrimaryCatalogue(await request("permissions.primary", ctx.cwd, ctx.signal)); }
-			catch { /* An invalid policy or incompatible backend never enables a tool. */ }
+		contextAllowed = sameLaunch() && scope.check(ctx, true);
+		if (rules === undefined && contextAllowed) return;
+		if (contextAllowed) {
+			try {
+				const value = parsePrimaryCatalogue(await request("permissions.primary", ctx.cwd, ctx.signal));
+				if (value.profile === profile) catalogue = value;
+			} catch { /* An invalid policy or incompatible backend never enables a tool. */ }
+		}
+		// A failed probe blocks the run, not Pi's saved tool selection.
+		if (!contextAllowed || !catalogue) {
+			if (ctx.hasUI) ctx.ui.notify(contextAllowed ?
+				"Harmony could not verify the primary profile. No tools were enabled." :
+				"Start a new Pi session to use this primary profile without the old conversation.", "warning");
+			if (running) ctx.abort();
+			return;
 		}
 		const current = pi.getActiveTools();
 		const allowed = current.filter(permits);
 		if (allowed.length !== current.length) pi.setActiveTools(allowed);
-		if (!catalogue && ctx.hasUI) ctx.ui.notify("Harmony could not verify the primary profile. Tools are disabled.", "warning");
 	}
+	const scoped = (ctx: ExtensionContext): boolean => sameLaunch() && scope.check(ctx);
 	pi.on("session_start", (_event, ctx) => refresh(ctx));
 	pi.on("session_tree", (_event, ctx) => refresh(ctx));
-	pi.on("before_agent_start", (_event, ctx) => refresh(ctx));
+	pi.on("before_agent_start", (_event, ctx) => refresh(ctx, true));
+	pi.on("context", (_event, ctx) => {
+		if (!scoped(ctx)) {
+			ctx.abort();
+			return { messages: [] };
+		}
+	});
+	pi.on("cache_warming_decision", (_event, ctx) => {
+		if (!scoped(ctx)) return { action: "stop" };
+	});
+	pi.on("session_before_compact", (_event, ctx) => {
+		if (!scoped(ctx)) return { cancel: true };
+	});
+	pi.on("session_before_tree", (_event, ctx) => {
+		if (!scoped(ctx)) return { cancel: true };
+	});
 	return { permits };
 }

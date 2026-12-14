@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -25,7 +25,18 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 	const dir = await mkdtemp(join(tmpdir(), "harmony-primary-"));
 	const home = join(dir, "home");
 	const cwd = join(dir, "project");
-	await Promise.all([mkdir(home), mkdir(cwd)]);
+	const sessions = join(dir, "sessions");
+	const failOnceBin = join(dir, "harmony-fixture-launcher");
+	const failedProbe = join(dir, "failed-probe");
+	await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
+	await writeFile(failOnceBin, [
+		"#!/bin/sh",
+		'IFS= read -r frame || exit 1',
+		'case "$frame" in',
+		'  *permissions.primary*) if test ! -f "$HARMONY_TEST_FAILED_PROBE"; then touch "$HARMONY_TEST_FAILED_PROBE"; exit 1; fi;;',
+		'esac',
+		'printf "%s\n" "$frame" | "$HARMONY_TEST_REAL_BIN"',
+	].join("\n"), { mode: 0o700 });
 	await Promise.all([
 		writeFile(join(cwd, "public.txt"), "allowed-fixture-value"),
 		writeFile(join(cwd, "private.txt"), "private-fixture-value"),
@@ -44,6 +55,7 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 	const server = createServer(async (req, res) => {
 		try {
 			requests++;
+			assert.ok(!invalid, "A refused launch must not send context to a provider.");
 			const data = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			const body = checked(ModelRequest, JSON.parse(data));
 			assert.deepEqual((body.tools ?? []).map(tool => tool.function.name).sort(),
@@ -70,20 +82,31 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 		const address = server.address();
 		assert.ok(address && typeof address === "object");
 		const extension = fileURLToPath(new URL("./primary-pi.ts", import.meta.url));
-		for (const policy of [
-			JSON.stringify({ profile: "primary", profiles: { primary: [
-				{ action: "read", resource: "public.txt", effect: "allow" },
-				{ action: "plan.read", resource: "branch", effect: "allow" },
-			] } }),
-			'{"profile":"missing"}',
-		]) {
+		const valid = JSON.stringify({ profile: "primary", profiles: { primary: [
+			{ action: "read", resource: "public.txt", effect: "allow" },
+			{ action: "plan.read", resource: "branch", effect: "allow" },
+		] } });
+		for (const scenario of ["fresh", "invalid", "different-profile", "same-profile"] as const) {
 			const before = requests;
-			const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-session", "--no-extensions",
+			invalid = scenario === "invalid" || scenario === "different-profile";
+			index = 0;
+			let sessionArgs: string[];
+			if (scenario === "fresh") sessionArgs = ["--session-dir", sessions];
+			else if (scenario === "invalid") sessionArgs = ["--no-session"];
+			else {
+				const saved = (await readdir(sessions)).find(name => name.endsWith(".jsonl"));
+				assert.ok(saved, "Expected the first launch to persist a session");
+				sessionArgs = ["--session", join(sessions, saved)];
+			}
+			const policy = !invalid ? valid : scenario === "invalid" ?
+				'{"profile":"missing"}' : '{"profile":"different","profiles":{"different":[]}}';
+			const child = spawn(process.execPath, [piCli, "--mode", "rpc", ...sessionArgs, "--no-extensions",
 				"--no-skills", "--no-context-files", "--no-prompt-templates", "-e", extension,
 				"--provider", "harmony-primary-fixture", "--model", "local"], {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
-					HARMONY_BIN: harmonyBin, HARMONY_ORCHESTRATION_ENABLED: "1",
+					HARMONY_BIN: scenario === "fresh" ? failOnceBin : harmonyBin,
+					HARMONY_TEST_FAILED_PROBE: failedProbe, HARMONY_TEST_REAL_BIN: harmonyBin, HARMONY_ORCHESTRATION_ENABLED: "1",
 					HARMONY_PERMISSION_RULES: policy, HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1` },
 			});
 			const closed = once(child, "close");
@@ -101,8 +124,12 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 				}
 				if (failure) throw failure;
 				assert.ok(completed);
-				assert.ok(requests > before, "Pi must send a provider request for this launch.");
-				if (!invalid) assert.equal(index, cases.length + 1);
+				if (invalid) assert.equal(requests, before);
+				else {
+					assert.ok(requests > before);
+					assert.equal(index, cases.length + 1);
+					await access(failedProbe);
+				}
 			} finally {
 				clearTimeout(timer);
 				lines.close();
@@ -111,7 +138,6 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 				await closed;
 				clearTimeout(stop);
 			}
-			invalid = true;
 			await assert.rejects(access(join(cwd, "unexpected.txt")), { code: "ENOENT" });
 		}
 	} finally {

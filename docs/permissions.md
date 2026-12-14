@@ -89,9 +89,17 @@ The trusted launcher selects the primary profile using the existing
 `profile` field. Pi asks the backend for the actions that profile could
 perform and filters its active tools to the matching Harmony tools.
 It also rejects calls outside the profile, including tool calls replayed
-from another loadout. A malformed profile or incompatible backend leaves
-tools disabled. A launch without a named profile keeps its existing
-loadout when the policy is valid.
+from another loadout. A malformed profile or incompatible backend stops
+the run without overwriting the saved tool selection. A launch without a
+named profile keeps its existing loadout when the policy is valid.
+
+A named profile starts with a fresh conversation and saves a scope marker.
+Resume is allowed only with the same profile, policy and workspace scope.
+An older unmarked conversation cannot be adopted by a named profile, and
+changing or removing the profile requires a fresh conversation. Pi does
+not reinterpret historical messages as newly authorized content. Future
+secondary agents must also start from an independent context, not a
+copy of the primary conversation.
 
 Visibility is not authorization: a tool may be shown for one allowed path
 and still reject another. Each operation checks the exact resource and

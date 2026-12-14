@@ -1,0 +1,49 @@
+import { createHash } from "node:crypto";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+
+const ENTRY = "harmony-primary-context";
+const Binding = Type.Object({ scope: Type.String({ pattern: "^[0-9a-f]{64}$" }) }, { additionalProperties: false });
+
+const Launch = Type.Object({ profile: Type.Optional(Type.Union([
+	Type.Null(), Type.String({ pattern: "^[a-z0-9_-]{1,48}$" }),
+])) });
+
+export function launchProfile(rules: string | undefined): string | null | undefined {
+	if (rules === undefined) return null;
+	try {
+		const value: unknown = JSON.parse(rules);
+		if (Value.Check(Launch, value)) return value.profile ?? null;
+	} catch {}
+	return undefined;
+}
+
+export interface PrimaryScope {
+	check(ctx: ExtensionContext, bindFresh?: boolean): boolean;
+}
+
+export function primaryScope(pi: ExtensionAPI, profile: string | null | undefined, rules: string | undefined): PrimaryScope {
+	const boundary = [
+		"HARMONY_READ_ROOT", "HARMONY_REQUIRE_READ_ROOT",
+		"HARMONY_APPLY_PATCH_ROOT", "HARMONY_APPLY_PATCH_TRUSTED",
+		"HARMONY_TERMINAL_ROOT", "HARMONY_TERMINAL_FILES", "HARMONY_TERMINAL_MODE",
+	].map(name => ({ name, value: process.env[name] }));
+	return {
+		check(ctx, bindFresh = false) {
+			if (boundary.some(({ name, value }) => process.env[name] !== value)) return false;
+			const branch = ctx.sessionManager.getBranch();
+			const markers = branch.flatMap(entry => entry.type === "custom" && entry.customType === ENTRY ? [entry.data] : []);
+			if (profile === undefined) return false;
+			if (profile === null) return markers.length === 0;
+			const scope = createHash("sha256").update(JSON.stringify([profile, rules, ctx.cwd, boundary])).digest("hex");
+			if (markers.length > 0) return markers.length === 1 &&
+				Value.Check(Binding, markers[0]) && markers[0].scope === scope;
+			const hasConversation = branch.some(entry => entry.type === "message" && entry.message.role !== "system" ||
+				entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "custom_message");
+			if (!bindFresh || hasConversation) return false;
+			pi.appendEntry(ENTRY, { scope });
+			return this.check(ctx);
+		},
+	};
+}
