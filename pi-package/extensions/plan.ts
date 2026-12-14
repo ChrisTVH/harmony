@@ -1,13 +1,31 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-import { ENTRY, MAX_STEPS, MAX_TEXT_BYTES, STATUSES, planLine, readPlan, sameSteps, validateSteps, widgetLines, type Plan } from "../src/plan/state.ts";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
+import { ENTRY, StepsSchema, planLine, readPlan, sameSteps, validateSteps, widgetLines, type Plan } from "../src/plan/state.ts";
 
 const WIDGET = "harmony-plan";
-const StepSchema = Type.Object({
-	id: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$", description: "A stable identifier for this step." }),
-	text: Type.String({ minLength: 1, maxLength: MAX_TEXT_BYTES }),
-	status: Type.Union(STATUSES.map(status => Type.Literal(status))),
+const Revision = Type.Union([Type.Null(), Type.String({ minLength: 1, maxLength: 128 })]);
+const Parameters = Type.Object({
+	action: Type.Union([Type.Literal("list"), Type.Literal("replace")]),
+	revision: Type.Optional(Revision),
+	steps: Type.Optional(StepsSchema),
 }, { additionalProperties: false });
+const List = Type.Object({ action: Type.Literal("list") }, { additionalProperties: false });
+const Replace = Type.Object({
+	action: Type.Literal("replace"), revision: Revision,
+	steps: StepsSchema,
+}, { additionalProperties: false });
+type Command = Static<typeof List> | Static<typeof Replace>;
+type Status = "current" | "updated" | "unchanged" | "stale";
+interface Details extends Plan { status: Status }
+
+function parseCommand(input: unknown): Command {
+	if (Value.Check(List, input)) return input;
+	if (Value.Check(Replace, input)) {
+		return input;
+	}
+	throw new Error("List takes no arguments; replace requires a revision and valid steps.");
+}
 
 function show(ctx: ExtensionContext, plan: Plan): void {
 	if (!ctx.hasUI) return;
@@ -15,20 +33,21 @@ function show(ctx: ExtensionContext, plan: Plan): void {
 	try { ctx.ui.setWidget(WIDGET, widgetLines(plan.steps)); } catch {}
 }
 
-function toolResult(plan: Plan, status: "current" | "updated" | "unchanged" | "stale") {
+function toolResult(plan: Plan, status: Status): AgentToolResult<Details> {
 	const details = { status, ...plan };
 	return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
 }
 
+export function refreshPlan(ctx: ExtensionContext): void {
+	try { show(ctx, readPlan(ctx.sessionManager.getBranch())); }
+	catch {
+		if (ctx.hasUI) ctx.ui.setWidget(WIDGET, ["Harmony plan unavailable: invalid session data"]);
+	}
+}
+
 export function registerPlan(pi: ExtensionAPI): void {
-	const refresh = (_event: unknown, ctx: ExtensionContext) => {
-		try { show(ctx, readPlan(ctx.sessionManager.getBranch())); }
-		catch {
-			if (ctx.hasUI) ctx.ui.setWidget(WIDGET, ["Harmony plan unavailable: invalid session data"]);
-		}
-	};
-	pi.on("session_start", refresh);
-	pi.on("session_tree", refresh);
+	pi.on("session_start", (_event, ctx) => refreshPlan(ctx));
+	pi.on("session_tree", (_event, ctx) => refreshPlan(ctx));
 	pi.registerCommand("harmony-plan", {
 		description: "Show the current Harmony plan for this session branch.",
 		async handler(_args, ctx) {
@@ -45,31 +64,24 @@ export function registerPlan(pi: ExtensionAPI): void {
 		name: "harmony_plan",
 		label: "Harmony Plan",
 		description: "Read or replace the plan for the current Pi session branch. List first; replace using the returned revision, or null if no plan exists. Use stable step IDs and mark at most one step in progress. An empty list clears the current plan. A stale result returns the latest plan; reconsider before retrying. The plan does not authorize or execute actions.",
-		parameters: Type.Object({
-			action: Type.Union([Type.Literal("list"), Type.Literal("replace")]),
-			revision: Type.Optional(Type.Union([Type.Null(), Type.String({ minLength: 1, maxLength: 128 })])),
-			steps: Type.Optional(Type.Array(StepSchema, { maxItems: MAX_STEPS })),
-		}, { additionalProperties: false }),
+		parameters: Parameters,
 		async execute(_id, params, signal, _update, ctx) {
 			signal?.throwIfAborted();
+			const command = parseCommand(params);
 			const plan = readPlan(ctx.sessionManager.getBranch());
-			if (params.action === "list") {
-				if (params.revision !== undefined || params.steps !== undefined) throw new Error("List does not accept a revision or steps.");
-				return toolResult(plan, "current");
+			switch (command.action) {
+				case "list": return toolResult(plan, "current");
+				case "replace": {
+					if (plan.revision !== command.revision) return toolResult(plan, "stale");
+					const steps = validateSteps(command.steps);
+					if (sameSteps(steps, plan.steps)) return toolResult(plan, "unchanged");
+					pi.appendEntry(ENTRY, { steps });
+					const current = readPlan(ctx.sessionManager.getBranch());
+					if (current.revision === plan.revision) throw new Error("The Pi session did not record the plan update.");
+					show(ctx, current);
+					return toolResult(current, "updated");
+				}
 			}
-			if (params.action !== "replace" || params.revision === undefined || params.steps === undefined) {
-				throw new Error("Replace requires the current revision and the complete step list.");
-			}
-			if (plan.revision !== params.revision) return toolResult(plan, "stale");
-			const steps = validateSteps(params.steps);
-			if (sameSteps(steps, plan.steps)) return toolResult(plan, "unchanged");
-			// Check and append synchronously against the same branch, so concurrent
-			// tool calls cannot commit two writes using the same revision.
-			pi.appendEntry(ENTRY, { steps });
-			const current = readPlan(ctx.sessionManager.getBranch());
-			if (current.revision === plan.revision) throw new Error("The Pi session did not record the plan update.");
-			show(ctx, current);
-			return toolResult(current, "updated");
 		},
 	});
 }

@@ -1,24 +1,29 @@
+import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 export const ENTRY = "harmony.plan.v1";
 export const MAX_STEPS = 12;
 export const MAX_TEXT_BYTES = 160;
-export const STATUSES = ["pending", "in_progress", "completed", "blocked"] as const;
-
-type Status = typeof STATUSES[number];
-export type Step = { id: string; text: string; status: Status };
-export type Plan = { revision: string | null; steps: Step[] };
+const StatusSchema = Type.Union([
+	Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed"), Type.Literal("blocked"),
+]);
+export const StepSchema = Type.Object({
+	id: Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$", description: "A stable identifier for this step." }),
+	text: Type.String({ minLength: 1, maxLength: MAX_TEXT_BYTES }),
+	status: StatusSchema,
+}, { additionalProperties: false });
+export const StepsSchema = Type.Array(StepSchema, { maxItems: MAX_STEPS });
+const SavedPlan = Type.Object({ steps: StepsSchema }, { additionalProperties: false });
+type Status = Static<typeof StatusSchema>;
+export type Step = Static<typeof StepSchema>;
+export interface Plan { revision: string | null; steps: Step[] }
 
 export function validateSteps(value: unknown): Step[] {
-	if (!Array.isArray(value) || value.length > MAX_STEPS) throw new Error("A plan can contain up to 12 steps.");
+	if (!Value.Check(StepsSchema, value)) throw new Error("Invalid plan steps: provide up to 12 valid steps.");
 	const ids = new Set<string>();
 	let active = 0;
 	return value.map(step => {
-		if (!step || typeof step !== "object" || Array.isArray(step) ||
-			Object.keys(step).some(key => !["id", "text", "status"].includes(key)) ||
-			typeof step.id !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/u.test(step.id) ||
-			typeof step.text !== "string" || typeof step.status !== "string" ||
-			!STATUSES.some(status => status === step.status)) throw new Error("Invalid plan step.");
 		if (ids.has(step.id)) throw new Error("Plan step IDs must be unique.");
 		ids.add(step.id);
 		const text = step.text.trim();
@@ -29,16 +34,16 @@ export function validateSteps(value: unknown): Step[] {
 		if (step.status === "in_progress" && ++active > 1) {
 			throw new Error("Mark at most one step in progress.");
 		}
-		return { id: step.id, text, status: step.status as Status };
+		return { id: step.id, text, status: step.status };
 	});
 }
 
 export function readPlan(branch: readonly SessionEntry[]): Plan {
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const entry = branch[i];
-		if (entry.type !== "custom" || entry.customType !== ENTRY) continue;
+		if (!entry || entry.type !== "custom" || entry.customType !== ENTRY) continue;
 		const saved = entry.data;
-		if (!saved || typeof saved !== "object" || !("steps" in saved)) {
+		if (!Value.Check(SavedPlan, saved)) {
 			throw new Error("The latest saved Harmony plan is invalid.");
 		}
 		return { revision: entry.id, steps: validateSteps(saved.steps) };
@@ -47,8 +52,10 @@ export function readPlan(branch: readonly SessionEntry[]): Plan {
 }
 
 export function sameSteps(first: readonly Step[], second: readonly Step[]): boolean {
-	return first.length === second.length && first.every((step, i) =>
-		step.id === second[i].id && step.text === second[i].text && step.status === second[i].status);
+	return first.length === second.length && first.every((step, i) => {
+		const other = second[i];
+		return other !== undefined && step.id === other.id && step.text === other.text && step.status === other.status;
+	});
 }
 
 const symbols: Record<Status, string> = { pending: "○", in_progress: "▸", completed: "✓", blocked: "!" };
