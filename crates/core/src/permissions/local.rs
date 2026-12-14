@@ -219,6 +219,74 @@ impl LocalPolicy {
         {
             return Effect::Deny;
         }
+        self.evaluate(action, resources, baseline)
+    }
+
+    // Called by the terminal backend only after binding its actual execution profile.
+    pub fn reviewed_terminal_command(
+        &self,
+        command: &str,
+        isolated: bool,
+    ) -> Result<(), crate::Error> {
+        let effect = if isolated {
+            self.evaluate("terminal.exec", &[command], Effect::Ask)
+        } else {
+            self.effect("terminal.exec", &[command])
+        };
+        if effect == Effect::Deny {
+            Err(blocked())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A declaration is a hint, not an authorization. Scoped patterns may
+    /// overlap in ways that only the actual resource can resolve.
+    pub fn primary_catalogue(&self) -> serde_json::Value {
+        let ordinary = || {
+            self.policy
+                .rules
+                .iter()
+                .chain(&self.actor)
+                .chain(&self.session)
+        };
+        let universal = |resource: &str| resource.bytes().all(|c| c == b'*');
+        let actions: Vec<_> = ACTIONS
+            .iter()
+            .filter_map(|&(action, baseline)| {
+                let fixed = match action {
+                    "status" => Some(("backend", Effect::Allow)),
+                    "patch.syntax" => Some(("patch", Effect::Allow)),
+                    "plan.read" | "plan.write" => Some(("branch", Effect::Allow)),
+                    "question" => Some(("operator", Effect::Ask)),
+                    _ => None,
+                };
+                if let Some((resource, maximum)) = fixed {
+                    return (self.effect(action, &[resource]) <= maximum).then_some(action);
+                }
+                if self
+                    .policy
+                    .hard_deny
+                    .iter()
+                    .any(|rule| glob(&rule.action, action) && universal(&rule.resource))
+                {
+                    return None;
+                }
+                let mut possible = self.profile.is_none() && baseline != Effect::Deny;
+                for rule in ordinary().filter(|rule| glob(&rule.action, action)) {
+                    if universal(&rule.resource) {
+                        possible = rule.effect != Effect::Deny;
+                    } else if rule.effect != Effect::Deny {
+                        possible = true;
+                    }
+                }
+                possible.then_some(action)
+            })
+            .collect();
+        serde_json::json!({"profile": self.profile, "actions": actions})
+    }
+
+    fn evaluate(&self, action: &str, resources: &[impl AsRef<str>], baseline: Effect) -> Effect {
         let effect = self.policy.evaluate(
             action,
             resources,

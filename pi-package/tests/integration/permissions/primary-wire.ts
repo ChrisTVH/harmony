@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { Type } from "typebox";
+
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
+import { checked } from "../../fixtures/pi.ts";
+import { harmonyBin, piCli } from "../../fixtures/paths.ts";
+
+const ModelRequest = Type.Object({
+	model: Type.String(),
+	messages: Type.Array(Type.Unknown()),
+	tools: Type.Optional(Type.Array(Type.Object({ function: Type.Object({ name: Type.String() }) }))),
+});
+
+test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi declarations and enforces each real effect", async () => {
+	assert.ok(piCli);
+	const dir = await mkdtemp(join(tmpdir(), "harmony-primary-"));
+	const home = join(dir, "home");
+	const cwd = join(dir, "project");
+	await Promise.all([mkdir(home), mkdir(cwd)]);
+	await Promise.all([
+		writeFile(join(cwd, "public.txt"), "allowed-fixture-value"),
+		writeFile(join(cwd, "private.txt"), "private-fixture-value"),
+	]);
+	const cases = [
+		{ tool: "bash", args: { command: "printf fixture > unexpected.txt" }, expected: /not found|outside the active Harmony primary profile/ },
+		{ tool: "harmony_read", args: { path: "private.txt" }, expected: /denied by the local policy/ },
+		{ tool: "harmony_read", args: { path: "public.txt" }, expected: /allowed-fixture-value/ },
+		{ tool: "harmony_plan", args: { action: "replace", revision: null, steps: [] }, expected: /plan operation is denied/ },
+		{ tool: "harmony_plan", args: { action: "list" }, expected: /current/ },
+	];
+	let index = 0;
+	let failure: unknown;
+	let invalid = false;
+	let requests = 0;
+	const server = createServer(async (req, res) => {
+		try {
+			requests++;
+			const data = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
+			const body = checked(ModelRequest, JSON.parse(data));
+			assert.deepEqual((body.tools ?? []).map(tool => tool.function.name).sort(),
+				invalid ? [] : ["harmony_plan", "harmony_read"]);
+			const previous = cases[index - 1];
+			if (previous) {
+				const shown = JSON.stringify(body.messages.at(-1));
+				assert.match(shown, previous.expected);
+				assert.doesNotMatch(shown, /private-fixture-value/);
+			}
+			const frame = (delta: object, finish_reason: string | null): string =>
+				`data: ${JSON.stringify({ id: "primary", object: "chat.completion.chunk", created: 1, model: body.model,
+					choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+			const next = invalid ? undefined : cases[index++];
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			res.end((next ? frame({ role: "assistant", tool_calls: [{
+				index: 0, id: `primary-${index}`, type: "function",
+				function: { name: next.tool, arguments: JSON.stringify(next.args) },
+			}] }, null) + frame({}, "tool_calls") : frame({ role: "assistant", content: "Verified" }, "stop")) + "data: [DONE]\n\n");
+		} catch (error) { failure = error; res.writeHead(500).end(); }
+	});
+	try {
+		await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address();
+		assert.ok(address && typeof address === "object");
+		const extension = fileURLToPath(new URL("./primary-pi.ts", import.meta.url));
+		for (const policy of [
+			JSON.stringify({ profile: "primary", profiles: { primary: [
+				{ action: "read", resource: "public.txt", effect: "allow" },
+				{ action: "plan.read", resource: "branch", effect: "allow" },
+			] } }),
+			'{"profile":"missing"}',
+		]) {
+			const before = requests;
+			const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-session", "--no-extensions",
+				"--no-skills", "--no-context-files", "--no-prompt-templates", "-e", extension,
+				"--provider", "harmony-primary-fixture", "--model", "local"], {
+				cwd, stdio: ["pipe", "pipe", "inherit"],
+				env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
+					HARMONY_BIN: harmonyBin, HARMONY_ORCHESTRATION_ENABLED: "1",
+					HARMONY_PERMISSION_RULES: policy, HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1` },
+			});
+			const closed = once(child, "close");
+			const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+			const lines = createInterface({ input: child.stdout });
+			try {
+				child.stdin.write(JSON.stringify({ type: "prompt", id: "primary", message: "Run the local fixture." }) + "\n");
+				let completed = false;
+				for await (const line of lines) {
+					const event = parseRpcEvent(line);
+					if (event?.type === "agent_settled") {
+						completed = true;
+						break;
+					}
+				}
+				if (failure) throw failure;
+				assert.ok(completed);
+				assert.ok(requests > before, "Pi must send a provider request for this launch.");
+				if (!invalid) assert.equal(index, cases.length + 1);
+			} finally {
+				clearTimeout(timer);
+				lines.close();
+				child.stdin.end();
+				const stop = setTimeout(() => child.kill("SIGKILL"), 1000);
+				await closed;
+				clearTimeout(stop);
+			}
+			invalid = true;
+			await assert.rejects(access(join(cwd, "unexpected.txt")), { code: "ENOENT" });
+		}
+	} finally {
+		server.close();
+		server.closeAllConnections();
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 35_000);

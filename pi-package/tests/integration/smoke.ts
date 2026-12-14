@@ -41,6 +41,16 @@ const fixtures: Fixture[] = [
 		name: "terminal sessions", extension: "terminal/terminal-pi.ts", marker: "PTY input, result and session cleanup",
 		linux: true, env: (cwd) => ({ HARMONY_TERMINAL_TRUSTED: "1", HARMONY_TERMINAL_ROOT: cwd }),
 	},
+	{
+		name: "terminal isolation", extension: "terminal/isolation-pi.ts",
+		marker: "isolated snapshots, private tmp, PTY, and namespace cleanup",
+		linux: true,
+		env: cwd => ({
+			HARMONY_TERMINAL_ROOT: cwd, HARMONY_TERMINAL_MODE: "isolated",
+			HARMONY_TERMINAL_TRUSTED: "1", HARMONY_TEST_SECRET: "synthetic-fixture",
+			HARMONY_TERMINAL_FILES: '["note.txt"]', SSH_AUTH_SOCK: "/tmp/synthetic-ssh-fixture",
+		}),
+	},
 	{ name: "web fetch", extension: "webfetch/webfetch-pi.ts", marker: "approval and exact normalized URL" },
 	{
 		name: "web search", extension: "websearch/websearch-pi.ts", marker: "sources, empty, structured error",

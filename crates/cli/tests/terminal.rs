@@ -21,6 +21,10 @@ impl Fixture {
     }
 
     fn with_policy(enabled: bool, policy: Option<&str>) -> Self {
+        Self::with_profile(enabled, policy, None)
+    }
+
+    fn with_profile(enabled: bool, policy: Option<&str>, profile: Option<(&str, &str)>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "harmony-terminal-{}-{}",
@@ -28,8 +32,34 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_harmony"));
-        command.env_remove("HARMONY_PERMISSION_RULES");
+        let mut command = if profile.is_some_and(|(mode, _)| mode == "isolated") {
+            let source = root.join(".descriptor-fixture");
+            fs::write(&source, "synthetic file descriptor data").unwrap();
+            let mut command = Command::new("/bin/sh");
+            command
+                .args([
+                    "-c",
+                    "exec 9<\"$2\"; exec \"$1\"",
+                    "fixture",
+                    env!("CARGO_BIN_EXE_harmony"),
+                ])
+                .arg(source);
+            command
+        } else {
+            Command::new(env!("CARGO_BIN_EXE_harmony"))
+        };
+        for name in [
+            "HARMONY_PERMISSION_RULES",
+            "HARMONY_TERMINAL_MODE",
+            "HARMONY_TERMINAL_FILES",
+        ] {
+            command.env_remove(name);
+        }
+        if let Some((mode, files)) = profile {
+            command
+                .env("HARMONY_TERMINAL_MODE", mode)
+                .env("HARMONY_TERMINAL_FILES", files);
+        }
         if let Some(policy) = policy {
             command.env("HARMONY_PERMISSION_RULES", policy);
         }
@@ -229,4 +259,72 @@ fn can_cancel_a_session_without_observing_its_output() {
     assert_eq!(stopped["state"], "cancelled");
     assert_eq!(stopped["output_redacted"], true);
     assert!(stopped.get("output").is_none());
+}
+
+#[test]
+fn isolated_selection_rejects_invalid_or_secret_paths_without_trusted_fallback() {
+    for (mode, files) in [
+        ("invalid-mode", "[]"),
+        ("isolated", "null"),
+        ("isolated", r#"[".env"]"#),
+        ("isolated", r#"["dir/.git/config"]"#),
+        ("isolated", r#"["api.KEY"]"#),
+        ("isolated", r#"["auth.json"]"#),
+        ("isolated", r#"["../outside"]"#),
+        ("isolated", r#"["a//b"]"#),
+        ("isolated", r#"["one", "one/child"]"#),
+    ] {
+        let mut fixture = Fixture::with_profile(true, None, Some((mode, files)));
+        let result = fixture.exec(json!({"command": "touch host-marker"}));
+        assert_eq!(result["error"]["code"], "terminal_disabled");
+        assert!(!fixture.root.join("host-marker").exists());
+    }
+}
+
+#[test]
+fn isolated_snapshot_obeys_backend_read_denial_before_opening_paths() {
+    let rules = r#"{"rules":[{"action":"read","resource":"*","effect":"deny"}]}"#;
+    let mut fixture =
+        Fixture::with_profile(true, Some(rules), Some(("isolated", r#"["note.txt"]"#)));
+    let result = fixture.call("terminal.prepare", json!({"command":"cat note.txt"}));
+    assert_eq!(result["error"]["code"], "permission_denied", "{result}");
+}
+
+#[test]
+fn isolated_exec_drops_inherited_file_descriptors() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return; // The real Pi integration also requires Bubblewrap on Linux.
+    }
+    let mut fixture = Fixture::with_profile(true, None, Some(("isolated", "[]")));
+    let result = fixture.exec(json!({
+        "command": "! (read -r value <&9) 2>/dev/null && printf clean",
+        "shell": "bash",
+        "wait_ms": 750
+    }));
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert_eq!(result["output"], "clean");
+}
+
+#[test]
+fn named_profile_can_review_isolated_commands_but_not_trusted_shells() {
+    let rules = r#"{"profile":"primary","profiles":{"primary":[
+        {"action":"terminal.exec","resource":"printf ok","effect":"allow"},
+        {"action":"terminal.observe","resource":"*","effect":"allow"}
+    ]}}"#;
+    let mut trusted = Fixture::with_policy(true, Some(rules));
+    let denied = trusted.call("terminal.prepare", json!({"command":"printf ok"}));
+    assert_eq!(denied["error"]["code"], "permission_denied", "{denied}");
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    let mut isolated = Fixture::with_profile(true, Some(rules), Some(("isolated", "[]")));
+    let denied = isolated.call("terminal.prepare", json!({"command":"printf wrong"}));
+    assert_eq!(denied["error"]["code"], "permission_denied");
+    let review = isolated.call(
+        "terminal.prepare",
+        json!({"command":"printf ok","wait_ms":750}),
+    );
+    assert_eq!(review["isolation"]["mode"], "bubblewrap-v1", "{review}");
+    let result = isolated.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+    assert_eq!(result["output"], "ok", "{result}");
 }

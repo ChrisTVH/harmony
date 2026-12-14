@@ -27,19 +27,23 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 25] = [
+    const OPERATIONS: [Operation<P>; 26] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
                 let operations = Self::OPERATIONS.map(|operation| operation.capability);
                 Ok(
-                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations, "terminal_review_lifetime": "connection", "permission_enforcement": "backend-v1"}),
+                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations, "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "permission_enforcement": "backend-v1"}),
                 )
             },
         },
         Operation {
             capability: harmony_status::CAPABILITY,
-            handler: |_, _| Ok(json!(harmony_status::status())),
+            handler: |_, _| {
+                harmony_core::permissions::LocalPolicy::load()?
+                    .unprompted("status", &["backend"])?;
+                Ok(json!(harmony_status::status()))
+            },
         },
         Operation {
             capability: harmony_websearch::PROVIDERS,
@@ -63,7 +67,11 @@ impl<P: Provider> Router<P> {
         },
         Operation {
             capability: harmony_patch::syntax::CAPABILITY,
-            handler: |_, params| Ok(json!(harmony_patch::syntax::check(params)?)),
+            handler: |_, params| {
+                harmony_core::permissions::LocalPolicy::load()?
+                    .unprompted("patch.syntax", &["patch"])?;
+                Ok(json!(harmony_patch::syntax::check(params)?))
+            },
         },
         Operation {
             capability: harmony_patch::apply::PREVIEW,
@@ -134,6 +142,22 @@ impl<P: Provider> Router<P> {
                 permissions: &[],
             },
             handler: |_, params| check_permission(params),
+        },
+        Operation {
+            capability: Capability {
+                operation: "permissions.primary",
+                summary: "Return the launch profile and its potentially available actions.",
+                permissions: &[],
+            },
+            handler: |_, params| {
+                if params.is_some() {
+                    return Err(Error::new(
+                        "invalid_request",
+                        "The primary profile is selected by the launcher.",
+                    ));
+                }
+                Ok(harmony_core::permissions::LocalPolicy::load()?.primary_catalogue())
+            },
         },
         Operation {
             capability: harmony_read::PREPARE,

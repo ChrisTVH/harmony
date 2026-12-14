@@ -1,6 +1,7 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { checkPolicy } from "../src/permissions/policy.ts";
 import { ENTRY, StepsSchema, planLine, readPlan, sameSteps, validateSteps, widgetLines, type Plan } from "../src/plan/state.ts";
 
 const WIDGET = "harmony-plan";
@@ -68,6 +69,14 @@ export function registerPlan(pi: ExtensionAPI): void {
 		async execute(_id, params, signal, _update, ctx) {
 			signal?.throwIfAborted();
 			const command = parseCommand(params);
+			const leaf = ctx.sessionManager.getLeafId();
+			if (await checkPolicy(ctx, "plan.read", ["branch"], signal) !== "allow" ||
+				(command.action === "replace" && await checkPolicy(ctx, "plan.write", ["branch"], signal) !== "allow")) {
+				throw new Error("This plan operation is denied or requires an unavailable approval.");
+			}
+			signal?.throwIfAborted();
+			ctx.signal?.throwIfAborted();
+			if (ctx.sessionManager.getLeafId() !== leaf) throw new Error("The plan session branch changed.");
 			const plan = readPlan(ctx.sessionManager.getBranch());
 			switch (command.action) {
 				case "list": return toolResult(plan, "current");

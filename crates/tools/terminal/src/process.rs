@@ -1,3 +1,5 @@
+use crate::{isolation::Snapshot, workdir::WorkingDir};
+
 use std::{
     collections::VecDeque,
     fs::File,
@@ -69,18 +71,30 @@ impl Process {
     pub(super) fn spawn(
         command: &str,
         shell: Shell,
-        cwd: &impl AsFd,
+        cwd: &WorkingDir,
+        snapshot: Option<&Snapshot>,
         timeout: Duration,
         tty: bool,
     ) -> io::Result<Self> {
-        let mut builder = Command::new(shell.executable());
+        let (mut builder, pass) = match snapshot {
+            Some(snapshot) => {
+                let (mut builder, pass) = snapshot.command(cwd, tty);
+                builder.arg(shell.executable());
+                (builder, pass)
+            }
+            None => (Command::new(shell.executable()), Vec::new()),
+        };
         if shell == Shell::Bash {
             builder.args(["--noprofile", "--norc"]);
         }
         builder.args(["-c", command]).env_clear();
         let cwd_fd = cwd.as_fd().as_raw_fd();
         let parent = std::process::id() as libc::pid_t;
-        for key in ["PATH", "HOME", "LANG", "LC_ALL", "TZ"] {
+        let isolated = snapshot.is_some();
+        for key in ["PATH", "HOME", "LANG", "LC_ALL", "TZ"]
+            .into_iter()
+            .filter(|_| !isolated)
+        {
             if let Some(value) = std::env::var_os(key) {
                 builder.env(key, value);
             }
@@ -98,8 +112,10 @@ impl Process {
             builder
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .process_group(0);
+                .stderr(Stdio::piped());
+            if !isolated {
+                builder.process_group(0);
+            }
             None
         };
         // SAFETY: cwd_fd stays open through spawn; only async-signal-safe syscalls run here.
@@ -113,10 +129,27 @@ impl Process {
                     0 as libc::c_ulong,
                 ) < 0
                     || libc::getppid() != parent
-                    || libc::fchdir(cwd_fd) < 0
-                    || (tty && (libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0))
+                    || (!isolated && libc::fchdir(cwd_fd) < 0)
+                    || ((tty || isolated) && libc::setsid() < 0)
+                    || (tty && libc::ioctl(0, libc::TIOCSCTTY, 0) < 0)
                 {
                     return Err(io::Error::last_os_error());
+                }
+                if isolated {
+                    if libc::syscall(
+                        libc::SYS_close_range,
+                        3_u32,
+                        u32::MAX,
+                        libc::CLOSE_RANGE_CLOEXEC,
+                    ) < 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                    for &fd in &pass {
+                        if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
                 }
                 Ok(())
             });

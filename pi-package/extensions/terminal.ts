@@ -7,7 +7,7 @@ import { request } from "../src/transport/request.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { TerminalClient } from "../src/terminal/client.ts";
 
-import { parseTerminalResult, parseTerminalReview, supportsTerminalReview, type TerminalResult } from "../src/terminal/schema.ts";
+import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalReview, type TerminalResult } from "../src/terminal/schema.ts";
 import { quotedField as quoted } from "../src/interaction/quote.ts";
 
 function asToolResult(result: TerminalResult): AgentToolResult<TerminalResult> {
@@ -34,7 +34,10 @@ const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: 1000, description
 
 export default function (pi: ExtensionAPI): void {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
-	if (process.platform !== "linux" || process.env.HARMONY_TERMINAL_TRUSTED !== "1" || !configured || !isAbsolute(configured)) return;
+	const mode = process.env.HARMONY_TERMINAL_MODE;
+	if (process.platform !== "linux" || !configured || !isAbsolute(configured)) return;
+	const files = mode === "isolated" ? parseTerminalFiles(process.env.HARMONY_TERMINAL_FILES) : undefined;
+	if (mode !== undefined ? files === undefined : process.env.HARMONY_TERMINAL_TRUSTED !== "1") return;
 	let root: string;
 	try {
 		root = realpathSync(configured);
@@ -59,7 +62,10 @@ export default function (pi: ExtensionAPI): void {
 		name: "harmony_exec_command",
 		label: "Harmony Terminal",
 		executionMode: "sequential",
-		description: "Run a command in the trusted local project after operator approval. Use harmony_write_stdin with the returned session ID to continue the same process.",
+		description: (files === undefined ?
+			"Run a command in the trusted local project after operator approval." :
+			"Run a command in an isolated Linux shell with a read-only snapshot of selected files, private temporary storage and no host network.") +
+			" Use harmony_write_stdin with the returned session ID to continue the same process.",
 		parameters: Type.Object({
 			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to the selected shell." }),
 			shell: Type.Optional(Type.Union([Type.Literal("bash"), Type.Literal("sh")], { description: "Interpreter (default bash in Pi)." })),
@@ -78,8 +84,8 @@ export default function (pi: ExtensionAPI): void {
 			if (!compatible) {
 				const caps = await request("capabilities", ctx.cwd, signal);
 				if (scopeEpoch !== epoch) throw new Error("Terminal workspace view changed.");
-				if (!supportsTerminalReview(caps)) {
-					throw new Error("Harmony binary does not support untimed terminal reviews. Set HARMONY_BIN to a matching build.");
+				if (!supportsTerminalReview(caps, files !== undefined)) {
+					throw new Error("Harmony binary does not support this terminal profile and review protocol. Set HARMONY_BIN to a matching build.");
 				}
 				compatible = true;
 			}
@@ -91,15 +97,20 @@ export default function (pi: ExtensionAPI): void {
 				if (scopeEpoch !== epoch || signal?.aborted) throw new DOMException("Terminal command cancelled.", "AbortError");
 				if (client === previous) client = undefined;
 			}
-			const connection = client ??= new TerminalClient(ctx.cwd, root);
+			const connection = client ??= new TerminalClient(ctx.cwd, root, files);
 			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
 				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
 				wait_ms: params.waitMs, timeout_ms: params.timeoutMs,
-			}, signal), { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: params.timeoutMs ?? 120000 });
+			}, signal), { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: params.timeoutMs ?? 120000, isolatedFiles: files });
 			const ticket = { ticket: preview.ticket };
 			try {
 				await ask(ctx, "Allow this local command?", [
 					`Directory: ${quoted(preview.cwd)}`,
+					...(preview.isolation ? [
+						"Isolation: read-only copies, private /tmp, no host network or home",
+						...preview.isolation.files.map(file => `Exposed file: ${quoted(file)}`),
+						...(preview.isolation.files.length === 0 ? ["No workspace files exposed"] : []),
+					] : ["Trusted mode: command has normal user access."]),
 					`Shell: /bin/${preview.shell}`,
 					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
 					`Timeout: ${preview.timeout_ms} ms`,

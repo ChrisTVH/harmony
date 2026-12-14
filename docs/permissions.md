@@ -83,15 +83,36 @@ This store trusts the local account and does not isolate processes
 running as the same user. Launcher-provided `saved` entries are separate
 and must still be revoked from the launcher.
 
+## Primary tool catalogue in Pi
+
+The trusted launcher selects the primary profile using the existing
+`profile` field. Pi asks the backend for the actions that profile could
+perform and filters its active tools to the matching Harmony tools.
+It also rejects calls outside the profile, including tool calls replayed
+from another loadout. A malformed profile or incompatible backend leaves
+tools disabled. A launch without a named profile keeps its existing
+loadout when the policy is valid.
+
+Visibility is not authorization: a tool may be shown for one allowed path
+and still reject another. Each operation checks the exact resource and
+keeps its normal approval requirements. For example, `plan.read` can show
+the plan without permitting a replacement; that requires `plan.write`
+too. Named profiles never enable the unrestricted Terminal, but can use
+the [isolated profile](terminal.md) when the relevant actions allow it.
+
 ## Action catalogue
 
 | Action | Resource | Where a decision applies |
 | --- | --- | --- |
+| `status` | `backend` | Reports backend readiness; requires Allow. |
+| `patch.syntax` | `patch` | Parses patch text without opening files; requires Allow. |
+| `plan.read` | `branch` | Reads the current branch plan; requires Allow. |
+| `plan.write` | `branch` | Replaces the branch plan; requires both plan actions to Allow. |
 | `read` | Workspace path | Ancestors must already allow traversal; an exact file and range can be reviewed once. |
 | `view` | Workspace path | Independent decision on image data; ordinary read policy still applies. No standing grants. |
 | `discover` | Workspace path | Pi can review one exact listing page if read and ancestor permissions already allow access. Recursive search does not prompt. |
 | `patch.apply` | Sources, destinations and ancestors | Pi reviews the exact plan. The backend also checks read access to preimages. |
-| `terminal.exec` | Exact command and trusted work directory | Pi reviews shell, starting directory and options. Named profiles and conflicting rules block the unrestricted terminal. |
+| `terminal.exec` | Exact command | Pi reviews shell, starting directory and options. Named profiles only permit the isolated terminal. |
 | `terminal.observe` | Connection-local command session | Determines whether replies can disclose process output. |
 | `terminal.input` | Connection-local command session | Pi reviews nonempty input and pipe EOF. |
 | `terminal.cancel` | Connection-local command session | Cancellation without observation permission returns status, not output. |
@@ -114,6 +135,13 @@ checks for actual enforcement.
 ```jsonl
 {"id":"policy","version":1,"operation":"permissions.check","params":{"action":"question","resources":["operator"]}}
 ```
+
+## `permissions.primary`
+
+Takes no arguments and returns `profile` (a name or null) and `actions`
+(the policy action IDs that may be available). Scoped patterns are resolved
+only when the tool knows the actual resource. A request cannot select or
+change the profile.
 
 ## Operator lifecycle
 

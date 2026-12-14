@@ -1,6 +1,7 @@
 //! Pin the authorized workspace and resolve working directories without leaving it.
 
 use std::{
+    fs::File,
     io,
     os::fd::{AsFd, OwnedFd},
     path::{Component, Path, PathBuf},
@@ -23,6 +24,12 @@ pub(super) struct WorkingDir {
     pub(super) display: String,
 }
 
+impl WorkingDir {
+    pub(super) fn relative(&self) -> &Path {
+        &self.relative
+    }
+}
+
 impl AsFd for WorkingDir {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         self.handle.as_fd()
@@ -39,6 +46,10 @@ impl Workspace {
             slash,
             anchor,
         })
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
     }
 
     fn current_root(&self) -> io::Result<bool> {
@@ -98,6 +109,24 @@ impl Workspace {
             handle,
             display,
         })
+    }
+
+    pub(super) fn open_isolated_file(&self, path: &Path) -> io::Result<File> {
+        use rustix::fs::FileType;
+        let fd = openat2(
+            &self.anchor,
+            path,
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            SAFE | ResolveFlags::NO_XDEV,
+        )?;
+        let info = fstat(&fd)?;
+        if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile || info.st_nlink != 1 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // Open the same pinned regular inode; never open a workspace device or FIFO.
+        use std::os::fd::AsRawFd;
+        File::open(format!("/proc/self/fd/{}", fd.as_raw_fd()))
     }
 
     pub(super) fn still_current(&self, dir: &WorkingDir) -> bool {

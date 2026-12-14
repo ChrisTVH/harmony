@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerPrimaryProfile } from "../src/permissions/primary.ts";
 import { registerPermissions } from "../src/permissions/operator.ts";
 import { hasPolicyEnforcement } from "../src/permissions/schema.ts";
 import { request } from "../src/transport/request.ts";
@@ -16,6 +17,7 @@ const requiresSolitaryCall = (name: string) => guarded.has(name) ||
  * so an unrelated sibling cannot cause an effect before or after a denial. */
 export default function (pi: ExtensionAPI): void {
 	registerPermissions(pi);
+	const primary = registerPrimaryProfile(pi);
 	let mixed = new Set<string>();
 	let checkedBinary: string | undefined;
 	pi.on("turn_start", () => { mixed = new Set(); });
@@ -25,6 +27,9 @@ export default function (pi: ExtensionAPI): void {
 		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name)) ? tools.map(tool => tool.id) : []);
 	});
 	pi.on("tool_call", async (event, ctx) => {
+		if (!primary.permits(event.toolName)) {
+			return { block: true, reason: "This tool is outside the active Harmony primary profile." };
+		}
 		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName))) {
 			return { block: true, reason: "Retry the Harmony interaction as a single top-level tool call." };
 		}

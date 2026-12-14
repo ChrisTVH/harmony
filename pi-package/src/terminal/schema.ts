@@ -9,8 +9,16 @@ const Review = Type.Object({
 	shell: Shell, ticket: Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-review-[0-9]+$" }),
 	cwd: Type.String(), command: Type.String(), tty: Type.Boolean(),
 	timeout_ms: Type.Integer({ minimum: 1, maximum: 600000 }),
+	isolation: Type.Optional(Type.Object({
+		mode: Type.Literal("bubblewrap-v1"),
+		files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 16 }),
+	}, closed)),
 }, closed);
-const Capability = Type.Object({ terminal_review_lifetime: Type.Literal("connection") });
+const Capability = Type.Object({
+	terminal_review_lifetime: Type.Literal("connection"),
+	terminal_isolation: Type.Optional(Type.Literal("bubblewrap-v1")),
+});
+const Files = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 16 });
 const State = Type.Union([
 	Type.Literal("running"), Type.Literal("stopping"), Type.Literal("exited"),
 	Type.Literal("cancelled"), Type.Literal("timed_out"),
@@ -27,14 +35,23 @@ const Snapshot = Type.Object({
 	pending_input_bytes: Count, discarded_input_bytes: Count,
 }, closed);
 export type TerminalResult = Static<typeof Redacted> | Static<typeof Snapshot>;
-interface ExpectedReview { shell: Static<typeof Shell>; command: string; tty: boolean; timeout_ms: number; cwd: string }
+interface ExpectedReview { shell: Static<typeof Shell>; command: string; tty: boolean; timeout_ms: number; cwd: string; isolatedFiles?: string[] }
 
-export function supportsTerminalReview(value: unknown): boolean {
-	return Value.Check(Capability, value);
+export function supportsTerminalReview(value: unknown, isolated = false): boolean {
+	return Value.Check(Capability, value) && (!isolated || value.terminal_isolation === "bubblewrap-v1");
+}
+
+export function parseTerminalFiles(input: string | undefined): string[] | undefined {
+	try {
+		const value: unknown = JSON.parse(input ?? "[]");
+		if (Value.Check(Files, value)) return value;
+	} catch {}
+	return undefined;
 }
 
 export function parseTerminalReview(value: unknown, expected: ExpectedReview): Static<typeof Review> {
-	if (!Value.Check(Review, value) || value.cwd !== expected.cwd || value.command !== expected.command ||
+	if (!Value.Check(Review, value) ||
+		JSON.stringify(value.isolation?.files) !== JSON.stringify(expected.isolatedFiles) || value.cwd !== expected.cwd || value.command !== expected.command ||
 		value.shell !== expected.shell || value.tty !== expected.tty || value.timeout_ms !== expected.timeout_ms) {
 		throw new Error("Invalid terminal review. No command was started.");
 	}

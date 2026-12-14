@@ -5,6 +5,14 @@ use std::{
 };
 
 fn check(policy: &str, action: &str, resources: Value) -> Value {
+    run_policy(
+        policy,
+        json!({ "id":"review","version":1,"operation":"permissions.check",
+        "params": { "action": action, "resources": resources } }),
+    )
+}
+
+fn run_policy(policy: &str, request: Value) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
         .env("HARMONY_PERMISSION_RULES", policy)
         .env_remove("HARMONY_READ_ROOT")
@@ -12,15 +20,7 @@ fn check(policy: &str, action: &str, resources: Value) -> Value {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    writeln!(
-        child.stdin.take().unwrap(),
-        "{}",
-        json!({
-            "id": "review", "version": 1, "operation": "permissions.check",
-            "params": { "action": action, "resources": resources }
-        })
-    )
-    .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{}", request).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     serde_json::from_slice(&output.stdout).unwrap()
@@ -310,5 +310,47 @@ fn standing_metadata_is_only_available_for_an_eligible_named_ask() {
         )["result"]
             .get("standing")
             .is_none()
+    );
+}
+
+#[test]
+fn primary_catalogue_projects_named_rules_without_authorizing_resources() {
+    let rules = r#"{
+        "profile":"primary",
+        "profiles":{"primary":[
+            {"action":"read","resource":"guide.md","effect":"allow"},
+            {"action":"plan.read","resource":"branch","effect":"allow"},
+            {"action":"plan.write","resource":"branch","effect":"ask"},
+            {"action":"web.*","resource":"*","effect":"allow"}
+        ]},
+        "hard_deny":[{"action":"web.*","resource":"**","effect":"deny"}]
+    }"#;
+    let frame = |operation| json!({"id":"profile","version":1,"operation":operation});
+    let result = run_policy(rules, frame("permissions.primary"));
+    assert_eq!(
+        result["result"],
+        json!({"profile":"primary","actions":["plan.read","read"]})
+    );
+    assert_eq!(
+        check(rules, "read", json!(["private.txt"]))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        run_policy(rules, frame("status"))["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        run_policy(rules, frame("patch.check_syntax"))["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        run_policy(r#"{"profile":"missing"}"#, frame("permissions.primary"))["error"]["code"],
+        "invalid_permission_policy"
+    );
+    let mut forged = frame("permissions.primary");
+    forged["params"] = json!({"profile":"another"});
+    assert_eq!(
+        run_policy(rules, forged)["error"]["code"],
+        "invalid_request"
     );
 }

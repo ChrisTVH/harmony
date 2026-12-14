@@ -15,6 +15,11 @@ function isSourceResult(msg: Transcript): boolean {
 const Marker = Type.Object({ harmony_read_delivery: Type.String() });
 const Unreviewed = Type.Object({ harmony_read_unreviewed: Type.Literal(true) });
 const TextPart = Type.Object({ type: Type.Literal("text"), text: Type.String() });
+const MissingRead = Type.Object({
+	type: Type.Literal("text"),
+	text: Type.Literal("Tool harmony_read not found"),
+}, { additionalProperties: false });
+const EmptyDetails = Type.Object({}, { additionalProperties: false });
 const TextTag = Type.Object({ type: Type.Literal("text") });
 const ImageTag = Type.Object({ type: Type.Literal("image") });
 
@@ -49,6 +54,8 @@ export function sanitizeReadError(event: Transcript): SafeReadError | undefined 
 
 export function hasLegacyReadContent(msg: Transcript): boolean {
 	if (!isSourceResult(msg) || !Array.isArray(msg.content)) return false;
+	if (msg.toolName === TEXT_TOOL && msg.isError === true && msg.content.length === 1 &&
+		Value.Check(EmptyDetails, msg.details) && Value.Check(MissingRead, msg.content[0])) return false;
 	if (msg.isError === true && Value.Check(Diagnostic, msg.details) && msg.content.length === 1) {
 		const part: unknown = msg.content[0];
 		if (Value.Check(TextPart, part) && part.text === diagnostics[msg.details.harmony_read_diagnostic]) return false;

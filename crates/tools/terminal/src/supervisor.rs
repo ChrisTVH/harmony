@@ -12,6 +12,7 @@ use std::{
 
 use crate::{
     DISCARD, EXEC, EXEC_PREPARED, PREPARE,
+    isolation::{Selection, Snapshot},
     process::{Process, Shell},
     workdir::{WorkingDir, Workspace},
 };
@@ -65,6 +66,7 @@ struct Prepared {
     command: String,
     shell: Shell,
     cwd: WorkingDir,
+    snapshot: Option<Snapshot>,
     wait: Duration,
     timeout: Duration,
     tty: bool,
@@ -87,13 +89,13 @@ pub(super) struct Supervisor {
 }
 
 impl Supervisor {
-    pub(super) fn new(root: PathBuf) -> io::Result<Self> {
+    pub(super) fn new(root: PathBuf, selection: Option<Selection>) -> io::Result<Self> {
         let root = Workspace::open(root)?;
         let (sender, receiver) = mpsc::sync_channel::<Message>(1);
         let worker = thread::Builder::new()
             .name("harmony-terminal".into())
             .spawn(move || {
-                let mut state = State::new(root);
+                let mut state = State::new(root, selection);
                 loop {
                     state.tick();
                     match receiver.recv_timeout(TICK) {
@@ -152,6 +154,7 @@ type InputResult = (String, Duration, usize, u64, &'static str);
 
 struct State {
     root: Workspace,
+    selection: Option<Selection>,
     prefix: String,
     next: u64,
     sessions: BTreeMap<String, Process>,
@@ -159,13 +162,14 @@ struct State {
 }
 
 impl State {
-    fn new(root: Workspace) -> Self {
+    fn new(root: Workspace, selection: Option<Selection>) -> Self {
         let epoch = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
         Self {
             root,
+            selection,
             prefix: format!("{:x}-{epoch:x}", std::process::id()),
             next: 0,
             sessions: BTreeMap::new(),
@@ -243,12 +247,19 @@ impl State {
             .as_deref()
             .unwrap_or_else(|| std::path::Path::new("."));
         harmony_core::permissions::LocalPolicy::load()?
-            .reviewed("terminal.exec", &[&request.command])?;
+            .reviewed_terminal_command(&request.command, self.selection.is_some())?;
         let cwd = self.root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))?;
+        self.validate_isolated_reads()?;
+        let snapshot = self.selection.as_ref()
+            .map(|selection| selection.snapshot(&self.root))
+            .transpose()
+            .map_err(|_| Error::new("terminal_isolation_unavailable",
+                "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start."))?;
         Ok(Prepared {
             command: request.command,
             shell: request.shell,
             cwd,
+            snapshot,
             wait,
             timeout: Duration::from_millis(timeout),
             tty: request.tty,
@@ -265,7 +276,7 @@ impl State {
         let review = self.validated(request)?;
         self.next += 1;
         let ticket = format!("{}-review-{}", self.prefix, self.next);
-        let response = json!({
+        let mut response = json!({
             "ticket": ticket,
             "cwd": review.cwd.display,
             "command": review.command,
@@ -273,6 +284,10 @@ impl State {
             "tty": review.tty,
             "timeout_ms": review.timeout.as_millis(),
         });
+        if let Some(snapshot) = &review.snapshot {
+            response["isolation"] =
+                json!({ "mode": "bubblewrap-v1", "files": snapshot.files().collect::<Vec<_>>() });
+        }
         if response.to_string().len() > 60 * 1024 {
             return Err(invalid(
                 "The command review exceeds the response size limit.",
@@ -282,9 +297,25 @@ impl State {
         Ok(response)
     }
 
+    fn validate_isolated_reads(&self) -> std::result::Result<(), Error> {
+        if let Some(selection) = &self.selection {
+            let policy =
+                harmony_core::permissions::LocalPolicy::load_workspace(Some(self.root.root()))?;
+            for file in selection.files() {
+                policy.workspace_path(
+                    "read",
+                    file.to_str()
+                        .ok_or_else(|| invalid("Invalid snapshot path."))?,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn start(&mut self, review: Prepared) -> std::result::Result<(String, Duration), Error> {
         harmony_core::permissions::LocalPolicy::load()?
-            .reviewed("terminal.exec", &[&review.command])?;
+            .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+        self.validate_isolated_reads()?;
         if !self.root.still_current(&review.cwd) {
             return Err(stale());
         }
@@ -305,6 +336,7 @@ impl State {
             &review.command,
             review.shell,
             &review.cwd,
+            review.snapshot.as_ref(),
             review.timeout,
             review.tty,
         )

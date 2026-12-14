@@ -49,4 +49,8 @@ test("read retains only exact diagnostics and still redacts legacy errors carryi
 	assert.equal(hasLegacyReadContent({ ...message, ...diagnostic }), false);
 	assert.equal(hasLegacyReadContent({ ...message, details: diagnostic.details }), true);
 	assert.equal(hasLegacyReadContent({ ...message, ...diagnostic, isError: false }), true);
+	const missing = { ...message, details: {}, content: [{ type: "text", text: "Tool harmony_read not found" }] };
+	assert.equal(hasLegacyReadContent(missing), false);
+	assert.equal(hasLegacyReadContent({ ...missing, content: [...missing.content, ...message.content] }), true);
+	assert.equal(hasLegacyReadContent({ ...missing, details: { unexpected: "private source" } }), true);
 });

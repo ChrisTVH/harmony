@@ -24,3 +24,16 @@ test("terminal control acknowledgments match the expected review and session", (
 	assert.throws(() => parseTerminalResult({ ...snapshot, bytes_written: 5 }, 4), /outcome is unknown/);
 	assert.throws(() => parseTerminalResult({ ...snapshot, state: "unknown" }, 4), /outcome is unknown/);
 });
+
+test("isolated review requires a matching runtime and exact exposed file list", () => {
+	const capability = { terminal_review_lifetime: "connection" };
+	assert.equal(supportsTerminalReview(capability, true), false);
+	assert.equal(supportsTerminalReview({ ...capability, terminal_isolation: "bubblewrap-v1" }, true), true);
+	const plain = { shell: "sh" as const, tty: false, cwd: "/p", command: "cat note.txt", timeout_ms: 100 };
+	const review = { shell: plain.shell, tty: plain.tty, cwd: plain.cwd, command: plain.command,
+		timeout_ms: plain.timeout_ms, ticket: "ab-12-review-1" };
+	const expected = { ...plain, isolatedFiles: ["note.txt"] };
+	assert.throws(() => parseTerminalReview(review, expected), /No command was started/);
+	assert.throws(() => parseTerminalReview({ ...review, isolation: { mode: "bubblewrap-v1", files: ["secret"] } }, expected));
+	assert.doesNotThrow(() => parseTerminalReview({ ...review, isolation: { mode: "bubblewrap-v1", files: ["note.txt"] } }, expected));
+});

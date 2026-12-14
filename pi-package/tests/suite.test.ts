@@ -19,4 +19,5 @@ import "./integration/questions/wire.ts";
 import "./integration/interaction/delivery-wire.ts";
 import "./integration/interaction/standing-wire.ts";
 import "./integration/read/loadout.ts";
+import "./integration/permissions/primary-wire.ts";
 import "./integration/smoke.ts";

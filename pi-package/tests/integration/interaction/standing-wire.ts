@@ -41,6 +41,7 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 	assert.ok(first);
 	let activeOperation = first;
 	let expectDeny = false;
+	let observedDenial = false;
 	const server = createServer(async (req, res) => {
 		try {
 			const body = checked(ProviderRequest, JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString("utf8")));
@@ -57,7 +58,8 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 				assert.ok(result);
 				if (expectDeny) {
 					assert.ok(!result.includes(op.result));
-					if (op.name === "harmony_read") assert.match(result, /denied by the local policy/);
+					assert.match(result, /not found|outside the active Harmony primary profile|denied by the local policy/);
+					observedDenial = true;
 				}
 				else assert.ok(result.includes(op.result));
 			}
@@ -84,6 +86,7 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 		if (!cli) throw new Error("Pi CLI is required for this fixture.");
 		index = 0;
 		expectDeny = deny;
+		observedDenial = false;
 		const child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
 			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session", "-e", fixture,
 			"--provider", provider, "--model", "vision"], {
@@ -105,7 +108,6 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 		const send = (event: object) => child.stdin.write(JSON.stringify(event) + "\n");
 		let approvals = 0;
 		let done = false;
-		let observedDenial = false;
 		try {
 			send({ type: "prompt", id: "operator", message: revoke ? "/harmony-permissions" : "Run the fixture." });
 			for await (const line of lines) {
@@ -113,9 +115,6 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 				try { raw = JSON.parse(line); } catch { continue; }
 				if (!Value.Check(Event, raw)) continue;
 				const event = raw;
-				if (deny && event.type === "tool_execution_end" && event.result !== undefined) {
-					observedDenial ||= /permission_denied|denied by the local policy/.test(JSON.stringify(event.result));
-				}
 				if ((revoke && event.type === "response" && event.id === "operator") || (!revoke && event.type === "agent_settled")) {
 					if (revoke) assert.ok(event.success);
 					done = true;
@@ -150,7 +149,7 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 			assert.equal(approvals, Number(expectApproval));
 			if (deny) {
 				assert.ok(index >= 2);
-				assert.ok(observedDenial, "Expected a backend policy rejection");
+				assert.ok(observedDenial, "Expected the model to receive a denial without previously approved content");
 			}
 			else assert.equal(index, revoke ? 0 : 2);
 		} finally {

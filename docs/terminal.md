@@ -5,14 +5,46 @@ connection. Pi exposes `harmony_exec_command` and `harmony_write_stdin`.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `HARMONY_TERMINAL_TRUSTED` | unset | Set to `1` to enable execution in a trusted workspace. |
+| `HARMONY_TERMINAL_MODE` | unset | Set to `isolated` to use Bubblewrap. Any other explicit value disables terminal execution. |
+| `HARMONY_TERMINAL_TRUSTED` | unset | Set to `1` to enable the existing trusted mode **only when MODE is unset**. |
 | `HARMONY_TERMINAL_ROOT` | unset | Absolute existing project directory other than `/`. |
+| `HARMONY_TERMINAL_FILES` | `[]` | In isolated mode, JSON array of up to 16 explicitly selected project-relative text files, up to 8 MiB total. |
 
-> [!WARNING]
-> The root restricts the starting directory, not what a command can access.
-> The shell has the user's normal OS permissions, including filesystem and
-> network access. Children get a limited environment (PATH, HOME, LANG,
-> LC_ALL, TZ, and TERM for a PTY when present); this is not isolation.
+### Isolated mode
+
+On merged-`/usr` Linux with `/usr/bin/bwrap`, user namespaces, and
+`close_range`, opt in from the launcher:
+
+```sh
+export HARMONY_TERMINAL_MODE=isolated
+export HARMONY_TERMINAL_ROOT="$PWD"
+export HARMONY_TERMINAL_FILES='["README.md","docs/example.txt"]'
+```
+
+Use only files safe to disclose. Harmony rejects dotfiles, dot directories,
+common credential names and key extensions, symlinks, multiply linked
+files, mount crossings, and non-text files. It also requires ordinary
+`read` permission for each selection. It does not detect secrets embedded
+in otherwise permitted text. Omitting the list exposes no project files.
+
+Commands see copies taken before review under `/workspace`; the project
+itself is not mounted. Copied files and the root are read-only. The shell
+can write to its own private `/tmp` (32 MiB), including a temporary home.
+Only a small system command set and host runtime libraries are mounted.
+There is no host home, network, agent socket, or inherited credential
+environment. No descriptors other than private stdio and the inputs to
+Bubblewrap are passed through. Setup errors never activate trusted mode.
+
+Terminal approvals are still required. This profile is not a CPU or process
+quota and does not provide a hostile multi-tenant security boundary. It
+does not sandbox the Pi host, Patch, or other tools.
+
+### Trusted mode
+
+The root restricts the starting directory, not what a command can access.
+The shell has the user's normal OS permissions, including filesystem and
+network access. Children get a limited environment (PATH, HOME, LANG,
+LC_ALL, TZ, and TERM for a PTY when present). This is not isolation.
 
 ## `terminal.exec_command`
 
@@ -43,7 +75,9 @@ Pi instead uses the prepared operations below.
 A connection holds at most eight pending tickets. They have no countdown
 and are lost at disconnect. They are not credentials. Pi shows the command
 and work directory for exact review and uses the prepared route only after
-approval.
+approval. Isolated reviews include `isolation.mode = "bubblewrap-v1"`
+and the ordered `isolation.files` list. Pi refuses the isolated profile on
+backends that do not advertise it or return the exact reviewed file list.
 
 ## `terminal.write_stdin`
 
@@ -72,9 +106,10 @@ displayed output. A cancellation allowed without observation returns status only
 
 One connection supports eight running commands and retains up to 32
 sessions, with completed entries expiring after 60 seconds. Cancellation,
-timeout and normal disconnect signal the command's process group. A process
-that starts a new group or session is outside this cleanup. Abrupt backend
-death is not equivalent to clean shutdown. There is no PTY resize, global
+timeout and normal disconnect signal the command's process group. In trusted
+mode a descendant that starts a new group or session is outside this cleanup.
+In isolated mode the private PID namespace and Bubblewrap's parent-death
+handling also clean up descendants in separate sessions. There is no PTY resize, global
 daemon or reconnect to old sessions. If Pi loses the transport, it waits up
 to one second for graceful backend shutdown. A new explicit command can
 open a fresh connection only after the prior backend exits; it still needs

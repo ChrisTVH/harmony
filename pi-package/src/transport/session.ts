@@ -69,7 +69,8 @@ export class JsonlSessionClient {
 	private start(): Child {
 		const child = spawn(process.env.HARMONY_BIN || "harmony", [], {
 			cwd: this.cwd,
-			env: { ...process.env, ...this.envOverrides },
+			env: { ...process.env, HARMONY_TERMINAL_MODE: "disabled",
+				HARMONY_TERMINAL_TRUSTED: "0", ...this.envOverrides },
 			stdio: ["pipe", "pipe", "ignore"],
 		});
 		this.child = child;

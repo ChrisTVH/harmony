@@ -50,7 +50,7 @@ project file.
 | Web search | `HARMONY_WEBSEARCH_MODE=firecrawl` to select one provider | [Providers and cost controls](websearch.md) |
 | Fetch a public page | `HARMONY_WEBFETCH_ENABLED=1` | [Destination and approval rules](webfetch.md) |
 | Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Trusted patch workflow](patch.md) |
-| Local commands | `HARMONY_TERMINAL_TRUSTED=1` and an absolute `HARMONY_TERMINAL_ROOT` | [Terminal trust boundary](terminal.md) |
+| Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Isolated and trusted profiles](terminal.md) |
 | Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](question.md), [Session plan](plan.md) |
 
 When a protected operation requires review, Pi can wait without a countdown

@@ -13,7 +13,7 @@ replacement for every Pi feature or every detail of OpenCode.
 | Read a file or attach visual evidence | [Read and View](read.md) |
 | Edit or create text files | [Patch preview and application](patch.md) |
 | List, find, or grep the workspace | [Discovery](discovery.md), including exact approval for one listing page |
-| Run a command, send input or poll a PTY | [Terminal](terminal.md) |
+| Run a command, send input or poll a PTY | [Terminal](terminal.md), including an opt-in Bubblewrap profile |
 
 A [Harmony-only Pi launch](setup.md#launch-without-native-tools) can hide
 the native tools. The original profile remains a fallback. Web search and
@@ -22,16 +22,14 @@ than standing in for native file or shell tools.
 
 Pi operators using a named profile can [save and revoke exact grants](permissions.md#remember-an-operator-approval-in-pi)
 for text reads, nonrecursive listing pages, and Questions. Visual and
-sensitive-effect approvals are never saved by Pi.
+sensitive-effect approvals are never saved by Pi. The [primary profile](permissions.md#primary-tool-catalogue-in-pi) also limits the visible tool catalogue and validates effects against the selected rules.
 
 ## Next work
 
-1. Integrate an OS-enforced terminal profile and verify what the child can
-   reach. A controlled working directory and a filtered tool catalogue do
-   not count as isolation. Patch write confinement under concurrent external
-   renames is a separate problem.
-2. Add explicit primary and secondary agent lifecycles only after the
-   boundaries are enforceable. Secondary agents should start read-only,
+1. Treat Patch write confinement under concurrent external renames
+   separately from the Terminal sandbox.
+2. Add secondary agent lifecycles only after the boundaries are enforceable.
+   Secondary agents should start read-only,
    with scoped tools and no inherited approvals or credentials.
 3. Treat persistent goals and automation as separate work, not features of
    a branch checklist.

@@ -1,6 +1,8 @@
 //! Session-scoped local command execution. Pi is not a backend dependency.
 
 #[cfg(target_os = "linux")]
+mod isolation;
+#[cfg(target_os = "linux")]
 mod process;
 #[cfg(target_os = "linux")]
 mod supervisor;
@@ -44,21 +46,53 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    pub fn from_environment() -> Self {
+        let root = std::env::var_os("HARMONY_TERMINAL_ROOT").map(PathBuf::from);
+        match std::env::var("HARMONY_TERMINAL_MODE") {
+            Err(std::env::VarError::NotPresent) => Self::from_opt_in(
+                std::env::var("HARMONY_TERMINAL_TRUSTED").as_deref() == Ok("1"),
+                root,
+            ),
+            Ok(mode) if mode == "isolated" => {
+                #[cfg(target_os = "linux")]
+                {
+                    let files = match std::env::var("HARMONY_TERMINAL_FILES") {
+                        Ok(v) => Some(v),
+                        Err(std::env::VarError::NotPresent) => None,
+                        Err(_) => return Self::default(),
+                    };
+                    if let Ok(selection) = isolation::Selection::parse(files.as_deref()) {
+                        return Self::from_profile(root, Some(selection));
+                    }
+                }
+                Self::default()
+            }
+            _ => Self::default(),
+        }
+    }
+
     pub fn from_opt_in(enabled: bool, root: Option<PathBuf>) -> Self {
         #[cfg(target_os = "linux")]
-        if enabled
-            && let Some(root) = root.as_ref()
+        if enabled {
+            return Self::from_profile(root, None);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (enabled, root);
+        Self::default()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn from_profile(root: Option<PathBuf>, selection: Option<isolation::Selection>) -> Self {
+        if let Some(root) = root.as_ref()
             && root.is_absolute()
             && let Ok(root) = root.canonicalize()
             && root.is_dir()
             && root.parent().is_some()
         {
             return Self {
-                inner: supervisor::Supervisor::new(root).ok(),
+                inner: supervisor::Supervisor::new(root, selection).ok(),
             };
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (enabled, root);
         Self::default()
     }
 
@@ -90,7 +124,7 @@ impl Terminal {
         let _ = (operation, params);
         Err(Error::new(
             "terminal_disabled",
-            "Terminal requires a trusted Linux workspace opt-in.",
+            "Terminal requires a valid isolated or trusted Linux workspace configuration.",
         ))
     }
 }
