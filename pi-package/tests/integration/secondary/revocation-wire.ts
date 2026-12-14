@@ -71,3 +71,32 @@ test.skipIf(unavailable)("Pi discards a worker response after a policy change du
 	assert.equal(result.approvals, 1);
 	assert.doesNotMatch(result.journal, new RegExp(report));
 }, 45_000);
+
+test.skipIf(unavailable)("Pi discards a worker report if the approved guidance changes", async () => {
+	const original = "Approved worker behavior fixture";
+	let path: string | undefined;
+	const result = await runScenario({
+		profiles, policy,
+		async prepare({ agents }) {
+			path = join(agents, "..", "secondary-behavior.md");
+			await writeFile(path, original);
+			await writeFile(join(agents, "reader.md"), definition);
+		},
+		async worker(raw) {
+			assert.ok(path);
+			assert.match(raw, new RegExp(original));
+			await writeFile(path, "Updated worker behavior fixture");
+			return report;
+		},
+		steps: [
+			() => start, waitForJob,
+			(previous, raw) => {
+				assert.match(previous, /secondary operation refused/);
+				assert.doesNotMatch(raw, new RegExp(report + "|" + original));
+			},
+		],
+	});
+	assert.equal(result.calls, 1);
+	assert.equal(result.approvals, 1);
+	assert.doesNotMatch(result.journal, new RegExp(report + "|" + original));
+}, 45_000);

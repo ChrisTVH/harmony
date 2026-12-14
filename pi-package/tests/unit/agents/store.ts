@@ -21,6 +21,12 @@ test.skipIf(process.platform !== "linux")("agent loader keeps the local file bou
 		assert.equal((await loadAgentDefinition("legacy", home, "secondary-compatibility")).description, null);
 
 
+		await chmod(dir, 0o775);
+		await assert.rejects(loadAgentDefinition("coordinator", home), /Unsafe operator directory/);
+		await chmod(dir, 0o700);
+		await chmod(join(dir, ".."), 0o775);
+		await assert.rejects(loadAgentDefinition("coordinator", home), /Unsafe operator directory/);
+		await chmod(join(dir, ".."), 0o700);
 		await symlink(secondary, join(dir, "alias.md"));
 		await assert.rejects(loadAgentDefinition("alias", home));
 		await link(secondary, join(dir, "hard.md"));

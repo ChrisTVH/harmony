@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { parseGeneration, type GenerationOptions } from "./generation-fields.ts";
 import { Denials, PermissionProfile, type AgentDenials } from "./permission-fields.ts";
 
 const ID_PATTERN = /^[a-z0-9-]{1,48}(?![\s\S])/u;
@@ -24,6 +25,7 @@ interface AgentText {
 	instructions: string;
 	permission_profile?: string;
 	deny?: AgentDenials;
+	generation?: GenerationOptions;
 }
 
 type DescribedAgentDefinition = AgentText & { role: AgentRole; description: string };
@@ -43,9 +45,9 @@ export function parseAgentDefinition(id: string, text: string, mode: AgentDefini
 	}
 	// This fixed frontmatter is not general YAML.
 	const normalized = text.replaceAll("\r\n", "\n");
-	const match = /^---\nrole: ([^\r\n]+)\nname: ([^\r\n]+)\n(?:description: ([^\r\n]*)\n)?(?:permission_profile: ([^\r\n]+)\n)?(?:deny: ([^\r\n]+)\n)?---\n([\s\S]+)$/u.exec(normalized);
+	const match = /^---\nrole: ([^\r\n]+)\nname: ([^\r\n]+)\n(?:description: ([^\r\n]*)\n)?(?:permission_profile: ([^\r\n]+)\n)?(?:deny: ([^\r\n]+)\n)?((?:(?:model|thinking|temperature|top_p|max_steps): [^\r\n]+\n)*)---\n([\s\S]+)$/u.exec(normalized);
 	const header: unknown = { role: match?.[1], name: match?.[2]?.trim(), description: match?.[3]?.trim(), permission_profile: match?.[4] };
-	const instructions = match?.[6]?.trim();
+	const instructions = match?.[7]?.trim();
 	const unsafeLabel = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 	if (!Value.Check(Frontmatter, header) || header.name.length > 64 ||
 		unsafeLabel.test(header.name) || !instructions) {
@@ -53,6 +55,8 @@ export function parseAgentDefinition(id: string, text: string, mode: AgentDefini
 	}
 	const { role, name, description, permission_profile } = header;
 	const rawDenials = match?.[5];
+	const generation = parseGeneration(match?.[6] ?? "");
+	if (generation && role !== "primary") throw new Error("Secondary agent generation settings are not supported yet.");
 	let deny: AgentDenials | undefined;
 	if (rawDenials !== undefined) {
 		if (role !== "secondary") throw new Error("Only a secondary agent can declare denials.");
@@ -74,7 +78,8 @@ export function parseAgentDefinition(id: string, text: string, mode: AgentDefini
 	}
 	return { id, role, name, description, instructions,
 		...(permission_profile !== undefined ? { permission_profile } : {}),
-		...(deny !== undefined ? { deny } : {}) };
+		...(deny !== undefined ? { deny } : {}),
+		...(generation !== undefined ? { generation } : {}) };
 }
 
 export function requireSecondary(definition: AgentDefinition): SecondaryDefinition {

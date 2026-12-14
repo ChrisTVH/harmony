@@ -62,11 +62,13 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 	const binary = process.env.HARMONY_BIN;
 	const mode = process.env.HARMONY_TERMINAL_MODE;
 	const profile = launchProfile(rules);
+	const agent = process.env.HARMONY_PRIMARY_AGENT;
 	const scope = primaryScope(pi, profile, rules);
 	let catalogue: Catalogue | undefined;
 	let contextAllowed = false;
 	const sameLaunch = (): boolean => process.env.HARMONY_PERMISSION_RULES === rules &&
-		process.env.HARMONY_BIN === binary && process.env.HARMONY_TERMINAL_MODE === mode;
+		process.env.HARMONY_BIN === binary && process.env.HARMONY_TERMINAL_MODE === mode &&
+		process.env.HARMONY_PRIMARY_AGENT === agent;
 	const permits = (tool: string): boolean => sameLaunch() && contextAllowed &&
 		(rules === undefined || (catalogue !== undefined && primaryToolAllowed(catalogue, tool, mode === "isolated")));
 

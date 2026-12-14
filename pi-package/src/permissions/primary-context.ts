@@ -39,17 +39,20 @@ export function primaryScope(pi: ExtensionAPI, profile: string | null | undefine
 			...(skillsRoot ? [{ name: "harmony_skill_directory", value: skillsRoot }] : []),
 		];
 	};
+	const agent = process.env.HARMONY_PRIMARY_AGENT;
+	const agentHome = agent === undefined ? undefined : homedir();
 	const sources = sourceBoundary();
 	const serializedSources = JSON.stringify(sources);
 	return {
 		check(ctx, bindFresh = false) {
+			if (process.env.HARMONY_PRIMARY_AGENT !== agent || (agentHome !== undefined && homedir() !== agentHome)) return false;
 			if (serializedSources !== JSON.stringify(sourceBoundary())) return false;
 			if (boundary.some(({ name, value }) => process.env[name] !== value)) return false;
 			const branch = ctx.sessionManager.getBranch();
 			const markers = branch.flatMap(entry => entry.type === "custom" && entry.customType === ENTRY ? [entry.data] : []);
 			if (profile === undefined) return false;
-			if (profile === null) return markers.length === 0;
-			const scope = createHash("sha256").update(JSON.stringify([profile, rules, ctx.cwd, [...boundary, ...sources]])).digest("hex");
+			if (profile === null) return agent === undefined && markers.length === 0;
+			const scope = createHash("sha256").update(JSON.stringify([profile, rules, ctx.cwd, [...boundary, ...sources], ...(agent === undefined ? [] : [agent, agentHome])])).digest("hex");
 			if (markers.length > 0) return markers.length === 1 &&
 				Value.Check(Binding, markers[0]) && markers[0].scope === scope;
 			const hasConversation = branch.some(entry => entry.type === "message" && entry.message.role !== "system" ||

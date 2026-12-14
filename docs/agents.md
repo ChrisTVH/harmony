@@ -2,7 +2,7 @@
 
 This page describes the shared agent file format and the permission IDs
 accepted today. Validation of a Markdown file is separate from activation.
-[Planned declarations and prompts](#planned-declarations-and-prompts) are
+[Planned model and generation settings](#planned-model-and-generation-settings) are
 tracked separately and are not accepted configuration yet.
 
 An agent definition supplies instructions. The trusted launcher selects
@@ -41,16 +41,20 @@ Review the requested evidence.
 After `description`, both roles may specify `permission_profile` and a
 secondary may then specify `deny`. `tools` and `model` are not accepted
 frontmatter fields. Files must be UTF-8, at most 8 KiB, and regular files
-owned by the operator. Symlinks, hard links, and group- or
-world-writable files are rejected.
+owned by the operator. Harmony pins the directory chain under the
+operator's home, rejecting symlinked directories and directories writable
+by other users. Agent files must not be symlinked, hard-linked, modified
+while being read, or writable by the group or everyone.
 
 ## Primary agent: current declaration
 
 A primary is the agent Pi runs in the operator's conversation. Harmony
 currently defines its **permission profile** in the launcher's
-`HARMONY_PERMISSION_RULES` JSON. The shared format validator accepts this
-definition, but Pi does **not** select it, read it into the primary
-prompt, or grant permissions from it yet:
+`HARMONY_PERMISSION_RULES` JSON. Set `HARMONY_PRIMARY_AGENT` to a
+primary Markdown ID in the same trusted launcher and open a new Pi session.
+Without this setting, the primary remains Pi's default. For example, with
+an existing launcher policy naming `coordinator`, save the following as
+`~/.pi/harmony/agents/build.md` and select it with `HARMONY_PRIMARY_AGENT=build pi`:
 
 ```markdown
 ---
@@ -85,6 +89,19 @@ Actions without a matching rule are denied for a named profile. Pi still
 chooses the primary model. Use a fresh conversation when switching to a
 different profile or policy; an old conversation does not acquire the
 new profile's authority. See [launch policy and resume behavior](permissions.md#primary-tool-catalogue-in-pi).
+
+The selected file must declare `role: primary`. If it declares
+`permission_profile`, that value must match the named launcher profile.
+The Markdown body is reloaded before each normal model request, including
+a follow-up request after a tool. An invalid or missing definition blocks
+the request rather than falling back to another agent. Neither reading nor
+editing the file changes the backend policy.
+
+A session binds to the launcher agent ID and permission scope, not to the
+text revision. Save changes to the same agent without restarting Pi. To
+select another agent or profile, start a fresh session; Harmony refuses to
+send an existing conversation under a different scope. It does not migrate
+history from unbound sessions.
 
 ## Secondary agent: current frontmatter
 
@@ -243,49 +260,105 @@ Workspace policy resources are relative to the configured project root
 when `HARMONY_READ_ROOT` is set. Tool input paths are still relative to
 Pi's working directory. Only eligible `read`, `discover` and `question`
 approvals can be remembered. See [Skills and external directories](permissions.md#skills-and-external-directories)
-for their launcher opt-ins. The [permissions guide](permissions.md#remember-an-operator-approval-in-pi)
+for their launcher opt-ins. A new `harmony_skill` call reads the latest
+`SKILL.md`; it does not inject skills into the global prompt. If the file
+or permission changes between review and delivery, Harmony withholds it
+and requires a new call. The [permissions guide](permissions.md#remember-an-operator-approval-in-pi)
 describes the exact saved scope and how to revoke it.
 
-## Planned declarations and prompts
+## Operator guidance
 
-**Not implemented.** These items are next after the common format:
+On Linux, Harmony reads only these optional UTF-8 Markdown files from the
+operator's `~/.pi/harmony/`. They are plain instructions, not frontmatter.
 
-- [ ] Select a primary Markdown definition from the trusted launcher
-  and use it in Pi. Keep the definition independent of permission rules.
-- [ ] Load a global `~/.pi/harmony/AGENTS.md` for shared system guidance
-  and a separate behavior prompt for working style. The behavior prompt's
-  path and precedence are not yet a configuration contract.
-- [ ] Verify prompt composition and safe session boundaries before
-  enabling primary definitions: changing agents must not silently adopt
-  another profile's conversation, and private goal records must not be
-  added to any prompt.
-
-### Planned model and generation settings
-
-**Not implemented.** These options are planned for both roles, after
-Harmony can select a primary definition in Pi. Each setting is optional;
-defining one does not reset the others.
-
-| Field | Purpose when declared |
+| File | Recipient |
 | --- | --- |
-| `model` | Select a trusted model setup. For a primary, resolve it in Pi's model registry; for a secondary, use only a model authorized for its dedicated provider. |
-| `thinking` | Choose the reasoning effort. Resolve supported levels for the selected model; do not silently apply a different level. |
-| `temperature` | Override temperature only on a model and adapter that support it. |
-| `top_p` | Override nucleus sampling only on a model and adapter that support it. |
-| `max_steps` | Cap logical model calls for the turn or secondary job, not tool calls, output tokens, or transport retries. It cannot raise a hard safety limit. |
+| `AGENTS.md` | Shared defaults for the primary and the approved secondary |
+| `primary-behavior.md` | The primary in Pi only |
+| `secondary-behavior.md` | The approved secondary only |
 
-If omitted, a primary keeps Pi's normal model and effort resolution,
-model/provider sampling defaults, and native turn behavior. A secondary
-currently uses a separate chat-completions client. It has no implicit
-access to the primary's saved model selection, login, or history. An
-omission must preserve the defaults of that dedicated route, including
-its configured model and six-call safety limit, unless an equivalent Pi
-setting can be resolved safely for the same approved provider. Do not
-send invented sampling defaults. Any requested option that the active
-model cannot honor must be reported instead of ignored silently.
+The launcher and backend still define permissions. For instructions, role
+guidance takes precedence over shared defaults. Pi retains its native prompt,
+including project-specific conventions for the current repository. A secondary
+receives its own Markdown definition, which takes precedence over defaults
+within the assigned task. It does not receive the primary prompt, project
+instructions, private goals, or the parent's history.
 
-Model and generation settings never grant permissions. Changing a
-secondary model changes the recipient shown for operator approval.
+Each guidance file may contain up to 8 KiB. Missing or empty files add nothing.
+The operator must own the files and the containing directories, without group
+or world write access. Guidance files must be regular, single-link files;
+Harmony rejects symlinks in `.pi/harmony` and in the guidance filenames.
+
+Pi reloads Harmony guidance before each normal model request, including
+between tool steps. It replaces only Harmony's named sections in the outgoing
+transcript; Pi's own tool declarations and other system instructions remain.
+Identical guidance documents appear once, with the more specific copy preferred.
+Previously stored Harmony sections are excluded from the outbound prompt. Do
+not put secrets in these files or expect this to erase old session records.
+When an already used instruction layer changes, Pi displays a short entry in
+the chat naming the layer. This entry contains no instructions and is not
+sent to the model. Invalid guidance is omitted with a local warning.
+If another Pi extension supplies a complete replacement system prompt,
+Harmony does not claim that its guidance was sent. A selected Harmony
+primary refuses to run under that replacement. For a secondary, invalid
+guidance blocks delegation. The approval
+shows the exact guidance and its recipient; changing the approved guidance
+invalidates that job instead of substituting new instructions.
+
+## Model and generation settings
+
+A primary may add these optional fields after its permission profile, if
+present. The launcher still selects the agent and its permission policy.
+
+```markdown
+---
+role: primary
+name: Project Coordinator
+description: Coordinate work and verify delegated results.
+permission_profile: coordinator
+model: my-provider/my-model
+temperature: 0.3
+top_p: 0.9
+max_steps: 12
+---
+Confirm the intended outcome and verify the result.
+```
+
+| Field | Supported value |
+| --- | --- |
+| `model` | An exact `provider/model` in Pi's model registry and current model scope, with configured authentication. No virtual model or fallback. |
+| `thinking` | A level the selected model declares in Pi: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. Unsupported values are refused, not clamped. |
+| `temperature` | Number from 0 to 2. Explicit sampling is only supported on non-reasoning models using the OpenAI Chat Completions adapter. |
+| `top_p` | Number greater than 0, up to 1. The same sampling restriction applies. |
+| `max_steps` | Integer from 1 to 128. Caps logical assistant model calls in one run, excluding transport retries and separate summary requests. |
+
+Omitted fields keep Pi's normal model and thinking resolution, the provider's
+sampling defaults, and Pi's normal run behavior. A model override uses Pi's
+normal thinking default for that model unless `thinking` is specified. Harmony
+applies generation settings at the start of each run and restores the previous
+session model and thinking level when the run settles. A private session entry
+records the previous selection before applying a temporary override.
+Harmony recovers that selection before the next primary request after an
+interruption; if it cannot verify the original selection, it stops. It
+does not summarize while restoration is pending. Edits to these fields
+take effect on the next run, not during a generation already in progress.
+Prompt text still reloads at the next normal model request.
+
+Harmony reserves the last permitted model call for a final answer. It
+removes tool declarations from that request and rejects any unexpected
+tool call without running it. It never sends an extra model call past the
+limit. These settings neither grant permissions nor alter global Pi
+preferences.
+
+Unlike OpenCode 2.5.1, where an explicit session model wins over an agent
+default, an explicit Harmony agent model applies to the current run and is
+restored afterward. Pi checks the requested thinking level against its model
+registry instead of resolving an OpenCode variant. Harmony shares OpenCode's
+final-answer step, but omits tool declarations in that request rather than
+sending a provider-specific tool choice.
+
+Secondary generation settings are not yet accepted: a secondary still uses
+its dedicated provider, configured model, and existing six-call safety limit.
 
 Scheduled checks and brokered application of secondary proposals are
 separate roadmap items. No new permission IDs in this section are accepted.

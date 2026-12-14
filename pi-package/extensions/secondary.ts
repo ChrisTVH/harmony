@@ -11,6 +11,7 @@ import { reviewPages } from "../src/interaction/review.ts";
 import { quotedField as quote } from "../src/interaction/quote.ts";
 import { request } from "../src/transport/request.ts";
 import { AgentId, requireSecondary } from "../src/agents/definition.ts";
+import { loadGuidance } from "../src/agents/guidance.ts";
 import { loadAgentDefinition } from "../src/agents/store.ts";
 import { sameSecondaryEndpoint, secondaryEndpoint, secondarySelection, selectSecondary } from "../src/secondary/config.ts";
 import { exactSecondaryPath, proposalText, sealCandidate, type Candidate } from "../src/secondary/artifact.ts";
@@ -37,6 +38,7 @@ interface JobAuthority {
 	policy: SecondaryAuthority;
 	paths: readonly string[];
 	jsonPaths: readonly string[];
+	guidanceRevision: string;
 }
 const JsonIndices = Type.Array(Type.Integer({ minimum: 1, maximum: 4 }), { minItems: 1, maxItems: 4, uniqueItems: true });
 const Start = Type.Object({
@@ -217,6 +219,7 @@ export default function (pi: ExtensionAPI): void {
 					throw new Error("Operator questions are no longer allowed for this delegation.");
 				}
 				await scope.policy.verify(active);
+				if ((await loadGuidance("secondary", home)).revision !== scope.guidanceRevision) refuseScope();
 				assertCurrent();
 			};
 			assertCurrent();
@@ -276,7 +279,8 @@ export default function (pi: ExtensionAPI): void {
 				const verified = await verifyWorkspace();
 				const definition = requireSecondary(await loadAgentDefinition(agent, home, "secondary-compatibility"));
 				const policy = secondaryAuthority(ctx, definition, chosen.permission_profile, home);
-				const scope = { policy, paths, jsonPaths };
+				const guidance = await loadGuidance("secondary", home);
+				const scope = { policy, paths, jsonPaths, guidanceRevision: guidance.revision };
 				const endpoint = secondaryEndpoint();
 				matchesWorker = () => sameSecondaryEndpoint(endpoint, secondaryEndpoint());
 				await authorize(scope, agent, intent);
@@ -297,6 +301,8 @@ export default function (pi: ExtensionAPI): void {
 					...(definition.permission_profile ? ["Permission profile: " + quote(definition.permission_profile)] : []),
 					"Operator questions: " + (mayAsk ? "one allowed" : "not allowed"),
 					"Destination: " + quote(endpoint.label + " / " + endpoint.model),
+					...(guidance.layers.length ? ["Operator guidance sent to this destination:", ...guidance.layers.map(layer =>
+						layer.file + " (JSON-escaped): " + quote(layer.content))] : []),
 					"Primary result recipient: " + quote(recipientLabel(model)),
 					"Project: " + quote(verified.root),
 					"Working directory: " + quote(verified.cwd),
@@ -318,7 +324,7 @@ export default function (pi: ExtensionAPI): void {
 				assertCurrent();
 				if (!authorized) throw new Error("Delegation was not approved.");
 				await authorize(scope, agent, intent, mayAsk);
-				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified, jsonIndices);
+				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified, jsonIndices, guidance);
 				job = created;
 				jobAuthority = scope;
 				return status(created.id, "ready");

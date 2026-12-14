@@ -39,6 +39,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	const home = join(dir, "home");
 	const agents = join(home, ".pi", "harmony", "agents");
 	await Promise.all([mkdir(cwd, { recursive: true }), mkdir(agents, { recursive: true })]);
+	await writeFile(join(agents, "..", "AGENTS.md"), "SHARED-WORKER-GUIDANCE-FIXTURE");
+	await writeFile(join(agents, "..", "secondary-behavior.md"), "SECONDARY-WORKER-GUIDANCE-FIXTURE");
+	await writeFile(join(agents, "..", "primary-behavior.md"), "PRIMARY-ONLY-GUIDANCE-FIXTURE");
 	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\ndescription: Review approved snapshots.\n---\nAnalyze snapshots only.");
 	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\n---\nSummarize the task without questions.");
 	await writeFile(join(agents, "coordinator.md"), "---\nrole: primary\nname: Fixture coordinator\ndescription: Coordinate approved work.\n---\nDo not activate this role.");
@@ -66,6 +69,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			if (req.url === "/worker/chat/completions") {
 				assert.equal(req.headers.authorization, "Bearer secondary-fixture-credential");
 				assert.doesNotMatch(raw, /primary-history-marker|primary-fixture-credential|secondary-fixture-credential/);
+				assert.equal((raw.match(/SHARED-WORKER-GUIDANCE-FIXTURE/gu) ?? []).length, 1);
+				assert.equal((raw.match(/SECONDARY-WORKER-GUIDANCE-FIXTURE/gu) ?? []).length, 1);
+				assert.ok(raw.indexOf("SHARED-WORKER-GUIDANCE-FIXTURE") < raw.indexOf("SECONDARY-WORKER-GUIDANCE-FIXTURE"));
+				assert.doesNotMatch(raw, /PRIMARY-ONLY-GUIDANCE-FIXTURE/);
 				const turn = workerTurn++;
 				if (turn < 3) {
 					assert.equal(body.parallel_tool_calls, false);

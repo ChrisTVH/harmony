@@ -20,8 +20,9 @@ interface Delivery {
 	model: Destination;
 	content: Content[];
 	authorize?: () => Promise<void>;
+	onProjected?: () => void;
 }
-interface StageOptions { metadata?: object; authorize?: () => Promise<void> }
+interface StageOptions { metadata?: object; authorize?: () => Promise<void>; onProjected?: () => void }
 interface DeliveryContext {
 	sessionManager: Pick<ExtensionContext["sessionManager"], "getLeafId">;
 	model?: unknown;
@@ -34,7 +35,7 @@ interface RestrictedDelivery {
 	fence(ctx: DeliveryContext): () => boolean;
 	stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[], metadata?: object): Receipt;
 	stageChecked(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
-		authorize: () => Promise<void>, metadata?: object): Receipt;
+		authorize: () => Promise<void>, metadata?: object, onProjected?: () => void): Receipt;
 	project<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): T[] | undefined;
 	projectChecked<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): Promise<T[] | undefined>;
 }
@@ -83,12 +84,12 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 	const generations = new WeakMap<object, object>();
 	const restrictedHistory = new WeakSet<object>();
 	function stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
-		{ metadata, authorize }: StageOptions): Receipt {
+		{ metadata, authorize, onProjected }: StageOptions): Receipt {
 		if (!physicalDestination(model) || !sameDestination(ctx.model, model) || ctx.signal?.aborted || !ctx.sessionManager) {
 			throw new Error("The destination for this restricted result is no longer available.");
 		}
 		const token = randomUUID();
-		pending.set(ctx.sessionManager, { token, callId, tool, model, content, authorize });
+		pending.set(ctx.sessionManager, { token, callId, tool, model, content, authorize, onProjected });
 		return { content: [{ type: "text", text: withheld }], details: { ...metadata, [marker]: token } };
 	}
 
@@ -114,7 +115,8 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 		},
 		fence,
 		stage: (ctx, tool, callId, model, content, metadata) => stage(ctx, tool, callId, model, content, { metadata }),
-		stageChecked: (ctx, tool, callId, model, content, authorize, metadata) => stage(ctx, tool, callId, model, content, { authorize, metadata }),
+		stageChecked: (ctx, tool, callId, model, content, authorize, metadata, onProjected) =>
+			stage(ctx, tool, callId, model, content, { authorize, metadata, onProjected }),
 		project: (messages, ctx) => project(messages, ctx, pending.get(ctx.sessionManager)),
 		async projectChecked(messages, ctx) {
 			const manager = ctx.sessionManager;
@@ -152,6 +154,7 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 				changed = true;
 				if (approved) {
 					restrictedHistory.add(ctx.sessionManager);
+					delivery.onProjected?.();
 					return { ...msg, details: undefined, content: delivery.content };
 				}
 				return { ...msg, details: undefined, content: [{ type: "text", text: withheld }] };

@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { skillReloads } from "../src/agents/reload-notice.ts";
 import { AgentId } from "../src/agents/definition.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Transcript } from "../src/interaction/delivery.ts";
 import { quotedField as quote } from "../src/interaction/quote.ts";
@@ -32,6 +33,7 @@ export default function (pi: ExtensionAPI): void {
 	const profile = launchProfile(rules);
 	if (process.platform !== "linux" || !profile || (!skillsEnabled && !externalRoot)) return;
 	const primary = primaryScope(pi, profile, rules);
+	const recordSkillReload = skillReloads(pi);
 	const sameLaunch = (): boolean => rules === process.env.HARMONY_PERMISSION_RULES &&
 		externalRoot === process.env.HARMONY_EXTERNAL_READ_ROOT && project === process.env.HARMONY_READ_ROOT &&
 		binary === process.env.HARMONY_BIN && home === process.env.HOME && skillsEnabled === (process.env.HARMONY_SKILLS_ENABLED === "1");
@@ -39,9 +41,9 @@ export default function (pi: ExtensionAPI): void {
 	const isSource = (msg: Transcript): boolean =>
 		msg.role === "toolResult" && (msg.toolName === SKILL || msg.toolName === EXTERNAL);
 	const delivery = restrictedDelivery(Marker, Withheld, isSource);
-	pi.on("context", (event, ctx) => {
+	pi.on("context", async (event, ctx) => {
 		if (!sameLaunch() || !primary.check(ctx)) delivery.clear(ctx);
-		const messages = delivery.project(event.messages, ctx);
+		const messages = await delivery.projectChecked(event.messages, ctx);
 		if (messages) return { messages };
 	});
 	pi.on("cache_warming_decision", (_event, ctx) => {
@@ -95,7 +97,13 @@ export default function (pi: ExtensionAPI): void {
 			const latest = await requirePolicy(ctx, "skill", params.id, signal);
 			if (latest === "ask" && effect === "allow") throw new Error("The skill now requires an operator review.");
 			approved.current();
-			return delivery.stage(ctx, SKILL, id, approved.model, [{ type: "text", text: instructions }]);
+			return delivery.stageChecked(ctx, SKILL, id, approved.model, [{ type: "text", text: instructions }], async () => {
+				const effectNow = await requirePolicy(ctx, "skill", params.id, ctx.signal);
+				if ((effectNow === "ask" && effect === "allow") || await loadSkill(params.id) !== instructions ||
+					!sameLaunch() || !primary.check(ctx)) {
+					throw new Error("The skill or its permission scope changed; request it again.");
+				}
+			}, undefined, () => recordSkillReload(ctx, params.id, instructions));
 		},
 	});
 

@@ -28,6 +28,8 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 	const skillDir = join(home, ".pi/harmony/skills/readable");
 	await Promise.all([mkdir(cwd), mkdir(external), mkdir(sessions), mkdir(skillDir, { recursive: true })]);
 	const skillText = "APPROVED-SKILL-FIXTURE";
+	const updatedSkill = "UPDATED-SKILL-FIXTURE";
+	const changedSkill = "EDITED-AFTER-SKILL-APPROVAL";
 	const externalText = "APPROVED-EXTERNAL-FIXTURE";
 	await writeFile(join(skillDir, "SKILL.md"), skillText);
 	await writeFile(join(external, "note.txt"), externalText);
@@ -37,6 +39,8 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 	const cases = [
 		{ name: "harmony_skill", args: { id: "denied" }, result: /blocked by the local permission policy/ },
 		{ name: "harmony_skill", args: { id: "readable" }, result: /APPROVED-SKILL-FIXTURE/ },
+		{ name: "harmony_skill", args: { id: "readable" }, result: /UPDATED-SKILL-FIXTURE/ },
+		{ name: "harmony_skill", args: { id: "readable" }, result: /reviewed source was not retained/ },
 		{ name: "harmony_read_external", args: { path: "denied.txt" }, result: /permission_denied/ },
 		{ name: "harmony_read_external", args: { path: "linked.txt" }, result: /external_scope/ },
 		{ name: "harmony_read_external", args: { path: "./denied.txt" }, result: /external_scope/ },
@@ -52,7 +56,9 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 			const i = turn++;
 			const last = cases[i - 1];
 			if (last) assert.match(JSON.stringify(body.messages.at(-1)), last.result);
-			assert.doesNotMatch(JSON.stringify(body.messages.slice(0, -1)), /APPROVED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
+			if (i === 2) await writeFile(join(skillDir, "SKILL.md"), updatedSkill);
+			assert.doesNotMatch(JSON.stringify(body.messages), /EDITED-AFTER-SKILL-APPROVAL|harmony-instructions-reloaded/);
+			assert.doesNotMatch(JSON.stringify(body.messages.slice(0, -1)), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
 			const frame = (delta: object, reason: string | null): string => "data: " + JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model,
 				choices: [{ index: 0, delta, finish_reason: reason }],
@@ -90,24 +96,32 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		const send = (event: object): void => { child.stdin.write(JSON.stringify(event) + "\n"); };
 		let approvals = 0;
 		let finished = false;
+		let reloads = 0;
 		try {
 			send({ type: "prompt", message: "Verify model-facing source controls." });
 			for await (const line of lines) {
 				const event = parseRpcEvent(line);
+				if (event?.type === "entry_appended" && line.includes('"customType":"harmony-instructions-reloaded"')) {
+					assert.match(line, /"layers":\["skill"\]/u);
+					assert.doesNotMatch(line, /SKILL-FIXTURE|EDITED-AFTER/u);
+					reloads++;
+				}
 				if (event?.type === "agent_settled") { finished = true; break; }
 				if (event?.type !== "extension_ui_request" || event.method !== "select" || !event.id) continue;
 				const choice = event.options?.at(-1);
 				assert.ok(choice === "Next page" || choice === "Load skill once" || choice === "Read this file once");
 				if (choice !== "Next page") {
 					approvals++;
-					if (approvals === 2) await writeFile(join(external, "changed.txt"), "replaced after review");
+					if (approvals === 3) await writeFile(join(skillDir, "SKILL.md"), changedSkill);
+					if (approvals === 4) await writeFile(join(external, "changed.txt"), "replaced after review");
 				}
 				send({ type: "extension_ui_response", id: event.id, value: choice });
 			}
 			if (failure) throw failure;
 			assert.ok(finished);
 			assert.equal(turn, cases.length + 1);
-			assert.equal(approvals, 3);
+			assert.equal(approvals, 5);
+			assert.equal(reloads, 1);
 		} finally {
 			clearTimeout(timer);
 			lines.close();
@@ -117,7 +131,7 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		}
 		const journal = (await readdir(sessions)).find(name => name.endsWith(".jsonl"));
 		assert.ok(journal);
-		assert.doesNotMatch(await readFile(join(sessions, journal), "utf8"), /APPROVED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
+		assert.doesNotMatch(await readFile(join(sessions, journal), "utf8"), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
 	} finally {
 		provider.closeAllConnections();
 		provider.close();

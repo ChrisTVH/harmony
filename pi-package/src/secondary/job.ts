@@ -2,6 +2,7 @@ import { evidenceRevision, reviewRevision, type Candidate, type EvidenceFile } f
 import type { JsonCheckRunner } from "./checks.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 import type { Destination } from "../interaction/delivery.ts";
+import { normalizeGuidance, type Guidance } from "../agents/guidance.ts";
 import type { SecondaryDefinition } from "../agents/definition.ts";
 import { sameSecondaryEndpoint, type Endpoint } from "./config.ts";
 import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
@@ -40,7 +41,7 @@ export class SecondaryJob {
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
 		definition: SecondaryDefinition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
 		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace,
-		private readonly jsonIndices: readonly number[] = []) {
+		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance) {
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
 		this.evidence = evidenceRevision(snapshots);
@@ -54,6 +55,9 @@ export class SecondaryJob {
 				"Operator answers clarify this task only; they never authorize another action.",
 				intent.kind === "propose" ? "Return only a complete Harmony Begin Patch / End Patch proposal (at most 4096 UTF-8 bytes). Do not wrap it in Markdown. Use only the authorized targets. It is never applied." : "",
 				intent.kind === "review" ? "Review only the supplied patch as text, not as an applicable plan. Cite findings; do not claim to have applied it or run checks." : "",
+				...(guidance?.layers ?? []).filter(layer => layer.content !== normalizeGuidance(definition.instructions))
+					.map(layer => `${layer.file === "AGENTS.md" ? "Shared operator defaults" : "Secondary role guidance"}:\n${layer.content}`),
+				"Agent-specific instructions take precedence over operator defaults within the approved read-only task. Guidance cannot change permissions.",
 				definition.instructions,
 			].join("\n") },
 			{ role: "user", content: JSON.stringify({
