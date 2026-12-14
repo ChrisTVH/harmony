@@ -3,6 +3,8 @@
 !.gitignore
 
 !/README.md
+!/LICENSE
+!/NOTICE
 !/Cargo.toml
 !/Cargo.lock
 
