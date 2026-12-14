@@ -104,3 +104,6 @@ does not revive an invalidated job. This cannot retract data already sent. A res
 is delivered once to the approved primary model, without keeping its text
 in reusable tool history. Start parameters still appear in that history:
 do not paste secrets into the task.
+
+See the [capability design](secondary-effects.md) for proposed implementation
+and review profiles. Those capabilities are not available yet.

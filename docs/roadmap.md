@@ -35,8 +35,9 @@ primary's conversation or credentials.
 1. Extend [Patch confinement](patch.md#optional-confinement-on-a-dedicated-tmpfs)
    beyond dedicated tmpfs if a suitable boundary is available. Ordinary
    project directories still require a trusted workspace.
-2. Design implementation and review tools without granting secondary
-   writes or command execution.
+2. Implement proposal and review without writes, following the
+   [secondary capability design](secondary-effects.md). Evaluate named
+   checks and brokered application separately.
 3. Treat persistent goals and automation as separate work, not features of
    a branch checklist.
 
