@@ -5,6 +5,7 @@ import { launchProfile, primaryScope } from "./primary-context.ts";
 import { request } from "../transport/request.ts";
 
 const Action = Type.Union([
+	Type.Literal("skill"), Type.Literal("external_directory"),
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
 	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("plan.read"), Type.Literal("plan.write"),
 	Type.Literal("question"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
@@ -14,7 +15,7 @@ const Action = Type.Union([
 type Action = Static<typeof Action>;
 const Catalogue = Type.Object({
 	profile: Type.Union([Type.Null(), Type.String({ pattern: "^[a-z0-9_-]{1,48}$" })]),
-	actions: Type.Array(Action, { maxItems: 19, uniqueItems: true }),
+	actions: Type.Array(Action, { maxItems: Action.anyOf.length, uniqueItems: true }),
 }, { additionalProperties: false });
 
 type Catalogue = Static<typeof Catalogue>;
@@ -22,6 +23,8 @@ interface ToolRequirement { all: readonly Action[]; any?: readonly Action[]; iso
 
 const tools = new Map<string, ToolRequirement>([
 	["harmony_delegate", { all: ["delegate"] }],
+	["harmony_skill", { all: ["skill"] }],
+	["harmony_read_external", { all: ["external_directory", "read"] }],
 	["harmony_status", { all: ["status"] }],
 	["harmony_read", { all: ["read"] }],
 	["harmony_view", { all: ["read", "view"] }],

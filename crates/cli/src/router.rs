@@ -21,13 +21,15 @@ pub(crate) struct Router<P> {
     workspace: Option<TrustedWorkspace>,
     terminal: harmony_terminal::Terminal,
     reader: harmony_read::Reader,
+    #[cfg(target_os = "linux")]
+    external: harmony_read::external::ExternalReviews,
     listings: harmony_discovery::ListReviews,
     fetcher: harmony_webfetch::Fetcher,
 }
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 29] = [
+    const OPERATIONS: [Operation<P>; 31] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -110,6 +112,22 @@ impl<P: Provider> Router<P> {
         Operation {
             capability: harmony_terminal::INPUT,
             handler: |router, params| router.terminal.input(params),
+        },
+        Operation {
+            capability: Capability {
+                operation: "external.prepare",
+                summary: "Review one text file in the launcher's separate external directory.",
+                permissions: &["filesystem_read"],
+            },
+            handler: |router, params| router.external_text(params, false),
+        },
+        Operation {
+            capability: Capability {
+                operation: "external.read",
+                summary: "Read the reviewed external text file without widening workspace access.",
+                permissions: &["filesystem_read"],
+            },
+            handler: |router, params| router.external_text(params, true),
         },
         Operation {
             capability: harmony_read::CAPABILITY,
@@ -199,20 +217,28 @@ impl<P: Provider> Router<P> {
             workspace,
             terminal,
             reader: harmony_read::Reader::default(),
+            #[cfg(target_os = "linux")]
+            external: harmony_read::external::ExternalReviews::default(),
             listings: harmony_discovery::ListReviews::default(),
             fetcher: harmony_webfetch::Fetcher::default(),
         }
     }
 
-    pub(crate) fn clear_list_review(&mut self) {
+    pub(crate) fn clear_pending_reviews(&mut self) {
         self.listings.clear();
+        #[cfg(target_os = "linux")]
+        self.external.clear();
     }
 
     pub(crate) fn dispatch(&mut self, request: Request) -> Response<Value> {
         if request.version != PROTOCOL_VERSION
             || request.operation != harmony_discovery::LIST_APPROVE.operation
         {
-            self.clear_list_review();
+            self.listings.clear();
+        }
+        #[cfg(target_os = "linux")]
+        if request.operation != "external.read" {
+            self.external.clear();
         }
         let result = if request.version != PROTOCOL_VERSION {
             Err(Error::new(
@@ -234,7 +260,8 @@ impl<P: Provider> Router<P> {
                 "Mutation and terminal IDs must be at most 256 UTF-8 bytes.",
             ))
         } else if (request.operation.starts_with("read.")
-            || request.operation.starts_with("webfetch."))
+            || request.operation.starts_with("webfetch.")
+            || request.operation.starts_with("external."))
             && request.id.len() > 256
         {
             Err(Error::new(
@@ -260,12 +287,41 @@ impl<P: Provider> Router<P> {
                 "Unknown Harmony operation.",
             ))
         };
+        #[cfg(target_os = "linux")]
+        if result.is_err() {
+            self.external.clear();
+        }
         Response {
             id: Some(request.id),
             outcome: match result {
                 Ok(result) => Outcome::Ok { result },
                 Err(error) => Outcome::Error { error },
             },
+        }
+    }
+
+    fn external_text(&mut self, params: Option<Value>, read: bool) -> Result<Value, Error> {
+        #[cfg(target_os = "linux")]
+        {
+            let (project, _) = project_read_scope().ok_or_else(|| {
+                Error::new(
+                    "workspace_required",
+                    "An explicit project is required for external reads.",
+                )
+            })?;
+            if read {
+                self.external.read(&project, params)
+            } else {
+                self.external.prepare(&project, params)
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (params, read);
+            Err(Error::new(
+                "read_unavailable",
+                "External reads require Linux.",
+            ))
         }
     }
 }

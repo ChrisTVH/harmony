@@ -45,3 +45,28 @@ fn layers_hard_denials_and_saved_fallback() {
     let profile = [rule("docs/*", Effect::Allow)];
     assert_eq!(check(&["docs/a"], Some(&profile), &[]), Effect::Allow);
 }
+
+#[test]
+fn subagent_spelling_shares_delegation_priority_and_hard_denials() {
+    let policy: Policy = serde_json::from_value(serde_json::json!({
+        "hard_deny": [{ "action": "subagent", "resource": "blocked", "effect": "deny" }],
+        "rules": [
+            { "action": "subagent", "resource": "*", "effect": "ask" },
+            { "action": "delegate", "resource": "closed", "effect": "deny" }
+        ]
+    }))
+    .unwrap();
+    assert!(known_pattern("subagent"));
+    assert!(known_pattern("skill"));
+    assert!(known_pattern("external_directory"));
+    for (resource, expected) in [
+        ("reviewer", Effect::Ask),
+        ("blocked", Effect::Deny),
+        ("closed", Effect::Deny),
+    ] {
+        assert_eq!(
+            policy.evaluate("delegate", &[resource], Some(&[]), &[], &[], Effect::Deny),
+            expected
+        );
+    }
+}

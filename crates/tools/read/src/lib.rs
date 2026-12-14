@@ -14,6 +14,8 @@ mod delegated;
 #[cfg(target_os = "linux")]
 mod docx;
 #[cfg(target_os = "linux")]
+pub mod external;
+#[cfg(target_os = "linux")]
 mod filesystem;
 #[cfg(target_os = "linux")]
 mod media;

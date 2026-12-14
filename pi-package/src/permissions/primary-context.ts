@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -29,14 +31,25 @@ export function primaryScope(pi: ExtensionAPI, profile: string | null | undefine
 		"HARMONY_APPLY_PATCH_ROOT", "HARMONY_APPLY_PATCH_TRUSTED",
 		"HARMONY_TERMINAL_ROOT", "HARMONY_TERMINAL_FILES", "HARMONY_TERMINAL_MODE",
 	].map(name => ({ name, value: process.env[name] }));
+	const sourceBoundary = () => {
+		const externalRoot = process.env.HARMONY_EXTERNAL_READ_ROOT;
+		const skillsRoot = process.env.HARMONY_SKILLS_ENABLED === "1" ? join(homedir(), ".pi/harmony/skills") : undefined;
+		return [
+			...(externalRoot ? [{ name: "HARMONY_EXTERNAL_READ_ROOT", value: externalRoot }] : []),
+			...(skillsRoot ? [{ name: "harmony_skill_directory", value: skillsRoot }] : []),
+		];
+	};
+	const sources = sourceBoundary();
+	const serializedSources = JSON.stringify(sources);
 	return {
 		check(ctx, bindFresh = false) {
+			if (serializedSources !== JSON.stringify(sourceBoundary())) return false;
 			if (boundary.some(({ name, value }) => process.env[name] !== value)) return false;
 			const branch = ctx.sessionManager.getBranch();
 			const markers = branch.flatMap(entry => entry.type === "custom" && entry.customType === ENTRY ? [entry.data] : []);
 			if (profile === undefined) return false;
 			if (profile === null) return markers.length === 0;
-			const scope = createHash("sha256").update(JSON.stringify([profile, rules, ctx.cwd, boundary])).digest("hex");
+			const scope = createHash("sha256").update(JSON.stringify([profile, rules, ctx.cwd, [...boundary, ...sources]])).digest("hex");
 			if (markers.length > 0) return markers.length === 1 &&
 				Value.Check(Binding, markers[0]) && markers[0].scope === scope;
 			const hasConversation = branch.some(entry => entry.type === "message" && entry.message.role !== "system" ||

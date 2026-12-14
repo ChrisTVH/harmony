@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { Type } from "typebox";
+import { checked } from "../../fixtures/pi.ts";
+import { harmonyBin, piCli } from "../../fixtures/paths.ts";
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
+
+const ProviderRequest = Type.Object({
+	model: Type.String(), messages: Type.Array(Type.Unknown()),
+	tools: Type.Optional(Type.Array(Type.Object({ function: Type.Object({ name: Type.String() }) }))),
+});
+
+test.skipIf(!piCli || process.platform !== "linux")("declared skill and external directory policy enforce review, scope and recipient", async () => {
+	assert.ok(piCli);
+	const dir = await mkdtemp(join(tmpdir(), "harmony-authority-"));
+	const home = join(dir, "home");
+	const cwd = join(dir, "project");
+	const external = join(dir, "references");
+	const sessions = join(dir, "sessions");
+	const skillDir = join(home, ".pi/harmony/skills/readable");
+	await Promise.all([mkdir(cwd), mkdir(external), mkdir(sessions), mkdir(skillDir, { recursive: true })]);
+	const skillText = "APPROVED-SKILL-FIXTURE";
+	const externalText = "APPROVED-EXTERNAL-FIXTURE";
+	await writeFile(join(skillDir, "SKILL.md"), skillText);
+	await writeFile(join(external, "note.txt"), externalText);
+	await writeFile(join(external, "changed.txt"), "before-review");
+	await writeFile(join(external, "denied.txt"), "DENIED-TEXT-NOT-DISCLOSED");
+	await symlink(join(external, "note.txt"), join(external, "linked.txt"));
+	const cases = [
+		{ name: "harmony_skill", args: { id: "denied" }, result: /blocked by the local permission policy/ },
+		{ name: "harmony_skill", args: { id: "readable" }, result: /APPROVED-SKILL-FIXTURE/ },
+		{ name: "harmony_read_external", args: { path: "denied.txt" }, result: /permission_denied/ },
+		{ name: "harmony_read_external", args: { path: "linked.txt" }, result: /external_scope/ },
+		{ name: "harmony_read_external", args: { path: "./denied.txt" }, result: /external_scope/ },
+		{ name: "harmony_read_external", args: { path: "changed.txt" }, result: /external_changed/ },
+		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /APPROVED-EXTERNAL-FIXTURE/ },
+	];
+	let turn = 0;
+	let failure: unknown;
+	const provider = createServer(async (request, response) => {
+		try {
+			const body = checked(ProviderRequest, JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString("utf8")));
+			assert.deepEqual(body.tools?.map(tool => tool.function.name).sort(), ["harmony_read_external", "harmony_skill"]);
+			const i = turn++;
+			const last = cases[i - 1];
+			if (last) assert.match(JSON.stringify(body.messages.at(-1)), last.result);
+			assert.doesNotMatch(JSON.stringify(body.messages.slice(0, -1)), /APPROVED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
+			const frame = (delta: object, reason: string | null): string => "data: " + JSON.stringify({
+				id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model,
+				choices: [{ index: 0, delta, finish_reason: reason }],
+			}) + "\n\n";
+			const next = cases[i];
+			response.writeHead(200, { "Content-Type": "text/event-stream" });
+			response.end((next ? frame({ role: "assistant", tool_calls: [{ index: 0, id: "call-" + i, type: "function",
+				function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, null) + frame({}, "tool_calls")
+				: frame({ role: "assistant", content: "Verified." }, "stop")) + "data: [DONE]\n\n");
+		} catch (error) { failure ??= error; response.writeHead(500).end(); }
+	});
+	try {
+		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+		const address = provider.address();
+		assert.ok(address && typeof address === "object");
+		const rules = [
+			{ action: "skill", resource: "readable", effect: "ask" },
+			{ action: "external_directory", resource: external, effect: "allow" },
+			{ action: "read", resource: external, effect: "allow" },
+			{ action: "read", resource: external + "/*", effect: "allow" },
+			{ action: "read", resource: join(external, "denied.txt"), effect: "deny" },
+		];
+		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
+			"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
+			"-e", fileURLToPath(new URL("./sources-pi.ts", import.meta.url)), "--provider", "authority-fixture", "--model", "local"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"], env: { PATH: process.env.PATH, HOME: home, TERM: "dumb", PI_OFFLINE: "1",
+				HARMONY_BIN: harmonyBin, HARMONY_READ_ROOT: cwd, HARMONY_EXTERNAL_READ_ROOT: external, HARMONY_SKILLS_ENABLED: "1",
+				HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1`,
+				HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "authority", profiles: { authority: rules } }),
+			},
+		});
+		const closed = once(child, "close");
+		const timer = setTimeout(() => child.kill("SIGKILL"), 28_000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (event: object): void => { child.stdin.write(JSON.stringify(event) + "\n"); };
+		let approvals = 0;
+		let finished = false;
+		try {
+			send({ type: "prompt", message: "Verify model-facing source controls." });
+			for await (const line of lines) {
+				const event = parseRpcEvent(line);
+				if (event?.type === "agent_settled") { finished = true; break; }
+				if (event?.type !== "extension_ui_request" || event.method !== "select" || !event.id) continue;
+				const choice = event.options?.at(-1);
+				assert.ok(choice === "Next page" || choice === "Load skill once" || choice === "Read this file once");
+				if (choice !== "Next page") {
+					approvals++;
+					if (approvals === 2) await writeFile(join(external, "changed.txt"), "replaced after review");
+				}
+				send({ type: "extension_ui_response", id: event.id, value: choice });
+			}
+			if (failure) throw failure;
+			assert.ok(finished);
+			assert.equal(turn, cases.length + 1);
+			assert.equal(approvals, 3);
+		} finally {
+			clearTimeout(timer);
+			lines.close();
+			child.stdin.end();
+			const stop = setTimeout(() => child.kill("SIGKILL"), 1500);
+			try { await closed; } finally { clearTimeout(stop); }
+		}
+		const journal = (await readdir(sessions)).find(name => name.endsWith(".jsonl"));
+		assert.ok(journal);
+		assert.doesNotMatch(await readFile(join(sessions, journal), "utf8"), /APPROVED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
+	} finally {
+		provider.closeAllConnections();
+		provider.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 35_000);

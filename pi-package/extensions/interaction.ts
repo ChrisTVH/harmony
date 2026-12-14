@@ -6,7 +6,7 @@ import { request } from "../src/transport/request.ts";
 import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
 const guarded = new Set([
-	"harmony_delegate", "harmony_ask_question", "harmony_apply_patch", "harmony_exec_command",
+	"harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
 	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);
 

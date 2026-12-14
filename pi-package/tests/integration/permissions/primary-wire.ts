@@ -86,9 +86,9 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 			{ action: "read", resource: "public.txt", effect: "allow" },
 			{ action: "plan.read", resource: "branch", effect: "allow" },
 		] } });
-		for (const scenario of ["fresh", "invalid", "different-profile", "same-profile"] as const) {
+		for (const scenario of ["fresh", "invalid", "different-profile", "external-scope", "skills-scope", "same-profile"] as const) {
 			const before = requests;
-			invalid = scenario === "invalid" || scenario === "different-profile";
+			invalid = scenario !== "fresh" && scenario !== "same-profile";
 			index = 0;
 			let sessionArgs: string[];
 			if (scenario === "fresh") sessionArgs = ["--session-dir", sessions];
@@ -98,14 +98,16 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 				assert.ok(saved, "Expected the first launch to persist a session");
 				sessionArgs = ["--session", join(sessions, saved)];
 			}
-			const policy = !invalid ? valid : scenario === "invalid" ?
-				'{"profile":"missing"}' : '{"profile":"different","profiles":{"different":[]}}';
+			const policy = scenario === "invalid" ? '{"profile":"missing"}' : scenario === "different-profile" ?
+				'{"profile":"different","profiles":{"different":[]}}' : valid;
 			const child = spawn(process.execPath, [piCli, "--mode", "rpc", ...sessionArgs, "--no-extensions",
 				"--no-skills", "--no-context-files", "--no-prompt-templates", "-e", extension,
 				"--provider", "harmony-primary-fixture", "--model", "local"], {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
 					HARMONY_BIN: scenario === "fresh" ? failOnceBin : harmonyBin,
+					HARMONY_EXTERNAL_READ_ROOT: scenario === "external-scope" ? home : undefined,
+					HARMONY_SKILLS_ENABLED: scenario === "skills-scope" ? "1" : undefined,
 					HARMONY_TEST_FAILED_PROBE: failedProbe, HARMONY_TEST_REAL_BIN: harmonyBin, HARMONY_ORCHESTRATION_ENABLED: "1",
 					HARMONY_PERMISSION_RULES: policy, HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1` },
 			});

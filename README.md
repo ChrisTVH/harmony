@@ -37,6 +37,7 @@ require separate opt-ins. Terminal has distinct trusted and isolated modes.
 | Ask the operator questions or track a branch checklist | [Questions](docs/question.md), [Session plan](docs/plan.md) |
 | Keep an objective across Pi sessions | [Private local goals](docs/persistent-goals.md) |
 | Delegate read-only analysis | [Secondary agents](docs/secondary.md) |
+| Declare agents and look up all permission IDs | [Agent and permission reference](docs/agents.md) |
 | Configure rules and understand what approval covers | [Permissions](docs/permissions.md) |
 
 ## Develop Harmony

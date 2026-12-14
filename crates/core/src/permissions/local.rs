@@ -1,6 +1,6 @@
 //! Trusted launcher configuration and resource authorization.
 
-use super::{ACTIONS, Effect, Policy, Rule, glob, known_pattern, valid_rule};
+use super::{ACTIONS, Effect, Policy, Rule, glob, known_pattern, matches_action, valid_rule};
 use serde::Deserialize;
 
 /// Trusted launcher configuration. Profile and session rules are never
@@ -197,6 +197,11 @@ impl LocalPolicy {
     }
 
     pub fn effect(&self, action: &str, resources: &[impl AsRef<str>]) -> Effect {
+        let action = if action == "subagent" {
+            "delegate"
+        } else {
+            action
+        };
         let Some((_, baseline)) = ACTIONS.iter().find(|(name, _)| *name == action).copied() else {
             return Effect::Deny;
         };
@@ -218,6 +223,8 @@ impl LocalPolicy {
                                 "read",
                                 "view",
                                 "discover",
+                                "external_directory",
+                                "skill",
                                 "patch.apply",
                                 "web.fetch",
                                 "web.search",
@@ -226,7 +233,7 @@ impl LocalPolicy {
                             .into_iter()
                             .any(|name| glob(&rule.action, name)))
                             || (rule.effect == Effect::Ask
-                                && ["read", "view", "discover"]
+                                && ["read", "view", "discover", "external_directory", "skill"]
                                     .into_iter()
                                     .any(|name| glob(&rule.action, name)))
                     }))
@@ -265,38 +272,36 @@ impl LocalPolicy {
                 .chain(&self.session)
         };
         let universal = |resource: &str| resource.bytes().all(|c| c == b'*');
-        let actions: Vec<_> = ACTIONS
-            .iter()
-            .filter_map(|&(action, baseline)| {
-                let fixed = match action {
-                    "status" => Some(("backend", Effect::Allow)),
-                    "patch.syntax" => Some(("patch", Effect::Allow)),
-                    "plan.read" | "plan.write" => Some(("branch", Effect::Allow)),
-                    "question" => Some(("operator", Effect::Ask)),
-                    _ => None,
-                };
-                if let Some((resource, maximum)) = fixed {
-                    return (self.effect(action, &[resource]) <= maximum).then_some(action);
-                }
-                if self
-                    .policy
-                    .hard_deny
-                    .iter()
-                    .any(|rule| glob(&rule.action, action) && universal(&rule.resource))
-                {
-                    return None;
-                }
-                let mut possible = self.profile.is_none() && baseline != Effect::Deny;
-                for rule in ordinary().filter(|rule| glob(&rule.action, action)) {
-                    if universal(&rule.resource) {
-                        possible = rule.effect != Effect::Deny;
-                    } else if rule.effect != Effect::Deny {
-                        possible = true;
+        let actions: Vec<_> =
+            ACTIONS
+                .iter()
+                .filter_map(|&(action, baseline)| {
+                    let fixed = match action {
+                        "status" => Some(("backend", Effect::Allow)),
+                        "patch.syntax" => Some(("patch", Effect::Allow)),
+                        "plan.read" | "plan.write" => Some(("branch", Effect::Allow)),
+                        "question" => Some(("operator", Effect::Ask)),
+                        _ => None,
+                    };
+                    if let Some((resource, maximum)) = fixed {
+                        return (self.effect(action, &[resource]) <= maximum).then_some(action);
                     }
-                }
-                possible.then_some(action)
-            })
-            .collect();
+                    if self.policy.hard_deny.iter().any(|rule| {
+                        matches_action(&rule.action, action) && universal(&rule.resource)
+                    }) {
+                        return None;
+                    }
+                    let mut possible = self.profile.is_none() && baseline != Effect::Deny;
+                    for rule in ordinary().filter(|rule| matches_action(&rule.action, action)) {
+                        if universal(&rule.resource) {
+                            possible = rule.effect != Effect::Deny;
+                        } else if rule.effect != Effect::Deny {
+                            possible = true;
+                        }
+                    }
+                    possible.then_some(action)
+                })
+                .collect();
         serde_json::json!({"profile": self.profile, "actions": actions})
     }
 

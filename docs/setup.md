@@ -52,6 +52,8 @@ project file.
 | Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Trusted patch workflow](patch.md) |
 | Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Isolated and trusted profiles](terminal.md) |
 | Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](question.md), [Session plan](plan.md) |
+| Local skills | `HARMONY_SKILLS_ENABLED=1`, a named profile, and a `skill` rule | [Local source policy](permissions.md#skills-and-external-directories) |
+| External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules | [Local source policy](permissions.md#skills-and-external-directories) |
 | Private local goals | Explicit project root and named launcher policy on Linux | [Operator commands](persistent-goals.md) |
 
 When a protected operation requires review, Pi can wait without a countdown

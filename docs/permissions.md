@@ -97,9 +97,9 @@ A named profile starts with a fresh conversation and saves a scope marker.
 Resume is allowed only with the same profile, policy and workspace scope.
 An older unmarked conversation cannot be adopted by a named profile, and
 changing or removing the profile requires a fresh conversation. Pi does
-not reinterpret historical messages as newly authorized content. Future
-secondary agents must also start from an independent context, not a
-copy of the primary conversation.
+not reinterpret historical messages as newly authorized content.
+[Secondary agents](agents.md#secondary-agent-current-frontmatter) start
+from an independent context, not a copy of the primary conversation.
 
 Visibility is not authorization: a tool may be shown for one allowed path
 and still reject another. Each operation checks the exact resource and
@@ -110,32 +110,53 @@ the [isolated profile](terminal.md) when the relevant actions allow it.
 
 ## Action catalogue
 
-| Action | Resource | Where a decision applies |
-| --- | --- | --- |
-| `status` | `backend` | Reports backend readiness; requires Allow. |
-| `patch.syntax` | `patch` | Parses patch text without opening files; requires Allow. |
-| `plan.read` | `branch` | Reads the current branch plan; requires Allow. |
-| `plan.write` | `branch` | Replaces the branch plan; requires both plan actions to Allow. |
-| `read` | Workspace path | Ancestors must already allow traversal; an exact file and range can be reviewed once. |
-| `view` | Workspace path | Independent decision on image data; ordinary read policy still applies. No standing grants. |
-| `discover` | Workspace path | Pi can review one exact listing page if read and ancestor permissions already allow access. Recursive search does not prompt. |
-| `patch.apply` | Sources, destinations and ancestors | Pi reviews the exact plan. The backend also checks read access to preimages. |
-| `terminal.exec` | Exact command | Pi reviews shell, starting directory and options. Named profiles only permit the isolated terminal. |
-| `terminal.observe` | Connection-local command session | Determines whether replies can disclose process output. |
-| `terminal.input` | Connection-local command session | Pi reviews nonempty input and pipe EOF. |
-| `terminal.cancel` | Connection-local command session | Cancellation without observation permission returns status, not output. |
-| `web.fetch` | Normalized HTTPS URL | Pi requires exact-destination review before lookup or fetch. |
-| `web.search` | Exact trimmed query | Pi requires review before sending to any provider. |
-| `delegate` | Secondary agent ID | A named profile and an operator review are required. Secondary snapshots cannot reuse saved read grants. |
-| `delegate.propose` | Exact project-root-relative proposal resources | Also requires `delegate`, an opted-in secondary profile, and approval for the task targets. This never grants `patch.apply`. |
-| `delegate.review` | Reviewing secondary agent ID | Also requires `delegate`, an opted-in secondary profile, and approval to disclose the exact in-session proposal. |
-| `delegate.check` | `json.syntax:<project-root-relative path>` | Requires a JSON-enabled selectable profile, an approved indexed snapshot, and explicit approval for the check. It grants neither reads nor commands by itself. |
-| `question` | `operator` | Controls whether a form may be presented. Answers cannot confer any other permission. |
+See the [complete action catalogue](agents.md#action-catalogue) in the agent
+reference for resource names, approval requirements and examples.
 
-When `HARMONY_READ_ROOT` is configured with a local policy, workspace rules
-are relative to that root, including when Pi starts in a subdirectory.
-The requested path itself is still relative to the working directory.
-See [read](read.md#workspace-boundary) for pathname restrictions.
+## Skills and external directories
+
+`subagent` and `delegate` are two spellings of the same action. The
+resource is the secondary's ID and both spellings match the same
+decision, including managed denials. The secondary profile, snapshot
+scope, and mandatory review still apply. For `question`, use resource
+`operator`; no answer grants another permission.
+
+Enable `HARMONY_SKILLS_ENABLED=1` with a named primary profile to use
+`harmony_skill`. Its ID selects exactly
+`~/.pi/harmony/skills/<id>/SKILL.md`. Only bounded, operator-owned UTF-8
+text is loaded. Group- or world-writable directories or files, symlinks,
+and hard-linked files are rejected. Allow loads the text for the current
+model; Ask shows the exact text and recipient before sending it. It does
+not run a script or load other files. Launch with Pi's `--no-skills`
+when using this policy-controlled route in place of native skills;
+Harmony's action does not control instructions loaded independently
+by Pi or other extensions.
+
+Set `HARMONY_EXTERNAL_READ_ROOT` to one **canonical absolute directory**
+separate from the configured project. A named policy, explicit project
+root, `external_directory` eligibility on that directory, and `read`
+eligibility on the absolute file and its directory ancestors up to that
+root are required. Use `harmony_read_external` with a relative path
+inside that separate root. Pi always asks once for the exact file and
+recipient, even if both rules say Allow. Only regular plain UTF-8 text
+files up to 8192 bytes are supported; symlinks, hard links, mount
+crossings within the external root, and sensitive paths are refused.
+If the reviewed file changes, the read fails instead of using the
+earlier approval. Direct JSONL clients must obtain operator consent
+between `external.prepare` and `external.read`, on the same connection.
+The ticket stays valid while that connection waits for the operator
+and is consumed on the first read attempt. Closing the connection, a new
+preview, an unrelated request, or an invalid frame discards it.
+Nothing enables external writes, Terminal, Read, or discovery outside
+their usual scopes.
+
+Start a new Pi session if you enable or change either source scope.
+The approval dialog includes a route identifier to distinguish model endpoints
+on the same origin without displaying URL paths, queries, or fragments.
+
+Neither source tool saves permission grants or includes its protected
+content in reusable history. The launcher selects trusted roots, not
+frontmatter or model input. Both new actions default to Deny.
 
 ## `permissions.check`
 

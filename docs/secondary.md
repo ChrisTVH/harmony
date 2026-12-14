@@ -6,6 +6,9 @@ reading one sealed input snapshot and asking the operator a question. The
 secondary cannot open live paths, run Shell, use other network tools, edit the
 project, or delegate work of its own.
 
+For frontmatter, primary declarations, and the full permission list,
+see the [agent reference](agents.md).
+
 ## Configure the launcher
 
 Requires Linux, an absolute HARMONY_READ_ROOT, and a named primary profile
@@ -46,11 +49,13 @@ frontmatter format followed by Markdown:
 ---
 role: secondary
 name: Evidence reviewer
+description: Review approved snapshots and cite the source of each finding.
 ---
 Summarize what is supported by the provided snapshots. Cite each source.
 ~~~
 
-The file name determines the ID. No extension code or skills are loaded
+The file name determines the ID. See [legacy definitions](agents.md#update-a-legacy-secondary-definition)
+if your file does not yet have a description. No extension code or skills are loaded
 into the secondary. The launcher always chooses the endpoint and model.
 Use a dedicated credential if the endpoint requires one.
 

@@ -18,6 +18,8 @@ pub enum Effect {
 const ACTIONS: &[(&str, Effect)] = &[
     ("question", Effect::Allow),
     ("delegate", Effect::Ask),
+    ("skill", Effect::Deny),
+    ("external_directory", Effect::Deny),
     ("delegate.propose", Effect::Ask),
     ("delegate.review", Effect::Ask),
     ("delegate.check", Effect::Ask),
@@ -40,7 +42,14 @@ const ACTIONS: &[(&str, Effect)] = &[
 fn known_pattern(pattern: &str) -> bool {
     !pattern.is_empty()
         && pattern.len() <= 128
-        && ACTIONS.iter().any(|(action, _)| glob(pattern, action))
+        && ACTIONS
+            .iter()
+            .any(|(action, _)| matches_action(pattern, action))
+}
+
+// OpenCode's subagent spelling is an alias, not a second authority.
+fn matches_action(pattern: &str, action: &str) -> bool {
+    glob(pattern, action) || (action == "delegate" && glob(pattern, "subagent"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,7 +150,7 @@ impl Policy {
             .iter()
             .map(|resource| {
                 let matches = |rule: &Rule| {
-                    glob(&rule.action, action) && glob(&rule.resource, resource.as_ref())
+                    matches_action(&rule.action, action) && glob(&rule.resource, resource.as_ref())
                 };
                 if self.hard_deny.iter().any(matches) {
                     return Effect::Deny;
