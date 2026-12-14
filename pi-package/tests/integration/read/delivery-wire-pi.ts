@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import interaction from "../extensions/interaction.ts";
-import read from "../extensions/read.ts";
+import interaction from "../../../extensions/interaction.ts";
+import read from "../../../extensions/read.ts";
 
 export default function (pi: ExtensionAPI) {
 	interaction(pi);

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { projectReadDelivery, WITHHELD } from "../src/read/delivery.ts";
-import installRead from "../extensions/read.ts";
-import { registerQuestion } from "../extensions/question.ts";
+import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
+import installRead from "../../../extensions/read.ts";
+import { registerQuestion } from "../../../extensions/question.ts";
 
 export default function (pi: ExtensionAPI): void {
 	const tools = new Map<string, ToolDefinition>();

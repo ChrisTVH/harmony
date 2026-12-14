@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerPlan } from "../extensions/plan.ts";
-import provenance from "../extensions/web-provenance.ts";
-import { SUMMARY_CONTEXT_NOTE } from "../src/web-provenance.ts";
+import { registerPlan } from "../../../extensions/plan.ts";
+import provenance from "../../../extensions/web-provenance.ts";
+import { SUMMARY_CONTEXT_NOTE } from "../../../src/web/provenance.ts";
 
 export default async function (pi: ExtensionAPI) {
 	const mode = process.env.HARMONY_PLAN_FIXTURE_MODE;

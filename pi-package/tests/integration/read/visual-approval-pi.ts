@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { projectReadDelivery, WITHHELD } from "../src/read/delivery.ts";
-import { registerVisualRead } from "../src/read/visual.ts";
-import { testPng } from "./fixtures/read-png.ts";
-import { testPdf } from "./fixtures/read-pdf.ts";
+import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
+import { registerVisualRead } from "../../../src/read/visual.ts";
+import { testPng } from "../../fixtures/read/png.ts";
+import { testPdf } from "../../fixtures/read/pdf.ts";
 
 export default function (pi: ExtensionAPI): void {
 	let tool: ToolDefinition | undefined;

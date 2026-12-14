@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { registerWebfetch } from "../extensions/webfetch.ts";
-import { request } from "../src/client.ts";
+import { registerWebfetch } from "../../../extensions/webfetch.ts";
+import { request } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async () => {

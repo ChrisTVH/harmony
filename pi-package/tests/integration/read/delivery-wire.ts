@@ -5,12 +5,12 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { testPng } from "./fixtures/read-png.ts";
+import { testPng } from "../../fixtures/read/png.ts";
 
-const cli = process.env.HARMONY_PI_CLI;
+import { harmonyBin, piCli as cli } from "../../fixtures/paths.ts";
 const note = "Harmony private fixture for the approved recipient only.";
 
 test.skipIf(!cli)("reviewed text and images reach the selected provider but not history or a later provider", async () => {
@@ -51,7 +51,7 @@ test.skipIf(!cli)("reviewed text and images reach the selected provider but not 
 	});
 	await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 	const { port } = server.address() as { port: number };
-	const fixture = fileURLToPath(new URL("./read-delivery-wire-pi.ts", import.meta.url));
+	const fixture = fileURLToPath(new URL("./delivery-wire-pi.ts", import.meta.url));
 	let dialogs = 0;
 	try {
 		let session: string | undefined;
@@ -61,7 +61,7 @@ test.skipIf(!cli)("reviewed text and images reach the selected provider but not 
 				"--provider", mode === "initial" ? "harmony-one" : "harmony-two", "--model", "vision", ...(session ? ["--session", session] : [])], {
 				cwd: root, stdio: ["pipe", "pipe", "inherit"],
 				env: { HOME: root, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
-					HARMONY_BIN: process.env.HARMONY_BIN ?? resolve("target/debug/harmony"),
+					HARMONY_BIN: harmonyBin,
 					HARMONY_PERMISSION_RULES: JSON.stringify({rules: [
 						{action:"read", resource:"report.txt", effect:"ask"}, {action:"view", resource:"report.png", effect:"ask"},
 					]}),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { ContextEvent } from "@earendil-works/pi-coding-agent";
-import { annotateWebContext, SUMMARY_CONTEXT_NOTE, WEB_CONTEXT_NOTE } from "../src/web-provenance.ts";
+import { annotateWebContext, SUMMARY_CONTEXT_NOTE, WEB_CONTEXT_NOTE } from "../../../src/web/provenance.ts";
 
 test("preserves source labels in the provider projection without modifying history", () => {
 	const original: ContextEvent["messages"] = [

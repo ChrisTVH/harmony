@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { reviewPages } from "../src/review.ts";
-import { cancelInteraction } from "../src/interaction.ts";
+import { reviewPages } from "../../../src/interaction/review.ts";
+import { cancelInteraction } from "../../../src/interaction/lifecycle.ts";
 
 test("approval stays open without a UI deadline and requires an exact choice", async () => {
 	let reply!: (value: string) => void;

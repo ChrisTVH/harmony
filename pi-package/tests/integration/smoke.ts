@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { harmonyBin, piCli, searchFixtureBin } from "../fixtures/paths.ts";
+
+type Fixture = {
+	name: string;
+	extension: string;
+	marker: string;
+	linux?: true;
+	args?: string[];
+	env?: (cwd: string) => Record<string, string>;
+	setup?: (cwd: string) => Promise<void>;
+};
+
+const fixtures: Fixture[] = [
+	{ name: "patch syntax", extension: "patch/syntax-pi.ts", marker: "grammar error and UTF-8 JSONL limits" },
+	{ name: "patch apply", extension: "patch/apply-pi.ts", marker: "authorized change", linux: true },
+	{ name: "plan state", extension: "plan/plan-pi.ts", marker: "branch, revision, clear and disk resume" },
+	{ name: "question form", extension: "questions/question-pi.ts", marker: "free-form answer, cancellation" },
+	{
+		name: "read formats", extension: "read/read-pi.ts", marker: "PDF text, visual page",
+		linux: true, args: ["--provider", "harmony-fixture", "--model", "text-only"],
+		env: () => ({ HARMONY_TEST_PDF: "1" }),
+		setup: async (cwd) => {
+			const outside = join(cwd, "..", "outside.txt");
+			await writeFile(outside, "outside the project");
+			await Promise.all([
+				writeFile(join(cwd, "note.txt"), "first\nsecond\nthird"),
+				writeFile(join(cwd, "binary"), Buffer.from([0])),
+				symlink(outside, join(cwd, "shortcut")),
+			]);
+		},
+	},
+	{ name: "read approval", extension: "read/approval-pi.ts", marker: "exact read approval", linux: true },
+	{ name: "visual approval", extension: "read/visual-approval-pi.ts", marker: "reviewed multiframe PNG and PDF page", linux: true },
+	{
+		name: "terminal sessions", extension: "terminal/terminal-pi.ts", marker: "PTY input, result and session cleanup",
+		linux: true, env: (cwd) => ({ HARMONY_TERMINAL_TRUSTED: "1", HARMONY_TERMINAL_ROOT: cwd }),
+	},
+	{ name: "web fetch", extension: "webfetch/webfetch-pi.ts", marker: "approval and exact normalized URL" },
+	{
+		name: "web search", extension: "websearch/websearch-pi.ts", marker: "sources, empty, structured error",
+		env: () => ({ HARMONY_BIN: searchFixtureBin }),
+	},
+];
+
+for (const fixture of fixtures) {
+	test.skipIf(!piCli || (fixture.linux === true && process.platform !== "linux"))(
+		"Pi offline smoke: " + fixture.name,
+		async () => {
+			const sandbox = await mkdtemp(join(tmpdir(), "harmony-pi-smoke-"));
+			try {
+				const cwd = join(sandbox, "project");
+				const home = join(sandbox, "home");
+				await Promise.all([mkdir(cwd), mkdir(home)]);
+				await fixture.setup?.(cwd);
+				const extension = fileURLToPath(new URL(fixture.extension, import.meta.url));
+				const child = Bun.spawn([
+					process.execPath, piCli!, "--mode", "rpc", "--no-session", "--no-extensions",
+					"--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates",
+					"-e", extension, ...(fixture.args ?? []),
+				], {
+					cwd,
+					env: {
+						HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
+						HARMONY_BIN: harmonyBin, ...fixture.env?.(cwd),
+					},
+					stdin: "pipe", stdout: "pipe", stderr: "pipe",
+				});
+				const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+				try {
+					const [code, stdout, stderr] = await Promise.all([
+						child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+					]);
+					assert.equal(code, 0, stderr || stdout);
+					assert.ok(stdout.includes(fixture.marker), "Pi did not run the expected scenario:\n" + stdout + stderr);
+				} finally {
+					clearTimeout(timer);
+					if (child.exitCode === null) child.kill("SIGKILL");
+					await child.exited;
+				}
+			} finally {
+				await rm(sandbox, { recursive: true, force: true });
+			}
+		},
+		25_000,
+	);
+}

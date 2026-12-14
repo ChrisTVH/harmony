@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import patch from "../extensions/patch.ts";
-import { HarmonyError } from "../src/client.ts";
+import patch from "../../../extensions/patch.ts";
+import { HarmonyError } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
 	const tools = new Map<string, ToolDefinition>();

@@ -4,10 +4,10 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import patch from "../extensions/patch.ts";
-import status from "../extensions/status.ts";
-import websearch from "../extensions/websearch.ts";
-import { HarmonyError, request } from "../src/client.ts";
+import patch from "../../../extensions/patch.ts";
+import status from "../../../extensions/status.ts";
+import websearch from "../../../extensions/websearch.ts";
+import { HarmonyError, request } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {
 	const tools = new Map<string, ToolDefinition>();

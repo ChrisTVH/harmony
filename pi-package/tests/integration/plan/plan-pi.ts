@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SessionManager, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { registerPlan } from "../extensions/plan.ts";
-import { ENTRY, type Plan, type Step } from "../src/plan/state.ts";
+import { registerPlan } from "../../../extensions/plan.ts";
+import { ENTRY, type Plan, type Step } from "../../../src/plan/state.ts";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async () => {

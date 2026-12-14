@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import read from "../extensions/read.ts";
+import read from "../../../extensions/read.ts";
 
 /** RPC fixture: capture what is sent over HTTP, not the configured tool list. */
 export default async function (pi: ExtensionAPI) {

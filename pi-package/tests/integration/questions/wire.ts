@@ -5,12 +5,12 @@ import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { setTimeout as pause } from "node:timers/promises";
 
-const cli = process.env.HARMONY_PI_CLI;
+import { harmonyBin, piCli as cli } from "../../fixtures/paths.ts";
 const args = { questions: [
 	{ id: "themes", header: "Themes", question: "Which themes?", multiple: true,
 		options: [{ id: "blue", label: "Blue", description: "Cool tone" }, { id: "red", label: "Red" }] },
@@ -53,11 +53,11 @@ test.skipIf(!cli)("Pi rejects mixed calls, waits for separate approval and sends
 	const addr = provider.address() as { port: number };
 	const home = await mkdtemp(join(tmpdir(), "harmony-question-wire-"));
 	const child = spawn(process.execPath, [cli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
-		"--no-context-files", "--no-prompt-templates", "--no-session", "-e", fileURLToPath(new URL("./questions-wire-pi.ts", import.meta.url)),
+		"--no-context-files", "--no-prompt-templates", "--no-session", "-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)),
 		"--provider", "harmony-question-fixture", "--model", "fixture"], {
 		cwd: home, stdio: ["pipe", "pipe", "inherit"], env: {
 			HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
-			HARMONY_BIN: process.env.HARMONY_BIN ?? resolve("target/debug/harmony"),
+			HARMONY_BIN: harmonyBin,
 			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "question", resource: "operator", effect: "ask" }] }),
 			HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${addr.port}/v1`,
 		},

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { request } from "../src/client.ts";
+import { request } from "../../../src/transport/request.ts";
 
 test("a mutation can be cancelled before spawn but is never killed after spawn", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "harmony-patch-client-"));

@@ -7,14 +7,14 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const cli = process.env.HARMONY_PI_CLI;
+import { piCli as cli } from "../../fixtures/paths.ts";
 
 test.skipIf(!cli)("Pi projects visual declarations without changing the branch loadout", async () => {
 	const temp = await mkdtemp(join(tmpdir(), "harmony-vision-"));
 	const home = join(temp, "home");
 	const cwd = join(temp, "project");
 	await Promise.all([mkdir(home), mkdir(cwd)]);
-	const fixture = fileURLToPath(new URL("./vision-loadout-pi.ts", import.meta.url));
+	const fixture = fileURLToPath(new URL("./loadout-pi.ts", import.meta.url));
 	const child = spawn(process.execPath, [
 		"run", "--bun", cli!, "--mode", "rpc", "--provider", "harmony-fixture", "--model", "plain",
 		"--no-session", "--no-extensions", "--no-mcp", "--no-builtin-tools", "-e", fixture,

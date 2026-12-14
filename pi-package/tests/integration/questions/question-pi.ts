@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { registerQuestion } from "../extensions/question.ts";
+import { registerQuestion } from "../../../extensions/question.ts";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async () => {

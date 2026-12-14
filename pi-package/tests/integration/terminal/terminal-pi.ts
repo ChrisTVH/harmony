@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import terminal from "../extensions/terminal.ts";
+import terminal from "../../../extensions/terminal.ts";
 
 export default function (pi: ExtensionAPI) {
 	const tools = new Map<string, ToolDefinition>();

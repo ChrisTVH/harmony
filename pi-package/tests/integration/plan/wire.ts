@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const cli = process.env.HARMONY_PI_CLI;
+import { piCli as cli } from "../../fixtures/paths.ts";
 
 test.skipIf(!cli)("Pi saves and restores the model-facing plan and summary provenance", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-plan-wire-"));
@@ -16,7 +16,7 @@ test.skipIf(!cli)("Pi saves and restores the model-facing plan and summary prove
 	const cwd = join(dir, "project");
 	const sessions = join(dir, "sessions");
 	await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
-	const fixture = fileURLToPath(new URL("./plan-wire-pi.ts", import.meta.url));
+	const fixture = fileURLToPath(new URL("./wire-pi.ts", import.meta.url));
 	async function run(mode: "seed" | "first" | "resume", session?: string): Promise<string> {
 		const child = spawn(process.execPath, [cli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools",
 			"--no-skills", "--no-context-files", "--no-prompt-templates", "-e", fixture,

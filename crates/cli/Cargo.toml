@@ -14,3 +14,8 @@ harmony-patch.workspace = true
 harmony-terminal.workspace = true
 harmony-read.workspace = true
 harmony-discovery.workspace = true
+
+# Offline backend used by the Pi integration suite, not an installed command.
+[[example]]
+name = "websearch_fixture"
+path = "examples/fixtures/websearch.rs"
