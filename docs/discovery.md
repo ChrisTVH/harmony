@@ -3,9 +3,10 @@
 List entries, find paths, or match file content on Linux. Paths are relative
 to the backend working directory and subject to [workspace policy](read.md#workspace-boundary).
 Discovery does not traverse symlinks or mounts. It excludes protected paths
-and does not prompt when a rule requires approval.
+and only the exact listing described below can prompt. Recursive search\nnever requests approval.
 
 - [List entries](#fslist)
+- [Review one page](#review-one-directory-page)
 - [Find paths](#fsfind)
 - [Match lines](#fsgrep)
 
@@ -29,6 +30,34 @@ directories, symlinks or other types. Symlinks are identified, not resolved.
 Dotfiles are eligible, but protected names remain hidden. This operation does
 not apply Git ignore rules. It fails instead of returning an unordered
 partial page if the 100,000-entry or two-second scan budget is exceeded.
+
+## Review one directory page
+
+If the selected directory itself requires a `discover` approval, Pi can
+ask to send one nonrecursive page to the selected model. The review shows
+the exact directory, cursor, entry limit and destination, not the entries.
+Existing read rules and ancestor permissions must already allow access;
+the review only settles discovery for the selected directory. Protected
+names and children with their own disallowing read or discovery rules
+remain hidden. A continuation still requires its own approval. There is
+no grant for file contents, child directories, `find` or `grep`.
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `fs.list_prepare` | Same parameters as `fs.list` | Returns `review_id`, `workspace`, `path`, `limit` and `after`, without enumerating entries. |
+| `fs.list_approve` | Only `review_id` | Consumes the pending review and produces the same page shape as `fs.list`. |
+
+The review is single-use and connection-local. If another operation starts
+on that connection, the pending listing is discarded. The backend checks
+the directory's identity and metadata again before and after listing.
+If the directory changes, request a fresh review. This is not an immutable
+snapshot. A direct client must obtain real operator consent before invoking
+the approval route. Limits and filters are the same as for normal listing.
+
+An approved page goes once to the verified model and endpoint. Pi stores
+only a receipt, not the entry names or cursor from the result. This does
+not erase ordinary allowed listing output, model quotes, or data already
+received by a provider.
 
 ## `fs.find`
 

@@ -1,4 +1,4 @@
-use harmony_core::Error;
+use harmony_core::{Error, permissions::Effect};
 use rustix::{
     fd::OwnedFd,
     fs::{self, Mode, OFlags, ResolveFlags},
@@ -97,9 +97,25 @@ impl Workspace {
         fs::Dir::new(fd).map_err(denied)
     }
 
+    /// An approved listing may settle only Discover at this exact directory.
+    pub(crate) fn review_directory(&self, path: &str) -> Result<OwnedFd, Error> {
+        self.policy.workspace_path("read", path)?;
+        if self.policy.workspace_leaf_effect("discover", path)? != Effect::Ask {
+            return Err(Error::new(
+                "list_review_unavailable",
+                "Only an exact directory with a discovery ask rule can be reviewed.",
+            ));
+        }
+        self.open_scoped(path, OFlags::RDONLY | OFlags::DIRECTORY)
+    }
+
     pub(crate) fn open_entry(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
         self.policy.workspace_path("discover", path)?;
         self.policy.workspace_path("read", path)?;
+        self.open_scoped(path, flags)
+    }
+
+    fn open_scoped(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
         fs::openat2(
             &self.root,
             path,

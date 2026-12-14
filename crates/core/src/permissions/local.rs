@@ -280,6 +280,18 @@ impl LocalPolicy {
         self.unprompted(action, &[self.project_path(path)])
     }
 
+    /// Review only the leaf for one action. Traversing ancestors still needs Allow.
+    pub fn workspace_leaf_effect(&self, action: &str, path: &str) -> Result<Effect, crate::Error> {
+        let resource = self.project_path(path);
+        for (offset, _) in resource.match_indices('/') {
+            self.unprompted(action, &[&resource[..offset]])?;
+        }
+        match self.effect(action, &[resource]) {
+            Effect::Deny => Err(blocked()),
+            effect => Ok(effect),
+        }
+    }
+
     /// An exact file can be reviewed by the trusted host; directory traversal
     /// still requires an existing allow and cannot be widened by this review.
     pub fn read_review_effect(&self, path: &str, visual: bool) -> Result<Effect, crate::Error> {

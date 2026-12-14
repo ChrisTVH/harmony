@@ -60,7 +60,7 @@ revoke it. There is no persistent-grant UI yet.
 | --- | --- | --- |
 | `read` | Workspace path | Ancestors must already allow traversal; an exact file and range can be reviewed once. |
 | `view` | Workspace path | Independent decision on image data; ordinary read policy still applies. No standing grants. |
-| `discover` | Workspace path | Listing and recursive searches do not prompt. Hidden or denied entries are not exposed. |
+| `discover` | Workspace path | Pi can review one exact listing page if read and ancestor permissions already allow access. Recursive search does not prompt. |
 | `patch.apply` | Sources, destinations and ancestors | Pi reviews the exact plan. The backend also checks read access to preimages. |
 | `terminal.exec` | Exact command and trusted work directory | Pi reviews shell, starting directory and options. Named profiles and conflicting rules block the unrestricted terminal. |
 | `terminal.observe` | Connection-local command session | Determines whether replies can disclose process output. |
@@ -97,7 +97,7 @@ countdown; processing deadlines after approval are unchanged.
 
 A JSONL connection is a trusted local interface, not an authenticated API.
 A client must obtain genuine consent before using a reviewed route.
-File approvals bind the specific requested data and the selected model
+File and [directory-page approvals](discovery.md#review-one-directory-page) bind the specific requested data and the selected model
 destination; see [read delivery](read.md#reviewed-delivery) for what is and
 is not retained. Terminal and patch trust limits are independent of Pi's
 dialogue and tool catalogue.

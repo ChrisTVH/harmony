@@ -20,7 +20,13 @@ struct Params {
     limit: Option<usize>,
 }
 
-pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
+pub(super) struct Page {
+    pub(super) path: String,
+    pub(super) after: Option<String>,
+    pub(super) limit: usize,
+}
+
+pub(super) fn parse(params: Option<Value>) -> Result<Page, Error> {
     let request: Params = params
         .map(serde_json::from_value)
         .transpose()
@@ -38,11 +44,34 @@ pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
     {
         return Err(bad_params());
     }
+    Ok(Page {
+        path,
+        after: request.after,
+        limit,
+    })
+}
+
+pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
+    let page = parse(params)?;
     let workspace = Workspace::open()?;
+    let dir = workspace.directory(&page.path)?;
+    enumerate(&workspace, page, dir)
+}
+
+pub(super) fn enumerate(
+    workspace: &Workspace,
+    page: Page,
+    mut dir: rustix::fs::Dir,
+) -> Result<Value, Error> {
+    let Page {
+        path,
+        after: cursor,
+        limit,
+    } = page;
     let mut kept = BTreeMap::new();
     let mut skipped_non_utf8 = 0;
     let deadline = Instant::now() + Duration::from_secs(2);
-    for (index, entry) in workspace.directory(&path)?.enumerate() {
+    for (index, entry) in dir.by_ref().enumerate() {
         if index == MAX_ENTRIES_SCANNED || Instant::now() >= deadline {
             return Err(Error::new(
                 "limit_exceeded",
@@ -57,10 +86,7 @@ pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
         if matches!(name, "." | "..")
             || name.eq_ignore_ascii_case(".git")
             || harmony_core::workspace::sensitive_component(name)
-            || request
-                .after
-                .as_deref()
-                .is_some_and(|cursor| name <= cursor)
+            || cursor.as_deref().is_some_and(|cursor| name <= cursor)
         {
             continue;
         }

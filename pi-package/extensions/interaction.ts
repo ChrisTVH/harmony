@@ -8,7 +8,7 @@ const guarded = new Set([
 ]);
 
 const requiresSolitaryCall = (name: string) => guarded.has(name) ||
-	(name === "harmony_read" && process.env.HARMONY_PERMISSION_RULES !== undefined);
+	((name === "harmony_read" || name === "harmony_ls") && process.env.HARMONY_PERMISSION_RULES !== undefined);
 
 /** Pi prepares a batch before executing it. Guarded calls must be solitary,
  * so an unrelated sibling cannot cause an effect before or after a denial. */

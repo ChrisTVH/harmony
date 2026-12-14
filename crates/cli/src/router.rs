@@ -21,12 +21,13 @@ pub(crate) struct Router<P> {
     workspace: Option<TrustedWorkspace>,
     terminal: harmony_terminal::Terminal,
     reader: harmony_read::Reader,
+    listings: harmony_discovery::ListReviews,
     fetcher: harmony_webfetch::Fetcher,
 }
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 23] = [
+    const OPERATIONS: [Operation<P>; 25] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -111,6 +112,14 @@ impl<P: Provider> Router<P> {
             handler: |_, params| harmony_discovery::list(params),
         },
         Operation {
+            capability: harmony_discovery::LIST_PREPARE,
+            handler: |router, params| router.listings.prepare(params),
+        },
+        Operation {
+            capability: harmony_discovery::LIST_APPROVE,
+            handler: |router, params| router.listings.approve(params),
+        },
+        Operation {
             capability: harmony_discovery::FIND,
             handler: |_, params| harmony_discovery::find(params),
         },
@@ -150,11 +159,21 @@ impl<P: Provider> Router<P> {
             workspace,
             terminal,
             reader: harmony_read::Reader::default(),
+            listings: harmony_discovery::ListReviews::default(),
             fetcher: harmony_webfetch::Fetcher::default(),
         }
     }
 
+    pub(crate) fn clear_list_review(&mut self) {
+        self.listings.clear();
+    }
+
     pub(crate) fn dispatch(&mut self, request: Request) -> Response<Value> {
+        if request.version != PROTOCOL_VERSION
+            || request.operation != harmony_discovery::LIST_APPROVE.operation
+        {
+            self.clear_list_review();
+        }
         let result = if request.version != PROTOCOL_VERSION {
             Err(Error::new(
                 "unsupported_version",
@@ -213,8 +232,11 @@ impl<P: Provider> Router<P> {
 
 fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -> bool {
     let patch = matches!(operation, "patch.preview" | "apply_patch");
-    let read =
-        operation.starts_with("read.") || matches!(operation, "fs.list" | "fs.find" | "fs.grep");
+    let read = operation.starts_with("read.")
+        || matches!(
+            operation,
+            "fs.list" | "fs.list_prepare" | "fs.list_approve" | "fs.find" | "fs.grep"
+        );
     if !(patch || read) || std::env::var("HARMONY_REQUIRE_READ_ROOT").as_deref() != Ok("1") {
         return true;
     }

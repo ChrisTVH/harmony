@@ -1,10 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import discovery from "../../../extensions/discovery.ts";
 import interaction from "../../../extensions/interaction.ts";
 import read from "../../../extensions/read.ts";
 
 export default function (pi: ExtensionAPI) {
 	interaction(pi);
 	read(pi);
+	discovery(pi);
 	for (const side of ["one", "two"]) {
 		pi.registerProvider(`harmony-${side}`, {
 			baseUrl: `${process.env.HARMONY_FIXTURE_ORIGIN}/${side}/v1`,

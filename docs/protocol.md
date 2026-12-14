@@ -38,14 +38,15 @@ Dispatch rejects unknown operations and unsupported protocol versions.
 | `status` | Report local readiness and protocol version. No arguments or network access. |
 | `capabilities` | Return the protocol version, operation names, summaries, permission labels, and backend features. No arguments. Labels describe required capabilities; they do not authorize use. |
 | `permissions.check` | Evaluate launch policy without granting access. See [permissions](permissions.md#permissionscheck). |
-| `fs.list`, `fs.find`, `fs.grep` | [Discover workspace entries](discovery.md). |
+| `fs.list`, `fs.list_prepare`, `fs.list_approve`, `fs.find`, `fs.grep` | [Discover workspace entries](discovery.md). |
 | `read.file`, `read.prepare`, `read.approve`, `read.continue` | [Read files and review exact protected reads](read.md). |
 | `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect and apply patches](patch.md). |
 | `terminal.exec_command`, `terminal.prepare`, `terminal.exec_prepared`, `terminal.discard_prepared`, `terminal.write_stdin` | [Manage command sessions](terminal.md). |
 | `websearch.providers`, `websearch.query` | [List providers or search](websearch.md). |
 | `webfetch.prepare`, `webfetch.get`, `webfetch.next` | [Review a URL, fetch it, and page its response](webfetch.md). |
 
-Keep one connection open for terminal sessions, approved read fragments, and
+Keep one connection open for terminal sessions, directory-page reviews,
+approved read fragments, and
 web fetch continuation. The fallback `read.file` image cursor is separate from
 approved-read continuation. [Questions](question.md) and the [plan](plan.md)
 are Pi features, not JSONL operations.

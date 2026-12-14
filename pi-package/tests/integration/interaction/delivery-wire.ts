@@ -13,10 +13,13 @@ import { testPng } from "../../fixtures/read/png.ts";
 import { harmonyBin, piCli as cli } from "../../fixtures/paths.ts";
 const note = "Harmony private fixture for the approved recipient only.";
 
-test.skipIf(!cli)("reviewed text and images reach the selected provider but not history or a later provider", async () => {
+test.skipIf(!cli)("reviewed text, images and directory entries reach the selected provider but not history or a later provider", async () => {
 	const root = await mkdtemp(join(tmpdir(), "harmony-read-delivery-"));
 	const sessions = join(root, "sessions");
 	await mkdir(sessions);
+	await mkdir(join(root, "directory"));
+	const entry = "approved-directory-fixture.txt";
+	await writeFile(join(root, "directory", entry), "irrelevant fixture");
 	const png = testPng();
 	const image = png.toString("base64");
 	await writeFile(join(root, "report.txt"), note);
@@ -27,19 +30,21 @@ test.skipIf(!cli)("reviewed text and images reach the selected provider but not 
 		try {
 			const request = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			const current = seen++;
-			assert.equal(req.url, current < 3 ? "/one/v1/chat/completions" : "/two/v1/chat/completions");
+			assert.equal(req.url, current < 4 ? "/one/v1/chat/completions" : "/two/v1/chat/completions");
 			assert.equal(request.includes(note), current === 1, `text at provider request ${current}`);
 			assert.equal(request.includes(image), current === 2, `image at provider request ${current}`);
+			assert.equal(request.includes(entry), current === 3, "only one provider request receives the entry");
 			const tools = [
 				{ name: "harmony_read", arguments: JSON.stringify({ path: "report.txt", limit: 1 }) },
 				{ name: "harmony_view", arguments: JSON.stringify({ path: "report.png" }) },
+				{ name: "harmony_ls", arguments: JSON.stringify({ path: "directory", limit: 1 }) },
 			];
 			const chunk = (delta: object, reason: string | null) => `data: ${JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: "vision",
 				choices: [{ index: 0, delta, finish_reason: reason }],
 			})}\n\n`;
 			res.writeHead(200, { "Content-Type": "text/event-stream" });
-			res.end(current < 2 ? chunk({ role: "assistant", tool_calls: [{
+			res.end(current < 3 ? chunk({ role: "assistant", tool_calls: [{
 				index: 0, id: `call_receipt_${current}`, type: "function", function: tools[current],
 			}] }, null) + chunk({}, "tool_calls") + "data: [DONE]\n\n"
 				: chunk({ role: "assistant", content: "Verified." }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
@@ -64,6 +69,7 @@ test.skipIf(!cli)("reviewed text and images reach the selected provider but not 
 					HARMONY_BIN: harmonyBin,
 					HARMONY_PERMISSION_RULES: JSON.stringify({rules: [
 						{action:"read", resource:"report.txt", effect:"ask"}, {action:"view", resource:"report.png", effect:"ask"},
+						{action:"discover", resource:"directory", effect:"ask"},
 					]}),
 					HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${port}`,
 				},
@@ -83,6 +89,7 @@ test.skipIf(!cli)("reviewed text and images reach the selected provider but not 
 					assert.equal(mode, "initial");
 					assert.equal(event.timeout, undefined);
 					let value: string;
+					assert.ok(!JSON.stringify(event).includes(entry), "review must not disclose entries");
 					if (event.options.includes("Next page")) value = "Next page";
 					else {
 						dialogs++;
@@ -106,10 +113,11 @@ test.skipIf(!cli)("reviewed text and images reach the selected provider but not 
 			session = join(sessions, files[0]!);
 			const transcript = await readFile(session, "utf8");
 			assert.ok(transcript.includes("file content was not retained"));
-			assert.ok(!transcript.includes(note) && !transcript.includes(image));
+			assert.ok(transcript.includes("approved directory entries were not retained"));
+			assert.ok(!transcript.includes(note) && !transcript.includes(image) && !transcript.includes(entry));
 		}
-		assert.equal(dialogs, 2);
-		assert.equal(seen, 4);
+		assert.equal(dialogs, 3);
+		assert.equal(seen, 5);
 	} finally {
 		server.close();
 		server.closeAllConnections();

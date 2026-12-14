@@ -16,11 +16,15 @@ pub(crate) fn serve(
     let mut line = Vec::new();
     while let Some(oversized) = read_frame(&mut input, &mut line)? {
         let response = if oversized {
+            router.clear_list_review();
             invalid("JSONL request exceeds 65536 bytes.")
         } else {
             match serde_json::from_slice(&line) {
                 Ok(request) => router.dispatch(request),
-                Err(_) => invalid("Expected a JSONL request."),
+                Err(_) => {
+                    router.clear_list_review();
+                    invalid("Expected a JSONL request.")
+                }
             }
         };
         write_response(&mut output, response)?;

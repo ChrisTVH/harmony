@@ -199,6 +199,8 @@ fn scoped_tools_require_a_project_and_share_credential_path_rules() {
     let missing = [("HOME", home.as_path()), ("HARMONY_REQUIRE_READ_ROOT", req)];
     for (op, params) in [
         ("fs.list", json!({})),
+        ("fs.list_prepare", json!({})),
+        ("fs.list_approve", json!({"review_id":"fixture"})),
         ("fs.find", json!({"pattern":"*"})),
         ("fs.grep", json!({"pattern":"example"})),
         ("read.file", json!({"path":"public.txt"})),
@@ -280,5 +282,210 @@ fn denied_ignore_rules_close_recursive_discovery() {
         );
         assert_eq!(result["error"]["code"], "ignore_policy_unavailable");
         assert!(result.get("result").is_none());
+    }
+}
+
+struct ReviewStream {
+    child: std::process::Child,
+    output: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl ReviewStream {
+    fn new(root: &Path, policy: &str) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .current_dir(root)
+            .env_clear()
+            .env("HARMONY_PERMISSION_RULES", policy)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = std::io::BufReader::new(child.stdout.take().unwrap());
+        Self { child, output }
+    }
+
+    fn call(&mut self, op: &str, params: Value) -> Value {
+        self.raw(&json!({"id":"fixture","version":1,"operation":op,"params":params}).to_string())
+    }
+
+    fn raw(&mut self, frame: &str) -> Value {
+        use std::io::BufRead;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{frame}").unwrap();
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+}
+
+impl Drop for ReviewStream {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn an_exact_listing_approval_does_not_grant_recursive_or_child_access() {
+    let root = Workspace::new();
+    fs::create_dir_all(root.0.join("library/sub")).unwrap();
+    for path in [
+        "library/a",
+        "library/b",
+        "library/private",
+        "library/wait",
+        "library/.env",
+        "library/sub/inner",
+    ] {
+        fs::write(root.0.join(path), "fixture").unwrap();
+    }
+    let policy = r#"{"rules":[
+        {"action":"discover","resource":"library","effect":"ask"},
+        {"action":"read","resource":"library/private","effect":"deny"},
+        {"action":"discover","resource":"library/wait","effect":"ask"}
+    ]}"#;
+    let mut pipe = ReviewStream::new(&root.0, policy);
+    let request = json!({"path":"./library","after":"a","limit":1});
+    assert_eq!(
+        pipe.call("fs.list", request.clone())["error"]["code"],
+        "permission_required"
+    );
+    let preview = pipe.call("fs.list_prepare", request);
+    assert_eq!(preview["result"]["path"], "library");
+    assert_eq!(preview["result"]["limit"], 1);
+    assert_eq!(preview["result"]["after"], "a");
+    assert!(preview["result"].get("entries").is_none());
+    let approval = json!({"review_id":preview["result"]["review_id"]});
+    let mut independent = ReviewStream::new(&root.0, policy);
+    assert_eq!(
+        independent.call("fs.list_approve", approval.clone())["error"]["code"],
+        "stale_list_review"
+    );
+    let page = pipe.call("fs.list_approve", approval.clone());
+    assert_eq!(
+        page["result"]["entries"],
+        json!([{"name":"b","kind":"file"}])
+    );
+    assert_eq!(page["result"]["next_after"], "b");
+    assert_eq!(
+        pipe.call("fs.list_approve", approval)["error"]["code"],
+        "stale_list_review"
+    );
+    assert_eq!(
+        pipe.call("fs.list", json!({"path":"library","after":"b","limit":1}))["error"]["code"],
+        "permission_required"
+    );
+    let next = pipe.call(
+        "fs.list_prepare",
+        json!({"path":"library","after":"b","limit":1}),
+    );
+    let result = pipe.call(
+        "fs.list_approve",
+        json!({"review_id":next["result"]["review_id"]}),
+    );
+    assert_eq!(
+        result["result"]["entries"],
+        json!([{"name":"sub","kind":"directory"}])
+    );
+    assert!(result["result"]["next_after"].is_null());
+    for (op, params) in [
+        ("fs.find", json!({"path":"library","pattern":"*"})),
+        ("fs.grep", json!({"path":"library","pattern":"fixture"})),
+        ("fs.list", json!({"path":"library/sub"})),
+        ("fs.list_prepare", json!({"path":"library/sub"})),
+    ] {
+        let response = pipe.call(op, params);
+        assert!(response.get("result").is_none(), "{response}");
+        let code = response["error"]["code"].as_str().unwrap();
+        if matches!(op, "fs.find" | "fs.grep") {
+            assert!(
+                matches!(code, "ignore_policy_unavailable" | "permission_required"),
+                "{response}"
+            );
+        } else {
+            assert_eq!(code, "permission_required");
+        }
+    }
+}
+
+#[test]
+fn listing_review_rechecks_identity_and_never_overrides_read_policy() {
+    let root = Workspace::new();
+    fs::create_dir(root.0.join("manual")).unwrap();
+    let policy = r#"{"rules":[{"action":"discover","resource":"manual","effect":"ask"}]}"#;
+    let mut pipe = ReviewStream::new(&root.0, policy);
+    let req = json!({"path":"manual"});
+    let preview = pipe.call("fs.list_prepare", req.clone());
+    fs::write(root.0.join("manual/late"), "").unwrap();
+    assert_eq!(
+        pipe.call(
+            "fs.list_approve",
+            json!({"review_id":preview["result"]["review_id"]})
+        )["error"]["code"],
+        "stale_list_review"
+    );
+    let preview = pipe.call("fs.list_prepare", req.clone());
+    fs::rename(root.0.join("manual"), root.0.join("saved")).unwrap();
+    fs::create_dir(root.0.join("manual")).unwrap();
+    assert_eq!(
+        pipe.call(
+            "fs.list_approve",
+            json!({"review_id":preview["result"]["review_id"]})
+        )["error"]["code"],
+        "stale_list_review"
+    );
+    let preview = pipe.call("fs.list_prepare", req.clone());
+    assert_eq!(
+        pipe.call(
+            "fs.list_approve",
+            json!({"review_id":preview["result"]["review_id"],"after":"other"})
+        )["error"]["code"],
+        "invalid_request"
+    );
+    assert_eq!(
+        pipe.call(
+            "fs.list_approve",
+            json!({"review_id":preview["result"]["review_id"]})
+        )["error"]["code"],
+        "stale_list_review"
+    );
+    for (effect, code) in [
+        ("deny", "permission_denied"),
+        ("ask", "permission_required"),
+    ] {
+        let policy = json!({"rules":[
+            {"action":"discover","resource":"manual","effect":"ask"},
+            {"action":"read","resource":"manual","effect":effect}
+        ]});
+        let mut denied = ReviewStream::new(&root.0, &policy.to_string());
+        assert_eq!(
+            denied.call("fs.list_prepare", req.clone())["error"]["code"],
+            code
+        );
+    }
+}
+
+#[test]
+fn an_intervening_invalid_frame_retires_the_listing_review() {
+    let root = Workspace::new();
+    let policy = r#"{"rules":[{"action":"discover","resource":".","effect":"ask"}]}"#;
+    let mut pipe = ReviewStream::new(&root.0, policy);
+    for (frame, error) in [
+        ("{".into(), "invalid_request"),
+        (" ".repeat(65_537), "invalid_request"),
+        (
+            json!({"id":"old","version":99,"operation":"fs.list_approve"}).to_string(),
+            "unsupported_version",
+        ),
+    ] {
+        let preview = pipe.call("fs.list_prepare", json!({}));
+        assert_eq!(preview["status"], "ok");
+        assert_eq!(pipe.raw(&frame)["error"]["code"], error);
+        assert_eq!(
+            pipe.call(
+                "fs.list_approve",
+                json!({"review_id":preview["result"]["review_id"]})
+            )["error"]["code"],
+            "stale_list_review"
+        );
     }
 }

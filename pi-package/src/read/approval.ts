@@ -3,6 +3,8 @@ import { realpathSync } from "node:fs";
 import { HarmonyError } from "../transport/request.ts";
 import type { JsonlSessionClient } from "../transport/session.ts";
 import { reviewPages } from "../interaction/review.ts";
+import { quotedField as quotedReadField } from "../interaction/quote.ts";
+export { quotedReadField };
 
 type ReadRequest = {
 	path: string; view: "text" | "image"; page?: number;
@@ -15,11 +17,6 @@ type Review = {
 };
 
 type ReadRecipient = { label: () => string; assertCurrent: () => void };
-
-export function quotedReadField(value: string): string {
-	return JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
-		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
-}
 
 function exactReview(value: unknown, input: ReadRequest, cwd: string): Review {
 	if (!value || typeof value !== "object") throw new Error("Invalid exact file review.");

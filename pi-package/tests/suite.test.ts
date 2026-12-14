@@ -7,6 +7,6 @@ import "./unit/webfetch/text.ts";
 
 import "./integration/plan/wire.ts";
 import "./integration/questions/wire.ts";
-import "./integration/read/delivery-wire.ts";
+import "./integration/interaction/delivery-wire.ts";
 import "./integration/read/loadout.ts";
 import "./integration/smoke.ts";
