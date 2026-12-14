@@ -16,12 +16,15 @@ import "./unit/agents/definition.ts";
 import "./unit/agents/store.ts";
 import "./unit/agents/guidance.ts";
 import "./unit/secondary/job.ts";
+import "./unit/secondary/generation.ts";
 import "./unit/secondary/artifact.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
 
 import "./integration/agents/guidance-wire.ts";
 import "./integration/agents/generation-wire.ts";
+import "./integration/agents/roles-wire.ts";
+import "./integration/agents/launcher.ts";
 import "./integration/plan/wire.ts";
 import "./integration/questions/wire.ts";
 import "./integration/interaction/delivery-wire.ts";

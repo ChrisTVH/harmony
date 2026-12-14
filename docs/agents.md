@@ -2,8 +2,8 @@
 
 This page describes the shared agent file format and the permission IDs
 accepted today. Validation of a Markdown file is separate from activation.
-[Planned model and generation settings](#planned-model-and-generation-settings) are
-tracked separately and are not accepted configuration yet.
+[Model and generation settings](#model-and-generation-settings) are optional
+for both roles and do not alter their permissions.
 
 An agent definition supplies instructions. The trusted launcher selects
 a profile and sets the rules; the backend checks the requested resource.
@@ -39,8 +39,9 @@ Review the requested evidence.
 ```
 
 After `description`, both roles may specify `permission_profile` and a
-secondary may then specify `deny`. `tools` and `model` are not accepted
-frontmatter fields. Files must be UTF-8, at most 8 KiB, and regular files
+secondary may then specify `deny`. Either role may then declare
+[generation settings](#model-and-generation-settings). `tools` is not
+an accepted frontmatter field. Files must be UTF-8, at most 8 KiB, and regular files
 owned by the operator. Harmony pins the directory chain under the
 operator's home, rejecting symlinked directories and directories writable
 by other users. Agent files must not be symlinked, hard-linked, modified
@@ -50,7 +51,11 @@ while being read, or writable by the group or everyone.
 
 A primary is the agent Pi runs in the operator's conversation. Harmony
 currently defines its **permission profile** in the launcher's
-`HARMONY_PERMISSION_RULES` JSON. Set `HARMONY_PRIMARY_AGENT` to a
+`HARMONY_PERMISSION_RULES` JSON. The [Linux launcher](setup.md#use-harmony-by-default-on-linux)
+selects the bundled `harmony` primary by default. Supply
+`~/.pi/harmony/agents/harmony.md` to customize it. A missing override uses
+the bundled definition; an invalid or unsafe override is rejected.
+Set `HARMONY_PRIMARY_AGENT` to a
 primary Markdown ID in the same trusted launcher and open a new Pi session.
 Without this setting, the primary remains Pi's default. For example, with
 an existing launcher policy naming `coordinator`, save the following as
@@ -268,8 +273,9 @@ describes the exact saved scope and how to revoke it.
 
 ## Operator guidance
 
-On Linux, Harmony reads only these optional UTF-8 Markdown files from the
-operator's `~/.pi/harmony/`. They are plain instructions, not frontmatter.
+On Linux, Harmony ships the following UTF-8 Markdown prompts. A file
+with the same name in `~/.pi/harmony/` replaces that prompt, without
+changing the other layers. They are plain instructions, not frontmatter.
 
 | File | Recipient |
 | --- | --- |
@@ -284,7 +290,11 @@ receives its own Markdown definition, which takes precedence over defaults
 within the assigned task. It does not receive the primary prompt, project
 instructions, private goals, or the parent's history.
 
-Each guidance file may contain up to 8 KiB. Missing or empty files add nothing.
+Each guidance file may contain up to 8 KiB. A missing override uses
+the bundled prompt for a selected Harmony primary or an approved secondary.
+An empty local file disables its layer. A Pi launch without a selected
+Harmony primary keeps using local guidance only. Invalid overrides do
+not fall back to bundled prompts.
 The operator must own the files and the containing directories, without group
 or world write access. Guidance files must be regular, single-link files;
 Harmony rejects symlinks in `.pi/harmony` and in the guidance filenames.
@@ -297,7 +307,9 @@ Previously stored Harmony sections are excluded from the outbound prompt. Do
 not put secrets in these files or expect this to erase old session records.
 When an already used instruction layer changes, Pi displays a short entry in
 the chat naming the layer. This entry contains no instructions and is not
-sent to the model. Invalid guidance is omitted with a local warning.
+sent to the model. Invalid guidance stops a selected Harmony primary
+before dispatch; plain Pi without a selected Harmony primary warns and
+omits invalid guidance.
 If another Pi extension supplies a complete replacement system prompt,
 Harmony does not claim that its guidance was sent. A selected Harmony
 primary refuses to run under that replacement. For a secondary, invalid
@@ -306,6 +318,8 @@ shows the exact guidance and its recipient; changing the approved guidance
 invalidates that job instead of substituting new instructions.
 
 ## Model and generation settings
+
+### Primary
 
 A primary may add these optional fields after its permission profile, if
 present. The launcher still selects the agent and its permission policy.
@@ -357,8 +371,29 @@ registry instead of resolving an OpenCode variant. Harmony shares OpenCode's
 final-answer step, but omits tool declarations in that request rather than
 sending a provider-specific tool choice.
 
-Secondary generation settings are not yet accepted: a secondary still uses
-its dedicated provider, configured model, and existing six-call safety limit.
+### Secondary
+
+A described secondary can use the same field names, after any permission
+profile and denials. It still runs through the dedicated endpoint and
+credential selected by the trusted launcher, not through Pi's current model
+or login. See [secondary generation settings](secondary.md#configure-model-and-generation-settings)
+for compatible registry models, the six-call ceiling, and approval details.
+
+### Verified behavior in Pi
+
+The combined offline Pi fixture runs an approved secondary job under a
+named primary with a temporary model override. It verifies the effective
+model and sampling for both roles, a denied snapshot, an operator question,
+and a final primary request with no tools at its step limit. It also runs
+a legacy secondary without generation settings and checks that its
+launcher model and provider defaults are unchanged. Private goal text
+stays out of both providers' requests and the saved Pi transcript.
+
+After reopening the session, the same primary can continue with its
+native model when the override is absent. A different primary cannot
+reuse that history. Secondary jobs are in memory: reopening Pi does not
+resume a job that was still pending. It must be delegated and approved
+again before any provider call.
 
 Scheduled checks and brokered application of secondary proposals are
 separate roadmap items. No new permission IDs in this section are accepted.
