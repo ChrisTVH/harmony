@@ -39,6 +39,7 @@ Send one approved query with the configured provider selection.
 | --- | --- | --- | --- | --- |
 | `query` | string | yes | — | Search text trimmed to 1–2,000 UTF-8 bytes. |
 | `provider` | string | no | launch selection | Explicit `firecrawl` or `tinyfish`; must be available and disables fallback. Pi does not expose this parameter. |
+| `reviewed_providers` | array of provider IDs | no | no additional restriction | Non-empty allowlist of distinct IDs. No provider outside this list receives the query. |
 
 ```jsonl
 {"id":"search","version":1,"operation":"websearch.query","params":{"query":"Rust standard library release notes"}}
@@ -56,7 +57,11 @@ included in provider errors.
 ## Pi review
 
 `harmony_websearch` shows the exact trimmed query and possible providers.
-It waits for an explicit decision while the turn remains live. The network
+It waits for an explicit decision while the turn remains live and passes the
+reviewed provider IDs to Harmony. If availability changes, Harmony searches
+only within the reviewed list or fails without sending the query. Older
+Harmony binaries reject this additional field instead of dispatching.
+The network
 time limit starts after approval; Pi allows up to 14 seconds for the search
 call. The query may be retained in Pi history, so do not include secrets.
 Results are marked as untrusted evidence. See [permissions](permissions.md).

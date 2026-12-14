@@ -30,7 +30,7 @@ impl ErrorKind {
             ),
             Self::InvalidRequest => (
                 "invalid_request",
-                "Expected a non-empty search query of at most 2000 UTF-8 bytes and an optional provider ID.",
+                "Expected a non-empty search query of at most 2000 UTF-8 bytes and valid optional provider selection.",
             ),
             Self::ProviderNotAvailable => (
                 "provider_not_available",

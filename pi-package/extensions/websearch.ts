@@ -34,7 +34,7 @@ Query: ${quoted}`, "Send this query", signal, { action: "web.search", resources:
 			}
 			const result = parseSearchResult(await request("websearch.query", ctx.cwd, signal, {
 				id,
-				params: { query: exact },
+				params: { query: exact, reviewed_providers: available },
 				timeoutMs: 14_000,
 			}), available);
 			const hits = result.results.map(hit => {

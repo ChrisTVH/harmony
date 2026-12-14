@@ -198,3 +198,51 @@ fn unicode_boundary_and_total_deadline_are_checked_before_dispatch() {
     );
     assert_eq!(called(&search), [ProviderId::Firecrawl]);
 }
+
+#[test]
+fn reviewed_providers_bound_dispatch_and_fallback() {
+    let mut search = search_fixture("auto", Some("tinyfish,firecrawl"), vec![Ok(vec![])]);
+    let reviewed = Some(json!({"query":"rust","reviewed_providers":["firecrawl"]}));
+    assert_eq!(
+        search.query(reviewed.clone()).unwrap().provider,
+        ProviderId::Firecrawl
+    );
+    assert_eq!(called(&search), [ProviderId::Firecrawl]);
+
+    let mut search = search_fixture("tinyfish", None, vec![]);
+    assert_eq!(
+        search.query(reviewed).err().unwrap().kind,
+        ErrorKind::ProviderNotAvailable
+    );
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!(["unknown"]),
+        json!(["tinyfish", "tinyfish"]),
+    ] {
+        assert_eq!(
+            search
+                .query(Some(json!({"query":"rust","reviewed_providers":invalid})))
+                .err()
+                .unwrap()
+                .kind,
+            ErrorKind::InvalidRequest
+        );
+    }
+    assert!(called(&search).is_empty());
+
+    let mut search = search_fixture(
+        "auto",
+        None,
+        vec![Err(ErrorKind::RateLimited.into()), Ok(vec![])],
+    );
+    let reviewed = Some(json!({"query":"rust","reviewed_providers":["firecrawl","tinyfish"]}));
+    assert_eq!(
+        search.query(reviewed).unwrap().provider,
+        ProviderId::Tinyfish
+    );
+    assert_eq!(
+        called(&search),
+        [ProviderId::Firecrawl, ProviderId::Tinyfish]
+    );
+}

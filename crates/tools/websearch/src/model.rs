@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderId {
     Firecrawl,
@@ -29,6 +29,14 @@ pub struct ProviderInfo {
 pub(crate) struct Query {
     pub(crate) query: String,
     pub(crate) provider: Option<String>,
+    #[serde(default, deserialize_with = "reviewed_providers")]
+    pub(crate) reviewed_providers: Option<Vec<ProviderId>>,
+}
+
+fn reviewed_providers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<ProviderId>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 #[derive(Serialize)]

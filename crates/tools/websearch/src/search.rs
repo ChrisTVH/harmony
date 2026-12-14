@@ -77,10 +77,24 @@ impl<P: Provider> Search<P> {
             (None, Mode::Fixed(id)) => (false, vec![*id]),
             (None, Mode::Auto(order)) => (true, order.clone()),
         };
+        if params.reviewed_providers.as_ref().is_some_and(|ids| {
+            ids.is_empty() || ids.len() > 2 || (ids.len() == 2 && ids[0] == ids[1])
+        }) {
+            return Err(ErrorKind::InvalidRequest.into());
+        }
         let candidates: Vec<_> = candidates
             .into_iter()
             .filter(|id| self.settings.state(*id) == "available")
+            .filter(|id| {
+                params
+                    .reviewed_providers
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(id))
+            })
             .collect();
+        if params.reviewed_providers.is_some() && candidates.is_empty() {
+            return Err(ErrorKind::ProviderNotAvailable.into());
+        }
         let mut retry_after_seconds = None;
         if !automatic && candidates.is_empty() {
             return Err(ErrorKind::ProviderNotAvailable.into());
