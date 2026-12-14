@@ -5,7 +5,8 @@ import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { anchored, readOperatorFile, withOperatorDirectory } from "../agents/operator-files.ts";
-import { requireLinearBranch, verifyPrimaryJournal } from "./primary-journal.ts";
+import { verifyPrimaryJournal } from "../agents/session-journal.ts";
+import { requireLinearBranch } from "./primary-journal.ts";
 
 export const SecondarySessionId = Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])" });
 export const SecondarySessionTitle = Type.String({ minLength: 1, maxLength: 80 });
