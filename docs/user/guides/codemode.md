@@ -16,13 +16,20 @@ package without the Harmony launcher, set `HARMONY_CODEMODE=1` explicitly.
 This default does not add policy rules, use saved approvals, or enable the
 optional modes below.
 
-Inside a script, use `api()` or `describeTool(name)` for the exact available
-signatures. `Promise.all` composes independent calls; return only the result
-needed by the primary. The catalogue can include `harmony_script_read`,
-`harmony_script_list`, `harmony_find`, `harmony_grep`, `harmony_status`, and
-`harmony_check_patch_syntax`, subject to the active policy. A parser check
-does not apply a patch. A file that requires approval must be read through
-the ordinary top-level interaction, not from a script.
+`api(name)` and `describeTool(name)` return signature text, not evidence.
+Once you have the signature, call the tool through `tools` and return its result:
+
+```js
+const page = await tools.harmony_script_read({ path: "README.md" });
+return page;
+```
+
+Use `harmony_script_list` to list a directory and `harmony_find` to search by
+filename. Top-level `harmony_read` and `harmony_ls` are not callable inside
+scripts. If an independent call might fail, use `Promise.allSettled` so the
+successful results are still available. The catalogue is scoped by policy;
+syntax checks do not apply patches. A read that requires review must use the
+ordinary top-level interaction, not a script.
 
 ## Review one web operation
 
