@@ -1,6 +1,7 @@
 import { backendRules, rulesWithoutSavedGrants } from "../codemode/authority.ts";
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
+import { startAuthorityBroker } from "../secret/broker.ts";
 
 import { decodeResponse, encodeRequest, MAX_LINE_BYTES, RESPONSE_TOO_LARGE, responseError } from "./frame.ts";
 export { HarmonyError } from "./frame.ts";
@@ -22,13 +23,18 @@ export function request(operation: string, cwd: string, signal?: AbortSignal, op
 	return exchange(operation, cwd, signal, options, "tool");
 }
 
+export function requestSecretAuthority(operation: "capabilities" | "permissions.check", cwd: string,
+	signal?: AbortSignal, params?: unknown): Promise<unknown> {
+	return exchange(operation, cwd, signal, { params }, "secret-authority");
+}
+
 export function requestLocalGoal(operation: "goal" | "goal.scope", params: unknown, cwd: string, signal?: AbortSignal,
 	mutate = false): Promise<unknown> {
 	return exchange(operation, cwd, signal, mutate ? { lifecycle: "mutation", params } : { params }, "goal");
 }
 
 function exchange(operation: string, cwd: string, signal: AbortSignal | undefined,
-	options: RequestOptions, channel: "tool" | "goal"): Promise<unknown> {
+	options: RequestOptions, channel: "tool" | "goal" | "secret-authority"): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		const id = options.id ?? "harmony-pi";
 		if (signal?.aborted) {
@@ -50,20 +56,23 @@ function exchange(operation: string, cwd: string, signal: AbortSignal | undefine
 			reject(new Error("Scoped discovery requires an absolute HARMONY_BIN."));
 			return;
 		}
-		const child = spawn(binary || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
-			cwd: discovery ? "/" : cwd,
-			env: { ...(!discovery && process.env),
-				...(discovery && { HOME: discovery.home, HARMONY_READ_ROOT: discovery.path, HARMONY_REQUIRE_READ_ROOT: "1" }),
-				HARMONY_DISCOVERY_SCOPE: discovery ? JSON.stringify({
-					cwd: discovery.cwd, dev: discovery.dev, ino: discovery.ino, cwd_dev: discovery.cwd_dev, cwd_ino: discovery.cwd_ino,
-				}) : undefined,
-				HARMONY_PERMISSION_RULES: discovery ? rulesWithoutSavedGrants(process.env.HARMONY_PERMISSION_RULES) :
-					backendRules(process.env.HARMONY_PERMISSION_RULES), HARMONY_SECONDARY_TOKEN: undefined,
-				HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0",
-			},
-			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),
-			stdio: ["pipe", "pipe", "ignore"],
-		});
+		const active = deadline && (signal ? AbortSignal.any([signal, deadline]) : deadline);
+		const child = channel === "secret-authority" ?
+			startAuthorityBroker(cwd, backendRules(process.env.HARMONY_PERMISSION_RULES), active) :
+			spawn(binary || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
+				cwd: discovery ? "/" : cwd,
+				env: { ...(!discovery && process.env),
+					...(discovery && { HOME: discovery.home, HARMONY_READ_ROOT: discovery.path, HARMONY_REQUIRE_READ_ROOT: "1" }),
+					HARMONY_DISCOVERY_SCOPE: discovery ? JSON.stringify({
+						cwd: discovery.cwd, dev: discovery.dev, ino: discovery.ino, cwd_dev: discovery.cwd_dev, cwd_ino: discovery.cwd_ino,
+					}) : undefined,
+					HARMONY_PERMISSION_RULES: discovery ? rulesWithoutSavedGrants(process.env.HARMONY_PERMISSION_RULES) :
+						backendRules(process.env.HARMONY_PERMISSION_RULES), HARMONY_SECONDARY_TOKEN: undefined,
+					HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0",
+				},
+				...(active && { signal: active, killSignal: "SIGKILL" as const }),
+				stdio: ["pipe", "pipe", "ignore"],
+			});
 		const chunks: Buffer[] = [];
 		let bytes = 0;
 		child.stdout.on("data", (chunk: Buffer) => {

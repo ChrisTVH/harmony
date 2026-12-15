@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { httpRegistry } from "./http-fixtures.ts";
+import { harmonyBin, piCli } from "../../fixtures/paths.ts";
+
+for (const mode of ["single", "batch", "unconfirmed", "sudo", "approval", "recovery"] as const) {
+const batchMode = mode === "batch" || mode === "unconfirmed";
+test.skipIf(!piCli || process.platform !== "linux")(
+	mode === "approval" ? "Secret can reuse approval with new text, but not new settings or after reload" :
+	mode === "recovery" ? "Secret explains rejected sibling calls and reports HTTP 204 without retries" :
+	mode === "sudo" ? "Secret verifies local sudo approval and sends the password only to the private consumer" :
+	mode === "unconfirmed" ? "Secret reports completed steps when a later request has an unknown outcome" :
+		batchMode ? "Pi runs a model-drafted Secret batch with ordered output references" : "Pi remembers a key privately across turns and asks again after forgetting it", async () => {
+	assert.ok(piCli);
+	const home = await mkdtemp(join(tmpdir(), "harmony-secret-api-"));
+	const sessions = join(home, "sessions");
+	const broker = join(home, "broker.mjs");
+	const wrapper = join(home, "harmony");
+	const apiKey = "api-fixture-" + randomBytes(18).toString("hex");
+	const digest = createHash("sha256").update(apiKey).digest("hex");
+	const args = mode === "sudo" ? { consumer: "sudo-processes" } : batchMode ? { consumer: "api-batch", batch: {
+		profiles: [{ id: "translations", binding: "text-service", label: "Translation draft" }],
+		steps: [
+			{ id: "spanish", profile: "translations", operation: "translate", values: { text: ["Hello"], target_lang: "ES" } },
+			{ id: "second", profile: "translations", operation: "translate", values: { text: { from: "spanish", field: "translations" }, target_lang: "EN" } },
+		],
+	} } : { consumer: "api-request", apiTarget: "text-service", apiBody: JSON.stringify({ text: ["Hello"], target_lang: "ES" }) };
+	const quote = (str: string): string => "'" + str.replaceAll("'", "'\\''") + "'";
+	await writeFile(broker, [
+		'import assert from "node:assert/strict";',
+		'import { createHash } from "node:crypto";',
+		mode === "sudo" ? 'assert.deepEqual(process.argv.slice(2), []);' :
+			'assert.equal(JSON.parse(process.argv[2]).url, "https://translate.example.invalid/v1/translate");',
+		'assert.deepEqual(Object.keys(process.env), []);',
+		'const input = Buffer.concat(await Array.fromAsync(process.stdin));',
+		mode === "sudo" ? 'assert.equal(createHash("sha256").update(input).digest("hex"), ' + JSON.stringify(digest) + '); process.stdout.write(JSON.stringify({status:"local-processes",output:"1 0 root Ss init",truncated:false}) + "\\n"); process.exit(0);' : '',
+		'const end = 4 + input.readUInt32BE();',
+		'const request = JSON.parse(input.subarray(4, end));',
+		'assert.equal(request.target, "text-service");',
+		'if (request.body.target_lang === "EN") assert.deepEqual(request.body, {text:["Hola"],target_lang:"EN"});',
+		mode === "approval" ?
+			'else assert.ok(["Hello","New text"].includes(request.body.text[0]) && request.body.target_lang === "ES");' :
+			'else assert.deepEqual(request.body, {text:["Hello"],target_lang:"ES"});',
+		'assert.equal(createHash("sha256").update(input.subarray(end)).digest("hex"), ' + JSON.stringify(digest) + ');',
+		mode === "unconfirmed" ? 'if (request.body.target_lang === "EN") process.exit(17);' : '',
+		mode === "recovery" ? 'process.stdout.write(JSON.stringify({status:"http-success-no-output",code:204}) + "\\n"); process.exit(0);' : '',
+		'process.stdout.write(JSON.stringify({ status:"ok",code:200,field:"translations",values:request.body.target_lang === "EN" ? ["Hello again"] : request.body.text[0] === "New text" ? ["Texto nuevo"] : ["Hola"] }) + "\\n");',
+	].join("\n"));
+	await writeFile(wrapper, [
+		"#!/bin/sh",
+		'[ "$1" = --operator-secret-api ] || [ "$1" = --operator-secret-sudo-processes ] || exec ' + quote(harmonyBin) + ' "$@"',
+		'shift',
+		'exec /usr/bin/env -i ' + quote(process.execPath) + " " + quote(broker) + ' "$@"',
+	].join("\n"), { mode: 0o700 });
+	let requests = 0;
+	let fault: unknown;
+	const provider = createServer(async (req, res) => {
+		try {
+			const body = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
+			assert.ok(!body.includes(apiKey), "Credential reached the model.");
+			const step = requests++;
+			assert.ok(step < (mode === "approval" ? 8 : 6));
+			if (mode === "recovery") {
+				if (step === 1) assert.ok(body.includes("use one api-batch") && body.includes("No calls ran."));
+				if (step === 3) assert.ok(body.includes("HTTP 204 (success)") && body.includes("Do not repeat"));
+			} else if (step === 1 || step === 3) assert.ok(body.includes(mode === "sudo" ? "1 0 root Ss init" : mode === "approval" && step === 3 ? "Texto nuevo" : "Hola"));
+			if (batchMode && step === 1) {
+				if (mode === "unconfirmed") {
+					assert.ok(body.includes("step-unconfirmed") && body.includes("may have been sent"));
+				} else assert.ok(body.includes("Hello again"));
+			}
+			if (step === (mode === "approval" ? 7 : 5)) assert.ok(body.includes("No key was sent."));
+			if (mode === "approval" && step === 5) assert.ok(body.includes("No key was requested or sent."));
+			const requestArgs = mode === "approval" && (step === 2 || step === 4) ?
+				{ ...args, apiBody: JSON.stringify({ text: ["New text"], target_lang: step === 2 ? "ES" : "FR" }) } : args;
+			const event = (delta: object, finish_reason: string | null): string => "data: " +
+				JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
+					choices: [{ index: 0, delta, finish_reason }] }) + "\n\n";
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			const toolCalls = Array.from({ length: mode === "recovery" && step === 0 ? 2 : 1 }, (_, index) =>
+				({ index, id: "api" + index, type: "function", function: { name: "harmony_secret", arguments: JSON.stringify(requestArgs) } }));
+			res.end((step % 2 === 0 ? event({ role: "assistant", tool_calls: toolCalls }, null) +
+				event({}, "tool_calls") : event({ role: "assistant", content: "HOLA_DONE_" + step }, "stop")) + "data: [DONE]\n\n");
+		} catch (error) { fault = error; res.writeHead(500).end(); }
+	});
+	await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+	const addr = provider.address();
+	assert.ok(addr && typeof addr === "object");
+	let screen = "";
+	await using terminal = new Bun.Terminal({ cols: batchMode ? 52 : 110, rows: batchMode ? 16 : 28, data(_, bytes) { screen += Buffer.from(bytes).toString("utf8"); } });
+	const child = Bun.spawn([process.execPath, piCli, "--agent-dir", join(home, "agent"), "--session-dir", sessions,
+		"--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates",
+		"-e", fileURLToPath(new URL("./probe-pi.ts", import.meta.url)), "--provider", "harmony-secret-fixture", "--model", "fixture"], {
+		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color",
+			HARMONY_BIN: wrapper, HARMONY_SECRET_BROKER_SHA256: createHash("sha256").update(await readFile(wrapper)).digest("hex"), HARMONY_SECRET_API: "1", HARMONY_SECRET_HTTP_PROFILES: httpRegistry, HARMONY_SECRET_LOCAL_SUDO: "1", HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:" + addr.port + "/v1",
+			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "secret.api",
+				resource: "text-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.sudo", resource: "local::process-list", effect: "ask" }] }),
+		},
+	});
+	async function until(marker: string, timeout = 8000, from = 0): Promise<void> {
+		const deadline = Date.now() + timeout;
+		while (!screen.includes(marker, from) && Date.now() < deadline) {
+			if (fault) throw fault;
+			await Bun.sleep(25);
+		}
+		assert.ok(screen.includes(marker, from), marker + " · " + JSON.stringify(screen.slice(-1500).replaceAll(apiKey, "[fixture]")));
+	}
+	async function approveApiReview(from: number): Promise<void> {
+		for (let page = 0; page < 8; page++) {
+			const deadline = Date.now() + 8000;
+			while (Date.now() < deadline) {
+				if (screen.includes("This session", from)) {
+					terminal.write("a");
+					return;
+				}
+				if (screen.includes("Enter  Next", from)) break;
+				await Bun.sleep(25);
+			}
+			assert.ok(screen.includes("Enter  Next", from), "Review navigation did not render.");
+			from = screen.length;
+			terminal.write("\r");
+		}
+		assert.fail("API review exceeded the expected number of pages.");
+	}
+	try {
+		await until("HARMONY_SECRET_TEST_READY", 25_000);
+		await Bun.sleep(200);
+		if (mode === "sudo") {
+			terminal.write("List processes on this computer with sudo.\r");
+			await until("Approve diagnostic");
+			assert.ok(screen.includes("This computer (not SSH)") && screen.includes("/usr/bin/ps"));
+			assert.ok(!screen.includes("Type or paste your local password"));
+			terminal.write("a");
+			await until("Type or paste your local password");
+			terminal.write("\x1b[200~" + apiKey + "\x1b[201~");
+			await until("•".repeat(apiKey.length));
+			terminal.write("\r");
+			await until("HOLA_DONE_1");
+			assert.equal(requests, 2);
+			assert.ok(!screen.includes(apiKey));
+			for await (const file of new Bun.Glob("**/*").scan({ cwd: home, dot: true, onlyFiles: true })) {
+				assert.ok(!(await readFile(join(home, file))).includes(apiKey), "Credential persisted in " + file);
+			}
+			return;
+		}
+		if (mode === "recovery") {
+			terminal.write("Translate two fragments.\r");
+			await until("HOLA_DONE_1");
+			assert.ok(!screen.includes("Type or paste API key"));
+			const accepted = screen.length;
+			terminal.write("Now submit one request.\r");
+			await until("This session", 8000, accepted);
+			terminal.write("a");
+			await until("Type or paste API key", 8000, accepted);
+			terminal.write("\x1b[200~" + apiKey + "\x1b[201~");
+			await until("•".repeat(apiKey.length), 8000, accepted);
+			terminal.write("\r");
+			await until("HOLA_DONE_3", 8000, accepted);
+			assert.equal(requests, 4);
+			assert.ok(!screen.includes("Remember this key", accepted));
+			assert.ok(!screen.includes(apiKey));
+			return;
+		}
+		terminal.write("Translate Hello to Spanish.\r");
+		if (batchMode) {
+			await until("Review Secret batch?");
+			assert.ok(screen.includes("Page 1/2"));
+			terminal.write("a");
+			await Bun.sleep(150);
+			assert.ok(!screen.includes("Send this API request?"), "An unread page was approved.");
+			terminal.write("\r");
+			await until("Page 2/2");
+			assert.ok(screen.includes("Reads translations from spanish"));
+			terminal.write("a");
+		}
+		await until("Send this API request?");
+		const reviewStart = screen.lastIndexOf("Send this API request?");
+		assert.ok(screen.includes("translate.example.invalid/v1/translate") && screen.includes("target_lang"));
+		assert.ok(!screen.includes("Type or paste API key"));
+		if (mode === "approval") {
+			await until("This session");
+			assert.ok(screen.includes("only text may change"));
+		}
+		if (batchMode) await approveApiReview(reviewStart);
+		else terminal.write(mode === "approval" ? "s" : "a");
+		await until("Type or paste API key");
+		terminal.write("\x1b[200~" + apiKey + "\x1b[201~");
+		await until("•".repeat(batchMode ? 12 : apiKey.length));
+		terminal.write("\r");
+		await until("Remember this key for 10 minutes?");
+		const after = screen.length;
+		terminal.write("a");
+		if (batchMode) {
+			await until("Use the key remembered", 8000, after);
+			assert.ok(screen.includes("Hola", after));
+			await approveApiReview(after);
+			await until("HOLA_DONE_1");
+			assert.ok(!screen.includes("Type or paste API key", after));
+			assert.equal(requests, 2);
+			assert.ok(!screen.includes(apiKey));
+			for await (const file of new Bun.Glob("**/*").scan({ cwd: home, dot: true, onlyFiles: true })) {
+				assert.ok(!(await readFile(join(home, file))).includes(apiKey), "Credential persisted in " + file);
+			}
+			return;
+		}
+		await until("HOLA_DONE_1");
+		await Bun.sleep(200);
+		const second = screen.length;
+		terminal.write(mode === "approval" ? "Translate New text.\r" : "Translate Hello again.\r");
+		if (mode !== "approval") {
+			await until("Use the key remembered", 8000, second);
+			terminal.write("a");
+		}
+		await until("HOLA_DONE_3");
+		assert.ok(!screen.includes("Type or paste API key", second));
+		if (mode === "approval") {
+			assert.ok(!screen.includes("Send this API request?", second));
+			await Bun.sleep(250);
+			const different = screen.length;
+			terminal.write("Translate New text to French.\r");
+			await until("Send this API request?", 8000, different);
+			await until("Use the key remembered", 8000, different);
+			terminal.write("\x1b");
+			await until("HOLA_DONE_5");
+		}
+		await Bun.sleep(mode === "approval" ? 600 : 200);
+		const reload = screen.length;
+		terminal.write(mode === "approval" ? "/reload\r" : "/harmony api forget\r");
+		await until(mode === "approval" ? "Reloaded keybindings" : "Remembered API key forgotten.", 30_000, reload);
+		await Bun.sleep(250);
+		const third = screen.length;
+		terminal.write("Translate after forgetting the key.\r");
+		await until("Send this API request?", 8000, third);
+		terminal.write("a");
+		await until("Type or paste API key", 8000, third);
+		terminal.write("\x1b");
+		await until(mode === "approval" ? "HOLA_DONE_7" : "HOLA_DONE_5");
+		assert.equal(requests, mode === "approval" ? 8 : 6);
+		assert.ok(!screen.includes(apiKey), "Credential appeared on screen.");
+		const histories = (await readdir(sessions)).filter(file => file.endsWith(".jsonl"));
+		assert.equal(histories.length, 1);
+		for await (const file of new Bun.Glob("**/*").scan({ cwd: home, dot: true, onlyFiles: true })) {
+			assert.ok(!(await readFile(join(home, file))).includes(apiKey), "Credential persisted in " + file);
+		}
+	} finally {
+		child.kill("SIGKILL");
+		await child.exited;
+		const closed = once(provider, "close");
+		provider.close();
+		provider.closeAllConnections();
+		await closed;
+		await rm(home, { recursive: true, force: true });
+	}
+}, 55_000);
+}

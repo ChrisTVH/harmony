@@ -7,14 +7,17 @@ import { CODE_TOOL, requiresScriptParent } from "../src/codemode/policy.ts";
 import { registerPrimaryProfile } from "../src/permissions/primary.ts";
 import { permissionCommands } from "../src/permissions/operator.ts";
 import { hasPolicyEnforcement } from "../src/permissions/schema.ts";
-import { request } from "../src/transport/request.ts";
+import { request, requestSecretAuthority } from "../src/transport/request.ts";
 import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
 import { registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
 
 import { ORCHESTRATION_TOOL, SOLITARY_CALL_REQUIRED } from "../src/orchestration/contract.ts";
 
+import { SECRET_TOOL, SECRET_SOLITARY_CALL_REQUIRED } from "../src/secret/contract.ts";
+
 const guarded = new Set([
+	SECRET_TOOL,
 	ORCHESTRATION_TOOL,
 	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
 	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
@@ -29,11 +32,13 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 	const primary = registerPrimaryProfile(pi);
 	usePolicy?.(primary.permits);
 	let mixed = new Set<string>();
+	let mixedSecret = false;
 	let checkedBinary: string | undefined;
-	pi.on("turn_start", () => { mixed = new Set(); });
+	pi.on("turn_start", () => { mixed = new Set(); mixedSecret = false; });
 	pi.on("message_end", ({ message }) => {
 		if (message.role !== "assistant") return;
 		const tools = message.content.filter(part => part.type === "toolCall");
+		mixedSecret = tools.length > 1 && tools.some(tool => tool.name === SECRET_TOOL);
 		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name)) ? tools.map(tool => tool.id) : []);
 	});
 	pi.on("tool_call", async (event, ctx) => {
@@ -46,17 +51,20 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName) &&
 			!allowsMediatedWeb(ctx.sessionManager, event.parentToolCallId, event.toolName) &&
 			!allowsMediatedPatch(ctx.sessionManager, event.parentToolCallId, event.toolName))) {
-			return { block: true, reason: SOLITARY_CALL_REQUIRED };
+			return { block: true, reason: event.toolName === SECRET_TOOL || (mixed.has(event.toolCallId) && mixedSecret) ?
+				SECRET_SOLITARY_CALL_REQUIRED : SOLITARY_CALL_REQUIRED };
 		}
 		if (process.env.HARMONY_PERMISSION_RULES !== undefined && event.toolName.startsWith("harmony_")) {
 			const binary = process.env.HARMONY_BIN || "harmony";
-			if (checkedBinary !== binary) {
+			const secret = event.toolName === SECRET_TOOL;
+			if (secret || checkedBinary !== binary) {
 				try {
-					const caps = await request("capabilities", ctx.cwd, ctx.signal);
+					const caps = secret ? await requestSecretAuthority("capabilities", ctx.cwd, ctx.signal) :
+						await request("capabilities", ctx.cwd, ctx.signal);
 					if (!hasPolicyEnforcement(caps)) {
 						return { block: true, terminate: true, reason: "Harmony binary cannot enforce the configured policy. Set HARMONY_BIN to a matching build." };
 					}
-					checkedBinary = binary;
+					if (!secret) checkedBinary = binary;
 				} catch {
 					return { block: true, terminate: true, reason: "Could not verify Harmony backend policy support; no tool was executed." };
 				}

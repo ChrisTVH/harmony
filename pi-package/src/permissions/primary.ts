@@ -10,13 +10,14 @@ import { Value } from "typebox/value";
 import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-context.ts";
 import { request } from "../transport/request.ts";
 
+import { SECRET_TOOL } from "../secret/contract.ts";
 import { ORCHESTRATION_TOOL } from "../orchestration/contract.ts";
 
 const Action = Type.Union([
 	Type.Literal("skill"), Type.Literal("external_directory"),
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
 	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("plan.read"), Type.Literal("plan.write"),
-	Type.Literal("question"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
+	Type.Literal("question"), Type.Literal("secret.probe"), Type.Literal("secret.sudo"), Type.Literal("secret.api"), Type.Literal("secret.ssh"), Type.Literal("secret.ssh.command"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
 	Type.Literal("patch.apply"), Type.Literal("terminal.exec"), Type.Literal("terminal.observe"),
 	Type.Literal("terminal.input"), Type.Literal("terminal.cancel"), Type.Literal("web.fetch"), Type.Literal("web.search"),
 ]);
@@ -51,6 +52,7 @@ const tools = new Map<string, ToolRequirement>([
 	["harmony_webfetch", { all: ["web.fetch"] }],
 	["harmony_plan", { all: ["plan.read"] }],
 	["harmony_ask_question", { all: ["question"] }],
+	[SECRET_TOOL, { all: [], any: ["secret.probe", "secret.ssh", "secret.api", "secret.sudo"] }],
 ]);
 
 export function parsePrimaryCatalogue(value: unknown): Catalogue {

@@ -9,6 +9,7 @@ import patch from "./extensions/patch.ts";
 import { planCommands } from "./extensions/plan.ts";
 import question from "./extensions/question.ts";
 import read from "./extensions/read.ts";
+import { registerSecret } from "./extensions/secret.ts";
 import secondary from "./extensions/secondary.ts";
 import status from "./extensions/status.ts";
 import { registerTerminal } from "./extensions/terminal.ts";
@@ -30,6 +31,7 @@ export default function (pi: ExtensionAPI): void {
 	patch(broker.host);
 	const plan = planCommands(pi);
 	question(pi);
+	const ssh = registerSecret(pi);
 	read(broker.host);
 	secondary(pi);
 	status(broker.host);
@@ -38,5 +40,5 @@ export default function (pi: ExtensionAPI): void {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal, ...code, ...orchestration]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal, ...code, ...orchestration, ...ssh]);
 }

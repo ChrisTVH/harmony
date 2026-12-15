@@ -71,3 +71,9 @@ import "./integration/codemode/patch-wire.ts";
 import "./integration/codemode/terminal-wire.ts";
 import "./integration/codemode/secondary-wire.ts";
 import "./integration/codemode/composition-wire.ts";
+
+import "./integration/secret/probe.ts";
+import "./integration/secret/commands.ts";
+import "./integration/secret/api.ts";
+import "./integration/secret/api-batch.ts";
+import "./integration/secret/review-fixes.ts";
