@@ -373,7 +373,49 @@ authorized source for metadata but do not reread its text. The exact model route
 output once, and Pi's journal stores only a withheld receipt. This does not
 prevent a model from repeating a name in its own response.
 
-The separate foreground web pilot does not provide reconnectable network
-jobs. General job handoff, writes, and agent/model orchestration remain
-pending. Lexical REPL cells still restore only idle checkpoints, and data
-cells retain explicit JSON values.
+## Recovery after an interrupted effect
+
+OpenCode separates
+repeatable calls from durable calls that reconnect to previously started
+work. Its background job keeps the same ID and completion notice across a
+supported handoff. Harmony already distinguishes a recorded job status from
+a read-only continuation with a verified receipt. Keep those contracts
+separate: a job ID is not a permission, a receipt is not a live connection,
+and an interrupted effect is not proof that nothing happened.
+
+| Operation | What reopening can know | Decision |
+| --- | --- | --- |
+| Web search or fetch | A request may have reached the provider even if its response was lost. A batch may have sent only some approved items. | Do not retry, send unsent items, or save response bodies for future delivery. If status receipts are added, report confirmed items and unknown outcomes separately. |
+| Apply Patch | The write may have succeeded fully or partly before Pi received its result. A preview or a matching file does not establish what wrote it. | Recover only a confirmed status or report that the outcome is unknown. Inspection and any retry are separate operations; a new mutation needs a fresh preview and approval. |
+| Isolated Terminal | The supervisor and its process belong to the private connection. A recorded session identifier does not keep that connection alive. | Do not reconnect by PID, preserve the process across a restart, or re-run its command. Keep the current foreground, connection-scoped behavior. |
+| Other effects, including delegation and model requests | Dispatch may share data, consume resources, or create independent work. | Evaluate each operation under the effective branch authority before adding it. Do not pass effect approval through a general checkpoint. |
+
+### Inspect a saved Patch status
+
+To enable the pilot, set `HARMONY_CODEMODE_PATCH_STATUS=1` alongside the
+existing Code Mode and Patch opt-ins. It requires a saved Pi session in a
+private directory (0700). After reopening, use
+`/harmony codemode patch-status` to show up to 16 receipts from the current
+branch. This is an operator command; it does not invoke a tool or contact a
+model.
+
+After approval and before dispatch, Harmony durably records an intent. If
+that record cannot be verified, the pilot does not start the write. It records
+a final status only after Rust reports **applied**, **stale**, or **partial
+write**. An intent without a verified final receipt is **outcome unknown**,
+even if the write did not start or actually finished. When the live result
+is confirmed but the receipt cannot be verified, Pi warns separately.
+Inspect the workspace
+before requesting a fresh preview and approval; reopening never repeats a
+mutation.
+
+The receipt contains only an opaque ID, scope digest, and status. No patch
+text, diff, paths, or approval token are copied into it. The original
+proposal is still part of Pi's normal tool-call history. The command checks
+the saved journal, active branch, project, profile, and physical model
+recipient before showing status. Web and Terminal do not use this pilot.
+
+The comparison is based on the OpenCode checkout at d98c6c183c, notably
+packages/core/src/codemode/job.ts and packages/core/src/codemode/tool.ts.
+Lexical REPL cells still restore only idle checkpoints, and data cells
+retain explicit JSON values.

@@ -90,7 +90,7 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 				}
 				assertScope(id);
 				signal?.throwIfAborted();
-				mediated?.start();
+				if (mediated) await mediated.start();
 			} catch (error) {
 				if (mediated) return mediated.finish("rejected");
 				throw error;
@@ -99,6 +99,7 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 				details: { status: "applying" as const } });
 			let result: unknown;
 			try {
+				mediated?.check();
 				result = await send("apply_patch", ctx.cwd, signal, { id, lifecycle: "mutation", params: { patchText, approval: review.approval } });
 			} catch (error) {
 				if (mediated) {

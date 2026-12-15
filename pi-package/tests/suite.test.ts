@@ -20,6 +20,7 @@ import "./unit/codemode/native-backend.ts";
 import "./unit/codemode/web-batch-review.ts";
 import "./unit/codemode/jobs.ts";
 import "./unit/codemode/recovery.ts";
+import "./unit/codemode/patch-status.ts";
 import "./unit/codemode/repl.ts";
 import "./unit/codemode/lexical.ts";
 import "./unit/codemode/continuation.ts";

@@ -7,6 +7,7 @@ import { authorizeContinuationDiscovery, continuationDiscoveryDelivery, findWork
 import { mediatedWebDelivery, mediatedWebEnabled, registerMediatedWebDelivery, runMediatedWeb, webProjection } from "../src/codemode/mediated-web.ts";
 import { APPLY_PATCH_TOOL, mediatedPatchEnabled, runMediatedPatch } from "../src/codemode/mediated-patch.ts";
 import { mediatedTerminalEnabled, registerMediatedTerminalDelivery, runMediatedTerminal, TERMINAL_TOOL } from "../src/codemode/mediated-terminal.ts";
+import { openPatchStatusJournal, patchStatusCommand, patchStatusEnabled } from "../src/codemode/patch-status.ts";
 import { runContinuation } from "../src/codemode/continuation.ts";
 import { checkpointNotice } from "../src/codemode/checkpoint.ts";
 import { runLexicalCell } from "../src/codemode/lexical-runtime.ts";
@@ -51,6 +52,7 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 	if (!codeModeEnabled()) return [];
 	const available = (tool: { name: string }): boolean => scriptTool(tool.name) && broker.has(tool.name) && permits(tool.name);
 	const rules = process.env.HARMONY_PERMISSION_RULES;
+	const patchRecovery = mediatedPatchEnabled() && patchStatusEnabled();
 	const continuationEnabled = process.env.HARMONY_CODEMODE_CONTINUATION === "1";
 	if (continuationEnabled) registerContinuationDiscoveryDelivery(pi);
 	registerMediatedWebDelivery(pi);
@@ -134,12 +136,13 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 				});
 			}
 			if (source.patch !== undefined) {
+				const journal = patchRecovery ? openPatchStatusJournal(pi, ctx) : undefined;
 				return runMediatedPatch(ctx, id, source.patch, turn, () => {
 					check();
 					if (!permits(APPLY_PATCH_TOOL) || !ctx.tools.some(tool => tool.name === APPLY_PATCH_TOOL)) {
 						throw new Error("The patch is outside the active primary profile.");
 					}
-				});
+				}, journal);
 			}
 			if (source.web) {
 				if (!model || !ctx.hasUI) throw new Error("Mediated web access requires an interactive operator and a verified model.");
@@ -267,5 +270,9 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			return { content: [{ type: "text", text: JSON.stringify(admission.job) }], details: admission.job };
 		},
 	});
-	return jobCommands(jobs, async ctx => permits(JOB_TOOL) && scope.check(ctx) ? recoverJobs(ctx) : { kind: "unavailable" });
+	const routes = jobCommands(jobs, async ctx => permits(JOB_TOOL) && scope.check(ctx) ? recoverJobs(ctx) : { kind: "unavailable" });
+	if (patchRecovery) routes.push(patchStatusCommand(ctx => {
+		if (!mediatedPatchEnabled() || !permits(APPLY_PATCH_TOOL) || !scope.check(ctx)) throw new Error("Patch status is outside the active scope.");
+	}));
+	return routes;
 }
