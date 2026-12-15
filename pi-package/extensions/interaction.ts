@@ -12,7 +12,7 @@ import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
 import { registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
 
-import { ORCHESTRATION_TOOL } from "../src/orchestration/contract.ts";
+import { ORCHESTRATION_TOOL, SOLITARY_CALL_REQUIRED } from "../src/orchestration/contract.ts";
 
 const guarded = new Set([
 	ORCHESTRATION_TOOL,
@@ -46,7 +46,7 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName) &&
 			!allowsMediatedWeb(ctx.sessionManager, event.parentToolCallId, event.toolName) &&
 			!allowsMediatedPatch(ctx.sessionManager, event.parentToolCallId, event.toolName))) {
-			return { block: true, reason: "Retry the Harmony interaction as a single top-level tool call." };
+			return { block: true, reason: SOLITARY_CALL_REQUIRED };
 		}
 		if (process.env.HARMONY_PERMISSION_RULES !== undefined && event.toolName.startsWith("harmony_")) {
 			const binary = process.env.HARMONY_BIN || "harmony";

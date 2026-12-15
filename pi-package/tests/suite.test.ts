@@ -30,6 +30,7 @@ import "./unit/codemode/checkpoint-files.ts";
 import "./unit/secondary/job.ts";
 import "./unit/orchestration/coordinator.ts";
 import "./unit/orchestration/authority.ts";
+import "./unit/orchestration/delivery.ts";
 import "./unit/orchestration/runner.ts";
 import "./unit/secondary/generation.ts";
 import "./unit/secondary/sessions.ts";

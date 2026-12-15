@@ -109,7 +109,11 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 	pi.registerTool({
 		name: NAME,
 		label: "Harmony Child Primary",
-		description: "Experimental, read-only child assignment in a fresh root. Open with an exact task and configured text files; then list, follow, or stop by ID. A report, if authorized, is returned once. No shell or edits. A configured child may queue a single text-only secondary; follow presents each exact disclosure for operator review.",
+		description: "Experimental, read-only child assignment in a fresh root. Open with an exact task and configured text files; then list, follow, or stop by ID. A report, if authorized, is returned once. No shell or edits. A configured child may queue a single text-only secondary; follow presents each exact disclosure for operator review. Issue one call per assistant tool-call message, even when following independent jobs. Do not batch calls.",
+		promptGuidelines: [
+			"Call harmony_primary_child once per assistant message; never batch it with another tool.",
+			"Each child report is available only on the next model request. Before following another job, summarize only the non-sensitive conclusion you are authorized to retain or present. Never copy raw evidence or a full report into the conversation just to keep it available.",
+		],
 		parameters: OrchestrationArgs,
 		async execute(id, args, signal, _update, ctx) {
 			try {

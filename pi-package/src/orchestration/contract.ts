@@ -5,6 +5,7 @@ import { PermissionProfile } from "../agents/permission-fields.ts";
 import { exactSecondaryPath } from "../secondary/artifact.ts";
 
 export const ORCHESTRATION_TOOL = "harmony_primary_child";
+export const SOLITARY_CALL_REQUIRED = "Retry the Harmony interaction as a single top-level tool call.";
 const FileList = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true });
 const Route = {
 	id: AgentId, profile: PermissionProfile, model: Type.String({ minLength: 1, maxLength: 128 }),

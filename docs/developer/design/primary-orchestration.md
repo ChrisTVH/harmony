@@ -203,11 +203,22 @@ and rechecks authority before sends. A report not projected to the pinned
 root destination is discarded and cannot be replayed. Revocation cannot
 retract bytes already sent to their approved recipient.
 
-## Follow-up gates
+## Verification and rollout
 
-- **10d:** use synthetic providers in Pi to prove normal-mode rejection,
-  independent child progress, exact disclosure, a secondary on each
-  permitted branch, and isolation under cancellation, stale receipts,
-  budget exhaustion and destination change. Enable the mode only after
-  these checks. Keep scheduled wake and cross-project orchestration out
-  of that test and rollout.
+The scoped pilot was verified in Pi with GPT-6 Luna as the real root and
+loopback fixtures playing the child and secondary roles. Luna opened
+both independent assignments before following either. Each branch
+required separate consent for its child input, secondary task, and
+returned secondary report. Luna carried only the approved synthetic
+conclusion from the first turn into the second, then combined the two.
+The fixture checked that neither branch received the other branch's
+snapshot, that the secondary received neither snapshot, and that no
+project file was created or changed.
+
+The automated Pi and Rust checks cover normal-mode exclusion, hierarchy
+depth, named policies, authorization without saved grants, stale owner or
+destination, revocation during the secondary request, and one-time report
+delivery. The depth and non-mutation guarantees apply to the read-only
+pilot, not to a future mode that writes. Unrestricted agents, separately
+configured real downstream models, and scheduled or cross-project work
+are outside this verification. The pilot remains opt-in.
