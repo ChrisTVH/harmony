@@ -13,7 +13,7 @@ import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsT
 import { quotedField as quoted } from "../src/interaction/quote.ts";
 
 import { physicalDestination, recipientLabel, sameDestination, type Destination } from "../src/interaction/delivery.ts";
-import { hasLegacyTerminalOutput, POLICY_CHANGED, RESERVED_OUTPUT, terminalDelivery, transientTerminal } from "../src/terminal/delivery.ts";
+import { registerTerminalHistory, POLICY_CHANGED, RESERVED_OUTPUT, terminalDelivery, transientTerminal } from "../src/terminal/delivery.ts";
 
 import { isTemporaryModelChange } from "../src/agents/model-transition.ts";
 
@@ -42,24 +42,7 @@ const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_WAIT_MS, desc
 export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
 	const mode = process.env.HARMONY_TERMINAL_MODE;
-	pi.on("context", (event, ctx) => {
-		const messages = terminalDelivery.project(event.messages, ctx);
-		if (messages) return { messages };
-	});
-	pi.on("cache_warming_decision", (_event, ctx) => {
-		if (terminalDelivery.used(ctx) || ctx.sessionManager.getBranch().some(
-			entry => entry.type === "message" && hasLegacyTerminalOutput(entry.message),
-		)) return { action: "stop" };
-	});
-	pi.on("session_before_compact", ({ preparation }) => {
-		if (preparation.messagesToSummarize.some(hasLegacyTerminalOutput) ||
-			preparation.turnPrefixMessages.some(hasLegacyTerminalOutput)) return { cancel: true };
-	});
-	pi.on("session_before_tree", ({ preparation }) => {
-		if (preparation.userWantsSummary && preparation.entriesToSummarize.some(
-			entry => entry.type === "message" && hasLegacyTerminalOutput(entry.message),
-		)) return { cancel: true };
-	});
+	registerTerminalHistory(pi);
 	if (process.platform !== "linux" || !configured || !isAbsolute(configured)) return [];
 	const files = mode === "isolated" ? parseTerminalFiles(process.env.HARMONY_TERMINAL_FILES) : undefined;
 	if (mode !== undefined ? files === undefined : process.env.HARMONY_TERMINAL_TRUSTED !== "1") return [];

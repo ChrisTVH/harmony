@@ -7,7 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
 import { Type } from "typebox";
-import { runContinuation } from "../../../src/codemode/continuation.ts";
+import { runContinuation } from "../../../src/codemode/continuations/continuation.ts";
 import { boundedScript } from "../../../src/codemode/source.ts";
 import { checked } from "../../fixtures/pi.ts";
 

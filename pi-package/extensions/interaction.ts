@@ -1,8 +1,8 @@
-import { allowsMediatedPatch } from "../src/codemode/mediated-patch.ts";
-import { allowsMediatedWeb } from "../src/codemode/mediated-web.ts";
+import { allowsMediatedPatch } from "../src/codemode/effects/patch/mediated-patch.ts";
+import { allowsMediatedWeb } from "../src/codemode/effects/web/mediated-web.ts";
 import { isScriptChild } from "../src/codemode/authority.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { JOB_TOOL } from "../src/codemode/jobs.ts";
+import { JOB_TOOL } from "../src/codemode/jobs/jobs.ts";
 import { CODE_TOOL, requiresScriptParent } from "../src/codemode/policy.ts";
 import { registerPrimaryProfile } from "../src/permissions/primary.ts";
 import { permissionCommands } from "../src/permissions/operator.ts";

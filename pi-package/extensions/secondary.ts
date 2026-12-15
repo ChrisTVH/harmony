@@ -2,15 +2,14 @@ import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
-import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { launchProfile, primaryScope } from "../src/permissions/primary-context.ts";
-import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Transcript } from "../src/interaction/delivery.ts";
+import { physicalDestination, recipientLabel, sameDestination } from "../src/interaction/delivery.ts";
 import { interact } from "../src/interaction/lifecycle.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { quotedField as quote } from "../src/interaction/quote.ts";
 import { request } from "../src/transport/request.ts";
-import { AgentId, requireSecondary, type SecondaryDefinition } from "../src/agents/definition.ts";
+import { requireSecondary, type SecondaryDefinition } from "../src/agents/definition.ts";
 import { loadGuidance } from "../src/agents/guidance.ts";
 import { loadAgentDefinition } from "../src/agents/store.ts";
 import { sameSecondaryEndpoint, secondaryEndpoint, secondarySelection, selectSecondary } from "../src/secondary/config.ts";
@@ -22,16 +21,12 @@ import { authorizeSecondaryInputs, secondaryAuthority, type SecondaryAuthority }
 import { secondaryCatalog } from "../src/secondary/catalog.ts";
 import { sameSecondaryRun, secondaryRun } from "../src/secondary/generation.ts";
 import { assertSecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinding,
-	SecondarySessionId, SecondarySessionTitle, type SecondaryRound } from "../src/secondary/sessions.ts";
+	type SecondaryRound } from "../src/secondary/sessions.ts";
+import { parseSecondaryInput, Parameters, SECONDARY_TOOL as NAME } from "../src/secondary/tool-contract.ts";
+import { registerSecondaryErrorRedaction, registerSecondaryHistory, secondaryDelivery } from "../src/secondary/delivery.ts";
+import { SnapshotFrame } from "../src/secondary/snapshot.ts";
 import { SecondaryJob, type Intent, type Owner, type Snapshot } from "../src/secondary/job.ts";
 
-const NAME = "harmony_delegate";
-const WITHHELD = "[Harmony: secondary output was not retained for replay.]";
-const MARKER = "harmony_secondary_delivery";
-const DIAGNOSTIC = "[Harmony: secondary operation refused or interrupted.]";
-const JobId = Type.String({ pattern: "^[a-f0-9-]{36}$" });
-const CandidateId = Type.String({ pattern: "^[a-f0-9]{64}$" });
-const Targets = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { minItems: 1, maxItems: 16, uniqueItems: true });
 interface HeldCandidate { owner: Owner; draft: Candidate; workspace: DelegationWorkspace; matchesWorker: () => boolean }
 
 function sameOwner(a: Owner, b: Owner): boolean {
@@ -45,63 +40,6 @@ interface JobAuthority {
 	session?: { round: SecondaryRound; task: string };
 	matchesWorker(): boolean;
 }
-const JsonIndices = Type.Array(Type.Integer({ minimum: 1, maximum: 4 }), { minItems: 1, maxItems: 4, uniqueItems: true });
-const Start = Type.Object({
-	action: Type.Literal("start"),
-	agent: Type.Optional(AgentId),
-	session_id: Type.Optional(SecondarySessionId),
-	session_title: Type.Optional(SecondarySessionTitle),
-	proposal_targets: Type.Optional(Targets),
-	candidate_id: Type.Optional(CandidateId),
-	json_check_snapshots: Type.Optional(JsonIndices),
-	json_read_snapshots: Type.Optional(JsonIndices),
-	task: Type.String({ minLength: 1, maxLength: 2048 }),
-	files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true })),
-}, { additionalProperties: false });
-const Follow = Type.Object({
-	action: Type.Union([Type.Literal("wait"), Type.Literal("resume"), Type.Literal("cancel")]), job_id: JobId,
-}, { additionalProperties: false });
-const Catalog = Type.Object({ action: Type.Literal("catalog") }, { additionalProperties: false });
-const Parameters = Type.Object({
-	action: Type.Union([Catalog.properties.action, Type.Literal("start"), Type.Literal("wait"), Type.Literal("resume"), Type.Literal("cancel")]),
-	task: Type.Optional(Start.properties.task),
-	agent: Start.properties.agent,
-	session_id: Start.properties.session_id,
-	session_title: Start.properties.session_title,
-	proposal_targets: Start.properties.proposal_targets,
-	candidate_id: Start.properties.candidate_id,
-	json_check_snapshots: Start.properties.json_check_snapshots,
-	json_read_snapshots: Start.properties.json_read_snapshots,
-	files: Start.properties.files,
-	job_id: Type.Optional(JobId),
-}, { additionalProperties: false });
-const PublicState = Type.Object({
-	job_id: JobId,
-	session_id: Type.Optional(SecondarySessionId),
-	status: Type.Union([Type.Literal("ready"), Type.Literal("awaiting_operator"), Type.Literal("cancelled")]),
-}, { additionalProperties: false });
-const CandidateState = Type.Object({
-	job_id: JobId, status: Type.Literal("proposal_ready"), candidate_id: CandidateId,
-}, { additionalProperties: false });
-const SnapshotFrame = Type.Object({ path: Type.String(), text: Type.String() }, { additionalProperties: false });
-const Text = Type.Object({ type: Type.Literal("text"), text: Type.String() }, { additionalProperties: false });
-const Receipt = Type.Object({ [MARKER]: Type.String() }, { additionalProperties: false });
-const Diagnostic = Type.Object({ harmony_secondary_error: Type.Literal(true) }, { additionalProperties: false });
-const Empty = Type.Object({}, { additionalProperties: false });
-
-// Require the exact public status or receipt, not merely a marker on arbitrary text.
-function unretained(message: Transcript): boolean {
-	if (message.role !== "toolResult" || message.toolName !== NAME) return false;
-	if (!Array.isArray(message.content) || message.content.length !== 1 || !Value.Check(Text, message.content[0])) return true;
-	const text = message.content[0].text;
-	return !(((Value.Check(PublicState, message.details) || Value.Check(CandidateState, message.details)) && text === JSON.stringify(message.details)) ||
-		(Value.Check(Receipt, message.details) && text === WITHHELD) ||
-		(message.isError === true && (
-			(Value.Check(Diagnostic, message.details) && text === DIAGNOSTIC) ||
-			(Value.Check(Empty, message.details) && text === "Tool harmony_delegate not found")
-		)));
-}
-
 export default function (pi: ExtensionAPI): void {
 	const rules = process.env.HARMONY_PERMISSION_RULES;
 	const root = process.env.HARMONY_READ_ROOT;
@@ -117,7 +55,7 @@ export default function (pi: ExtensionAPI): void {
 		process.env.HARMONY_PERMISSION_RULES === rules && process.env.HARMONY_BIN === binary &&
 		process.env.HARMONY_SECONDARY_ENABLED === "1" &&
 		process.env.HARMONY_SECONDARY_PROFILES === profiles && homedir() === home;
-	const delivery = restrictedDelivery(MARKER, WITHHELD, msg => msg.role === "toolResult" && msg.toolName === NAME, unretained);
+	const delivery = secondaryDelivery();
 	let job: SecondaryJob | undefined;
 	let jobAuthority: JobAuthority | undefined;
 	let candidate: HeldCandidate | undefined;
@@ -133,31 +71,11 @@ export default function (pi: ExtensionAPI): void {
 	}
 
 	pi.on("session_start", (_event, ctx) => retire(ctx));
-	pi.on("tool_result", event => {
-		if (event.toolName === NAME && event.isError) {
-			return { content: [{ type: "text", text: DIAGNOSTIC }], details: { harmony_secondary_error: true } };
-		}
-	});
+	registerSecondaryErrorRedaction(pi);
 	pi.on("model_select", (_event, ctx) => retire(ctx));
 	pi.on("session_tree", (_event, ctx) => retire(ctx));
 	pi.on("session_shutdown", (_event, ctx) => retire(ctx));
-	pi.on("agent_end", (_event, ctx) => delivery.clear(ctx));
-	pi.on("context", async (event, ctx) => {
-		if (!sameLaunch() || !primary.check(ctx)) delivery.clear(ctx);
-		const messages = await delivery.projectChecked(event.messages, ctx);
-		if (messages) return { messages };
-	});
-	pi.on("cache_warming_decision", (_event, ctx) => {
-		if (delivery.used(ctx) || ctx.sessionManager.getBranch().some(
-			entry => entry.type === "message" && unretained(entry.message))) return { action: "stop" };
-	});
-	pi.on("session_before_compact", ({ preparation }) => {
-		if (preparation.messagesToSummarize.some(unretained) || preparation.turnPrefixMessages.some(unretained)) return { cancel: true };
-	});
-	pi.on("session_before_tree", ({ preparation }) => {
-		if (preparation.userWantsSummary && preparation.entriesToSummarize.some(
-			entry => entry.type === "message" && unretained(entry.message))) return { cancel: true };
-	});
+	registerSecondaryHistory(pi, delivery, ctx => sameLaunch() && primary.check(ctx));
 
 	function status(id: string, value: "ready" | "awaiting_operator" | "cancelled", sessionId?: string): AgentToolResult {
 		const details = { job_id: id, status: value, ...(sessionId ? { session_id: sessionId } : {}) };
@@ -181,8 +99,7 @@ export default function (pi: ExtensionAPI): void {
 			"supply session_id and agent. Do not include secrets. Saved sessions accept approved text snapshots but not proposals or questions.",
 		parameters: Parameters,
 		async execute(id, input, signal, _update, ctx) {
-			const params = Value.Check(Catalog, input) || Value.Check(Start, input) || Value.Check(Follow, input) ? input : undefined;
-			if (!params) throw new Error("Catalog takes no arguments; start requires a task; wait, resume and cancel require only a job ID.");
+			const params = parseSecondaryInput(input);
 			const active = AbortSignal.any([...(signal ? [signal] : []), ...(ctx.signal ? [ctx.signal] : [])]);
 			const epoch = generation;
 			const model = physicalDestination(ctx.model);

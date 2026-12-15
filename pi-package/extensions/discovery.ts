@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { continuationGrepArgs, FindInput, scheduleNested, schedulingDetached } from "../src/codemode/continuation-task.ts";
+import { continuationGrepArgs, FindInput, scheduleNested, schedulingDetached } from "../src/codemode/continuations/continuation-task.ts";
 import { registerListing } from "../src/discovery/listing.ts";
 import { discover } from "../src/discovery/search.ts";
 

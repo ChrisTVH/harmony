@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { restrictedDelivery, type Destination, type Transcript } from "../interaction/delivery.ts";
 import type { TerminalResult } from "./schema.ts";
 
@@ -49,4 +49,25 @@ export function transientTerminal(ctx: ExtensionContext, name: string, id: strin
 	const text = JSON.stringify(job === undefined ? result : { ...result, background_job: job }).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 	return terminalDelivery.stage(ctx, name, id, destination, [{ type: "text", text }]);
+}
+
+export function registerTerminalHistory(pi: ExtensionAPI): void {
+	pi.on("context", (event, ctx) => {
+		const messages = terminalDelivery.project(event.messages, ctx);
+		if (messages) return { messages };
+	});
+	pi.on("cache_warming_decision", (_event, ctx) => {
+		if (terminalDelivery.used(ctx) || ctx.sessionManager.getBranch().some(
+			entry => entry.type === "message" && hasLegacyTerminalOutput(entry.message),
+		)) return { action: "stop" };
+	});
+	pi.on("session_before_compact", ({ preparation }) => {
+		if (preparation.messagesToSummarize.some(hasLegacyTerminalOutput) ||
+			preparation.turnPrefixMessages.some(hasLegacyTerminalOutput)) return { cancel: true };
+	});
+	pi.on("session_before_tree", ({ preparation }) => {
+		if (preparation.userWantsSummary && preparation.entriesToSummarize.some(
+			entry => entry.type === "message" && hasLegacyTerminalOutput(entry.message),
+		)) return { cancel: true };
+	});
 }

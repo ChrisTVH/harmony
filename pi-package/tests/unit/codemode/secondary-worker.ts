@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { ForegroundWorker } from "../../../src/codemode/secondary-worker.ts";
+import { ForegroundWorker } from "../../../src/codemode/effects/secondary/secondary-worker.ts";
 
 test("an ephemeral worker admits at most two sequential turns and never queues", async () => {
 	const worker = new ForegroundWorker();

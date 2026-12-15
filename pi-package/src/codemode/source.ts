@@ -1,9 +1,9 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { TERMINAL_COMMAND_BYTES } from "./mediated-terminal.ts";
-import { SecondaryRequest } from "./secondary-composition.ts";
-import { WebRequest } from "./mediated-web.ts";
-import { JOB_ID_PATTERN } from "./recovery.ts";
+import { TERMINAL_COMMAND_BYTES } from "./effects/terminal/mediated-terminal.ts";
+import { SecondaryRequest } from "./effects/secondary/secondary-composition.ts";
+import { WebRequest } from "./effects/web/mediated-web.ts";
+import { JOB_ID_PATTERN } from "./jobs/recovery.ts";
 
 const Options = Type.Object({
 	web: Type.Optional(WebRequest),

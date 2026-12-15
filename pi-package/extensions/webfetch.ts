@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { approvedBatchPlan, captureMediatedWeb, checkMediatedWeb, webBackendDirectory, webReviewPolicy, webReviewRecipient } from "../src/codemode/mediated-web.ts";
+import { approvedBatchPlan, captureMediatedWeb, checkMediatedWeb, webBackendDirectory, webReviewPolicy, webReviewRecipient } from "../src/codemode/effects/web/mediated-web.ts";
 import { request } from "../src/transport/request.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { readableText } from "../src/webfetch/text.ts";

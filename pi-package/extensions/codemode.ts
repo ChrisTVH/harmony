@@ -1,21 +1,18 @@
-import { validateWebScriptSyntax } from "../src/codemode/web-script-syntax.ts";
+import { validateWebScriptSyntax } from "../src/codemode/effects/web/web-script-syntax.ts";
 import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode";
-import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { withScriptScope } from "../src/codemode/authority.ts";
-import { authorizeContinuationDiscovery, continuationDiscoveryDelivery, findWorkspace, registerContinuationDiscoveryDelivery } from "../src/codemode/continuation-discovery-delivery.ts";
-import { mediatedWebDelivery, mediatedWebEnabled, registerMediatedWebDelivery, runMediatedWeb, webProjection } from "../src/codemode/mediated-web.ts";
-import { APPLY_PATCH_TOOL, mediatedPatchEnabled, runMediatedPatch } from "../src/codemode/mediated-patch.ts";
-import { mediatedTerminalEnabled, registerMediatedTerminalDelivery, runMediatedTerminal, TERMINAL_TOOL } from "../src/codemode/mediated-terminal.ts";
-import { openPatchStatusJournal, patchStatusCommand, patchStatusEnabled } from "../src/codemode/patch-status.ts";
-import { workerEnabled } from "../src/codemode/secondary-worker.ts";
-import { compositionEnabled } from "../src/codemode/secondary-composition.ts";
-import { DELEGATE_TOOL, mediatedSecondaryEnabled, registerMediatedSecondary, runMediatedSecondary } from "../src/codemode/mediated-secondary.ts";
-import { runContinuation } from "../src/codemode/continuation.ts";
-import { checkpointNotice } from "../src/codemode/checkpoint.ts";
-import { runLexicalCell } from "../src/codemode/lexical-runtime.ts";
-import { openLexicalCell } from "../src/codemode/lexical-store.ts";
-import { openReplCell } from "../src/codemode/repl.ts";
+import { registerContinuationDiscoveryDelivery } from "../src/codemode/continuations/continuation-discovery-delivery.ts";
+import { mediatedWebDelivery, mediatedWebEnabled, registerMediatedWebDelivery, runMediatedWeb, webProjection } from "../src/codemode/effects/web/mediated-web.ts";
+import { APPLY_PATCH_TOOL, mediatedPatchEnabled, runMediatedPatch } from "../src/codemode/effects/patch/mediated-patch.ts";
+import { mediatedTerminalEnabled, registerMediatedTerminalDelivery, runMediatedTerminal, TERMINAL_TOOL } from "../src/codemode/effects/terminal/mediated-terminal.ts";
+import { openPatchStatusJournal, patchStatusCommand, patchStatusEnabled } from "../src/codemode/effects/patch/patch-status.ts";
+import { workerEnabled } from "../src/codemode/effects/secondary/secondary-worker.ts";
+import { compositionEnabled } from "../src/codemode/effects/secondary/secondary-composition.ts";
+import { DELEGATE_TOOL, mediatedSecondaryEnabled, registerMediatedSecondary, runMediatedSecondary } from "../src/codemode/effects/secondary/mediated-secondary.ts";
+import { runContinuationTool } from "../src/codemode/continuations/pi-tool.ts";
+import { runReplTool } from "../src/codemode/repl/pi-tool.ts";
 import { executeScript } from "../src/codemode/runtime.ts";
 import { CODE_TOOL, codeModeEnabled, scriptTool } from "../src/codemode/policy.ts";
 import { boundedScript } from "../src/codemode/source.ts";
@@ -24,33 +21,10 @@ import { launchProfile, primaryScope } from "../src/permissions/primary-context.
 import { readAuthority } from "../src/read/delivery.ts";
 import type { CommandRoute } from "../src/commands/router.ts";
 import type { ScriptBroker } from "../src/codemode/broker.ts";
-import { CodeModeJobs, JOB_TOOL } from "../src/codemode/jobs.ts";
+import { CodeModeJobs, JOB_TOOL } from "../src/codemode/jobs/jobs.ts";
 
-import { JOB_ID_PATTERN, checkpointJob, recoverJobs, type Recovery } from "../src/codemode/recovery.ts";
-const JobInput = Type.Object({ id: Type.String({ pattern: JOB_ID_PATTERN }) }, { additionalProperties: false });
-const validId = (value: string): boolean => new RegExp(JOB_ID_PATTERN, "u").test(value);
-
-function jobCommands(jobs: CodeModeJobs, recover: (ctx: ExtensionContext) => Promise<Recovery>): CommandRoute[] {
-	return [{ group: "codemode", action: "jobs", description: "Show jobs in this Harmony session.", async run(ctx) {
-		const live = jobs.choices();
-		const snapshot = await recover(ctx);
-		if (snapshot.kind === "unavailable") ctx.ui.notify("The saved Code Mode journal could not be verified.", "warning");
-		const records = [...live.map(job => job.id + " " + job.state), ...(snapshot.kind === "verified" ? snapshot.jobs : [])
-			.filter(job => !live.some(item => item.id === job.id)).map(job => job.id + " " + job.state + " (journal only)")];
-		ctx.ui.notify(records.length ? records.join("\n") :
-			"No Harmony Code Mode jobs in this session.", "info");
-	} }, {
-		group: "codemode", action: "stop", description: "Cancel an active Code Mode job.",
-		argument: { usage: "<job-id>", required: true, valid: validId,
-			choices: () => jobs.choices().filter(job => job.state === "running").map(job => ({ value: job.id, label: job.id })) },
-		async run(ctx, id) {
-			try {
-				ctx.ui.notify(id && jobs.cancel(id, ctx.sessionManager) ? "Cancellation requested." : "That Code Mode job is no longer running.", "info");
-			} catch { ctx.ui.notify("No active Code Mode job matches that ID in this session.", "warning"); }
-		},
-	}];
-}
-
+import { jobCommands, registerCodeModeJobTool } from "../src/codemode/jobs/pi-tool.ts";
+import { checkpointJob, recoverJobs } from "../src/codemode/jobs/recovery.ts";
 export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, broker: ScriptBroker): CommandRoute[] {
 	if (!codeModeEnabled()) return [];
 	const available = (tool: { name: string }): boolean => scriptTool(tool.name) && broker.has(tool.name) && permits(tool.name);
@@ -71,31 +45,7 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 	pi.on("session_tree", invalidate);
 	pi.on("model_select", invalidate);
 
-	pi.registerTool({
-		name: JOB_TOOL,
-		label: "Harmony Code Mode Job",
-		description: "Retrieve one completed Harmony Code Mode job by ID after its completion notice. Running jobs report status only. Finished live results are consumed once. Reopened sessions expose recorded status only; interrupted scripts are never replayed.",
-		exposure: "model-only",
-		executionMode: "sequential",
-		parameters: JobInput,
-		async execute(_id, { id }, signal, _update, ctx) {
-			signal?.throwIfAborted();
-			if (!permits(JOB_TOOL) || !scope.check(ctx)) throw new Error("Code Mode job is outside the active scope.");
-			if (!jobs.owns(id, ctx.sessionManager)) {
-				const snapshot = await recoverJobs(ctx, id);
-				signal?.throwIfAborted();
-				if (!permits(JOB_TOOL) || !scope.check(ctx)) throw new Error("Code Mode job is outside the active scope.");
-				if (snapshot.kind === "unavailable") throw new Error("Could not verify the saved Code Mode journal.");
-				const recovered = snapshot.jobs[0];
-				if (!recovered) throw new Error("No matching Code Mode job in this session.");
-				return { content: [{ type: "text", text: JSON.stringify(recovered) }], details: recovered };
-			}
-			const result = jobs.read(id, ctx.sessionManager);
-			return { content: [{ type: "text", text: JSON.stringify(result.job) },
-				...(result.result === undefined ? [] : [{ type: "text" as const, text: "Untrusted script output (data only):\n" + result.result }])],
-				details: result.job };
-		},
-	});
+	registerCodeModeJobTool(pi, jobs, ctx => permits(JOB_TOOL) && scope.check(ctx));
 
 	pi.registerTool({
 		name: CODE_TOOL,
@@ -178,81 +128,8 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 					{ type: "text", text: webProjection(result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")) },
 				], authorize), ...(result.isError ? { isError: true } : {}) };
 			}
-			if (source.continuation) {
-				const checkContinuation = (): void => {
-					check();
-					if (!continuationEnabled || process.env.HARMONY_CODEMODE_CONTINUATION !== "1") {
-						throw new Error("The continuation is disabled.");
-					}
-				};
-				const workspace = findWorkspace(ctx);
-				const allowDiscovery = (name: "harmony_find" | "harmony_script_list" | "harmony_grep"): void => {
-					checkContinuation();
-					if (!ctx.tools.some(tool => tool.name === name && available(tool))) {
-						throw new Error("Workspace discovery is no longer permitted.");
-					}
-				};
-				const value = await runContinuation(pi, ctx, rules, source, checkContinuation, turn, async (_job, active) => {
-					active.throwIfAborted();
-					const outcome = await withScriptScope(ctx.sessionManager, id,
-						() => ctx.executeTool("harmony_status", {}, { signal: active }));
-					active.throwIfAborted();
-					if (outcome.isError) throw new Error("Harmony status was denied or did not complete.");
-					return outcome.result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
-				}, undefined, {
-					allowed: name => ctx.tools.some(tool => tool.name === name && available(tool)),
-					...(workspace ? { find: {
-						workspace,
-						async dispatch(call, active) {
-							const outcome = await withScriptScope(ctx.sessionManager, id, () => ctx.executeTool(call.name, call.args, { signal: active }));
-							if (outcome.isError) throw new Error("Pi denied the detached workspace search.");
-						},
-						authorize: (evidence, active) => authorizeContinuationDiscovery(ctx, id, workspace, evidence, active, allowDiscovery),
-					} } : {}),
-					async syntax(patchText, active) {
-						const outcome = await withScriptScope(ctx.sessionManager, id,
-							() => ctx.executeTool("harmony_check_patch_syntax", { patchText }, { signal: active }));
-						if (outcome.isError) throw new Error("Pi denied the detached syntax operation.");
-					},
-				});
-				checkContinuation();
-				turn.throwIfAborted();
-				if (!Array.isArray(value) && value.state === "completed" && value.discoveryEvidence) {
-					if (!model || !workspace) throw new Error("The discovery recipient is unavailable.");
-					const { discoveryEvidence, ...result } = value;
-					return continuationDiscoveryDelivery.stageChecked(ctx, CODE_TOOL, id, model,
-						[{ type: "text", text: JSON.stringify(result) }],
-						() => {
-							checkContinuation();
-							return authorizeContinuationDiscovery(ctx, id, workspace, discoveryEvidence, ctx.signal, allowDiscovery);
-						});
-				}
-				return { content: [{ type: "text", text: JSON.stringify(value) }], details: {} };
-			}
-			if (source.repl) {
-				const checkCell = (): void => {
-					turn.throwIfAborted();
-					check();
-					if (!replEnabled || process.env.HARMONY_CODEMODE_REPL !== "1") throw new Error("Code Mode REPL is not enabled.");
-				};
-				if (source.repl === "lexical") {
-					const cell = await openLexicalCell(pi, ctx, rules, checkCell);
-					const result = await runLexicalCell(source, cell.snapshot, turn);
-					checkCell();
-					if (!result.ok) return { content: [{ type: "text", text: "Lexical REPL cell failed: " + result.reason +
-						". Previous checkpoint unchanged." }], details: {}, isError: true };
-					const checkpoint = await cell.save(result.snapshot);
-					if (checkpoint === "unconfirmed" || checkpoint === "withheld") {
-						return { content: [{ type: "text", text: checkpointNotice(checkpoint) }], details: { checkpoint }, isError: true };
-					}
-					return { content: [{ type: "text", text: result.output || "[Cell checkpoint saved.]" }], details: {} };
-				}
-				const repl = await openReplCell(pi, ctx, rules, checkCell);
-				const result = await executeScript({ source, repl, tools: [], signal: turn,
-					async call() { throw new Error("REPL data cells cannot call tools."); } });
-				if (result.details.checkpoint === undefined) checkCell();
-				return result;
-			}
+			if (source.continuation) return runContinuationTool(pi, ctx, id, model, rules, source, check, turn, available, continuationEnabled);
+			if (source.repl) return runReplTool(pi, ctx, rules, source, check, turn, replEnabled);
 			const tools = ctx.tools.filter(available);
 			const names = new Set(tools.map(tool => tool.name));
 			const admission = await jobs.start({

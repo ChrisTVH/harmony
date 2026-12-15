@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { runLexicalCell } from "../../../src/codemode/lexical-runtime.ts";
-import { openLexicalCell } from "../../../src/codemode/lexical-store.ts";
+import { runLexicalCell } from "../../../src/codemode/repl/lexical-runtime.ts";
+import { openLexicalCell } from "../../../src/codemode/repl/lexical-store.ts";
 import { boundedScript } from "../../../src/codemode/source.ts";
 
 test.skipIf(process.platform !== "linux")("lexical checkpoints preserve closures after reopen without replaying prior cells", async () => {

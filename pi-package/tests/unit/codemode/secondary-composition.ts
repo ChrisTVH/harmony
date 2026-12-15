@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { checkedReport, compositionBudget } from "../../../src/codemode/secondary-composition.ts";
+import { checkedReport, compositionBudget } from "../../../src/codemode/effects/secondary/secondary-composition.ts";
 
 test("composition admits only a bounded report with the host-owned schema", () => {
 	const report = { summary: "Fixture", findings: ["An observation"] };

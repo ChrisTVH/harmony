@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { scheduleNested } from "../codemode/continuation-task.ts";
+import { scheduleNested } from "../codemode/continuations/continuation-task.ts";
 import { request } from "../transport/request.ts";
 
 import { parsePatchSyntax } from "./schema.ts";

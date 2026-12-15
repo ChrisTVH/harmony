@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { PATCH_STATUS_ENTRY } from "../../../src/codemode/patch-status.ts";
+import { PATCH_STATUS_ENTRY } from "../../../src/codemode/effects/patch/patch-status.ts";
 import roles from "../agents/roles-pi.ts";
 
 const Intent = Type.Object({ state: Type.Literal("intent") });

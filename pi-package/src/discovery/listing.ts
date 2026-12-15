@@ -9,7 +9,7 @@ import { stopTurn } from "../interaction/lifecycle.ts";
 import { decideStanding, saveStanding } from "../permissions/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import { ListParameters, parseListing, parseListReview, type ListRequest } from "./schema.ts";
-import { ListInput, scheduleNested, schedulingDetached } from "../codemode/continuation-task.ts";
+import { ListInput, scheduleNested, schedulingDetached } from "../codemode/continuations/continuation-task.ts";
 import { Value } from "typebox/value";
 import { renderDiscovery } from "./search.ts";
 

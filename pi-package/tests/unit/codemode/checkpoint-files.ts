@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { test } from "bun:test";
-import { readCheckpointFile, writeOnce } from "../../../src/codemode/checkpoint-files.ts";
-import { pruneContinuations } from "../../../src/codemode/continuation-retention.ts";
+import { readCheckpointFile, writeOnce } from "../../../src/codemode/checkpoints/checkpoint-files.ts";
+import { pruneContinuations } from "../../../src/codemode/continuations/continuation-retention.ts";
 
 test.skipIf(process.platform !== "linux")("checkpoint publication does not replace a peer or create a second link", async () => {
 	const path = await mkdtemp(join(tmpdir(), "harmony-records-"));

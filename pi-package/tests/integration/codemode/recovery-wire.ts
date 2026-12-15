@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { Type } from "typebox";
-import { JOB_MARK } from "../../../src/codemode/recovery.ts";
+import { JOB_MARK } from "../../../src/codemode/jobs/recovery.ts";
 import { checked } from "../../fixtures/pi.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";

@@ -1,9 +1,9 @@
 import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { CodemodeSandbox, type CodemodeTool } from "@earendil-works/pi-codemode";
 import { discover, DISCOVERY_GLOBALS } from "@earendil-works/pi-codemode/discovery";
-import { checkpointNotice } from "./checkpoint.ts";
-import type { ReplCell } from "./repl.ts";
-import type { WebItem } from "./mediated-web.ts";
+import { checkpointNotice } from "./checkpoints/checkpoint.ts";
+import type { ReplCell } from "./repl/repl.ts";
+import type { WebItem } from "./effects/web/mediated-web.ts";
 import type { ScriptSource } from "./source.ts";
 
 type Tool = ExtensionToolContext["tools"][number];

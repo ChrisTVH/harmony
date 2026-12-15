@@ -1,0 +1,140 @@
+import { randomUUID } from "node:crypto";
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
+import { requireSecondary } from "../../../agents/definition.ts";
+import { loadGuidance } from "../../../agents/guidance.ts";
+import { loadAgentDefinition } from "../../../agents/store.ts";
+import { recipientLabel, type Destination } from "../../../interaction/delivery.ts";
+import { quotedField } from "../../../interaction/quote.ts";
+import { SnapshotFrame } from "../../../secondary/snapshot.ts";
+import { exactSecondaryPath } from "../../../secondary/artifact.ts";
+import { authorizeSecondaryEffect } from "../../../secondary/authorization.ts";
+import { authorizeSecondaryInputs, secondaryAuthority } from "../../../secondary/authority.ts";
+import { secondaryEndpoint, selectSecondary, type Selection } from "../../../secondary/config.ts";
+import { sameSecondaryRun, secondaryRun } from "../../../secondary/generation.ts";
+import { SecondaryJob, type Intent, type Snapshot } from "../../../secondary/job.ts";
+import { askVerifiedSecondary } from "../../../secondary/provider.ts";
+import { delegationWorkspace, sameWorkspace } from "../../../secondary/workspace.ts";
+import { request } from "../../../transport/request.ts";
+import type { SecondaryStep } from "./secondary-composition.ts";
+
+type Admit = (bytes: number) => void;
+export interface PreparedSecondaryStep {
+	recipient: string;
+	snapshotReads: number;
+	authorize(signal: AbortSignal): Promise<void>;
+	verifyEvidence(signal: AbortSignal): Promise<void>;
+	review(task: string): string[];
+	execute(task: string, active: AbortSignal, authorize: (signal: AbortSignal) => Promise<void>, admit?: Admit): Promise<string>;
+}
+
+interface Preparation {
+	ctx: ExtensionToolContext;
+	primary: Destination;
+	input: SecondaryStep;
+	selection: Selection;
+	home: string;
+	signal: AbortSignal;
+	check(): void;
+	scoped<T>(call: () => T): T;
+	maxCalls?: number;
+}
+
+export async function prepareSecondaryStep(options: Preparation): Promise<PreparedSecondaryStep> {
+	const { ctx, primary, input, selection, home, signal, check, scoped } = options;
+	if (!input.task.trim() || Buffer.byteLength(input.task) > 2048 || input.task.includes("\0")) {
+		throw new Error("Code Mode delegation requires a bounded task.");
+	}
+	const paths = input.kind === "agent" ? [...(input.files ?? [])] : [];
+	if (!paths.every(exactSecondaryPath)) throw new Error("Use only exact relative snapshot paths.");
+	const chosen = selectSecondary(selection, input.agent, paths);
+	check();
+	const definition = requireSecondary(await loadAgentDefinition(chosen.id, home));
+	const policy = secondaryAuthority(ctx, definition, chosen.permission_profile, home);
+	const run = secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry);
+	const guidance = input.kind === "agent" ? await loadGuidance("secondary", home) : undefined;
+	check();
+	const workspace = await scoped(() => delegationWorkspace(ctx.cwd, signal));
+	const intent: Intent = { kind: "analysis" };
+	const authorize = (active: AbortSignal): Promise<void> => scoped(async () => {
+		active.throwIfAborted();
+		check();
+		if (!sameWorkspace(workspace, await delegationWorkspace(ctx.cwd, active))) throw new Error("The delegation workspace changed.");
+		await policy.verify(active);
+		await authorizeSecondaryEffect(policy, chosen.id, intent, active, workspace);
+		await authorizeSecondaryInputs(policy, workspace, paths, active);
+		if (guidance && (await loadGuidance("secondary", home)).revision !== guidance.revision) {
+			throw new Error("The approved secondary instructions changed.");
+		}
+		await policy.verify(active);
+		check();
+		active.throwIfAborted();
+		if (!sameSecondaryRun(run, secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry))) {
+			throw new Error("The approved secondary recipient changed.");
+		}
+	});
+
+	await authorize(signal);
+	const snapshot = async (path: string, active: AbortSignal): Promise<Snapshot> => {
+		active.throwIfAborted();
+		check();
+		const result = await scoped(() => request("read.delegated", ctx.cwd, active, { params: { path, agent: chosen.id } }));
+		if (!Value.Check(SnapshotFrame, result) || result.path !== path || Buffer.byteLength(result.text) > 4096) {
+			throw new Error("The returned snapshot does not match the approved scope.");
+		}
+		return result;
+	};
+	const files: Snapshot[] = [];
+	for (const path of paths) files.push(await snapshot(path, signal));
+
+	const controls = { ...run.controls, maxSteps: Math.min(run.controls.maxSteps, input.kind === "model" ? 1 : options.maxCalls ?? 6) };
+	const recipient = run.endpoint.label + " / " + run.endpoint.model;
+	return {
+		recipient, authorize, snapshotReads: controls.maxSteps - 1,
+		async verifyEvidence(active) {
+			await authorize(active);
+			for (const file of files) {
+				const latest = await snapshot(file.path, active);
+				if (latest.text !== file.text) throw new Error("The worker snapshot has changed. Start with a new approval.");
+			}
+			await authorize(active);
+		},
+		review(task) { return [
+			"Profile: " + quotedField(chosen.id),
+			"Recipient: " + quotedField(run.endpoint.label + " / " + run.endpoint.model),
+			"Result recipient: " + quotedField(recipientLabel(primary)),
+			"Workspace: " + quotedField(workspace.cwd),
+			"Maximum model calls: " + controls.maxSteps,
+			"Temperature: " + (run.controls.temperature ?? "provider default"),
+			"Top P: " + (run.controls.topP ?? "provider default"),
+			"Reasoning effort: " + (run.controls.reasoningEffort ?? "provider default"),
+			"Task (exact text): " + quotedField(task),
+			...(input.kind === "agent" ? ["Secondary instructions: " + quotedField(definition.instructions),
+				...(guidance?.layers ?? []).map(layer => layer.file + ": " + quotedField(layer.content))] : []),
+			...files.flatMap(file => ["Snapshot: " + quotedField(file.path), quotedField(file.text)]),
+			...(files.length ? [] : ["No project files are shared."]),
+			"No inherited chat, shell, writes, network tools, operator questions or agent delegation.",
+		]; },
+		async execute(task, active, authorizeRun, admit) {
+			await authorizeRun(active);
+			if (input.kind === "model") {
+				const reply = await askVerifiedSecondary(run.endpoint, [{ role: "user", content: task }], active,
+					{ read: false, question: false }, controls, admit);
+				if (reply.kind !== "answer") throw new Error("Expected a final text result.");
+				await authorizeRun(active);
+				return reply.text;
+			}
+			const job = new SecondaryJob(randomUUID(), { manager: ctx.sessionManager, cwd: ctx.cwd, model: primary },
+				run.endpoint, definition, task, [...files], false, intent, workspace, [], guidance, controls);
+			try {
+				const result = await job.wait(active,
+					(endpoint, messages, signal, available, settings) =>
+						askVerifiedSecondary(endpoint, messages, signal, available, settings, admit),
+					() => authorizeRun(active));
+				if (result.kind !== "completed") throw new Error("This pilot cannot ask operator questions.");
+				await authorizeRun(active);
+				return result.text;
+			} finally { job.close(); }
+		},
+	};
+}

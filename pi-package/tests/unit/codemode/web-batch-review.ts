@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { reviewWebBatch } from "../../../src/codemode/web-batch-review.ts";
+import { reviewWebBatch } from "../../../src/codemode/effects/web/web-batch-review.ts";
 import type { InteractionContext } from "../../../src/interaction/lifecycle.ts";
 import type { SearchPlan } from "../../../src/web/request-plan.ts";
 

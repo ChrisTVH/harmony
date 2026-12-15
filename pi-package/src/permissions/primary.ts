@@ -1,9 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { mediatedSecondaryEnabled } from "../codemode/mediated-secondary.ts";
-import { mediatedPatchEnabled } from "../codemode/mediated-patch.ts";
-import { mediatedTerminalEnabled } from "../codemode/mediated-terminal.ts";
-import { mediatedWebEnabled } from "../codemode/mediated-web.ts";
-import { JOB_TOOL } from "../codemode/jobs.ts";
+import { mediatedSecondaryEnabled } from "../codemode/effects/secondary/mediated-secondary.ts";
+import { mediatedPatchEnabled } from "../codemode/effects/patch/mediated-patch.ts";
+import { mediatedTerminalEnabled } from "../codemode/effects/terminal/mediated-terminal.ts";
+import { mediatedWebEnabled } from "../codemode/effects/web/mediated-web.ts";
+import { JOB_TOOL } from "../codemode/jobs/jobs.ts";
 import { CODE_TOOL, SCRIPT_LIST, SCRIPT_READ, codeModeEnabled } from "../codemode/policy.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";

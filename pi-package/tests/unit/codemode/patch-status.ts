@@ -6,7 +6,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { openPatchStatusJournal, PATCH_STATUS_ENTRY, recoverPatchStatus } from "../../../src/codemode/patch-status.ts";
+import { openPatchStatusJournal, PATCH_STATUS_ENTRY, recoverPatchStatus } from "../../../src/codemode/effects/patch/patch-status.ts";
 
 test.skipIf(process.platform !== "linux")("Patch receipts survive reopen without carrying authority or replaying a mutation", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-patch-status-"));

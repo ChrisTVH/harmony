@@ -12,7 +12,7 @@ import { Type } from "typebox";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { checked } from "../../fixtures/pi.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
-import { PATCH_STATUS_ENTRY } from "../../../src/codemode/patch-status.ts";
+import { PATCH_STATUS_ENTRY } from "../../../src/codemode/effects/patch/patch-status.ts";
 
 const Wire = Type.Object({ model: Type.String(), messages: Type.Array(Type.Object({ content: Type.Unknown() })),
 	tools: Type.Optional(Type.Array(Type.Object({ function: Type.Object({ name: Type.String() }) }))) });

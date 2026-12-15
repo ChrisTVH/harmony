@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { HarmonyError, MutationOutcomeUnknown, request } from "../transport/request.ts";
-import { mediatedPatchReview } from "../codemode/mediated-patch.ts";
+import { mediatedPatchReview } from "../codemode/effects/patch/mediated-patch.ts";
 import { reviewPages } from "../interaction/review.ts";
 
 import { parsePatchApplied, parsePatchPreview, type PatchPreview } from "./schema.ts";

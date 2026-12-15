@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { checkpointJob, recoverJobs } from "../../../src/codemode/recovery.ts";
+import { checkpointJob, recoverJobs } from "../../../src/codemode/jobs/recovery.ts";
 
 test.skipIf(process.platform !== "linux")("job recovery exposes status only inside the original journal branch and model", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-code-journal-"));

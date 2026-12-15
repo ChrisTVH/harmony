@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { CodeModeJobs, type JobTicket } from "../../../src/codemode/jobs.ts";
+import { CodeModeJobs, type JobTicket } from "../../../src/codemode/jobs/jobs.ts";
 
 const output = { content: [{ type: "text" as const, text: "response" }], details: {} };
 
