@@ -10,10 +10,11 @@ import { fileURLToPath } from "node:url";
 import { httpRegistry } from "./http-fixtures.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
-for (const mode of ["single", "batch", "unconfirmed", "sudo", "approval", "recovery"] as const) {
+for (const mode of ["single", "batch", "unconfirmed", "sudo", "approval", "recovery", "one-shot"] as const) {
 const batchMode = mode === "batch" || mode === "unconfirmed";
 test.skipIf(!piCli || process.platform !== "linux")(
 	mode === "approval" ? "Secret can reuse approval with new text, but not new settings or after reload" :
+	mode === "one-shot" ? "Secret prompts for each one-shot password while reusing consent" :
 	mode === "recovery" ? "Secret explains rejected sibling calls and reports HTTP 204 without retries" :
 	mode === "sudo" ? "Secret verifies local sudo approval and sends the password only to the private consumer" :
 	mode === "unconfirmed" ? "Secret reports completed steps when a later request has an unknown outcome" :
@@ -23,6 +24,7 @@ test.skipIf(!piCli || process.platform !== "linux")(
 	const sessions = join(home, "sessions");
 	const broker = join(home, "broker.mjs");
 	const wrapper = join(home, "harmony");
+	const audit = join(home, "audit");
 	const apiKey = "api-fixture-" + randomBytes(18).toString("hex");
 	const digest = createHash("sha256").update(apiKey).digest("hex");
 	const args = mode === "sudo" ? { consumer: "sudo-processes" } : batchMode ? { consumer: "api-batch", batch: {
@@ -31,31 +33,41 @@ test.skipIf(!piCli || process.platform !== "linux")(
 			{ id: "spanish", profile: "translations", operation: "translate", values: { text: ["Hello"], target_lang: "ES" } },
 			{ id: "second", profile: "translations", operation: "translate", values: { text: { from: "spanish", field: "translations" }, target_lang: "EN" } },
 		],
-	} } : { consumer: "api-request", apiTarget: "text-service", apiBody: JSON.stringify({ text: ["Hello"], target_lang: "ES" }) };
+	} } : { consumer: "api-request", apiTarget: mode === "one-shot" ? "one-shot-service" : "text-service", apiBody: JSON.stringify({ text: ["Hello"], target_lang: "ES" }) };
 	const quote = (str: string): string => "'" + str.replaceAll("'", "'\\''") + "'";
 	await writeFile(broker, [
 		'import assert from "node:assert/strict";',
 		'import { createHash } from "node:crypto";',
+		'import { appendFileSync } from "node:fs";',
 		mode === "sudo" ? 'assert.deepEqual(process.argv.slice(2), []);' :
 			'assert.equal(JSON.parse(process.argv[2]).url, "https://translate.example.invalid/v1/translate");',
+		mode === "one-shot" ? 'assert.equal(JSON.parse(process.argv[2]).credential_lifetime, "one-shot"); assert.equal(JSON.parse(process.argv[2]).auth.username, "fixture-user");' : '',
 		'assert.deepEqual(Object.keys(process.env), []);',
-		'const input = Buffer.concat(await Array.fromAsync(process.stdin));',
-		mode === "sudo" ? 'assert.equal(createHash("sha256").update(input).digest("hex"), ' + JSON.stringify(digest) + '); process.stdout.write(JSON.stringify({status:"local-processes",output:"1 0 root Ss init",truncated:false}) + "\\n"); process.exit(0);' : '',
-		'const end = 4 + input.readUInt32BE();',
-		'const request = JSON.parse(input.subarray(4, end));',
-		'assert.equal(request.target, "text-service");',
+		'process.stdout.write(' + JSON.stringify(mode === "sudo" ? "secret-sudo-ready\n" : "secret-api-ready\n") + ');',
+		mode === "sudo" ? '{ let input = Buffer.alloc(0); for await (const part of process.stdin) { input = Buffer.concat([input, part]); if (input.length < 2 || input.length < 2 + input.readUInt16BE()) continue; assert.equal(createHash("sha256").update(input.subarray(2)).digest("hex"), ' + JSON.stringify(digest) + '); process.stdout.write(JSON.stringify({status:"local-processes",output:"1 0 root Ss init",truncated:false}) + "\\n"); process.exit(0); } }' : '',
+		'const audit = ' + JSON.stringify(audit) + '; let input = Buffer.alloc(0); let initialized = false;',
+		'for await (const part of process.stdin) {',
+		'input = Buffer.concat([input, part]);',
+		'if (!initialized) {',
+		'if (input.length < 2) continue; const end = 2 + input.readUInt16BE(); if (input.length < end) continue;',
+		'assert.equal(createHash("sha256").update(input.subarray(2, end)).digest("hex"), ' + JSON.stringify(digest) + ');',
+		'input.fill(0, 0, end); input = input.subarray(end); initialized = true; appendFileSync(audit, "open\\n");',
+		'}',
+		'while (input.length >= 4) { const end = 4 + input.readUInt32BE(); if (input.length < end) break;',
+		'const request = JSON.parse(input.subarray(4, end)); input = input.subarray(end); appendFileSync(audit, "request\\n");',
+		'assert.equal(request.target, ' + JSON.stringify(mode === "one-shot" ? "one-shot-service" : "text-service") + ');',
 		'if (request.body.target_lang === "EN") assert.deepEqual(request.body, {text:["Hola"],target_lang:"EN"});',
 		mode === "approval" ?
 			'else assert.ok(["Hello","New text"].includes(request.body.text[0]) && request.body.target_lang === "ES");' :
 			'else assert.deepEqual(request.body, {text:["Hello"],target_lang:"ES"});',
-		'assert.equal(createHash("sha256").update(input.subarray(end)).digest("hex"), ' + JSON.stringify(digest) + ');',
 		mode === "unconfirmed" ? 'if (request.body.target_lang === "EN") process.exit(17);' : '',
-		mode === "recovery" ? 'process.stdout.write(JSON.stringify({status:"http-success-no-output",code:204}) + "\\n"); process.exit(0);' : '',
-		'process.stdout.write(JSON.stringify({ status:"ok",code:200,field:"translations",values:request.body.target_lang === "EN" ? ["Hello again"] : request.body.text[0] === "New text" ? ["Texto nuevo"] : ["Hola"] }) + "\\n");',
+		mode === "recovery" ? 'process.stdout.write(JSON.stringify({status:"http-success-no-output",code:204}) + "\\n");' :
+			'process.stdout.write(JSON.stringify({ status:"ok",code:200,field:"translations",values:request.body.target_lang === "EN" ? ["Hello again"] : request.body.text[0] === "New text" ? ["Texto nuevo"] : ["Hola"] }) + "\\n");',
+		'} }',
 	].join("\n"));
 	await writeFile(wrapper, [
 		"#!/bin/sh",
-		'[ "$1" = --operator-secret-api ] || [ "$1" = --operator-secret-sudo-processes ] || exec ' + quote(harmonyBin) + ' "$@"',
+		'[ "$1" = --operator-secret-api-session ] || [ "$1" = --operator-secret-sudo-diagnostic ] || exec ' + quote(harmonyBin) + ' "$@"',
 		'shift',
 		'exec /usr/bin/env -i ' + quote(process.execPath) + " " + quote(broker) + ' "$@"',
 	].join("\n"), { mode: 0o700 });
@@ -101,7 +113,7 @@ test.skipIf(!piCli || process.platform !== "linux")(
 		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color",
 			HARMONY_BIN: wrapper, HARMONY_SECRET_BROKER_SHA256: createHash("sha256").update(await readFile(wrapper)).digest("hex"), HARMONY_SECRET_API: "1", HARMONY_SECRET_HTTP_PROFILES: httpRegistry, HARMONY_SECRET_LOCAL_SUDO: "1", HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:" + addr.port + "/v1",
 			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "secret.api",
-				resource: "text-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.sudo", resource: "local::process-list", effect: "ask" }] }),
+				resource: "text-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.api", resource: "one-shot-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.sudo", resource: "local::process-list", effect: "ask" }] }),
 		},
 	});
 	async function until(marker: string, timeout = 8000, from = 0): Promise<void> {
@@ -148,6 +160,26 @@ test.skipIf(!piCli || process.platform !== "linux")(
 			for await (const file of new Bun.Glob("**/*").scan({ cwd: home, dot: true, onlyFiles: true })) {
 				assert.ok(!(await readFile(join(home, file))).includes(apiKey), "Credential persisted in " + file);
 			}
+			return;
+		}
+		if (mode === "one-shot") {
+			for (let turn = 0; turn < 2; turn++) {
+				const start = screen.length;
+				terminal.write("Translate Hello to Spanish.\r");
+				if (turn === 0) {
+					await until("This session", 8000, start);
+					assert.ok(screen.includes("HTTP Basic user: fixture-user", start));
+					terminal.write("s");
+				}
+				await until("Type or paste password", 8000, start);
+				terminal.write("\x1b[200~" + apiKey + "\x1b[201~");
+				await until("•".repeat(apiKey.length), 8000, start);
+				terminal.write("\r");
+				await until("HOLA_DONE_" + (turn * 2 + 1), 8000, start);
+				assert.ok(!screen.includes("Remember this password", start));
+			}
+			assert.equal(await readFile(audit, "utf8"), "open\nrequest\nopen\nrequest\n");
+			assert.ok(!screen.includes(apiKey));
 			return;
 		}
 		if (mode === "recovery") {
@@ -219,6 +251,7 @@ test.skipIf(!piCli || process.platform !== "linux")(
 			terminal.write("a");
 		}
 		await until("HOLA_DONE_3");
+		assert.equal(await readFile(audit, "utf8"), "open\nrequest\nrequest\n");
 		assert.ok(!screen.includes("Type or paste API key", second));
 		if (mode === "approval") {
 			assert.ok(!screen.includes("Send this API request?", second));

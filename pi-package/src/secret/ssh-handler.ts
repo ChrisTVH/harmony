@@ -40,7 +40,7 @@ export function sshHandlers(declined: WeakSet<object>, approvals: SecretApproval
 				const path = directoryPath(params.path);
 				const command = params.command ?? params.commands?.[0];
 				const report = params.consumer === SSH_LIST ?
-					path ? await listGrantedDirectories(ctx, grant, path, signal) : undefined :
+					path ? await listGrantedDirectories(ctx, grant, path, approvals, signal) : undefined :
 					command ? await runGrantedCommand(ctx, grant, command, approvals, signal) : undefined;
 				if (!report) return notice("Supply one exact command, or use a relative directory path without parent segments.", "rejected");
 				return notice(report.text, report.status);
@@ -133,7 +133,7 @@ export function sshHandlers(declined: WeakSet<object>, approvals: SecretApproval
 					},
 					pin => sessionPins.set(endpoint, pin),
 					keepConnection && rules ? {
-						commands: commands ?? [], workspace: listDirectories || flexible,
+						commands: commands ?? [], listDirectories, flexible,
 						take(pipe, pin) { candidate.grant = { pipe, model, cwd: ctx.cwd, leaf, rules,
 							config: commandConfig, launch, commands: commands ?? [], listDirectories, flexible, destination: display, resource: resource(pin) }; },
 					} : undefined,

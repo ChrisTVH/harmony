@@ -380,6 +380,11 @@ fn check_permission(params: Option<Value>) -> Result<Value, Error> {
         );
     }
     let effect = policy.effect(&input.action, &input.resources);
+    if input.action == "secret.ssh.command" && effect == harmony_core::permissions::Effect::Ask {
+        return Ok(
+            json!({"effect": effect, "fresh_review": policy.requires_fresh_review(&input.action, &input.resources)}),
+        );
+    }
     if input.action == "question"
         && input.resources == ["operator"]
         && let Some(standing) = policy.standing_scope("question", "operator")

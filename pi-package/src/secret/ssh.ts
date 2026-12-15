@@ -52,7 +52,7 @@ export async function authenticateSsh(
 	authorize: (pin: string, signal: AbortSignal) => Promise<boolean>,
 	reviewHost: (pin: string, signal: AbortSignal) => Promise<boolean>,
 	trustHost: (pin: string) => void,
-	retain?: { commands: readonly string[]; workspace: boolean; take: (pipe: CommandPipe, pin: string) => void },
+	retain?: { commands: readonly string[]; listDirectories: boolean; flexible: boolean; take: (pipe: CommandPipe, pin: string) => void },
 ): Promise<SshOutcome> {
 	if (signal.aborted) return "cancelled";
 	const actual = brokerTarget();
@@ -62,8 +62,9 @@ export async function authenticateSsh(
 	const ready = Promise.withResolvers<boolean>();
 	const greeting = Promise.withResolvers<{ kind: "closed" | "ready" } | { kind: "host-key"; pin: string }>();
 	const result = Promise.withResolvers<SshOutcome>();
-	const child = startBroker(binary, [retain?.workspace ? "--operator-secret-ssh-workspace" : retain ? "--operator-secret-ssh-session" : "--operator-secret-ssh",
-		target.endpoint, target.user, pin ?? "discover", ...retain?.commands ?? []]);
+	const access = retain?.listDirectories ? (retain.flexible ? "list-exec" : "list") : retain?.flexible ? "exec" : "fixed";
+	const child = startBroker(binary, [retain ? "--operator-secret-ssh-scoped-session" : "--operator-secret-ssh",
+		target.endpoint, target.user, pin ?? "discover", ...(retain ? [access, ...retain.commands] : [])]);
 	let transferred = false;
 	let authenticated = false;
 	let final: SshOutcome = "unavailable";

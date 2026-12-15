@@ -118,7 +118,7 @@ impl Exec {
         &self,
         session: NonNull<c_void>,
         commands: &[String],
-        workspace: bool,
+        access: super::SessionAccess,
         mut input: impl Read,
         mut output: impl Write,
     ) -> io::Result<()> {
@@ -131,7 +131,7 @@ impl Exec {
                 return Err(error);
             }
             let listing;
-            let command = if workspace && matches!(index[0], 254 | 255) {
+            let command = if access.allows_extra(index[0]) {
                 let mut length = [0_u8; 2];
                 input.read_exact(&mut length)?;
                 let length = usize::from(u16::from_be_bytes(length));

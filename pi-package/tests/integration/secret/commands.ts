@@ -9,8 +9,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
-for (const initialTask of [false, true]) {
-test.skipIf(!piCli || process.platform !== "linux")(`SSH retains authentication across turns (${initialTask ? "initial task included" : "connection only"})`, async () => {
+for (const mode of ["ordinary", "initial", "managed"] as const) {
+const initialTask = mode === "initial";
+const managed = mode === "managed";
+test.skipIf(!piCli || process.platform !== "linux")("SSH retains authentication across turns (" + mode + ")", async () => {
 	assert.ok(piCli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-ssh-commands-"));
 	const helper = join(home, "backend");
@@ -61,8 +63,9 @@ test.skipIf(!piCli || process.platform !== "linux")(`SSH retains authentication 
 	const quote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
 	await writeFile(helper, [
 		"#!/bin/sh",
-		`[ "$1" = --operator-secret-ssh-workspace ] || exec ${quote(harmonyBin)} "$@"`,
-		"shift 4",
+		`[ "$1" = --operator-secret-ssh-scoped-session ] || exec ${quote(harmonyBin)} "$@"`,
+		'[ "$5" = list-exec ] || exit 8',
+		"shift 5",
 		`exec ${quote(process.execPath)} ${quote(engine)} "$@"`,
 	].join("\n") + "\n", { mode: 0o700 });
 
@@ -115,7 +118,12 @@ test.skipIf(!piCli || process.platform !== "linux")(`SSH retains authentication 
 			HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${addr.port}/v1`,
 			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "secret.ssh", resource: "fixture@127.0.0.1:2201#*", effect: "ask" },
 				{ action: "secret.ssh.command", resource: "fixture@127.0.0.1:2201#*::whoami", effect: "allow" },
-				{ action: "secret.ssh.command", resource: "fixture@127.0.0.1:2201#*::uname -a", effect: "deny" }] }),
+				{ action: "secret.ssh.command", resource: "fixture@127.0.0.1:2201#*::uname -a", effect: "deny" }],
+				...(managed ? { force_ask: [
+					{ action: "secret.ssh.command", resource: "fixture@127.0.0.1:2201#*::operation:list-directories:projects", effect: "ask" },
+					{ action: "secret.ssh.command", resource: "fixture@127.0.0.1:2201#*::operation:session-commands", effect: "ask" },
+				] } : {}),
+			}),
 		},
 	});
 	async function until(marker: string, timeout = 8000, from = 0): Promise<void> {
@@ -132,8 +140,8 @@ test.skipIf(!piCli || process.platform !== "linux")(`SSH retains authentication 
 		terminal.write(initialTask ? "Connect by SSH and run pwd.\r" : "Connect by SSH.\r");
 		await until("Authorize this SSH command session?");
 		assert.ok(screen.includes("Keep this connection open for later tasks"));
-		if (!initialTask) await until("This session");
-		terminal.write(initialTask ? "a" : "s");
+		if (!initialTask && !managed) await until("This session");
+		terminal.write(initialTask || managed ? "a" : "s");
 		await until("Type or paste password");
 		terminal.write("\x1b[200~" + password + "\x1b[201~");
 		await until("•".repeat(password.length));
@@ -142,8 +150,19 @@ test.skipIf(!piCli || process.platform !== "linux")(`SSH retains authentication 
 		await Bun.sleep(200);
 		const initialAudit = initialTask ? "auth\npwd\n" : "auth\n";
 		assert.equal(await readFile(audit, "utf8"), initialAudit);
+		let approvalStart = screen.length;
 		terminal.write("List folders now.\r");
-		await until("Run this command on the open SSH session?");
+		if (managed) {
+			await until("List this directory on the open SSH session?", 8000, approvalStart);
+			assert.equal(await readFile(audit, "utf8"), initialAudit);
+			approvalStart = screen.length;
+			terminal.write("a");
+			await until("Run this command on the open SSH session?", 8000, approvalStart);
+			assert.equal(await readFile(audit, "utf8"), initialAudit + "list:projects\n");
+			approvalStart = screen.length;
+			terminal.write("a");
+		}
+		await until("Run this command on the open SSH session?", 8000, approvalStart);
 		assert.equal(await readFile(audit, "utf8"), initialAudit + "list:projects\nexec:whoami\n");
 		terminal.write("a");
 		await until("COMMANDS_DONE");
@@ -151,12 +170,12 @@ test.skipIf(!piCli || process.platform !== "linux")(`SSH retains authentication 
 		await Bun.sleep(200);
 		const again = screen.length;
 		terminal.write("Reconnect by SSH.\r");
-		if (initialTask) {
+		if (initialTask || managed) {
 			await until("Authorize this SSH command session?", 8000, again);
 			terminal.write("a");
 		}
 		await until("Type or paste password", 8000, again);
-		if (!initialTask) assert.ok(!screen.includes("Authorize this SSH command session?", again));
+		if (!initialTask && !managed) assert.ok(!screen.includes("Authorize this SSH command session?", again));
 		terminal.write("\x1b");
 		await until("CANCELLED_WITHOUT_PASSWORD");
 		assert.equal(index, steps.length);

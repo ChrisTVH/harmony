@@ -71,3 +71,6 @@ pub mod api;
 
 #[cfg(target_os = "linux")]
 pub mod local_sudo;
+
+#[cfg(target_os = "linux")]
+mod deadline;

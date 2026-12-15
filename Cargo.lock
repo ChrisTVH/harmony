@@ -484,6 +484,8 @@ dependencies = [
 name = "harmony-secret"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

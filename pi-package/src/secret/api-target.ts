@@ -15,10 +15,16 @@ const Binding = Type.Object({
 	operation: PublicField,
 	url: Type.String({ minLength: 1, maxLength: 512 }),
 	method: Type.Union([Type.Literal("GET"), Type.Literal("POST"), Type.Literal("PUT"), Type.Literal("PATCH"), Type.Literal("DELETE")]),
-	auth: Type.Object({
-		header: Type.Union([Type.Literal("authorization"), Type.Literal("x-api-key"), Type.Literal("api-key"), Type.Literal("x-auth-token")]),
-		prefix: Type.String({ maxLength: 48, pattern: "^[A-Za-z0-9 _-]*$" }),
-	}, { additionalProperties: false }),
+	auth: Type.Union([
+		Type.Object({
+			header: Type.Union([Type.Literal("authorization"), Type.Literal("x-api-key"), Type.Literal("api-key"), Type.Literal("x-auth-token")]),
+			prefix: Type.String({ maxLength: 48, pattern: "^[A-Za-z0-9 _-]*$" }),
+		}, { additionalProperties: false }),
+		Type.Object({
+			kind: Type.Literal("basic"), username: Type.String({ pattern: "^[A-Za-z0-9._@+-]{1,64}$" }),
+		}, { additionalProperties: false }),
+	]),
+	credentialLifetime: Type.Optional(Type.Union([Type.Literal("session"), Type.Literal("one-shot")])),
 	fields: Type.Array(Type.Object({
 		name: PublicField, kind: FieldKind, required: Type.Optional(Type.Boolean()),
 	}, { additionalProperties: false }), { maxItems: 16 }),
@@ -57,8 +63,8 @@ export function apiBindings(raw = process.env.HARMONY_SECRET_HTTP_PROFILES): Rea
 }
 
 export function nativeBinding(binding: ApiBinding): string {
-	const { id, url, method, auth, fields, output } = binding;
-	return JSON.stringify({ id, url, method, auth, fields, output });
+	const { id, url, method, auth, fields, output, credentialLifetime } = binding;
+	return JSON.stringify({ id, url, method, auth, fields, output, credential_lifetime: credentialLifetime });
 }
 
 function safeName(value: string): boolean { return !["constructor", "prototype", "__proto__"].includes(value); }

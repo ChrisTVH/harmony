@@ -16,6 +16,9 @@ export async function policyDecision(ctx: Pick<ExtensionContext, "cwd">, action:
 	if (result.effect === "ask" && result.standing && (action !== "question" || resources.length !== 1 || resources[0] !== "operator")) {
 		throw new Error("Unexpected Harmony standing permission scope.");
 	}
+	if (result.effect === "ask" && result.fresh_review !== undefined && action !== "secret.ssh.command") {
+		throw new Error("Unexpected Harmony fresh review scope.");
+	}
 	return result;
 }
 

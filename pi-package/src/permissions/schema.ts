@@ -14,7 +14,7 @@ export const EntrySchema = Type.Object({
 const Decision = Type.Union([
 	Type.Object({ effect: Type.Literal("allow") }, closed),
 	Type.Object({ effect: Type.Literal("deny") }, closed),
-	Type.Object({ effect: Type.Literal("ask"), standing: Type.Optional(StandingScopeSchema) }, closed),
+	Type.Object({ effect: Type.Literal("ask"), standing: Type.Optional(StandingScopeSchema), fresh_review: Type.Optional(Type.Boolean()) }, closed),
 ]);
 const Capabilities = Type.Object({ permission_enforcement: Type.Literal("backend-v1") });
 

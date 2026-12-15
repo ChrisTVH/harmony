@@ -1,22 +1,23 @@
-const TTL = 10 * 60_000;
+import type { ApiPipe } from "./api-pipe.ts";
+
 const MAX_LEASES = 8;
 
-interface HeldKey {
-	bytes: Uint8Array;
-	deadline: number;
-	timer: ReturnType<typeof setTimeout>;
-}
-
-/** Private to one interactive Pi session; the keys have no public handles. */
+/** Holds only private native channel references, never credential bytes. */
 export class ApiKeyLease {
-	private readonly entries = new Map<string, HeldKey>();
+	private readonly entries = new Map<string, ApiPipe>();
 	private generation = 0;
+	private authority: string | undefined;
+
+	bindAuthority(authority: string): void {
+		if (this.authority === authority) return;
+		this.forget();
+		this.authority = authority;
+	}
 
 	fence(scope?: string): () => boolean {
 		const generation = this.generation;
-		const entry = scope === undefined ? undefined : this.current(scope);
-		return () => generation === this.generation &&
-			(scope === undefined || Boolean(entry && this.current(scope) === entry));
+		const entry = scope === undefined ? undefined : this.entries.get(scope);
+		return () => generation === this.generation && (scope === undefined || this.entries.get(scope) === entry);
 	}
 
 	forget(scope?: string): boolean {
@@ -28,39 +29,27 @@ export class ApiKeyLease {
 	}
 
 	private clear(scope: string): boolean {
-		const entry = this.entries.get(scope);
-		if (!entry) return false;
+		const pipe = this.entries.get(scope);
+		if (!pipe) return false;
 		this.entries.delete(scope);
-		clearTimeout(entry.timer);
-		entry.bytes.fill(0);
+		pipe.close();
 		return true;
 	}
 
-	private current(scope: string): HeldKey | undefined {
-		const entry = this.entries.get(scope);
-		if (entry && performance.now() >= entry.deadline) {
-			this.clear(scope);
-			return;
-		}
-		return entry;
+	get(scope: string): ApiPipe | undefined {
+		const pipe = this.entries.get(scope);
+		if (pipe?.isOpen()) return pipe;
+		if (pipe) this.clear(scope);
 	}
 
-	has(scope: string): boolean {
-		return this.current(scope) !== undefined;
-	}
-
-	copy(scope: string): Uint8Array | undefined {
-		return this.current(scope)?.bytes.slice();
-	}
-
-	remember(scope: string, key: Uint8Array): void {
+	remember(scope: string, pipe: ApiPipe): boolean {
+		if (!pipe.isOpen()) return false;
 		this.clear(scope);
 		if (this.entries.size >= MAX_LEASES) {
 			const oldest = this.entries.keys().next().value;
 			if (oldest !== undefined) this.clear(oldest);
 		}
-		const timer = setTimeout(() => this.clear(scope), TTL);
-		timer.unref();
-		this.entries.set(scope, { bytes: key.slice(), deadline: performance.now() + TTL, timer });
+		this.entries.set(scope, pipe);
+		return true;
 	}
 }

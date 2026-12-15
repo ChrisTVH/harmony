@@ -19,7 +19,8 @@ export async function handleHttp(ctx: ExtensionContext, params: SecretInput, sig
 		for (const binding of apiBindings().values()) {
 			if (await checkPolicy(ctx, "secret.api", [apiResource(binding)], signal) !== "deny") {
 				profiles.push({ id: binding.id, label: binding.label, operation: binding.operation,
-					method: binding.method, fields: binding.fields, output: binding.output.name });
+					method: binding.method, fields: binding.fields, output: binding.output.name,
+					credential: "kind" in binding.auth ? "password" : "api-key", lifetime: binding.credentialLifetime ?? "session" });
 			}
 		}
 		return { content: [{ type: "text", text: JSON.stringify({ profiles, limits: { bodyBytes: API_BODY_BYTES, batchSteps: API_BATCH_STEPS, batchBytes: API_BATCH_BYTES } }) }], details: { status: "api-catalog" } };

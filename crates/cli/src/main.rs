@@ -6,17 +6,17 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     #[cfg(target_os = "linux")]
-    if command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-sudo-processes")) {
+    if command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-sudo-diagnostic")) {
         if args.next().is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "The local diagnostic accepts no arguments.",
             ));
         }
-        return harmony_secret::local_sudo::process_list(io::stdin().lock(), io::stdout().lock());
+        return harmony_secret::local_sudo::process_list();
     }
     #[cfg(target_os = "linux")]
-    if command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-api")) {
+    if command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-api-session")) {
         let binding = args
             .next()
             .and_then(|value| value.into_string().ok())
@@ -24,16 +24,12 @@ fn main() -> io::Result<()> {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "Expected one launch binding.")
             })?;
-        return harmony_secret::api::run(&binding, io::stdin().lock(), io::stdout().lock());
+        return harmony_secret::api::run(&binding);
     }
     #[cfg(target_os = "linux")]
     if matches!(
         command.as_deref().and_then(std::ffi::OsStr::to_str),
-        Some(
-            "--operator-secret-ssh"
-                | "--operator-secret-ssh-session"
-                | "--operator-secret-ssh-workspace"
-        )
+        Some("--operator-secret-ssh" | "--operator-secret-ssh-scoped-session")
     ) {
         let invalid =
             || io::Error::new(io::ErrorKind::InvalidInput, "Invalid SSH target arguments.");
@@ -49,11 +45,12 @@ fn main() -> io::Result<()> {
             .next()
             .and_then(|value| value.into_string().ok())
             .ok_or_else(invalid)?;
-        let workspace =
-            command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-ssh-workspace"));
-        if workspace
-            || command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-ssh-session"))
+        if command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-ssh-scoped-session"))
         {
+            let access = args
+                .next()
+                .and_then(|value| harmony_secret::ssh::SessionAccess::parse(value.to_str()?))
+                .ok_or_else(invalid)?;
             let commands = args
                 .take(9)
                 .map(|value| value.into_string().map_err(|_| invalid()))
@@ -63,7 +60,7 @@ fn main() -> io::Result<()> {
                 &user,
                 &fingerprint,
                 &commands,
-                workspace,
+                access,
                 io::stdin().lock(),
                 io::stdout().lock(),
             );
@@ -87,6 +84,16 @@ fn main() -> io::Result<()> {
             ));
         }
         return harmony_secret::probe(io::stdin().lock(), io::stdout().lock());
+    }
+    if command
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|flag| flag.starts_with("--operator-secret-"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Unknown Secret broker protocol.",
+        ));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("--operator-goals")) {
         return harmony::serve_operator_goals(io::stdin().lock(), io::stdout().lock());

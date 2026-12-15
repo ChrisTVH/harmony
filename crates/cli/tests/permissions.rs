@@ -765,3 +765,32 @@ fn neutral_discovery_checks_directory_identity_and_project_relative_policy() {
     }
     std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
+
+#[test]
+fn ssh_policy_distinguishes_managed_review_from_ordinary_ask() {
+    let rules = r#"{
+        "rules": [{"action":"secret.ssh.command","resource":"fixture::allowed","effect":"allow"}],
+        "force_ask":[{"action":"secret.ssh.command","resource":"fixture::managed","effect":"ask"}],
+        "hard_deny":[{"action":"secret.ssh.command","resource":"fixture::denied","effect":"deny"}]
+    }"#;
+    assert_eq!(
+        check(
+            rules,
+            "secret.ssh.command",
+            json!(["fixture::managed", "fixture::allowed"])
+        )["result"],
+        json!({"effect":"ask","fresh_review":true})
+    );
+    assert_eq!(
+        check(rules, "secret.ssh.command", json!(["fixture::ordinary"]))["result"],
+        json!({"effect":"ask","fresh_review":false})
+    );
+    assert_eq!(
+        check(
+            rules,
+            "secret.ssh.command",
+            json!(["fixture::managed", "fixture::denied"])
+        )["result"],
+        json!({"effect":"deny"})
+    );
+}

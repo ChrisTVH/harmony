@@ -38,6 +38,13 @@ export function brokerTarget(): BrokerTarget {
 	return { path, identity };
 }
 
+export function brokerMatches(target: BrokerTarget): boolean {
+	try {
+		const actual = brokerTarget();
+		return target.path === actual.path && target.identity === actual.identity;
+	} catch { return false; }
+}
+
 export function startBroker(target: BrokerTarget, args: readonly string[], signal?: AbortSignal): BrokerProcess {
 	return startVerified(target, args, "/", {}, signal);
 }

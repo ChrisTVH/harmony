@@ -424,6 +424,16 @@ impl LocalPolicy {
         }
     }
 
+    /// Report managed review requirements without changing the permission effect.
+    pub fn requires_fresh_review(&self, action: &str, resources: &[impl AsRef<str>]) -> bool {
+        self.policy.force_ask.iter().any(|rule| {
+            matches_action(&rule.action, action)
+                && resources
+                    .iter()
+                    .any(|resource| glob(&rule.resource, resource.as_ref()))
+        })
+    }
+
     /// A Pi host may remember an exact reviewed request, never a generic
     /// read/discover rule. This metadata does not authorize any operation.
     pub fn standing_scope(&self, action: &str, resource: &str) -> Option<serde_json::Value> {

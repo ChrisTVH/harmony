@@ -37,9 +37,12 @@ test("Secret batch permits only published backward references and tracks cross-p
 });
 
 test("operators can register distinct HTTPS methods and auth headers without model-provided destinations", () => {
-	assert.equal(bindings.size, 2);
-	assert.equal(bindings.get("text-service")?.auth.prefix, "Bearer ");
-	assert.equal(bindings.get("second-service")?.auth.header, "x-api-key");
+	assert.equal(bindings.size, 3);
+	const primary = bindings.get("text-service")?.auth;
+	const secondary = bindings.get("second-service")?.auth;
+	assert.equal(primary && "prefix" in primary && primary.prefix, "Bearer ");
+	assert.equal(secondary && "header" in secondary && secondary.header, "x-api-key");
+	assert.deepEqual(bindings.get("one-shot-service")?.auth, { kind: "basic", username: "fixture-user" });
 	assert.equal(apiBindings(httpRegistry.replace("https://translate.example.invalid", "http://127.0.0.1")).size, 0);
 	assert.equal(apiBindings(httpRegistry.replace("https://translate.example.invalid", "https://log:pass@translate.example.invalid")).size, 0);
 	assert.equal(apiBindings(httpRegistry.replace("/v1/translate", "/v1/translate?key=something")).size, 0);

@@ -226,11 +226,47 @@ fn request_host_approval(
     Ok(response[64] == b'\n' && &response[..64] == encoded.as_bytes())
 }
 
+#[derive(Clone, Copy)]
+pub enum SessionAccess {
+    Fixed,
+    List,
+    Exec,
+    ListAndExec,
+}
+
+impl SessionAccess {
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "fixed" => Self::Fixed,
+            "list" => Self::List,
+            "exec" => Self::Exec,
+            "list-exec" => Self::ListAndExec,
+            _ => return None,
+        })
+    }
+
+    fn allows_extra(self, operation: u8) -> bool {
+        match operation {
+            254 => self.can_execute(),
+            255 => self.can_list(),
+            _ => false,
+        }
+    }
+
+    fn can_list(self) -> bool {
+        matches!(self, Self::List | Self::ListAndExec)
+    }
+
+    fn can_execute(self) -> bool {
+        matches!(self, Self::Exec | Self::ListAndExec)
+    }
+}
+
 fn authenticate(
     target: Target,
     input: impl Read,
     out: impl Write,
-    commands: Option<(&[String], bool)>,
+    commands: Option<(&[String], SessionAccess)>,
 ) -> io::Result<Outcome> {
     let Ok(_exclusive) = LIBSSH_RUNTIME.lock() else {
         return Ok(Outcome::Unavailable);
@@ -302,7 +338,7 @@ fn authenticate(
             ) == 0
         }
     };
-    if let (Some(execution), Some((commands, workspace))) = (execution, commands) {
+    if let (Some(execution), Some((commands, access))) = (execution, commands) {
         if !matches {
             return Ok(Outcome::HostMismatch);
         }
@@ -313,7 +349,7 @@ fn authenticate(
         }
         out.write_all(b"session-ready\n")?;
         out.flush()?;
-        execution.serve(raw, commands, workspace, input, out)?;
+        execution.serve(raw, commands, access, input, out)?;
         Ok(Outcome::Verified)
     } else {
         use_after_pin(matches, input, out, verify)
@@ -343,16 +379,17 @@ pub fn command_session(
     user: &str,
     pin: &str,
     commands: &[String],
-    workspace: bool,
+    access: SessionAccess,
     input: impl Read,
     mut out: impl Write,
 ) -> io::Result<()> {
-    let Some(target) = parse(endpoint, user, pin)
-        .filter(|_| (workspace && commands.is_empty()) || exec::valid_commands(commands))
-    else {
+    let Some(target) = parse(endpoint, user, pin).filter(|_| {
+        ((access.can_list() || access.can_execute()) && commands.is_empty())
+            || exec::valid_commands(commands)
+    }) else {
         return out.write_all(b"unavailable\n");
     };
-    let outcome = authenticate(target, input, &mut out, Some((commands, workspace)))?;
+    let outcome = authenticate(target, input, &mut out, Some((commands, access)))?;
     if !matches!(outcome, Outcome::Verified) {
         out.write_all(outcome.response())?;
     }
@@ -379,6 +416,22 @@ pub fn check(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn session_modes_keep_listing_and_command_grants_separate() {
+        for (mode, list, execute) in [
+            ("fixed", false, false),
+            ("list", true, false),
+            ("exec", false, true),
+            ("list-exec", true, true),
+        ] {
+            let access = SessionAccess::parse(mode).unwrap();
+            assert_eq!(access.allows_extra(255), list);
+            assert_eq!(access.allows_extra(254), execute);
+            assert!(!access.allows_extra(0));
+        }
+        assert!(SessionAccess::parse("workspace").is_none());
+    }
 
     #[test]
     fn requires_literal_endpoint_and_full_pin() {
