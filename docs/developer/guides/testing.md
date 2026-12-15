@@ -14,15 +14,29 @@ The Bun entry point also works as `bun run test` from `pi-package`.
 Without `HARMONY_PI_CLI`, Bun runs the unit tests and reports the Pi
 integrations as skipped, not passed.
 
+## Check the local binary
+
+From the checkout, build with an edition 2024 toolchain and run:
+
+```sh
+cargo build --locked -p harmony
+printf '%s\n' '{"id":"ready","version":1,"operation":"status"}' \
+  | ./target/debug/harmony
+```
+
+Expect `ready: true` and protocol version 1. The check does not need a
+model account or make a network request at runtime.
+
 ## Exercise the real Pi adapter
 
 ```sh
 cargo build --locked --offline -p harmony --bin harmony --example websearch_fixture
-HARMONY_PI_CLI="$(command -v pi)" bun test pi-package/tests/suite.test.ts
+HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts
 ```
 
-Point `HARMONY_PI_CLI` at base Pi's CLI executable or its JavaScript entry
-point. The suite uses isolated workspaces, an offline Rust search fixture,
+Point `HARMONY_PI_CLI` at the base Pi JavaScript entry point and keep Bun
+on your `PATH`. The example assumes Pi was installed under `~/.bun/bin`;
+do not substitute the Harmony shell launcher. The suite uses isolated workspaces, an offline Rust search fixture,
 and local mock model providers; it does not need a provider key or call a
 live model. The Linux PDF tests require `/usr/bin/bwrap`, working user
 namespaces, and `pdfinfo`, `pdftotext`, and `pdftoppm` in `/usr/bin`.
@@ -38,7 +52,7 @@ uses a temporary project, a local socket, and synthetic credentials.
 Filter by test name with Bun's `-t`. For example:
 
 ```sh
-HARMONY_PI_CLI="$(command -v pi)" bun test pi-package/tests/suite.test.ts -t "Pi offline smoke: web search"
+HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts -t "Pi offline smoke: web search"
 ```
 
 ## Verify the dedicated patch filesystem

@@ -5,6 +5,13 @@ Omit it for the default local policy. Rules constrain Harmony operations;
 they are not OS permissions, and they cannot bypass tool opt-ins or mandatory
 reviews. Restart Pi after editing launch configuration.
 
+- [Policy configuration](#policy-configuration)
+- [Standing approvals](#standing-grants)
+- [Primary tool catalogue](#primary-tool-catalogue-in-pi)
+- [Action catalogue](#action-catalogue)
+- [Skills and external directories](#skills-and-external-directories)
+- [Operator lifecycle](#operator-lifecycle)
+
 ## Policy configuration
 
 | Field | Type | Required | Default | Meaning |
@@ -107,13 +114,42 @@ and still reject another. Each operation checks the exact resource and
 keeps its normal approval requirements. For example, `plan.read` can show
 the plan without permitting a replacement; that requires `plan.write`
 too. Named profiles never enable the unrestricted Terminal, but can use
-the [isolated profile](terminal.md) when the relevant actions allow it.
+the [isolated profile](../../developer/reference/terminal.md) when the relevant actions allow it.
 
 ## Action catalogue
 
-See the [complete action catalogue](agents.md#action-catalogue) in the agent
-reference for resource names, approval requirements and examples.
+| Action | Resource | Unnamed default | What it authorizes or controls |
+| --- | --- | --- | --- |
+| `status` | `backend` | `allow` | Read backend readiness; requires Allow. |
+| `plan.read` | `branch` | `allow` | Read the current Pi branch checklist; requires Allow. |
+| `plan.write` | `branch` | `allow` | Replace the checklist; both plan actions must Allow. |
+| `question` | `operator` | `allow` | Open an operator questionnaire; answers do not grant unrelated permissions. |
+| `skill` | Harmony skill ID | `deny` | Load one local `SKILL.md`; Ask shows the exact instructions before delivery. Does not run scripts or grant any other tool. |
+| `external_directory` | Canonical absolute directory | `deny` | Gate the separately opted-in external text reader. The exact file also needs Read eligibility and operator review. It does not expand ordinary workspace access. |
+| `read` | Workspace path | `allow` | Read text or approve an exact range; ancestor traversal must already be allowed. |
+| `view` | Workspace path | `allow` | Read image data or a rendered PDF page in addition to Read; no saved visual grants. |
+| `discover` | Workspace path | `allow` | List, find or grep within the permitted workspace. Only an exact nonrecursive listing page can be interactively approved; find and grep do not prompt. |
+| `patch.syntax` | `patch` | `allow` | Parse patch text without filesystem access; requires Allow. |
+| `patch.apply` | Source and destination paths, including ancestors | `ask` | Review and apply an exact plan in an opted-in workspace; Read policy still applies to existing contents used by the plan. |
+| `terminal.exec` | Exact command text | `ask` | Review and start a local command. A named profile can use only the isolated Terminal mode. |
+| `terminal.observe` | Connection-local terminal session ID | `allow` | Read output and status through the observation path; requires Allow. |
+| `terminal.input` | Connection-local terminal session ID | `ask` | Review input or pipe EOF; the operation also needs observation permission. |
+| `terminal.cancel` | Connection-local terminal session ID | `allow` | Cancel the session; it does not grant access to its output. |
+| `web.search` | Exact trimmed query | `ask` | Approve sending a query to the reviewed provider. |
+| `web.fetch` | Canonical HTTPS URL | `ask` | Approve the exact destination before network access; no saved grants. |
+| `delegate` | Secondary ID | `ask` | Approve a specific read-only job; requires a named primary profile. |
+| `delegate.propose` | Exact project-root-relative proposal paths | `ask` | Allow an inert proposal for those targets, including both move paths and any missing parents that may be created. Requires a profile opt-in and `patch.syntax`. |
+| `delegate.review` | Reviewer secondary ID | `ask` | Review a specific sealed proposal; requires a profile opt-in and explicit approval to disclose it. |
+| `delegate.check` | `json.syntax:<project-root-relative path>` | `ask` | Validate an approved indexed JSON snapshot. No text is disclosed unless explicitly approved separately. |
 
+Workspace policy resources are relative to the configured project root
+when `HARMONY_READ_ROOT` is set. Tool input paths are still relative to
+Pi's working directory. Only eligible `read`, `discover` and `question`
+approvals can be remembered. See [Skills and external directories](#skills-and-external-directories)
+for their launcher opt-ins. A new `harmony_skill` call reads the latest
+`SKILL.md`; it does not inject skills into the global prompt. If the file
+or permission changes between review and delivery, Harmony withholds it
+and requires a new call.
 ## Skills and external directories
 
 `subagent` and `delegate` are two spellings of the same action. The
@@ -157,39 +193,7 @@ on the same origin without displaying URL paths, queries, or fragments.
 
 Neither source tool saves permission grants or includes its protected
 content in reusable history. The launcher selects trusted roots, not
-frontmatter or model input. Both new actions default to Deny.
-
-## `permissions.check`
-
-Submit `action` (string) and `resources` (array<string>) to query a policy
-decision. The result is `effect`. This route does not normalize a path for a
-specific tool, start a review, or grant access. Use the operation's own
-checks for actual enforcement.
-
-For a delegated check, supply a `secondary` object with optional `profile`
-(a named launcher profile) and `deny` (deny-only rules). Omit optional
-fields rather than setting them to null. A delegated decision never uses
-saved primary approvals.
-
-```jsonl
-{"id":"policy","version":1,"operation":"permissions.check","params":{"action":"question","resources":["operator"]}}
-```
-
-## `permissions.primary`
-
-Takes no arguments and returns `profile` (a name or null) and `actions`
-(the policy action IDs that may be available). Scoped patterns are resolved
-only when the tool knows the actual resource. A request cannot select or
-change the profile.
-
-## `permissions.delegation_scope`
-
-Takes no arguments. Requires Linux, a named policy, and a real working
-directory inside the launcher's designated project, even for jobs without
-snapshots. Returns the canonical `root` and `cwd` and their directory
-identities, each encoded as decimal device/inode pairs. Pi pins these
-values across approvals, provider calls, and textual review. This is a
-scope check, not permission to read live files or perform mutations.
+frontmatter or model input. Both actions default to Deny.
 
 ## Operator lifecycle
 
@@ -206,7 +210,7 @@ the approved content.
 
 A JSONL connection is a trusted local interface, not an authenticated API.
 A client must obtain genuine consent before using a reviewed route.
-File and [directory-page approvals](discovery.md#review-one-directory-page) bind the specific requested data and the selected model
-destination; see [read delivery](read.md#reviewed-delivery) for what is and
+File and [directory-page approvals](../../developer/reference/discovery.md#review-one-directory-page) bind the specific requested data and the selected model
+destination; see [read delivery](../../developer/reference/read.md#reviewed-delivery) for what is and
 is not retained. Terminal and patch trust limits are independent of Pi's
 dialogue and tool catalogue.

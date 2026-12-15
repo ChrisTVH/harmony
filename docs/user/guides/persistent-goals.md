@@ -39,7 +39,7 @@ Nothing is projected into the model's context in this implementation.
 
 ## Separate a goal from the Pi checklist
 
-The [session plan](plan.md) is useful for tracking the steps in one Pi
+The [session plan](../reference/plan.md) is useful for tracking the steps in one Pi
 branch. It can reload the checklist when Pi reopens that session, but it
 does not start work and is not a record shared across sessions. A
 persistent goal should answer a different question: what result did the
@@ -130,6 +130,6 @@ revisions, and permission grants are distinct.
    current evidence and explicit operator confirmation; record closure
    separately from the session plan.
 
-The separate [automation design](automation-evaluation.md) does not
+The separate [automation design](../../developer/design/automation-evaluation.md) does not
 depend on enabling this store to run tools. No scheduler is part of
 the first delivery.

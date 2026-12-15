@@ -1,7 +1,7 @@
 # Agents and permission reference
 
-This page describes the shared agent file format and the permission IDs
-accepted today. Validation of a Markdown file is separate from activation.
+This page describes the shared agent file format. Look up accepted action
+IDs in the [permission catalogue](permissions.md#action-catalogue).
 [Model and generation settings](#model-and-generation-settings) are optional
 for both roles and do not alter their permissions.
 
@@ -9,34 +9,34 @@ An agent definition supplies instructions. The trusted launcher selects
 a profile and sets the rules; the backend checks the requested resource.
 Neither Markdown nor a model-generated instruction grants access.
 
+- [Common Markdown format](#common-markdown-format)
+- [Primary declaration](#primary-agent-current-declaration)
+- [Secondary declaration](#secondary-agent-current-frontmatter)
+- [Operator guidance](#operator-guidance)
+- [Model and generation settings](#model-and-generation-settings)
+
 ## Common Markdown format
 
 Agent definitions live in `~/.pi/harmony/agents/<id>.md`. The filename
 supplies the ID: 1–48 lowercase ASCII letters, digits or hyphens.
-The strict format requires three fields in this order: `role` (`primary`
-or `secondary`), `name` (a display label up to 64 UTF-16 code units), and
-`description` (one line up to 160 UTF-16 code units). Name and description
-must be nonempty and contain no control or formatting characters. A
-nonempty Markdown body follows the closing delimiter. LF and CRLF line
-endings are accepted.
+This format is not general YAML. Use the fields in order below and follow
+the closing delimiter with a nonempty Markdown body. LF and CRLF are accepted.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `role` | string | yes | — | `primary` or `secondary`. |
+| `name` | string | yes | — | Display label, 1–64 UTF-16 code units. |
+| `description` | string | yes | — | One-line catalogue description, 1–160 UTF-16 code units. |
+| `permission_profile` | string | no | — | Must match the profile assigned by the trusted launcher when declared. |
+| `deny` | one-line JSON array | no; secondary only | — | Up to 16 deny-only entries; see [secondary restrictions](#secondary-agent-current-frontmatter). |
+| [Generation fields](#model-and-generation-settings) | individual fields | no | provider or Pi defaults | Optional model, thinking, sampling and step limit; appear last. |
+
+Names and descriptions cannot include control or formatting characters.
+Unknown and duplicate fields are rejected.
 
 The description explains when to choose the agent. The body contains the
 agent's instructions. Neither grants permissions. The primary sees
 eligible descriptions in the secondary catalog, never the agent body.
-
-The format is not a general YAML configuration. Files with unknown
-roles, duplicate fields, missing instructions, or extra fields are
-rejected. For example, this file is **rejected**:
-
-```markdown
----
-role: secondary
-name: Evidence Reviewer
-description: Review approved evidence.
-permissions: ["*"]
----
-Review the requested evidence.
-```
 
 After `description`, both roles may specify `permission_profile` and a
 secondary may then specify `deny`. Either role may then declare
@@ -51,7 +51,7 @@ while being read, or writable by the group or everyone.
 
 A primary is the agent Pi runs in the operator's conversation. Harmony
 currently defines its **permission profile** in the launcher's
-`HARMONY_PERMISSION_RULES` JSON. The [Linux launcher](setup.md#use-harmony-by-default-on-linux)
+`HARMONY_PERMISSION_RULES` JSON. The [Linux launcher](../guides/setup.md#use-harmony-by-default-on-linux)
 selects the bundled `harmony` primary by default. Supply
 `~/.pi/harmony/agents/harmony.md` to customize it. A missing override uses
 the bundled definition; an invalid or unsafe override is rejected.
@@ -131,22 +131,9 @@ primary example above:
 ]
 ```
 
-| Selectable profile field | Meaning |
-| --- | --- |
-| `id` | Matches the Markdown filename without `.md`. |
-| `files` | Exact text snapshot paths relative to Pi's working directory; no globs. The primary must already have ordinary Read access to each path. |
-| `question` | Whether the job may ask one operator question. Also requires the primary's `question` policy to permit it. |
-| `proposal_targets` | Optional exact paths for an inert patch proposal. Requires `delegate.propose` and `patch.syntax`; it cannot apply a patch. |
-| `review` | Optional opt-in to textual review of an exact candidate. Requires `delegate.review`. |
-| `json_check` | Optional opt-in to JSON syntax checks. Requires `delegate.check` and approval of the exact input snapshot. |
-
-Use Linux, an explicit absolute `HARMONY_READ_ROOT`, and set
-`HARMONY_SECONDARY_ENABLED=1`, `HARMONY_SECONDARY_ENDPOINT`, and
-`HARMONY_SECONDARY_MODEL` in the trusted launcher. The endpoint may use
-a dedicated `HARMONY_SECONDARY_TOKEN`. Configure even a single secondary
-with `HARMONY_SECONDARY_PROFILES`.
-See the [secondary setup and job lifecycle](secondary.md) for exact
-limits, eligible endpoints, and the operator review.
+See the [launcher profile catalogue](secondary-profiles.md) for every key
+and the [setup guide](../guides/secondary.md) to configure the endpoint
+and start a job.
 
 A secondary has an independent context. The named primary policy, the
 selected secondary profile, and approval of the specific job all have
@@ -162,8 +149,7 @@ same field in that agent's entry in the trusted
 `HARMONY_SECONDARY_PROFILES` launcher list. The referenced name must exist
 in `HARMONY_PERMISSION_RULES.profiles`. Leaving both fields absent preserves
 the previous mode; specifying only one or an unknown profile blocks the
-secondary. A primary's reference is parsed but does not yet select a
-profile: the primary still runs under the launcher's selection.
+secondary. A primary can assert the chosen profile, not select it.
 
 For example, a secondary Markdown header can contain:
 
@@ -188,8 +174,8 @@ is not overridden by an Allow. A matching frontmatter denial blocks
 regardless of either decision. Neither a named profile nor Markdown can
 grant tools, exceed the launcher allowlist, or waive job approval.
 
-The optional `deny` field is a one-line JSON array of up to 16 objects
-with exactly `action` and `resource` keys. Actions are `delegate`,
+Each `deny` entry has exactly `action` and `resource` keys.
+A resource is limited to 512 UTF-8 bytes. Actions are `delegate`,
 `delegate.propose`, `delegate.review`, `delegate.check`, `patch.syntax`,
 `read`, and `question`; use `*` for all these actions. Resources use the
 policy matcher's whole-value `*` and `?` wildcards. Use project-root-relative
@@ -211,56 +197,10 @@ listed. Descriptions are required; Markdown instructions are never included.
 Harmony verifies the selected definitions again before exposing the catalog
 or a worker report to the current primary model. A changed definition
 withholds the pending result. Neither result is stored as a reusable tool
-result. [Explicitly saved assignments](secondary.md#reuse-a-completed-secondary)
+result. [Explicitly saved assignments](../guides/secondary.md#reuse-a-completed-secondary)
 keep bounded context outside the tool transcript. An entry is not a grant: `start` checks
 the requested ID and scope again and requires operator approval for the
 specific job even if the policy says Allow.
-
-## Action catalogue
-
-Each rule has an `action`, a `resource`, and an `effect` of `allow`,
-`ask`, or `deny`. The last ordinary match wins across global rules,
-the selected profile, and launcher session rules. Multiple resources
-take the most restrictive decision. See [rule precedence and saved
-approvals](permissions.md#policy-configuration). Mandatory reviews and
-tool opt-ins still apply even when the rule says `allow`.
-
-| Action | Resource | What it authorizes or controls |
-| --- | --- | --- |
-| `status` | `backend` | Read backend readiness; requires Allow. |
-| `plan.read` | `branch` | Read the current Pi branch checklist; requires Allow. |
-| `plan.write` | `branch` | Replace the checklist; both plan actions must Allow. |
-| `question` | `operator` | Open an operator questionnaire; answers do not grant unrelated permissions. |
-| `skill` | Harmony skill ID | Load one local `SKILL.md`; Ask shows the exact instructions before delivery. Does not run scripts or grant any other tool. |
-| `external_directory` | Canonical absolute directory | Gate the separately opted-in external text reader. The exact file also needs Read eligibility and operator review. It does not expand ordinary workspace access. |
-| `read` | Workspace path | Read text or approve an exact range; ancestor traversal must already be allowed. |
-| `view` | Workspace path | Read image data or a rendered PDF page in addition to Read; no saved visual grants. |
-| `discover` | Workspace path | List, find or grep within the permitted workspace. Only an exact nonrecursive listing page can be interactively approved; find and grep do not prompt. |
-| `patch.syntax` | `patch` | Parse patch text without filesystem access; requires Allow. |
-| `patch.apply` | Source and destination paths, including ancestors | Review and apply an exact plan in an opted-in workspace; Read policy still applies to existing contents used by the plan. |
-| `terminal.exec` | Exact command text | Review and start a local command. A named profile can use only the isolated Terminal mode. |
-| `terminal.observe` | Connection-local terminal session ID | Read output and status through the observation path; requires Allow. |
-| `terminal.input` | Connection-local terminal session ID | Review input or pipe EOF; the operation also needs observation permission. |
-| `terminal.cancel` | Connection-local terminal session ID | Cancel the session; it does not grant access to its output. |
-| `web.search` | Exact trimmed query | Approve sending a query to the reviewed provider. |
-| `web.fetch` | Canonical HTTPS URL | Approve the exact destination before network access; no saved grants. |
-| `delegate` | Secondary ID | Approve a specific read-only job; requires a named primary profile. |
-| `delegate.propose` | Exact project-root-relative proposal paths | Allow an inert proposal for those targets, including both move paths and any missing parents that may be created. Requires a profile opt-in and `patch.syntax`. |
-| `delegate.review` | Reviewer secondary ID | Review a specific sealed proposal; requires a profile opt-in and explicit approval to disclose it. |
-| `delegate.check` | `json.syntax:<project-root-relative path>` | Validate an approved indexed JSON snapshot. No text is disclosed unless explicitly approved separately. |
-
-`subagent` is an alias for `delegate`, including in hard denials. Both
-spellings evaluate the same action and resource (secondary ID).
-
-Workspace policy resources are relative to the configured project root
-when `HARMONY_READ_ROOT` is set. Tool input paths are still relative to
-Pi's working directory. Only eligible `read`, `discover` and `question`
-approvals can be remembered. See [Skills and external directories](permissions.md#skills-and-external-directories)
-for their launcher opt-ins. A new `harmony_skill` call reads the latest
-`SKILL.md`; it does not inject skills into the global prompt. If the file
-or permission changes between review and delivery, Harmony withholds it
-and requires a new call. The [permissions guide](permissions.md#remember-an-operator-approval-in-pi)
-describes the exact saved scope and how to revoke it.
 
 ## Operator guidance
 
@@ -355,36 +295,10 @@ tool call without running it. It never sends an extra model call past the
 limit. These settings neither grant permissions nor alter global Pi
 preferences.
 
-Unlike OpenCode 2.5.1, where an explicit session model wins over an agent
-default, an explicit Harmony agent model applies to the current run and is
-restored afterward. Pi checks the requested thinking level against its model
-registry instead of resolving an OpenCode variant. Harmony shares OpenCode's
-final-answer step, but omits tool declarations in that request rather than
-sending a provider-specific tool choice.
-
 ### Secondary
 
 A described secondary can use the same field names, after any permission
 profile and denials. It still runs through the dedicated endpoint and
 credential selected by the trusted launcher, not through Pi's current model
-or login. See [secondary generation settings](secondary.md#configure-model-and-generation-settings)
+or login. See [secondary generation settings](../guides/secondary.md#configure-model-and-generation-settings)
 for compatible registry models, the six-call ceiling, and approval details.
-
-### Verified behavior in Pi
-
-The combined offline Pi fixture runs an approved secondary job under a
-named primary with a temporary model override. It verifies the effective
-model and sampling for both roles, a denied snapshot, an operator question,
-and a final primary request with no tools at its step limit. It also runs
-a secondary without generation settings and checks that its
-launcher model and provider defaults are unchanged. Private goal text
-stays out of both providers' requests and the saved Pi transcript.
-
-After reopening the session, the same primary can continue with its
-native model when the override is absent. A different primary cannot
-reuse that history. Secondary jobs are in memory: reopening Pi does not
-resume a job that was still pending. It must be delegated and approved
-again before any provider call.
-
-Scheduled checks and brokered application of secondary proposals are
-separate roadmap items. No new permission IDs in this section are accepted.

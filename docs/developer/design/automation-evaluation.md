@@ -6,7 +6,7 @@ operator. A goal or session plan never creates an automation.
 
 | Model | Decision | Why |
 | --- | --- | --- |
-| Restore a goal when the operator opens Pi | Part of [manual goals](persistent-goals.md) | Requires no scheduler, agent wake, or background authority. |
+| Restore a goal when the operator opens Pi | Part of [manual goals](../../user/guides/persistent-goals.md) | Requires no scheduler, agent wake, or background authority. |
 | A fixed, read-only scheduled check | Possible later pilot | A known input, bounded runtime and output, and explicit recipient and stop condition can be verified. |
 | Resume an agent or run arbitrary work unattended | Out of scope | Session context is not an authorization, and side effects cannot safely be retried on an unknown outcome. |
 
@@ -60,7 +60,7 @@ branch-plan tests.
 
 ## Offline evaluation
 
-The [test-only pilot](../pi-package/tests/integration/automation/pilot.ts)
+The [test-only pilot](../../../pi-package/tests/integration/automation/pilot.ts)
 uses a temporary SQLite database, a supplied clock and the native bounded
 JSON syntax check on synthetic text. It does not read project files.
 Only the typed status, occurrence and lease metadata enter the database.

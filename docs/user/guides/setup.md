@@ -49,7 +49,7 @@ compatible backend; an outdated binary can decline gated calls.
 
 ## Use Harmony by default on Linux
 
-The [launcher](../pi-package/launcher/pi) is an executable with a
+The [launcher](../../../pi-package/launcher/pi) is an executable with a
 `/bin/sh` shebang. Install it with the Pi package already registered and
 the matching Harmony binary installed in `~/.local/bin/harmony`:
 
@@ -61,7 +61,7 @@ Put `~/.local/bin` before `~/.bun/bin` in your shell's `PATH`, or call
 `~/.local/bin/pi` directly. The same executable works from sh, Bash, Zsh,
 Ksh, Fish, tcsh, Nushell, and other Linux shells. To update an existing
 Harmony Fish function, back it up and install the optional
-[Fish shim](../pi-package/launcher/pi.fish) over it:
+[Fish shim](../../../pi-package/launcher/pi.fish) over it:
 
 ```sh
 install -Dm644 pi-package/launcher/pi.fish "$HOME/.config/fish/functions/pi.fish"
@@ -92,21 +92,22 @@ project file.
 
 | Capability | Settings | Guide |
 | --- | --- | --- |
-| Web search | `HARMONY_WEBSEARCH_MODE=firecrawl` to select one provider | [Providers and cost controls](websearch.md) |
-| Fetch a public page | `HARMONY_WEBFETCH_ENABLED=1` | [Destination and approval rules](webfetch.md) |
-| Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Trusted patch workflow](patch.md) |
-| Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Isolated and trusted profiles](terminal.md) |
-| Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](question.md), [Session plan](plan.md) |
-| Local skills | `HARMONY_SKILLS_ENABLED=1`, a named profile, and a `skill` rule | [Local source policy](permissions.md#skills-and-external-directories) |
-| External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules | [Local source policy](permissions.md#skills-and-external-directories) |
+| Web search | `HARMONY_WEBSEARCH_MODE=firecrawl` to select one provider | [Enable web search](web-guide.md#enable-search) |
+| Fetch a public page | `HARMONY_WEBFETCH_ENABLED=1` | [Fetch a known URL](web-guide.md#fetch-a-known-url) |
+| Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Review a patch](workspace.md#review-and-apply-a-patch) |
+| Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Terminal profiles](terminal-guide.md#choose-a-profile) |
+| Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](../reference/question.md), [Session plan](../reference/plan.md) |
+| Local skills | `HARMONY_SKILLS_ENABLED=1`, a named profile, and a `skill` rule | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
+| External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
 | Private local goals | Explicit project root and named launcher policy on Linux | [Operator commands](persistent-goals.md) |
 
 When a protected operation requires review, Pi can wait without a countdown
 while the session and turn are live. Use an interactive Pi session or an
 RPC client that obtains real operator consent. A headless client must not
-stand in for the operator. See [permissions](permissions.md).
+stand in for the operator. See [permissions](../reference/permissions.md).
 
-Enable [Harmony Code Mode](codemode.md) for one launch with `HARMONY_CODEMODE=1 pi`.
+The Harmony launcher enables [read-only Code Mode](codemode.md) by default
+in an authorized project. Use `HARMONY_CODEMODE=0 pi` to turn it off.
 
 ## Manage Pi MCP servers
 

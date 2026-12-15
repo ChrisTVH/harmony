@@ -1,7 +1,7 @@
 # Code Mode composition and worker reuse
 
-**Status:** [fixed composition](codemode.md#approve-a-fixed-two-stage-composition)
-and [temporary worker reuse](codemode.md#approve-two-tasks-for-the-same-temporary-secondary)
+**Status:** [fixed composition](../../user/guides/codemode.md#approve-a-fixed-two-stage-composition)
+and [temporary worker reuse](../../user/guides/codemode.md#approve-two-tasks-for-the-same-temporary-secondary)
 are opt-in Pi pilots. An interpreter-facing API remains a design only.
 
 ## Start with a reviewed two-stage plan
@@ -101,8 +101,8 @@ Use a real Pi session with a loopback model and synthetic snapshots:
 First prove checked composition in the host. Then prove the single
 foreground reuse handle using the same tests. An interpreter-facing API,
 model selection beyond the configured catalogue, durable workers, and
-primary orchestration are separate decisions. See the [parity review](codemode-parity.md) for what the Pi tests establish;
-they are not proof of complete OpenCode parity.
+primary orchestration are separate decisions. The Pi tests establish the
+scoped behavior above, not complete OpenCode parity.
 
 ## Reference comparison
 

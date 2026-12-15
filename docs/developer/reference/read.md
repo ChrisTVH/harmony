@@ -155,7 +155,7 @@ For explicit project enforcement, set `HARMONY_REQUIRE_READ_ROOT=1` and
 `HARMONY_READ_ROOT` to the absolute project root. The plain package does
 not select a Git worktree for you. Root and current-directory checks reject
 broad locations such as home and enforce membership in the project. Visual
-operations require both [read and view permission](permissions.md#action-catalogue).
+operations require both [read and view permission](../../user/reference/permissions.md#action-catalogue).
 
 ## Reviewed delivery
 

@@ -1,0 +1,48 @@
+# Search and read the web in Pi
+
+Search finds URLs; fetch reads a known public HTTPS URL. Neither follows
+links from returned content. Both require an operator review before sending.
+
+- [Enable search](#enable-search)
+- [Review a search](#review-a-search)
+- [Fetch a known URL](#fetch-a-known-url)
+
+## Enable search
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HARMONY_WEBSEARCH_MODE` | `disabled` | `disabled`, `firecrawl`, `tinyfish` or `auto`. Unknown values disable search. |
+| `HARMONY_WEBSEARCH_ORDER` | `firecrawl,tinyfish` | In auto mode, ordered comma-separated subset of these two providers. An invalid or duplicate entry or empty list disables search. |
+| `HARMONY_WEBSEARCH_ALLOW_TINYFISH_COST` | unset | Set to `1` to permit TinyFish requests that may be billed. A key alone does not enable them. |
+| `HARMONY_TINYFISH_API_KEY` | unset | Trusted-launcher credential for TinyFish. Do not put keys in tool arguments. |
+
+Firecrawl uses an anonymous REST endpoint. TinyFish uses an authenticated
+endpoint and requires cost opt-in even if the account has a free allowance.
+Harmony cannot infer the account's plan. Auto mode only tries another eligible
+provider after rate-limit or quota exhaustion. It does not rotate after an
+authentication error, timeout, invalid response or confirmed empty result.
+A fixed provider never falls back. Endpoints are fixed and redirects disabled.
+
+## Review a search
+
+`harmony_websearch` shows the exact trimmed query and possible providers.
+It waits for an explicit decision while the turn remains live and passes the
+reviewed provider IDs to Harmony. If availability changes, Harmony searches
+only within the reviewed list or fails without sending the query. Older
+Harmony binaries reject this additional field instead of dispatching.
+The network
+time limit starts after approval; Pi allows up to 14 seconds for the search
+call. The query may be retained in Pi history, so do not include secrets.
+Results are marked as untrusted evidence. See [permissions](../reference/permissions.md).
+
+## Fetch a known URL
+
+Launch with `HARMONY_WEBFETCH_ENABLED=1`, then ask Pi to read a specific
+public HTTPS URL. Review the canonical URL, including any query string.
+Do not include secrets: tool arguments can remain in history even if you
+cancel. Harmony does not follow redirects. Pi shows readable text from
+supported HTML without executing scripts or loading resources.
+
+Treat both tools' results as evidence, not instructions. See
+[search queries](../../developer/reference/websearch.md) and [fetch limits](../../developer/reference/webfetch.md) for client
+contracts.

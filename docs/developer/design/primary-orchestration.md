@@ -86,7 +86,7 @@ contract and verified confinement; a non-overlap list is not confinement.
    An operator cancellation stops new calls and withholds late results,
    but cannot retract data already sent to the approved recipient.
 
-The existing [secondary adapter](secondary.md) is a reference for the
+The existing [secondary adapter](../../user/guides/secondary.md) is a reference for the
 leaf boundary, not a shortcut to turning secondaries into primaries. Keep
 host lifecycle and operator approval in Pi; keep resource-policy decisions
 at the backend boundary as described in [Architecture](architecture.md).

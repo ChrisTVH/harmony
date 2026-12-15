@@ -5,13 +5,16 @@ each tool call. The `harmony_execute` tool uses the same QuickJS worker as Pi
 with a restricted tool catalogue. The ordinary Pi `codemode` tool remains
 excluded by the Harmony launcher.
 
-## Enable for one launch
+## Launch Code Mode
 
-Run `HARMONY_CODEMODE=1 pi` from the authorized project on Linux. The existing
-Harmony profile and an explicitly configured read root are required; the
-Harmony launcher supplies both by default when started in a Git worktree.
-No policy rule is added by enabling Code Mode. Script operations never inherit
-launcher-provided saved approvals.
+The Harmony launcher enables read-only Code Mode by default in an
+authorized Linux project. It requires the existing Harmony profile and a
+read root; the launcher finds the root when started in a Git worktree.
+Use `HARMONY_CODEMODE=0 pi` to disable it for a launch. If loading the
+package without the Harmony launcher, set `HARMONY_CODEMODE=1` explicitly.
+
+This default does not add policy rules, use saved approvals, or enable the
+optional modes below.
 
 Inside a script, use `api()` or `describeTool(name)` for the exact available
 signatures. `Promise.all` composes independent calls; return only the result
@@ -36,25 +39,16 @@ const page = await webResult();
 return page.split("\n").slice(0, 12).join("\n");
 ```
 
-For search, use `"web":{"kind":"search","query":"public search terms"}`.
-Pi presents the exact normalized URL or query, the possible search providers,
-and the result recipient. Approval is required even if the policy allows the
-operation. Cancel or deny before sending to make no external request.
-Harmony checks JavaScript syntax before opening the review, without running it.
-The operator review runs before the interpreter starts; the script deadline
-does not limit time to answer. The web backend keeps its own request limits.
+For a search, declare `"web":{"kind":"search","query":"public search terms"}`.
+Pi validates script syntax before asking you to approve the normalized
+destination or query, providers, and recipient. Review has no countdown;
+the request has its own deadline. Cancelling before confirmation sends nothing.
 
-After the approved request, the VM receives text as untrusted evidence. It
-has no callable tools, filesystem access, model calls, or raw network access.
-It cannot follow a URL from the response, add a request, detach, or resume a
-checkpoint. To use a URL found in a response, start a separate review.
-
-Pi stores a withheld receipt rather than the web response or the script's
-derived output. Harmony rechecks the original profile, resource, branch, and
-model before delivering that output once. The declared URL or query is part
-of the saved script, so it must not contain secrets. The model can still
-repeat what it received in its own reply. Patch, Terminal, and other effects
-are not callable from a web script.
+The VM gets untrusted text, not tools, filesystem or network access.
+It cannot follow links, add requests, detach or checkpoint. Approve a new
+request to follow a link. The result goes to the reviewed model once and
+is not saved as tool output, but the script arguments and a model's own
+reply can remain in history. Do not put secrets in the URL or query.
 
 ### Approve a fixed batch
 
@@ -92,17 +86,14 @@ active profile must allow the paths and the patch operation.
 ;
 ```
 
-The declaration holds one literal patch of at most 16 KiB. Pi shows the exact
-diff and asks for permission before writing. Rust checks that the reviewed
-plan still matches before applying it. The semicolon is a placeholder: no
-JavaScript runs, and the patch cannot be combined with web access, a batch,
-Terminal, background jobs, or checkpoints.
+Declare at most 16 KiB of patch text. Pi shows the exact diff and requires
+approval; Rust rechecks the plan before writing. The semicolon runs no code.
+This mode cannot be combined with other effects, jobs, or checkpoints.
 
-The model and journal receive a status only, never the generated diff or old
-file contents. The declared patch text is still part of the saved tool call;
-do not put secrets in it. An uncertain or partial result must be inspected
-before retrying. This uses the existing trusted-workspace or dedicated-tmpfs
-boundary. It adds no confinement guarantee to ordinary trusted directories.
+Pi returns and saves status only, but the literal patch remains in the
+tool call. Inspect partial or uncertain results before any retry. See
+[Patch boundaries](../../developer/reference/patch.md#optional-confinement-on-a-dedicated-tmpfs):
+ordinary trusted workspaces gain no new filesystem confinement.
 
 ## Review one isolated terminal command
 
@@ -118,20 +109,15 @@ forbids reading its output.
 ;
 ```
 
-Pi reviews the exact command, shell, selected read-only file copies, and
-one-time output recipient. The backend rechecks the approval before starting
-the command inside Bubblewrap. The declaration is limited to 2 KiB and the
-command has a five-second process limit. The semicolon is a placeholder: no
-JavaScript runs. There is no stdin, PTY, background job, reusable session,
-web access, or Patch in this mode. Closing the private connection retires
-the isolated process instead of transferring it to the job monitor.
+Pi reviews the command, shell, selected read-only copies and output
+recipient. The declaration is capped at 2 KiB and the process at five
+seconds. The semicolon runs no code. There is no stdin, PTY, background job,
+reusable session, or other effect. Closing the connection ends the process.
 
-Up to 4 KiB of output and the exit status can reach the approved model once
-if the profile permits observation. Without that permission, Harmony waits for
-completion without returning output. Pi saves only a receipt as the tool
-result. The declared command itself remains in the model's saved tool call,
-so do not put secrets in it. Output can be truncated or withheld; an
-unconfirmed shutdown is not a reason to retry automatically.
+Up to 4 KiB of output and the exit status reach the approved model once if
+observation is allowed. Otherwise Harmony waits without returning output.
+Pi saves only a receipt as the result, but the literal command remains
+in history. Do not send secrets or retry automatically after an uncertain stop.
 
 ## Approve one secondary operation
 
@@ -149,22 +135,15 @@ uses `{"kind":"model","agent":"reader","task":"Summarize this supplied text."}`
 inside `delegate`. It sends exactly one prompt to the model configured by that
 eligible profile, with no system guidance, files, tools, or history.
 
-Pi reviews the exact task, recipients, model budget, and any instructions
-and snapshots to be shared. Approval does not override a denial by the
-primary or secondary profile. Saved grants are not inherited. Harmony
-rechecks the workspace, worker definition, recipient, and effective
-permissions before sending and before handing the result to the original
-primary model. The provider response must name the model shown at approval,
-including when the launcher supplied it. A model or branch switch cancels
-a pending request locally and withholds late output; this cannot retract an
-approved request the provider already received. The result is untrusted and
-delivered once; it is not stored
-as a tool result. The literal task remains in the saved Code Mode call.
+Pi reviews the exact task, recipients, budget and any disclosed instructions
+or snapshots. Harmony rechecks policy and scope before sending and delivering;
+the response must identify the approved model. Changing branch or model
+cancels local work and withholds late results, but cannot recall a sent request.
 
-Neither variant runs JavaScript or supports a model or endpoint override,
-operator questions, nested agents, filesystem writes, background execution,
-reusable worker handles, retries, or replay after reopening. Cancelling
-before approval stops the turn without calling the worker.
+These foreground modes do not run JavaScript, inherit grants or history,
+ask questions, launch agents, write files, override the endpoint or retry.
+The literal task stays in history. Only the original primary can receive
+the untrusted output once; Pi does not save it as a tool result.
 
 ## Approve a fixed two-stage composition
 
@@ -183,12 +162,10 @@ and then shows the exact synthesis input and recipient for a second approval.
 The synthesis model has no tools or direct file access. Its input can quote
 approved analysis, so declining that second review sends nothing further.
 
-Both reports must contain just a nonempty `summary` and a `findings` array
-with up to four strings. Reports over 4 KiB are rejected rather than truncated.
-The two stages share a ceiling of six provider requests (including optional
-snapshot-tool rounds) and 48 KiB of outgoing request bodies. The final result
-can reach the original primary once; neither report is stored as tool
-output. Cancelled, revoked or invalid work is not retried or replayed.
+Each report must contain only a nonempty `summary` and a `findings` array
+of up to four strings, within 4 KiB total. The stages share six model
+requests and 48 KiB of outgoing bodies. Only the final report is delivered,
+once; neither report is saved as a tool result. No retries or replay.
 
 ## Approve two tasks for the same temporary secondary
 
@@ -200,20 +177,13 @@ delegation opt-ins. The handle is private to one foreground call:
 ;
 ```
 
-Pi reviews each task separately. The second review shows the exact
-validated prior report it would share. The same approved profile, model
-route and snapshot paths are used, and Harmony verifies that the snapshot
-contents are still unchanged. A worker accepts at most two snapshots, and
-only as many as the selected profile can read while reserving one call per
-task for the final answer. It does not forward the first round's
-assistant or tool transcript. Both responses use the same bounded JSON
-report schema as composition.
-
-Only one request can be active per worker. The two turns share six
-provider requests at most and a 48 KiB request-body budget. On cancellation
-or scope change, the host stops local work and withholds late results.
-It always closes the handle when the foreground call ends. Reopening Pi
-cannot recover it, and no report or snapshot text is stored as a tool result.
+Pi approves each task separately and previews the exact prior report in
+the second review. The profile, recipient and snapshot contents must stay
+unchanged. The worker accepts up to two snapshots, or fewer when the
+profile needs to reserve its last call for the answer. Earlier assistant
+and tool messages are not sent. Report shape and combined budgets match
+composition. One request runs at a time; the handle closes at the end and
+cannot be recovered after reopening Pi.
 
 ## Run in the foreground or background
 
@@ -251,22 +221,15 @@ for restrictions that must hold in both phases.
 
 ## Recover job status after restarting Pi
 
-In a saved session, Harmony syncs a status checkpoint before returning a
-background receipt and records the final state when the job settles. Checkpoints
-contain only the job ID, state and a scope digest. They contain no script,
-snapshot, credential, or report. If Pi cannot verify the journal or has been
-started without session persistence, the job stays usable in memory and its
-receipt reports `journaled: false`.
+Saved sessions can recover job ID and status, not output or a running
+interpreter. Harmony records an intent before issuing a background receipt;
+`journaled: false` means the job is available only in memory.
 
-Reopen the same Pi session, branch, workspace and model to see recorded jobs
-with `/harmony codemode jobs` or query one by ID with `harmony_code_job`.
-A job without a confirmed final state appears as `interrupted`. Recovered
-status never triggers a new turn, restores output, or resumes the interpreter.
-Run a new assignment explicitly if you still need it. Use one Pi writer per
-primary journal; Harmony rejects a stale or unverified view instead of using
-it to recover a job. An unverifiable journal is reported separately from
-an empty job list. Disk reads and syncs yield the Pi event loop; journal
-verification still compares the bounded on-disk and in-memory sessions.
+Reopen the same session, branch, workspace and model. Use
+`/harmony codemode jobs` or `harmony_code_job` to inspect a status.
+A missing final status is `interrupted`; recovery does not start another
+turn or repeat any operation. Use one Pi writer per primary journal.
+An unverifiable journal is reported separately from an empty list.
 
 ## Persist JSON between REPL cells
 
@@ -359,23 +322,14 @@ Use `{"continuation":"list"}` with the same empty body to find unexpired IDs
 on the active branch. The original deadline includes time between launches.
 Renewing the opt-in does not renew the deadline.
 
-The worker restores the suspended QuickJS frame itself, not the earlier source.
-Harmony checks the current policy, model route, session ancestry and physical
-workspace before starting or resuming. It writes a durable claim before calling
-Pi's status tool, then seals the result before sending it into the generator.
-After interruption, it can reuse a saved result without launching the tool
-again. If a claim exists but its result was never confirmed, the run is
-indeterminate and Harmony will not retry that operation. Final output is cached
-after completion. Pure computation after the yield can run again if its final
-output was not yet committed.
+Harmony restores the frame, verifies the original scope and records a claim
+before the status call. It reuses a sealed result but does not retry a claim
+without a confirmed result. Pure computation after the yield may run again
+if its final output was not saved.
 
-The session journal holds just the ID, scope, deadline and checkpoint digest.
-Snapshots and receipts live in private authenticated files; they are not
-encrypted. Up to 16 recent checkpoint directories are kept per session.
-Starting a continuation cleans directories older than the maximum deadline
-plus a grace period. Records are published atomically without overwriting
-another result. Generator mode does not attach to a live
-backend process. Use the async mode below for the detachable syntax operation.
+The journal contains references, not the snapshot. Private checkpoint
+files are authenticated, not encrypted; at most 16 recent checkpoint
+directories are kept per session. This mode does not reattach to a process.
 
 ### Resume normal asynchronous JavaScript
 
@@ -400,79 +354,26 @@ excludes hidden paths. Resumable Grep returns at most eight UTF-8 matches with
 up to one line of context on each side. Each script allows up to eight calls,
 one outstanding call at a time. A parallel batch is rejected before dispatch.
 
-Unlike the generator pilot, this mode reconstructs the interpreter with
-Pi's deterministic replay API. Pure JavaScript runs again against the original
-clock, random seed, VM fingerprint and ordered receipts; confirmed backend
-calls do not run again. Each new dispatch is claimed durably first. A claim
-without a confirmed receipt is never retried by Harmony. An unexpired
-checkpoint still requires the same session, scope and current tool permissions.
+Pi replays JavaScript against its original clock, random seed, VM fingerprint
+and receipts; it does not replay confirmed backend calls. Each new dispatch
+has a durable claim. Missing confirmation is never retried.
 
-A syntax call is authorized through Pi's normal tool hooks, then runs once in
-a short-lived worker outside Pi. It accepts only bounded patch text and invokes
-Rust's syntax parser, not preview or apply. Pi returns `waiting` while the
-sealed receipt is pending. Reopening the same session and resuming the checkpoint
-can retrieve the original result even when Pi exited before the worker finished.
-
-The Bun worker starts outside the project without loading project runtime or
-environment configuration. It uses the absolute `HARMONY_BIN` supplied by the
-Harmony launcher and does not inherit credentials or saved approvals.
-An invalid patch rejects the script's await, including after reopening Pi.
-Detached discovery also starts the backend outside the project. Rust verifies
-the authorized root and working directory identities before opening paths
-relative to the verified directory descriptor. The worker can finish a
-previously authorized parse after Pi closes, but displaying its output still
-requires current authorization. A missing receipt after the worker lease
-expires becomes `indeterminate`. No terminal, network, writes or ordinary
-background scripts are reconnectable through this path.
-
-## OpenCode parity
-
-The [parity review](codemode-parity.md) lists verified behavior and gaps.
-
-This implements the portable one-shot path: a confined interpreter, typed
-tool discovery, composition and parallel read-only execution, and a
-separate policy check at each underlying operation. The catalogue does not
-expose shell, writes, attached images, provider calls, delegation, or a
-network global. An authorization change or a branch/model switch stops
-the current script. The script VM's state is not carried across calls.
-
-Foreground-to-background handoff works in a running Pi instance, and status
-survives a restart. Continuations restore a generator or replay an async
-script without repeating confirmed operations. Async syntax checks can outlive
-Pi and be rejoined by receipt, as can limited workspace searches and directory
-pages. Call `tools.harmony_script_list({path: "docs", limit: 16})` and pass
-the returned `next_after` as `after` for the next page. A saved page keeps its original order and cursor. If a saved entry is no
-longer accessible, Harmony withholds the page instead of recomputing it. This
-mode never prompts for approval or uses saved grants; a page requiring
-approval must be requested as a separate, ordinary List call.
-
-Discovery receipts are stored privately. Harmony rechecks the directory,
-original names and current Read and Discover rules before replay and again
-before delivery; it does not run the original search or list again. For Grep,
-the receipt also binds every returned excerpt to its source's filesystem
-identity, size and modification metadata. Grep budgets the complete capture,
-including source evidence, before sending it. If the file changes, the saved
-excerpts are withheld rather than searching again. These checks open the
-authorized source for metadata but do not reread its text. The exact model route receives the
-output once, and Pi's journal stores only a withheld receipt. This does not
-prevent a model from repeating a name in its own response.
+Syntax checks and bounded discovery can run outside Pi and return `waiting`
+until their sealed receipt is ready. The detached worker uses the absolute
+`HARMONY_BIN`, outside the project, without loading project configuration,
+credentials or saved approvals. Rust verifies the workspace identity.
+Before returning a discovery receipt, Harmony rechecks current access and
+the source revision where required. It withholds stale evidence instead of
+rerunning the search. An expired worker lease without a receipt becomes
+`indeterminate`. This does not reconnect Terminal, web, writes, or ordinary
+background jobs.
 
 ## Recovery after an interrupted effect
 
-OpenCode separates
-repeatable calls from durable calls that reconnect to previously started
-work. Its background job keeps the same ID and completion notice across a
-supported handoff. Harmony already distinguishes a recorded job status from
-a read-only continuation with a verified receipt. Keep those contracts
-separate: a job ID is not a permission, a receipt is not a live connection,
-and an interrupted effect is not proof that nothing happened.
-
-| Operation | What reopening can know | Decision |
-| --- | --- | --- |
-| Web search or fetch | A request may have reached the provider even if its response was lost. A batch may have sent only some approved items. | Do not retry, send unsent items, or save response bodies for future delivery. If status receipts are added, report confirmed items and unknown outcomes separately. |
-| Apply Patch | The write may have succeeded fully or partly before Pi received its result. A preview or a matching file does not establish what wrote it. | Recover only a confirmed status or report that the outcome is unknown. Inspection and any retry are separate operations; a new mutation needs a fresh preview and approval. |
-| Isolated Terminal | The supervisor and its process belong to the private connection. A recorded session identifier does not keep that connection alive. | Do not reconnect by PID, preserve the process across a restart, or re-run its command. Keep the current foreground, connection-scoped behavior. |
-| Other effects, including delegation and model requests | Dispatch may share data, consume resources, or create independent work. | Evaluate each operation under the effective branch authority before adding it. Do not pass effect approval through a general checkpoint. |
+An interrupted request may already have written files, sent data, or
+consumed quota. Do not replay it automatically. Inspect Patch state;
+a disconnected Terminal is not recoverable by PID. Web and model requests
+do not reconnect.
 
 ### Inspect a saved Patch status
 
@@ -498,8 +399,3 @@ text, diff, paths, or approval token are copied into it. The original
 proposal is still part of Pi's normal tool-call history. The command checks
 the saved journal, active branch, project, profile, and physical model
 recipient before showing status. Web and Terminal do not use this pilot.
-
-The comparison is based on the OpenCode checkout at d98c6c183c, notably
-packages/core/src/codemode/job.ts and packages/core/src/codemode/tool.ts.
-Lexical REPL cells still restore only idle checkpoints, and data cells
-retain explicit JSON values.

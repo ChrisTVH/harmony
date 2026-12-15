@@ -19,7 +19,7 @@ model or credentials. No real project was mounted inside a probe.
 | Fixed JSON syntax probe launched directly, without a shell | A fixed `jq` invocation with read-only system libraries and a sealed input accepted one valid JSON document. Malformed, empty, and multi-document input returned a nonzero status without result bytes on stdout. The probe did not mount the host checkout or home. |
 
 The repeatable Pi checks are `Pi offline smoke: terminal isolation` and
-`Pi delegates read-only snapshots` in the [offline suite](testing.md).
+`Pi delegates read-only snapshots` in the [offline suite](../guides/testing.md).
 The count and JSON probes were one-off fixtures, not new production tools.
 
 ## Native `json.syntax` contract
@@ -42,7 +42,7 @@ duplicate keys, large exponents, and an input marker that must not appear
 in the response. In Pi, verify that a missing grant prevents execution,
 approved evidence is addressed by its actual index and digest, and
 revocation before delivery withholds the result. Proposal syntax and target-scope validation already
-exist in the [proposal flow](secondary.md#propose-and-review-without-writing);
+exist in the [proposal flow](../../user/guides/secondary.md#propose-and-review-without-writing);
 do not duplicate them behind a second tool without a new use case.
 A successful syntax check does not validate business rules, run tests, or
 turn a textual review into proof that a patch applies.
@@ -86,4 +86,4 @@ Defer whole-project builds, test suites, package-manager commands, and
 checks that load repository scripts or plugins. A read-only mount alone
 does not make project-controlled code trustworthy. No brokered Patch
 application is implied; that remains a separate security boundary in
-the [capability design](secondary-effects.md).
+the [capability design](../design/secondary-effects.md).

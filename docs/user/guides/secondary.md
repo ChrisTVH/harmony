@@ -6,12 +6,12 @@ reading one sealed input snapshot and asking the operator a question. The
 secondary cannot open live paths, run Shell, use other network tools, edit the
 project, or delegate work of its own.
 
-For frontmatter, primary declarations, and the full permission list,
-see the [agent reference](agents.md).
+See [agent frontmatter](../reference/agents.md) and the
+[permission catalogue](../reference/permissions.md#action-catalogue).
 
 ## Configure the launcher
 
-Requires Linux, an absolute HARMONY_READ_ROOT, and a named primary profile
+Requires Linux, an absolute `HARMONY_READ_ROOT`, and a named primary profile
 that explicitly permits delegation. Even without snapshots, Rust verifies
 that Pi is inside the designated project. Pi shows the verified project
 and working directory before approval. The job and its proposal are
@@ -59,7 +59,7 @@ model. Use a dedicated credential if the endpoint requires one.
 
 ### Allow selection among profiles
 
-Set HARMONY_SECONDARY_PROFILES, even for one secondary:
+Set [`HARMONY_SECONDARY_PROFILES`](../reference/secondary-profiles.md), even for one secondary:
 
 ~~~sh
 export HARMONY_SECONDARY_PROFILES='[
@@ -76,7 +76,7 @@ profiles after approval.
 
 Use an optional matching `permission_profile` to narrow a secondary
 under the launcher policy, and `deny` in that secondary's Markdown to
-block specific resources. See [agent permissions](agents.md#restrict-a-secondary-with-a-permission-profile).
+block specific resources. See [agent permissions](../reference/agents.md#restrict-a-secondary-with-a-permission-profile).
 
 The profile's paths are exact and relative to the Pi working directory;
 no globs, absolute paths, empty components, `.` or `..`. A path must
@@ -235,7 +235,7 @@ session, working directory, model, and unchanged launch scope. It is
 not restored from a tool receipt and is dropped on branch or model
 changes, cancellation, and observed revocation.
 
-A selectable profile can opt into the [native JSON syntax check](secondary-checks.md).
+A selectable profile can opt into the [native JSON syntax check](../../developer/reference/secondary-checks.md).
 Checked snapshots are validation-only unless the job explicitly requests
 and the operator approves text access too.
 External checks and brokered application remain design work. These jobs

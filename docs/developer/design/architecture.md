@@ -16,6 +16,7 @@ Other trusted clients ───────────────────�
 | Location | Responsibility |
 | --- | --- |
 | `crates/cli/` | Build the service, frame requests and responses, dispatch operations, and publish the same operation table as capabilities. |
+| `crates/cli/src/project_scope.rs` | Launcher-selected project scope and delegation attestation, shared by tool dispatch and operator goals. |
 | `crates/core/` | Wire types, structured errors, common workspace restrictions, ordered permission decisions, and trusted launch policy. |
 | `crates/generic/` | Reusable infrastructure without policy: bounded I/O, encoding, Linux descriptor reopening, and short-lived subprocess capture. |
 | `crates/tools/<name>/` | One tool family per crate; the request contract, data access and tool behavior stay with the owner. |
@@ -32,6 +33,26 @@ shared helper only when at least two callers need the same contract.
 For example, PDF conversion and Rust formatting share bounded subprocess
 capture, but terminal PTYs and persistent sessions have different needs.
 
+## Pi feature boundaries
+
+Keep extension entry points stable. Register tools and lifecycle hooks in
+`extensions/`; keep schemas, state and feature operations in their owner
+under `src/`. Secondary delegation keeps its model-facing contract,
+snapshots and transcript rules in `src/secondary/`. Terminal owns its
+transcript rules in `src/terminal/`. Both use the shared restricted delivery
+mechanism without sharing their transcript policies.
+
+Code Mode has separate owners for its distinct execution and persistence paths:
+
+| Location under `src/codemode/` | Responsibility |
+| --- | --- |
+| Root modules | Source budget, callable tool policy, broker and normal script execution. |
+| `jobs/` | Foreground handoff, live jobs, status-only recovery, and Pi job controls. |
+| `continuations/` | Checkpointed execution, detached workers, and receipt delivery. |
+| `repl/` | Data and lexical cells, their scoped state, and Pi cell dispatch. |
+| `checkpoints/` | Shared safe storage and QuickJS checkpoint primitives. |
+| `effects/` | Separately approved Patch, Terminal, Web and secondary requests; not generic interpreter capabilities. |
+
 ## Connections and sensitive operations
 
 The ordinary Pi adapter starts one backend for a stateless request.
@@ -42,13 +63,13 @@ and connection-local state cannot be resumed in a new process.
 Permission rules are screened at the backend where the resource is resolved.
 Pi presents exact review data and keeps answers tied to the active turn.
 A direct client must obtain human approval before calling the corresponding
-effect route. The [permission reference](permissions.md) identifies what
+effect route. The [permission reference](../../user/reference/permissions.md) identifies what
 is enforced and where OS isolation still does not exist.
 
 `read` separates request validation, approval state, file access and format
 handling. `patch` separates grammar, a read-only plan, diff review and actual
 mutation. Syntax inspection is not a dry run, and an approved plan is not
-a transaction across multiple files. See [patches](patch.md) for failure
+a transaction across multiple files. See [patches](../reference/patch.md) for failure
 and recovery semantics.
 
 ## Add a tool
@@ -59,4 +80,4 @@ and recovery semantics.
    the real policy check at the operation boundary.
 3. Add a thin Pi adapter if the host should expose it. Test the backend
    through the public contract and the adapter through
-   [the shared suite](testing.md).
+   [the shared suite](../guides/testing.md).

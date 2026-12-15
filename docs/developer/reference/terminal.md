@@ -3,48 +3,7 @@
 Run local commands and exchange input and output through one Linux backend
 connection. Pi exposes `harmony_exec_command` and `harmony_write_stdin`.
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `HARMONY_TERMINAL_MODE` | unset | Set to `isolated` to use Bubblewrap. Any other explicit value disables terminal execution. |
-| `HARMONY_TERMINAL_TRUSTED` | unset | Set to `1` to enable the existing trusted mode **only when MODE is unset**. |
-| `HARMONY_TERMINAL_ROOT` | unset | Absolute existing project directory other than `/`. |
-| `HARMONY_TERMINAL_FILES` | `[]` | In isolated mode, JSON array of up to 16 explicitly selected project-relative text files, up to 8 MiB total. |
-
-### Isolated mode
-
-On merged-`/usr` Linux with `/usr/bin/bwrap`, user namespaces, and
-`close_range`, opt in from the launcher:
-
-```sh
-export HARMONY_TERMINAL_MODE=isolated
-export HARMONY_TERMINAL_ROOT="$PWD"
-export HARMONY_TERMINAL_FILES='["README.md","docs/example.txt"]'
-```
-
-Use only files safe to disclose. Harmony rejects dotfiles, dot directories,
-common credential names and key extensions, symlinks, multiply linked
-files, mount crossings, and non-text files. It also requires ordinary
-`read` permission for each selection. It does not detect secrets embedded
-in otherwise permitted text. Omitting the list exposes no project files.
-
-Commands see copies taken before review under `/workspace`; the project
-itself is not mounted. Copied files and the root are read-only. The shell
-can write to its own private `/tmp` (32 MiB), including a temporary home.
-Only a small system command set and host runtime libraries are mounted.
-There is no host home, network, agent socket, or inherited credential
-environment. No descriptors other than private stdio and the inputs to
-Bubblewrap are passed through. Setup errors never activate trusted mode.
-
-Terminal approvals are still required. This profile is not a CPU or process
-quota and does not provide a hostile multi-tenant security boundary. It
-does not sandbox the Pi host, Patch, or other tools.
-
-### Trusted mode
-
-The root restricts the starting directory, not what a command can access.
-The shell has the user's normal OS permissions, including filesystem and
-network access. Children get a limited environment (PATH, HOME, LANG,
-LC_ALL, TZ, and TERM for a PTY when present). This is not isolation.
+See [Terminal in Pi](../../user/guides/terminal-guide.md) for launcher settings and isolation.
 
 ## `terminal.exec_command`
 
@@ -65,41 +24,6 @@ enable trusted mode. Pi checks the isolated ticket before and after review.
 ```jsonl
 {"id":"start","version":1,"operation":"terminal.exec_command","params":{"command":"printf 'Hello from Harmony\\n'"}}
 ```
-
-## Foreground and background in Pi
-
-Harmony keeps the initial wait separate from the maximum process lifetime.
-The Pi start tool (`harmony_exec_command`) waits up to five seconds by default,
-with an optional `waitMs` of 0–15,000 ms. It returns as soon as it has output
-or the command exits. Set `background: true` to return without waiting.
-If the command is still running when the call returns, Pi gives it a
-background job number. The process is the same one; the reviewed
-`timeoutMs` still applies from the original start. Neither polling nor
-moving into the background renews it.
-
-Pi shows a completion notice with the result state and, when available, its
-exit code or signal. The notice is a chat entry for the operator, not a model
-message; it does not start a new turn or consume the process's output. It waits
-until the current turn is idle and requires observation permission. Changing
-branches, manually selecting another model, or changing the terminal policy
-closes the old connection and cancels its active jobs.
-
-When Harmony temporarily selects a primary model for a turn and restores the
-session model, its jobs keep running within their original limits. The
-operator can still stop them. Only the model approved at launch can receive
-terminal output; returning to that model does not renew the process lifetime.
-
-Use `/harmony terminal stop` to select a job, or
-`/harmony terminal stop 2` to stop job 2 directly. Press Tab after
-`/harmony terminal stop ` to suggest active jobs you can observe in the current session.
-This does not ask the model or
-stop other jobs. The local `terminal.cancel` policy must allow it. A policy
-requiring approval blocks the stop because this command has no approval
-channel. The agent can continue to use `harmony_write_stdin` with the original session ID
-for output, input, or cancellation. Empty polls in Pi can wait up to 15
-seconds; calls that send input, EOF or cancel wait at most 750 ms. Pi collects
-longer waits in short backend requests to keep cancellation and disconnect
-cleanup responsive. Update the backend and Pi extension together.
 
 ## Review operations
 
@@ -170,4 +94,4 @@ daemon or reconnect to old sessions. If Pi loses the transport, it waits up
 to one second for graceful backend shutdown. A new explicit command can
 open a fresh connection only after the prior backend exits; it still needs
 approval. Existing sessions cannot be resumed and no command is replayed.
-Inspect the effect before retrying a command whose outcome is unknown. See [Pi setup](setup.md) for launch options.
+Inspect the effect before retrying a command whose outcome is unknown. See [Pi setup](../../user/guides/setup.md) for launch options.

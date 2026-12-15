@@ -1,13 +1,13 @@
 # Harmony
 
-Harmony is a Rust backend for tools used by coding agents. It runs as one
-local binary and speaks JSON Lines over stdin and stdout. The optional Pi
-package adds tool declarations, operator dialogs, and result presentation.
-Neither the Rust backend nor its protocol depends on Pi or a model provider.
+Harmony is a Linux-first toolkit for coding agents. A local Rust binary
+provides tools over JSON Lines on stdin and stdout. The optional Pi package
+adds tool declarations, operator approvals, configurable agents and session
+controls. The backend and its protocol work without Pi or a model provider.
 
-## Try it locally
+## Quick start
 
-From the repository root, with a Rust toolchain supporting edition 2024:
+From the repository root, with a Rust toolchain that supports edition 2024:
 
 ```sh
 cargo build --locked -p harmony
@@ -15,37 +15,38 @@ printf '%s\n' '{"id":"ready","version":1,"operation":"status"}' \
   | ./target/debug/harmony
 ```
 
-The reply reports `ready: true` and protocol version 1. This check does not
-send a network request or require a model account. Use `capabilities` instead
-of `status` to discover operation names; a listed operation is not a grant.
+Expect `ready: true` and `protocol_version: 1` in the response. The status
+request runs locally and needs no model account. Replace `status` with
+`capabilities` to list the available operation names. The list is not a
+permission grant.
 
-## Use it in Pi
+To use the tools in Pi, follow the [setup guide](docs/user/guides/setup.md)
+to load the package and point it at the matching binary. Start with Pi's
+native tools still available. Patch writes, Terminal and outbound web
+requests are opt-in; enabling one does not enable the others.
 
-Follow [the Pi setup guide](docs/setup.md) to load the package, select the
-matching binary, and keep native tools available while trying Harmony.
-Filesystem discovery, file reading, patch writes, and terminal execution
-target Linux. Patch writes, terminal execution, and outbound web access
-require separate opt-ins. Terminal has distinct trusted and isolated modes.
+## What Harmony can do
 
-| Task | Reference |
+| Workflow | Where to start |
 | --- | --- |
-| List directories and find files or matching lines | [Workspace discovery](docs/discovery.md) |
-| Read text or document pages, or attach an image | [File reading](docs/read.md) |
-| Check a patch or review and apply an exact edit | [Patches](docs/patch.md) |
-| Run local commands, poll output or send input | [Terminal](docs/terminal.md) |
-| Discover public URLs or read a known HTTPS URL | [Web search](docs/websearch.md), [Web fetch](docs/webfetch.md) |
-| Ask the operator questions or track a branch checklist | [Questions](docs/question.md), [Session plan](docs/plan.md) |
-| Keep an objective across Pi sessions | [Private local goals](docs/persistent-goals.md) |
-| Delegate read-only analysis | [Secondary agents](docs/secondary.md) |
-| Declare agents and look up all permission IDs | [Agent and permission reference](docs/agents.md) |
-| Configure rules and understand what approval covers | [Permissions](docs/permissions.md) |
+| List a directory, find files, search text, or read documents and images | [Workspace tools](docs/user/guides/workspace.md) |
+| Preview exact changes and apply the approved patch | [Patch review](docs/user/guides/workspace.md#review-and-apply-a-patch) |
+| Run a local command, send input, or stop a background job | [Terminal](docs/user/guides/terminal-guide.md), with distinct trusted and isolated profiles |
+| Search for public URLs or read a known HTTPS page | [Web search and fetch](docs/user/guides/web-guide.md) |
+| Compose scoped tools in JavaScript, manage jobs, or resume supported checkpoints | [Code Mode](docs/user/guides/codemode.md) |
+| Configure a primary agent or delegate read-only work, patch proposals and textual review | [Agent definitions](docs/user/reference/agents.md) and [secondary agents](docs/user/guides/secondary.md) |
+| Ask operator questions, track a session checklist, or keep a local goal across sessions | [Questions](docs/user/reference/question.md), [plans](docs/user/reference/plan.md) and [goals](docs/user/guides/persistent-goals.md) |
 
-## Develop Harmony
+The [permission reference](docs/user/reference/permissions.md) explains
+what can run, what must be reviewed and which approvals can be saved.
+A secondary's proposed patch is not permission to apply it.
 
-Start with the [architecture](docs/architecture.md) and the
-[JSONL v1 contract](docs/protocol.md). The [verification guide](docs/testing.md)
-covers offline Rust and Pi tests. See the [roadmap](docs/roadmap.md) for the
-work that remains outside the current tool set.
+## Documentation
+
+- [User guide](docs/user/README.md): install, configure and operate Harmony.
+- [Developer guide](docs/developer/README.md): [architecture](docs/developer/design/architecture.md),
+  [JSONL v1](docs/developer/reference/protocol.md), [offline tests](docs/developer/guides/testing.md)
+  and [roadmap](docs/developer/roadmap.md).
 
 ## License
 

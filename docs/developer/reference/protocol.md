@@ -41,23 +41,26 @@ changed. Verify the workspace before retrying.
 
 | Operation | Purpose |
 | --- | --- |
+| `capabilities` | List operation names, capability labels and backend features. No arguments; labels do not grant access. |
 | `status` | Report local readiness and protocol version. No arguments or network access. |
-| `capabilities` | Return the protocol version, operation names, summaries, permission labels, and backend features. No arguments. Labels describe required capabilities; they do not authorize use. |
-| `permissions.check` | Evaluate launch policy without granting access. A `secondary` object may contain a restrictive launcher profile and deny-only rules; the decision never uses saved approvals. See [permissions](permissions.md#permissionscheck). |
-| `fs.list`, `fs.list_prepare`, `fs.list_approve`, `fs.find`, `fs.grep` | [Discover workspace entries](discovery.md). |
-| `read.file`, `read.prepare`, `read.approve`, `read.continue` | [Read files and review exact protected reads](read.md). |
-| `external.prepare`, `external.read` | Review and read one plain-text file under a separate, launcher-authorized directory. The trusted client must obtain operator approval between calls and consume the single-use ticket on the same live connection. See [external directory policy](permissions.md#skills-and-external-directories). |
-| `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect and apply patches](patch.md). |
-| `terminal.exec_command`, `terminal.prepare`, `terminal.exec_prepared`, `terminal.discard_prepared`, `terminal.write_stdin` | [Manage command sessions](terminal.md). |
-| `read.delegated` | Capture one plain UTF-8 snapshot using the named primary policy without saved grants. See [secondary agents](secondary.md). |
-| `checks.json_syntax` | Check caller-supplied JSON text without opening files. See the [native check contract](secondary-checks.md#native-jsonsyntax-contract). |
-| `websearch.providers`, `websearch.query` | [List providers or search](websearch.md). |
-| `webfetch.prepare`, `webfetch.get`, `webfetch.next` | [Review a URL, fetch it, and page its response](webfetch.md). |
+| `permissions.check`, `permissions.primary`, `permissions.delegation_scope` | [Inspect the launch policy and verify the selected project](policy-protocol.md). |
+| `fs.list`, `fs.list_prepare`, `fs.list_approve` | [List a directory or review one page](discovery.md). |
+| `fs.find`, `fs.grep` | [Find paths or matching lines](discovery.md). |
+| `fs.list_check_delivery`, `fs.find_check_delivery`, `fs.grep_capture`, `fs.grep_check_delivery` | Adapter support for scoped Code Mode discovery and receipt revalidation; not general operator tools. |
+| `read.file`, `read.prepare`, `read.approve`, `read.continue` | [Read files, review protected reads and continue approved output](read.md). |
+| `read.delegated`, `read.check_delivery` | Adapter support for authorized snapshots and reviewed delivery. |
+| `external.prepare`, `external.read` | [Review and read separate external text](../../user/reference/permissions.md#skills-and-external-directories); consent and the single-use ticket belong to the same connection. |
+| `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect, preview and apply patches](patch.md). |
+| `terminal.exec_command`, `terminal.prepare`, `terminal.check_prepared`, `terminal.exec_prepared`, `terminal.discard_prepared` | [Run or review an exact command](terminal.md). |
+| `terminal.status`, `terminal.stop`, `terminal.write_stdin` | [Observe or control connection-local commands](terminal.md#status-and-operator-stop). |
+| `checks.json_syntax` | [Check caller-supplied JSON without opening files](secondary-checks.md#native-jsonsyntax-contract). |
+| `websearch.providers`, `websearch.query` | [List providers or send a search](websearch.md). |
+| `webfetch.prepare`, `webfetch.get`, `webfetch.next` | [Review a URL, fetch it and page the cached result](webfetch.md). |
 
 Keep one connection open for terminal sessions, directory-page reviews,
 approved read fragments, and
 web fetch continuation. The fallback `read.file` image cursor is separate from
-approved-read continuation. [Questions](question.md) and the [plan](plan.md)
+approved-read continuation. [Questions](../../user/reference/question.md) and the [plan](../../user/reference/plan.md)
 are Pi features, not JSONL operations.
 
 
