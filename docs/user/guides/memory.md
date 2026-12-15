@@ -1,0 +1,103 @@
+# Use local Memory in Pi
+
+Harmony's Memory pilot stores a small set of preferences you state
+explicitly. They live in the operator's private SQLite database at
+`~/.pi/harmony/storage/state.sqlite3`, outside the workspace. Memory
+is separate from the project Knowledge domain and the Secret broker.
+
+## Save, inspect, and remove
+
+```text
+/harmony memory set language=es
+/harmony memory set writing-examples=one
+/harmony memory show
+/harmony memory forget writing-examples
+```
+
+Press Tab after `set` to see supported values. Review the exact change in
+Pi before saving or removing it. A change replaces the previous value
+rather than appending another statement. If another session has changed the
+same preference, inspect it again before retrying.
+
+| Preference | Supported values | Where it appears |
+| --- | --- | --- |
+| `language` | `en`, `es`, `de`, `fr`, `it`, `ja`, `pt` | Profile |
+| `detail` | `brief`, `balanced`, `detailed` | Preferences |
+| `writing-format` | `prose`, `bullets` | Writing topic |
+| `writing-examples` | `none`, `one`, `several` | Writing topic |
+| `coding-explanation` | `summary`, `step-by-step` | Coding topic |
+
+Memory does not accept free text, biographical details, transcript imports,
+or model-generated entries. The model cannot write or delete preferences.
+Records use the `[stated]` label and record whether they came from a
+Pi command or a Pi conversation. Pi displays the last change day in UTC,
+not a time of day.
+
+## Ask Pi to remember a preference in conversation
+
+In a verified Harmony primary session, put an explicit request on its own
+line, such as:
+
+```text
+Remember: writing-format=bullets
+Recuerda que prefiero respuestas breves.
+```
+
+After a successful answer, Pi offers a local review of the recognized
+preferences. It skips unsupported requests, quoted or fenced examples,
+conflicting values, and unchanged preferences. Approving the review saves
+only the listed values, as one batch. Declining stores nothing, and a
+concurrent edit causes the whole batch to fail. An aborted turn does not
+offer a review.
+
+The request is still an ordinary turn sent to the selected provider.
+Memory stores neither the original message nor the assistant reply. Use
+`/harmony memory set` if you want an operator-only command rather than
+a model request.
+
+## Open or compact a topic
+
+```text
+/harmony memory topic writing
+/harmony memory topic prose
+/harmony memory compact
+```
+
+A topic is a bounded document of current statements. Its metadata records
+its name, description, known aliases, sources, last update day in UTC, and
+size. That update day changes when a statement is removed, even if the
+remaining statements are older. Each statement keeps its own date, source,
+and revision. The document body
+is limited to 768 UTF-8 bytes. Updating a field replaces the old value, so
+repeated statements and superseded values do not lengthen a document.
+
+The model receives the separate topic index and only opens a body on
+request. Edits update the topic index in the same SQLite transaction.
+`compact` rebuilds missing or outdated index records without rewriting
+facts or calling a model. Repeating it on a current index leaves revisions
+unchanged. Older records are readable before their first compaction;
+compacting them gives the index a version without changing the facts.
+
+## Enable context for one primary session
+
+Run `/harmony memory enable` in a verified Harmony primary session and
+review the named model recipient. This shares the Profile, Preferences,
+and a small index with that model. The index shows the name, summary, and
+UTC update day of each populated topic, not its values. The read-only
+`harmony_memory` tool can load a relevant topic by name.
+
+`/harmony memory disable` stops new disclosure without deleting anything.
+If a request already has Memory prepared, Pi cancels that turn rather than
+sending the old context. Pi does not warm its provider cache by replaying
+requests that contained Memory. Changing model or branch, closing, or
+reopening the session requires
+enabling it again. Harmony does not attach Memory to secondary agents,
+child primary assignments, or Code Mode. The Memory context and topic
+contents are not copied into the Pi journal by the extension. A recipient
+that has already seen a preference may repeat it, and disabling Memory
+does not retract earlier model requests or replies.
+
+This is a structured pilot. It does not infer preferences from conversation,
+store arbitrary free-text documents, or summarize such text. Do not paste a
+credential or sensitive detail into a Memory command. Local Memory is not
+a sandbox against code that you allow to run unrestricted as your Linux user.

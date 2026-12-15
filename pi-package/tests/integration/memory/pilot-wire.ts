@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { harmonyBin, piCli } from "../../fixtures/paths.ts";
+import { MemoryClient } from "../../../src/memory/client.ts";
+import { parseRpcEvent } from "../../fixtures/rpc.ts";
+
+test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only after opt-in; loads one topic without journaling its values", async () => {
+	assert.ok(piCli);
+	const dir = await mkdtemp(join(tmpdir(), "harmony-memory-wire-"));
+	const home = join(dir, "home");
+	const cwd = join(dir, "project");
+	const sessions = join(dir, "sessions");
+	await Promise.all([mkdir(cwd), mkdir(sessions), mkdir(join(home, ".pi/harmony"), { recursive: true, mode: 0o700 })]);
+	const memory = new MemoryClient(harmonyBin, home);
+	let phase = 0;
+	let failure: unknown;
+	const provider = createServer(async (request, response) => {
+		try {
+			const body = Buffer.concat(await Array.fromAsync(request)).toString("utf8");
+			const current = phase++;
+			if (current === 0) {
+				assert.match(body, /\[stated\] language = es/);
+				assert.match(body, /memory\/writing: Writing format and examples/);
+				assert.doesNotMatch(body, /\[stated\] writing-examples = several/);
+			} else if (current === 1) assert.match(body, /\[stated\] writing-examples = several/);
+			else {
+				assert.doesNotMatch(body, /\[stated\] (?:language|writing-examples)|memory\/writing: Writing format and examples/);
+				if (current === 3) assert.match(body, /Memory needs an authorized primary session/);
+			}
+			const frame = (delta: object, reason: string | null) => "data: " + JSON.stringify({
+				id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
+				choices: [{ index: 0, delta, finish_reason: reason }],
+			}) + "\n\n";
+			const usesMemory = current === 0 || current === 2;
+			const call = usesMemory ? { role: "assistant", tool_calls: [{ index: 0, id: "memory-read-" + current, type: "function",
+				function: { name: "harmony_memory", arguments: '{"topic":"writing"}' } }] } :
+				{ role: "assistant", content: "Verified." };
+			response.writeHead(200, { "Content-Type": "text/event-stream" });
+			response.end(frame(call, null) + frame({}, usesMemory ? "tool_calls" : "stop") + "data: [DONE]\n\n");
+		} catch (error) { failure ??= error; response.writeHead(500).end(); }
+	});
+	try {
+		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+		const address = provider.address();
+		assert.ok(address && typeof address === "object");
+		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
+			"-e", fileURLToPath(new URL("./pilot-pi.ts", import.meta.url)), "--provider", "memory-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"], env: {
+				PATH: process.env.PATH, HOME: home, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
+				HARMONY_PRIMARY_AGENT: "harmony", HARMONY_READ_ROOT: cwd,
+				HARMONY_PERMISSION_RULES: '{"profile":"memory-fixture","profiles":{"memory-fixture":[]}}',
+				HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1`,
+			},
+		});
+		const closed = once(child, "close");
+		const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
+		const ask = (id: string, message: string) => send({ id, type: "prompt", message });
+		let promptNumber = 0;
+		let reviewed = 0;
+		let sawTopic = false;
+		let sawCompaction = false;
+		let done = false;
+		try {
+			ask("set-language", "/harmony memory set language=es");
+			for await (const line of lines) {
+				if (failure) throw failure;
+				const event = parseRpcEvent(line);
+				if (event?.type === "extension_ui_request" && event.method === "select" && event.id) {
+					const selected = event.options?.at(-1);
+					assert.ok(selected && ["Next page", "Save preference", "Enable for this session", "Save stated preferences"].includes(selected));
+					if (selected === "Save stated preferences") {
+						reviewed++;
+						if (reviewed === 1) {
+							assert.equal(await memory.inspect("detail"), null, "do not save before review");
+							assert.equal(await memory.inspect("writing-format"), null, "the entire batch waits for consent");
+							assert.ok(phase >= 4, "wait until after the provider's reply");
+						}
+						assert.doesNotMatch(line, /SYNTHETIC-PRIVATE/);
+					}
+					send({ type: "extension_ui_response", id: event.id, value: selected === "Save stated preferences" && reviewed === 2 ? "Cancel" : selected });
+				}
+				if (event?.type === "extension_ui_request" && event.method === "notify" && line.includes("memory/writing")) {
+					assert.match(line, /Aliases: prose, redaccion/);
+					assert.match(line, /pi-operator/);
+					sawTopic = true;
+				}
+				if (event?.type === "extension_ui_request" && event.method === "notify" && line.includes("Memory topic indexes rebuilt")) {
+					sawCompaction = true;
+				}
+				if (event?.type === "response") {
+					assert.ok(event.success, event.error);
+					if (event.id === "set-language") ask("set-writing", "/harmony memory set writing-examples=several");
+					if (event.id === "set-writing") ask("topic", "/harmony memory topic prose");
+					if (event.id === "topic") ask("compact", "/harmony memory compact");
+					if (event.id === "compact") ask("enable", "/harmony memory enable");
+					if (event.id === "enable") ask("model", "What writing guidance applies?");
+					if (event.id === "disable") ask("after-disable", [
+						"Reply without optional memory.",
+						"Recuerda que prefiero respuestas breves.",
+						"Remember: writing-format=bullets",
+						"Remember: health=SYNTHETIC-PRIVATE",
+					].join("\n"));
+				}
+				if (event?.type === "agent_settled") {
+					if (++promptNumber === 1) ask("disable", "/harmony memory disable");
+					else if (promptNumber === 2) ask("decline", "Remember: coding-explanation=step-by-step");
+					else { done = true; break; }
+				}
+			}
+			if (failure) throw failure;
+			assert.ok(done);
+			assert.equal(phase, 5);
+			assert.equal(reviewed, 2);
+			assert.ok(sawTopic && sawCompaction, "Pi displayed the local topic and completed index compaction");
+			assert.equal((await memory.inspect("detail"))?.value, "brief");
+			assert.equal((await memory.inspect("detail"))?.source, "pi-conversation");
+			assert.equal((await memory.inspect("writing-format"))?.value, "bullets");
+			assert.equal(await memory.inspect("coding-explanation"), null, "declined request never becomes Memory");
+			const writing = await memory.topic("writing");
+			assert.equal(writing.document?.name, "Writing");
+			assert.deepEqual(writing.document?.sources, ["pi-operator", "pi-conversation"]);
+			assert.equal(writing.entries.length, 2);
+			assert.equal(await memory.compact(), 0);
+			assert.deepEqual(await memory.topic("writing"), writing, "repeated compact preserves revisions");
+			assert.doesNotMatch((await readFile(join(home, ".pi/harmony/storage/state.sqlite3"))).toString(), /SYNTHETIC-PRIVATE/);
+		} finally {
+			clearTimeout(timer);
+			lines.close();
+			child.stdin.end();
+			const kill = setTimeout(() => child.kill("SIGKILL"), 1500);
+			try { await closed; } finally { clearTimeout(kill); }
+		}
+		const journal = await Promise.all((await readdir(sessions)).filter(name => name.endsWith(".jsonl"))
+			.map(name => readFile(join(sessions, name), "utf8")));
+		assert.ok(journal.length > 0);
+		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several/);
+		assert.match(journal.join("\n"), /Memory topic content was not retained/);
+	} finally {
+		provider.closeAllConnections();
+		provider.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 35_000);

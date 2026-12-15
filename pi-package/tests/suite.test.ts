@@ -77,3 +77,7 @@ import "./integration/secret/commands.ts";
 import "./integration/secret/api.ts";
 import "./integration/secret/api-batch.ts";
 import "./integration/secret/review-fixes.ts";
+
+import "./integration/memory/pilot-wire.ts";
+import "./unit/memory/capture.ts";
+import "./unit/memory/disclosure.ts";

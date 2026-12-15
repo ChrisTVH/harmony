@@ -100,6 +100,7 @@ project file.
 | Local skills | `HARMONY_SKILLS_ENABLED=1`, a named profile, and a `skill` rule | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
 | External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
 | Private local goals | Explicit project root and named launcher policy on Linux | [Operator commands](persistent-goals.md) |
+| Local Memory | Local binary with SQLite 3.37+; enable disclosure separately in each verified primary session | [Local Memory](memory.md) |
 
 When a protected operation requires review, Pi can wait without a countdown
 while the session and turn are live. Use an interactive Pi session or an

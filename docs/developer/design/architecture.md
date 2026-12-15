@@ -20,6 +20,7 @@ Other trusted clients ───────────────────�
 | `crates/core/` | Wire types, structured errors, common workspace restrictions, ordered permission decisions, and trusted launch policy. |
 | `crates/storage/src/preferences/` | Operator TOML schema, private file access, diagnostics, and the tracked first-run template. Independent of SQLite. |
 | `crates/storage/src/database/` | Private SQLite location, connection, and scoped Memory and Knowledge record storage. Independent of the TOML parser. |
+| `crates/tools/memory/` | Closed catalogue of operator-stated preferences, atomic revision-checked capture, bounded current-state documents, and a transactional index read without topic bodies. Not a workspace JSONL operation. |
 | `crates/generic/` | Reusable infrastructure without policy: bounded I/O, encoding, Linux descriptor reopening, and short-lived subprocess capture. |
 | `crates/tools/<name>/` | One tool family per crate; the request contract, data access and tool behavior stay with the owner. |
 | `pi-package/index.ts` | Package entry point. Composes extensions and registers one operator command. |

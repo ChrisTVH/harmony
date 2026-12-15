@@ -21,4 +21,13 @@ Only unshipped work is listed here. For current behavior, see the
    branch authorization and prove the child lifecycle in Pi before
    enabling it.
 
+5. The [structured Memory pilot](../user/guides/memory.md) can capture
+   explicit, supported declarations in Pi after local approval. Extend it
+   only after independently verifying source attribution, mixed-message
+   handling, and sensitive-data exclusion for free-form capture. Do not use
+   a model's sensitivity classification as the sole persistence boundary.
+   Structured topics already compact by keeping the latest authorized value
+   per field. Arbitrary topic names and evidence-preserving free-text
+   condensation need separate verification.
+
 These next steps are not available capabilities until implemented and verified.

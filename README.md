@@ -7,7 +7,9 @@ controls. The backend and its protocol work without Pi or a model provider.
 
 ## Quick start
 
-From the repository root, with a Rust toolchain that supports edition 2024:
+From the repository root, with a Rust toolchain that supports edition 2024
+and the Linux SQLite shared library (`libsqlite3.so.0`; Memory requires
+SQLite 3.37 or newer):
 
 ```sh
 cargo build --locked -p harmony
@@ -36,6 +38,7 @@ requests are opt-in; enabling one does not enable the others.
 | Compose scoped tools in JavaScript, manage jobs, or resume supported checkpoints | [Code Mode](docs/user/guides/codemode.md) |
 | Configure a primary agent or delegate read-only work, patch proposals and textual review | [Agent definitions](docs/user/reference/agents.md) and [secondary agents](docs/user/guides/secondary.md) |
 | Ask operator questions, track a session checklist, or keep a local goal across sessions | [Questions](docs/user/reference/question.md), [plans](docs/user/reference/plan.md) and [goals](docs/user/guides/persistent-goals.md) |
+| Save an explicit preference and choose when to share it with a primary | [Local Memory](docs/user/guides/memory.md) |
 
 The [permission reference](docs/user/reference/permissions.md) explains
 what can run, what must be reviewed and which approvals can be saved.

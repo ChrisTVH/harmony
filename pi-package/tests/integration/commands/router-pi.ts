@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import harmony from "../../../index.ts";
@@ -29,7 +30,13 @@ export default function (pi: ExtensionAPI): void {
 			assert.equal(editor.shouldTriggerFileCompletion?.(["/model "], 0, 7), false);
 			const groups = await editor.getSuggestions(["/harmony "], 0, 9, options);
 			assert.ok(groups);
-			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "preferences", "plan"]);
+			const memory = process.platform === "linux" && isAbsolute(process.env.HARMONY_BIN ?? "") ? ["memory"] : [];
+			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "preferences", "plan", ...memory]);
+			if (memory.length) {
+				const values = "/harmony memory set language=";
+				const matches = await editor.getSuggestions([values], 0, values.length, options);
+				assert.ok(matches?.items.some(item => item.label === "language=es"));
+			}
 			const line = "/harmony plan sh";
 			const actions = await editor.getSuggestions([line], 0, line.length, options);
 			assert.ok(actions?.items[0]);

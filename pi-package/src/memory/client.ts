@@ -1,0 +1,162 @@
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { isAbsolute } from "node:path";
+import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
+
+export const choices = {
+	language: ["en", "es", "de", "fr", "it", "ja", "pt"],
+	detail: ["brief", "balanced", "detailed"],
+	"writing-format": ["prose", "bullets"],
+	"writing-examples": ["none", "one", "several"],
+	"coding-explanation": ["summary", "step-by-step"],
+} as const;
+export type Slot = keyof typeof choices;
+export type Topic = Static<typeof TopicSchema>;
+export const TopicSchema = Type.Union([Type.Literal("writing"), Type.Literal("coding")]);
+export const topicMetadata = {
+	writing: { name: "Writing", description: "Writing format and examples", aliases: ["prose", "redaccion"] },
+	coding: { name: "Coding", description: "Code explanation style", aliases: ["code", "programacion"] },
+} as const;
+export function resolveTopic(value: string): Topic | undefined {
+	if (value === "writing" || value === "coding") return value;
+	return (["writing", "coding"] as const).find(topic => (topicMetadata[topic].aliases as readonly string[]).includes(value));
+}
+const SlotSchema = Type.Union([Type.Literal("language"), Type.Literal("detail"), Type.Literal("writing-format"),
+	Type.Literal("writing-examples"), Type.Literal("coding-explanation")]);
+const Day = Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
+const closed = { additionalProperties: false } as const;
+const Revision = Type.String({ pattern: "^[a-f0-9]{32}$" });
+const Source = Type.Union([Type.Literal("pi-operator"), Type.Literal("pi-conversation")]);
+const EntrySchema = Type.Object({ slot: SlotSchema, value: Type.String({ minLength: 1, maxLength: 16 }),
+	updated_utc: Day, revision: Revision, source: Source, provenance: Type.Literal("stated") }, closed);
+const Document = Type.Object({
+	topic: TopicSchema,
+	name: Type.Union([Type.Literal("Writing"), Type.Literal("Coding")]),
+	description: Type.Union([Type.Literal("Writing format and examples"), Type.Literal("Code explanation style")]),
+	aliases: Type.Array(Type.String({ minLength: 1, maxLength: 20 }), { minItems: 2, maxItems: 2 }),
+	updated_utc: Day, size: Type.Integer({ minimum: 2, maximum: 768 }),
+	sources: Type.Array(Source, { minItems: 1, maxItems: 2 }),
+	revision: Type.Union([Revision, Type.Null()]),
+}, closed);
+const Snapshot = Type.Object({ base: Type.Array(EntrySchema, { maxItems: 2 }),
+	index: Type.Array(Document, { maxItems: 2 }) }, closed);
+const TopicResult = Type.Object({ entries: Type.Array(EntrySchema, { maxItems: 2 }),
+	document: Type.Union([Document, Type.Null()]) }, closed);
+const Inspect = Type.Object({ entry: Type.Union([EntrySchema, Type.Null()]) }, closed);
+const Updated = Type.Object({ unchanged: Type.Boolean() }, closed);
+const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
+type Entry = Static<typeof EntrySchema>;
+export interface CapturedPreference { slot: Slot; value: string }
+export interface ReviewedPreference extends CapturedPreference { expected: string | null }
+type Change = { action: "set"; slot: Slot; value: string; expected: string | null } |
+	{ action: "forget"; slot: Slot; expected: string };
+
+export function slot(value: string): value is Slot { return Object.hasOwn(choices, value); }
+export function supported(key: Slot, value: string): boolean {
+	return (choices[key] as readonly string[]).includes(value);
+}
+
+function verified(entries: Entry[], keys: readonly Slot[]): Entry[] {
+	if (new Set(entries.map(entry => entry.slot)).size !== entries.length ||
+		entries.some(entry => !keys.includes(entry.slot) || !supported(entry.slot, entry.value))) {
+		throw new Error("Invalid Memory response.");
+	}
+	return entries;
+}
+
+function verifiedDocument(document: Static<typeof Document>): boolean {
+	const staticMetadata = topicMetadata[document.topic];
+	return document.name === staticMetadata.name && document.description === staticMetadata.description &&
+		staticMetadata.aliases.every((alias, index) => document.aliases[index] === alias) &&
+		new Set(document.sources).size === document.sources.length;
+}
+
+export class MemoryConflict extends Error {}
+export class MemoryClient {
+	constructor(readonly binary: string, readonly home = homedir()) {}
+	async request(input: object, signal?: AbortSignal): Promise<unknown> {
+		if (!isAbsolute(this.binary) || !isAbsolute(this.home)) throw new Error("Memory requires the local Harmony binary.");
+		const payload = JSON.stringify(input);
+		if (Buffer.byteLength(payload) > 1024) throw new Error("Memory request is too large.");
+		const timeout = AbortSignal.timeout(5000);
+		return await new Promise((resolve, reject) => {
+			const fail = () => reject(new Error("The local Memory database is unavailable."));
+			const child = spawn(this.binary, ["--operator-memory"], { cwd: "/", env: { HOME: this.home, PATH: "/usr/bin:/bin" },
+				stdio: ["pipe", "pipe", "ignore"], killSignal: "SIGKILL",
+				signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
+			const chunks: Buffer[] = [];
+			let size = 0;
+			child.once("error", fail);
+			child.stdin.once("error", fail);
+			child.stdout.on("data", (chunk: Buffer) => {
+				size += chunk.length;
+				if (size > 4096) child.kill("SIGKILL");
+				else chunks.push(chunk);
+			});
+			child.once("close", code => {
+				if (code !== 0 || size > 4096) return fail();
+				try {
+					const response: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+					if (!response || typeof response !== "object" || Array.isArray(response) || Object.keys(response).length !== 1) return fail();
+					if ("ok" in response) return resolve(response.ok);
+					if ("error" in response && response.error === "conflict") return reject(new MemoryConflict());
+					return fail();
+				} catch { return fail(); }
+			});
+			child.stdin.end(payload);
+		});
+	}
+	async snapshot(signal?: AbortSignal) {
+		const result = await this.request({ action: "snapshot" }, signal);
+		if (!Value.Check(Snapshot, result)) throw new Error("Invalid Memory snapshot.");
+		verified(result.base, ["language", "detail"]);
+		if (new Set(result.index.map(item => item.topic)).size !== result.index.length || result.index.some(item => !verifiedDocument(item))) {
+			throw new Error("Invalid Memory index.");
+		}
+		return result;
+	}
+	async topic(topic: Topic, signal?: AbortSignal) {
+		const result = await this.request({ action: "topic", topic }, signal);
+		if (!Value.Check(TopicResult, result)) throw new Error("Invalid Memory topic.");
+		const entries = verified(result.entries, topic === "writing" ? ["writing-format", "writing-examples"] : ["coding-explanation"]);
+		const document = result.document;
+		if ((!document && entries.length > 0) || (document && (!entries.length || document.topic !== topic ||
+			!verifiedDocument(document) || JSON.stringify([...new Set(entries.map(entry => entry.source))].sort()) !==
+				JSON.stringify([...document.sources].sort())))) {
+			throw new Error("Invalid Memory document.");
+		}
+		return { entries, document };
+	}
+
+	async compact(signal?: AbortSignal): Promise<number> {
+		const result = await this.request({ action: "compact" }, signal);
+		if (!Value.Check(Type.Object({ updated: Type.Integer({ minimum: 0, maximum: 2 }) }, closed), result)) {
+			throw new Error("Invalid Memory compaction result.");
+		}
+		return result.updated;
+	}
+	async inspect(slot: Slot, signal?: AbortSignal): Promise<Entry | null> {
+		const result = await this.request({ action: "inspect", slot }, signal);
+		if (!Value.Check(Inspect, result)) throw new Error("Invalid Memory preference.");
+		return result.entry ? verified([result.entry], [slot])[0] ?? null : null;
+	}
+	async capture(preferences: readonly ReviewedPreference[], signal?: AbortSignal): Promise<number> {
+		const result = await this.request({ action: "capture", preferences }, signal);
+		if (!Value.Check(Type.Object({ saved: Type.Literal(preferences.length) }, closed), result)) {
+			throw new Error("Invalid Memory capture result.");
+		}
+		return preferences.length;
+	}
+
+	async change(command: Change, signal?: AbortSignal) {
+		const result = await this.request(command, signal);
+		if (command.action === "set" ? !Value.Check(Updated, result) : !Value.Check(Forgotten, result)) {
+			throw new Error("Invalid Memory change result.");
+		}
+	}
+}
+
+export function renderEntries(entries: readonly Entry[]): string {
+	return entries.map(entry => `[stated] ${entry.slot} = ${entry.value}`).join("\n");
+}

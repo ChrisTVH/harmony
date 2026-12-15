@@ -4,6 +4,7 @@ import codemode from "./extensions/codemode.ts";
 import discovery from "./extensions/discovery.ts";
 import guidance from "./extensions/guidance.ts";
 import { registerInteraction } from "./extensions/interaction.ts";
+import { registerMemory } from "./extensions/memory.ts";
 import { registerOrchestration } from "./extensions/orchestration.ts";
 import patch from "./extensions/patch.ts";
 import { planCommands } from "./extensions/plan.ts";
@@ -28,6 +29,7 @@ export default function (pi: ExtensionAPI): void {
 	discovery(broker.host);
 	const goals = registerGoals(pi);
 	guidance(pi);
+	const memory = registerMemory(pi);
 	const code: CommandRoute[] = [];
 	const permissions = registerInteraction(pi, permits => code.push(...codemode(pi, permits, broker)));
 	patch(broker.host);
@@ -42,5 +44,5 @@ export default function (pi: ExtensionAPI): void {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...preferences, ...plan, ...terminal, ...code, ...orchestration, ...ssh]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...preferences, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory]);
 }

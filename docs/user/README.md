@@ -13,6 +13,7 @@ file writes, commands and outbound requests have separate approval rules.
 | Delegate or reuse an approved assignment | [Secondary agents](guides/secondary.md) |
 | Compose tools, manage jobs or reopen a checkpoint | [Code Mode](guides/codemode.md) |
 | Save an objective outside the current session | [Persistent goals](guides/persistent-goals.md) |
+| Save and manage explicitly stated preferences | [Local Memory](guides/memory.md) |
 
 ## Reference
 
