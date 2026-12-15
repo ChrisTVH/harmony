@@ -43,7 +43,7 @@ changed. Verify the workspace before retrying.
 | --- | --- |
 | `capabilities` | List operation names, capability labels and backend features. No arguments; labels do not grant access. |
 | `status` | Report local readiness and protocol version. No arguments or network access. |
-| `permissions.check`, `permissions.primary`, `permissions.delegation_scope` | [Inspect the launch policy and verify the selected project](policy-protocol.md). |
+| `permissions.check`, `permissions.primary`, `permissions.profile_exists`, `permissions.delegation_scope` | [Inspect the launch policy and verify the selected project](policy-protocol.md). |
 | `fs.list`, `fs.list_prepare`, `fs.list_approve` | [List a directory or review one page](discovery.md). |
 | `fs.find`, `fs.grep` | [Find paths or matching lines](discovery.md). |
 | `fs.list_check_delivery`, `fs.find_check_delivery`, `fs.grep_capture`, `fs.grep_check_delivery` | Adapter support for scoped Code Mode discovery and receipt revalidation; not general operator tools. |

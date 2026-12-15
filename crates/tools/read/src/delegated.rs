@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::{io::Read, os::unix::fs::MetadataExt};
 
 use harmony_core::Error;
 use serde::Deserialize;
@@ -11,6 +11,8 @@ const LIMIT: u64 = 4096;
 struct Input {
     path: String,
     agent: String,
+    #[serde(default)]
+    bind_identity: bool,
 }
 
 pub(super) fn read(input: Option<Value>) -> Result<Value, Error> {
@@ -32,6 +34,15 @@ pub(super) fn read(input: Option<Value>) -> Result<Value, Error> {
         return Err(invalid());
     }
     let source = super::filesystem::open_delegated(&params.path, &params.agent)?;
+    let metadata = if params.bind_identity {
+        Some(
+            source
+                .metadata()
+                .map_err(|_| super::filesystem::open_file_error())?,
+        )
+    } else {
+        None
+    };
     let mut data = Vec::new();
     source
         .take(LIMIT + 1)
@@ -55,5 +66,12 @@ pub(super) fn read(input: Option<Value>) -> Result<Value, Error> {
             "Only plain UTF-8 text can be delegated.",
         )
     })?;
-    Ok(json!({"path": params.path, "text": text}))
+    match metadata {
+        Some(metadata) => Ok(json!({
+            "path": params.path,
+            "text": text,
+            "identity": [metadata.dev().to_string(), metadata.ino().to_string()]
+        })),
+        None => Ok(json!({"path": params.path, "text": text})),
+    }
 }

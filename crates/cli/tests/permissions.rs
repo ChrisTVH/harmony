@@ -27,6 +27,30 @@ fn run_policy(policy: &str, request: Value) -> Value {
 }
 
 #[test]
+fn profile_probe_checks_only_a_named_launch_registry() {
+    let request = |profile: &str| {
+        json!({"id":"profile","version":1,"operation":"permissions.profile_exists",
+            "params":{"profile":profile}})
+    };
+    let rules = r#"{"profile":"main","profiles":{"main":[],"leaf":[]}}"#;
+    assert_eq!(
+        run_policy(rules, request("leaf"))["result"],
+        json!({"exists":true})
+    );
+    assert_eq!(
+        run_policy(rules, request("unknown"))["result"],
+        json!({"exists":false})
+    );
+    assert_eq!(
+        run_policy(r#"{"profiles":{"leaf":[]}}"#, request("leaf"))["result"],
+        json!({"exists":false})
+    );
+    let mut bad = request("leaf");
+    bad["params"]["allow"] = json!(true);
+    assert_eq!(run_policy(rules, bad)["error"]["code"], "invalid_request");
+}
+
+#[test]
 fn operator_policy_restricts_but_cannot_waive_tool_approval() {
     let rules = r#"{
         "rules": [

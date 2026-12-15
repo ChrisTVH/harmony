@@ -151,6 +151,10 @@ impl LocalPolicy {
         self.profile.is_some()
     }
 
+    pub fn has_named_profile(&self, name: &str) -> bool {
+        self.is_named() && valid_profile(name) && self.profiles.contains_key(name)
+    }
+
     fn from_launch(config: LaunchConfig) -> Option<Self> {
         let policy = Policy {
             rules: config.rules,

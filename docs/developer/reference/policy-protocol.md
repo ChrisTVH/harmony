@@ -5,6 +5,7 @@ grant access. See [launcher configuration](../../user/reference/permissions.md) 
 
 - [`permissions.check`](#permissionscheck)
 - [`permissions.primary`](#permissionsprimary)
+- [`permissions.profile_exists`](#permissionsprofile_exists)
 - [`permissions.delegation_scope`](#permissionsdelegation_scope)
 
 ## `permissions.check`
@@ -31,6 +32,16 @@ Takes no arguments and returns `profile` (a name or null) and `actions`
 (the policy action IDs that may be available). Scoped patterns are resolved
 only when the tool knows the actual resource. A request cannot select or
 change the profile.
+
+## `permissions.profile_exists`
+
+Check one profile in the named launcher policy. Returns `exists` as a
+boolean. An unnamed launcher policy always returns false. This route
+neither selects the profile nor grants any operation.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `profile` | string | yes | — | Name of the profile to look up in the launch policy. |
 
 ## `permissions.delegation_scope`
 

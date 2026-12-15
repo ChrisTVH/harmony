@@ -31,7 +31,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 39] = [
+    const OPERATIONS: [Operation<P>; 40] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -190,6 +190,14 @@ impl<P: Provider> Router<P> {
                 permissions: &[],
             },
             handler: |_, params| check_permission(params),
+        },
+        Operation {
+            capability: Capability {
+                operation: "permissions.profile_exists",
+                summary: "Check a single configured profile without granting authority.",
+                permissions: &[],
+            },
+            handler: |_, params| profile_exists(params),
         },
         Operation {
             capability: Capability {
@@ -379,4 +387,17 @@ fn check_permission(params: Option<Value>) -> Result<Value, Error> {
         return Ok(json!({"effect": effect, "standing": standing}));
     }
     Ok(json!({"effect": effect}))
+}
+
+fn profile_exists(params: Option<Value>) -> Result<Value, Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        profile: String,
+    }
+
+    let input: Input = serde_json::from_value(params.unwrap_or(Value::Null))
+        .map_err(|_| Error::new("invalid_request", "Expected one named permission profile."))?;
+    let policy = harmony_core::permissions::LocalPolicy::load()?;
+    Ok(json!({ "exists": policy.has_named_profile(&input.profile) }))
 }

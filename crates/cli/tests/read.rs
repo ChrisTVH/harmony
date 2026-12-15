@@ -348,10 +348,13 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
         ]},
         "saved":[{"project":root,"profile":"primary","action":"read","resource":"review.txt"}]
     });
-    let call = |operation: &str, path: &str, agent: Option<&str>| {
+    let call = |operation: &str, path: &str, agent: Option<&str>, bind_identity: bool| {
         let mut params = json!({"path":path});
         if let Some(agent) = agent {
             params["agent"] = json!(agent);
+            if bind_identity {
+                params["bind_identity"] = json!(true);
+            }
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
             .current_dir(&root)
@@ -374,13 +377,19 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     assert_eq!(
-        call("read.file", "review.txt", None)["result"]["content"],
+        call("read.file", "review.txt", None, false)["result"]["content"],
         "not delegated"
     );
     assert_eq!(
-        call("read.delegated", "public.txt", Some("reader"))["result"]["text"],
+        call("read.delegated", "public.txt", Some("reader"), false)["result"]["text"],
         "allowed snapshot"
     );
+    let before = call("read.delegated", "public.txt", Some("reader"), true);
+    fs::write(root.join("replacement.txt"), "allowed snapshot").unwrap();
+    fs::rename(root.join("replacement.txt"), root.join("public.txt")).unwrap();
+    let after = call("read.delegated", "public.txt", Some("reader"), true);
+    assert_eq!(before["result"]["text"], after["result"]["text"]);
+    assert_ne!(before["result"]["identity"], after["result"]["identity"]);
     for (path, agent, code) in [
         ("review.txt", "reader", "permission_required"),
         ("public.txt", "different", "permission_denied"),
@@ -390,7 +399,7 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
         ("../public.txt", "reader", "invalid_request"),
     ] {
         assert_eq!(
-            call("read.delegated", path, Some(agent))["error"]["code"],
+            call("read.delegated", path, Some(agent), false)["error"]["code"],
             code,
             "{path}"
         );
