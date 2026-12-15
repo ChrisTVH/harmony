@@ -1,4 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { mediatedPatchEnabled } from "../codemode/mediated-patch.ts";
+import { mediatedTerminalEnabled } from "../codemode/mediated-terminal.ts";
+import { mediatedWebEnabled } from "../codemode/mediated-web.ts";
 import { JOB_TOOL } from "../codemode/jobs.ts";
 import { CODE_TOOL, SCRIPT_LIST, SCRIPT_READ, codeModeEnabled } from "../codemode/policy.ts";
 import { Type, type Static } from "typebox";
@@ -53,7 +56,11 @@ export function parsePrimaryCatalogue(value: unknown): Catalogue {
 
 export function primaryToolAllowed(catalogue: Catalogue, tool: string, isolated: boolean): boolean {
 	if (tool === CODE_TOOL || tool === JOB_TOOL) return codeModeEnabled() && catalogue.profile !== null &&
-		catalogue.actions.some(action => action === "read" || action === "status" || action === "patch.syntax");
+		catalogue.actions.some(action => action === "read" || action === "status" || action === "patch.syntax" ||
+			(tool === CODE_TOOL && isolated && mediatedTerminalEnabled() && action === "terminal.exec") ||
+			(tool === CODE_TOOL && mediatedPatchEnabled() && action === "patch.apply") ||
+			(tool === CODE_TOOL && mediatedWebEnabled() && (action === "web.search" ||
+				(action === "web.fetch" && process.env.HARMONY_WEBFETCH_ENABLED === "1"))));
 	if (catalogue.profile === null) return true;
 	const requirement = tools.get(tool);
 	return requirement !== undefined && (!requirement.isolation || isolated) &&

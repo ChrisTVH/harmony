@@ -1,3 +1,5 @@
+import { allowsMediatedPatch } from "../src/codemode/mediated-patch.ts";
+import { allowsMediatedWeb } from "../src/codemode/mediated-web.ts";
 import { isScriptChild } from "../src/codemode/authority.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { JOB_TOOL } from "../src/codemode/jobs.ts";
@@ -38,7 +40,9 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 		if (!primary.permits(event.toolName)) {
 			return { block: true, reason: "This tool is outside the active Harmony primary profile." };
 		}
-		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName))) {
+		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName) &&
+			!allowsMediatedWeb(ctx.sessionManager, event.parentToolCallId, event.toolName) &&
+			!allowsMediatedPatch(ctx.sessionManager, event.parentToolCallId, event.toolName))) {
 			return { block: true, reason: "Retry the Harmony interaction as a single top-level tool call." };
 		}
 		if (process.env.HARMONY_PERMISSION_RULES !== undefined && event.toolName.startsWith("harmony_")) {

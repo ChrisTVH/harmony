@@ -6,7 +6,7 @@ export const FOREGROUND_WAIT_MS = 5_000;
 export const WAIT_SLICE_MS = 750;
 
 export class TerminalClient extends JsonlSessionClient {
-	constructor(cwd: string, root: string, files?: string[]) {
+	constructor(cwd: string, root: string, files?: string[], timeoutMs?: number) {
 		super(cwd, {
 			HARMONY_TERMINAL_ROOT: root,
 			...(files === undefined ? {
@@ -16,7 +16,7 @@ export class TerminalClient extends JsonlSessionClient {
 				HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_TRUSTED: "0",
 				HARMONY_TERMINAL_FILES: JSON.stringify(files),
 			}),
-		}, "Terminal");
+		}, "Terminal", false, timeoutMs);
 	}
 
 	public async collect(start: TerminalResult, until: number, assertCurrent: () => void,

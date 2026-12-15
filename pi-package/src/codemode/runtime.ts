@@ -3,6 +3,7 @@ import { CodemodeSandbox, type CodemodeTool } from "@earendil-works/pi-codemode"
 import { discover, DISCOVERY_GLOBALS } from "@earendil-works/pi-codemode/discovery";
 import { checkpointNotice } from "./checkpoint.ts";
 import type { ReplCell } from "./repl.ts";
+import type { WebItem } from "./mediated-web.ts";
 import type { ScriptSource } from "./source.ts";
 
 type Tool = ExtensionToolContext["tools"][number];
@@ -46,6 +47,7 @@ interface Run {
 	tools: readonly Tool[];
 	signal: AbortSignal;
 	repl?: ReplCell;
+	webEvidence?: string | readonly WebItem[];
 	call(name: string, args: unknown, signal: AbortSignal): Promise<Outcome>;
 }
 
@@ -69,10 +71,13 @@ export async function executeScript(run: Run): Promise<AgentToolResult<ScriptDet
 	let result: Awaited<ReturnType<CodemodeSandbox["execute"]>>;
 	try {
 		sandbox = new CodemodeSandbox({
-			tools, globals: DISCOVERY_GLOBALS.map(name => ({
-				name, spread: true,
-				execute(args: unknown) { return discover(catalog, name, Array.isArray(args) ? args : []); },
-			})),
+			tools, globals: [
+				...DISCOVERY_GLOBALS.map(name => ({
+					name, spread: true,
+					execute(args: unknown) { return discover(catalog, name, Array.isArray(args) ? args : []); },
+				})),
+				...(run.webEvidence === undefined ? [] : [{ name: typeof run.webEvidence === "string" ? "webResult" : "webResults", execute: () => run.webEvidence }]),
+			],
 			timeoutMs: Math.max(1, Math.floor(deadline - performance.now())), memoryLimitBytes: 256 * 1024 * 1024,
 			acquireWorker() { claimed = true; return release; },
 		});

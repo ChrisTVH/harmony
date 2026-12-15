@@ -68,6 +68,16 @@ These next steps are not available capabilities until implemented and verified.
   receipts after reopening. Discovery outputs are authorized again and projected
   to the approved recipient
   without entering Pi history as tool output.
-- Remaining OpenCode parity: broader tool coverage and backend job reconnection,
-  gated writes and HTTP, and agent/model orchestration. Preserve operation-level
+- The [foreground web pilot](codemode.md#review-one-web-operation) asks the
+  operator to approve a declared fetch or search, or select from a fixed
+  batch of up to three. Its output is delivered once to the approved model
+  without saving it in Pi's tool history.
+- The [Patch pilot](codemode.md#review-one-patch) previews one literal
+  proposal for human approval and records only a status. It cannot run
+  scripts or join a web batch.
+- The [isolated Terminal pilot](codemode.md#review-one-isolated-terminal-command)
+  reviews one foreground command. The private terminal is not reusable and
+  its output is not persisted as a tool result.
+- Remaining OpenCode parity: broader tool coverage and job reconnection,
+  other effects, and agent/model orchestration. Preserve operation-level
   approvals and verify each boundary before enabling it.

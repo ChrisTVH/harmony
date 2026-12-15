@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { HarmonyError, MutationOutcomeUnknown, request } from "../transport/request.ts";
+import { mediatedPatchReview } from "../codemode/mediated-patch.ts";
 import { reviewPages } from "../interaction/review.ts";
 
 import { parsePatchApplied, parsePatchPreview, type PatchPreview } from "./schema.ts";
@@ -15,9 +16,9 @@ async function reviewPatch(send: typeof request, id: string, patchText: string, 
 	return parsePatchPreview(result, root);
 }
 
-async function approve(review: PatchPreview, ctx: ExtensionContext, mode: "1" | "tmpfs", signal?: AbortSignal): Promise<boolean> {
+async function approve(review: PatchPreview, ctx: ExtensionContext, mode: "1" | "tmpfs", signal?: AbortSignal, mediated = false): Promise<boolean> {
 	const scope = mode === "tmpfs" ? "Verified boundary: dedicated temporary filesystem.\n" : "";
-	const body = scope + `Workspace: ${quotedField(review.workspace)}\n${renderDiffs(review.diffs)}`;
+	const body = scope + (mediated ? "One foreground Code Mode patch. No other operations are approved.\n" : "") + `Workspace: ${quotedField(review.workspace)}\n${renderDiffs(review.diffs)}`;
 	return reviewPages(ctx, "Patch preview", body, "Apply exactly this plan", signal);
 }
 
@@ -68,6 +69,7 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 		renderCall(args, _theme, { argsComplete }) { return previewPatchCall(args, argsComplete); },
 		parameters: input,
 		async execute(id, { patchText }, signal, onUpdate, ctx) {
+			const mediated = mediatedPatchReview(ctx, patchText);
 			if (!ctx.hasUI) throw new Error("Patch application requires an operator approval dialog. No files were changed.");
 			onUpdate?.({ content: [{ type: "text", text: "Checking patch against the workspace. No changes have been made." }],
 				details: { status: "checking" as const } });
@@ -75,28 +77,49 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 			try {
 				review = await preview(id, patchText, ctx, signal);
 			} catch (error) {
+				if (mediated) return mediated.finish("rejected");
 				const failure = contextFailure(error);
 				if (failure) return failure;
 				throw error;
 			}
-			if (!await approve(review, ctx, mode, signal)) throw new Error("Patch was not approved. No files were changed.");
-			assertScope(id);
-			signal?.throwIfAborted();
+			try {
+				mediated?.check();
+				if (!await approve(review, ctx, mode, signal, mediated !== undefined)) {
+					if (mediated) return mediated.finish("declined");
+					throw new Error("Patch was not approved. No files were changed.");
+				}
+				assertScope(id);
+				signal?.throwIfAborted();
+				mediated?.start();
+			} catch (error) {
+				if (mediated) return mediated.finish("rejected");
+				throw error;
+			}
 			onUpdate?.({ content: [{ type: "text", text: "Applying the approved plan. Waiting for filesystem confirmation." }],
 				details: { status: "applying" as const } });
 			let result: unknown;
 			try {
 				result = await send("apply_patch", ctx.cwd, signal, { id, lifecycle: "mutation", params: { patchText, approval: review.approval } });
 			} catch (error) {
+				if (mediated) {
+					if (error instanceof HarmonyError &&
+						(error.code === "stale_plan" || error.code === "context_mismatch" || error.code === "ambiguous_context")) {
+						return mediated.finish("stale");
+					}
+					if (error instanceof HarmonyError && error.code === "partial_apply" &&
+						partialOutcome(error.data, review).details.status === "partial_apply") return mediated.finish("partial");
+					return mediated.finish("unknown");
+				}
 				if (error instanceof HarmonyError && error.code === "partial_apply") return partialOutcome(error.data, review);
 				if (error instanceof MutationOutcomeUnknown) return unknownOutcome();
 				throw error;
 			}
 			try {
 				const applied = parsePatchApplied(result, review);
+				if (mediated) return mediated.finish("applied");
 				return { content: [{ type: "text", text: applied.changes.map(summarizeChange).join("\n") }], details: applied };
 			} catch {
-				return unknownOutcome();
+				return mediated?.finish("unknown") ?? unknownOutcome();
 			}
 		},
 	});

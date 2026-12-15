@@ -1,12 +1,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { approvedBatchPlan, captureMediatedWeb, checkMediatedWeb, webBackendDirectory, webReviewPolicy, webReviewRecipient } from "../src/codemode/mediated-web.ts";
 import { request } from "../src/transport/request.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { readableText } from "../src/webfetch/text.ts";
 import { UNTRUSTED_WEB, webEvidence } from "../src/web/evidence.ts";
 import { fetchDocument } from "../src/webfetch/document.ts";
 
-import { parseFetched, parseFetchPreview } from "../src/webfetch/schema.ts";
+import { prepareFetch } from "../src/web/request-plan.ts";
+import { parseFetched } from "../src/webfetch/schema.ts";
 
 export function registerWebfetch(
 	pi: ExtensionAPI, invoke: typeof request = request, fetch: typeof fetchDocument = fetchDocument,
@@ -22,14 +24,24 @@ export function registerWebfetch(
 		async execute(id, { url }, signal, _update, ctx) {
 			if (signal?.aborted) throw new DOMException("Web fetch cancelled.", "AbortError");
 			if (!ctx.hasUI) throw new Error("Web fetch requires interactive operator approval.");
-			const destination = parseFetchPreview(await invoke("webfetch.prepare", ctx.cwd, signal, { id, params: { url } }), url);
-			if (!await reviewPages(ctx, "Fetch this public URL?", destination, "Fetch this URL", signal, { action: "web.fetch", resources: [destination] })) {
+			const cwd = webBackendDirectory(ctx, "harmony_webfetch");
+			const approved = approvedBatchPlan(ctx, "harmony_webfetch", { kind: "fetch", url });
+			const plan = approved ?? await prepareFetch(url, id, cwd, signal, invoke);
+			if (plan.kind !== "fetch") throw new Error("Invalid fetch approval.");
+			const destination = plan.url;
+			if (!approved && !await reviewPages(ctx, "Fetch this public URL?",
+				destination + webReviewRecipient(ctx, "harmony_webfetch"), "Fetch this URL", signal,
+				webReviewPolicy(ctx, "harmony_webfetch", "web.fetch", destination))) {
 				throw new Error("Web fetch was not approved. No request was sent.");
 			}
 			signal?.throwIfAborted();
-			const result = parseFetched(await fetch(destination, ctx.cwd, signal), destination);
+			checkMediatedWeb(ctx, "harmony_webfetch");
+			const result = parseFetched(await fetch(destination, cwd, signal), destination);
 			const { text, mode } = readableText(result.content_type, result.text);
 			const evidence = webEvidence(destination, text);
+			if (captureMediatedWeb(ctx, "harmony_webfetch", destination, evidence.text)) {
+				return { content: [{ type: "text", text: "Reviewed web evidence delivered privately to the foreground script." }], details: {} };
+			}
 			return {
 				content: [{ type: "text" as const, text: evidence.text }],
 				details: { url: destination, content_type: result.content_type, mode, trust: UNTRUSTED_WEB, truncated: evidence.truncated },

@@ -1,10 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { HarmonyError, request } from "../src/transport/request.ts";
+import { approvedBatchPlan, captureMediatedWeb, checkMediatedWeb, webBackendDirectory, webReviewPolicy, webReviewRecipient } from "../src/codemode/mediated-web.ts";
+import { request } from "../src/transport/request.ts";
 import { reviewPages } from "../src/interaction/review.ts";
 import { UNTRUSTED_WEB, visibleWebField, webEvidence } from "../src/web/evidence.ts";
 
-import { parseProviders, parseSearchResult, type SearchHit } from "../src/web/schema.ts";
+import { prepareSearch } from "../src/web/request-plan.ts";
+import { parseSearchResult, type SearchHit } from "../src/web/schema.ts";
 import { quotedField } from "../src/interaction/quote.ts";
 
 export default function (pi: ExtensionAPI): void {
@@ -15,24 +17,21 @@ export default function (pi: ExtensionAPI): void {
 		executionMode: "sequential",
 		parameters: Type.Object({ query: Type.String({ description: "Web search query (up to 2000 UTF-8 bytes after trimming)." }) }, { additionalProperties: false }),
 		async execute(id, { query }, signal, _onUpdate, ctx) {
-			const exact = query.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 			if (signal?.aborted) throw new DOMException("Web search cancelled.", "AbortError");
-			if (!exact || Buffer.byteLength(exact, "utf8") > 2000) throw new Error("Enter a query of 1–2000 UTF-8 bytes.");
-			// Metadata is local. Do not ask to send anything unless a provider is enabled.
-			const state = parseProviders(await request("websearch.providers", ctx.cwd, signal));
-			const available = state.providers.filter(p => p.state === "available").map(p => p.id);
-			if (!available.length) {
-				const code = state.providers.some(p => p.state === "not_configured")
-					? "provider_not_available" : "search_disabled";
-				throw new HarmonyError(id, code, "No Harmony web search provider is available.");
-			}
 			if (!ctx.hasUI) throw new Error("Web search requires an interactive operator approval.");
-			const quoted = quotedField(exact);
-			if (!await reviewPages(ctx, "Send this query outside Pi?", `Possible providers: ${available.join(", ")}
-Query: ${quoted}`, "Send this query", signal, { action: "web.search", resources: [exact] })) {
+			const cwd = webBackendDirectory(ctx, "harmony_websearch");
+			const approved = approvedBatchPlan(ctx, "harmony_websearch", { kind: "search", query });
+			const plan = approved ?? await prepareSearch(query, id, cwd, signal);
+			if (plan.kind !== "search") throw new Error("Invalid search approval.");
+			const { query: exact, providers: available } = plan;
+			if (!approved && !await reviewPages(ctx, "Send this query outside Pi?",
+				`Possible providers: ${available.join(", ")}\nQuery: ${quotedField(exact)}${webReviewRecipient(ctx, "harmony_websearch")}`,
+				"Send this query", signal, webReviewPolicy(ctx, "harmony_websearch", "web.search", exact))) {
 				throw new Error("Web search was not approved. No query was sent.");
 			}
-			const result = parseSearchResult(await request("websearch.query", ctx.cwd, signal, {
+			checkMediatedWeb(ctx, "harmony_websearch");
+			signal?.throwIfAborted();
+			const result = parseSearchResult(await request("websearch.query", cwd, signal, {
 				id,
 				params: { query: exact, reviewed_providers: available },
 				timeoutMs: 14_000,
@@ -52,6 +51,9 @@ Query: ${quoted}`, "Send this query", signal, { action: "web.search", resources:
 				if (hit.snippet) lines.push(`  Excerpt: ${hit.snippet}`);
 			}
 			const evidence = webEvidence(`web search (${result.provider})`, lines.join("\n") || "No results.");
+			if (captureMediatedWeb(ctx, "harmony_websearch", exact, evidence.text)) {
+				return { content: [{ type: "text", text: "Reviewed web evidence delivered privately to the foreground script." }], details: {} };
+			}
 			return {
 				content: [{ type: "text", text: evidence.text }],
 				details: { provider: result.provider, results: hits, trust: UNTRUSTED_WEB, truncated: evidence.truncated },

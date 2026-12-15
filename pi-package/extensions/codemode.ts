@@ -1,8 +1,12 @@
+import { validateWebScriptSyntax } from "../src/codemode/web-script-syntax.ts";
 import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { withScriptScope } from "../src/codemode/authority.ts";
 import { authorizeContinuationDiscovery, continuationDiscoveryDelivery, findWorkspace, registerContinuationDiscoveryDelivery } from "../src/codemode/continuation-discovery-delivery.ts";
+import { mediatedWebDelivery, mediatedWebEnabled, registerMediatedWebDelivery, runMediatedWeb, webProjection } from "../src/codemode/mediated-web.ts";
+import { APPLY_PATCH_TOOL, mediatedPatchEnabled, runMediatedPatch } from "../src/codemode/mediated-patch.ts";
+import { mediatedTerminalEnabled, registerMediatedTerminalDelivery, runMediatedTerminal, TERMINAL_TOOL } from "../src/codemode/mediated-terminal.ts";
 import { runContinuation } from "../src/codemode/continuation.ts";
 import { checkpointNotice } from "../src/codemode/checkpoint.ts";
 import { runLexicalCell } from "../src/codemode/lexical-runtime.ts";
@@ -49,6 +53,8 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 	const rules = process.env.HARMONY_PERMISSION_RULES;
 	const continuationEnabled = process.env.HARMONY_CODEMODE_CONTINUATION === "1";
 	if (continuationEnabled) registerContinuationDiscoveryDelivery(pi);
+	registerMediatedWebDelivery(pi);
+	registerMediatedTerminalDelivery(pi);
 	const replEnabled = process.env.HARMONY_CODEMODE_REPL === "1";
 	const scope = primaryScope(pi, launchProfile(rules), rules);
 	const jobs = new CodeModeJobs();
@@ -94,6 +100,9 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			"Use return or text() to show selected results. Scripts cannot connect to the network, call models, write project files, or ask for approval. " +
 			"Reads that require approval must be separate top-level Harmony calls. Use a first-line @options directive with timeout (foreground ms) or background: true. " +
 			"A background receipt gives a job ID. Wait for its notice, then use harmony_code_job once; do not poll or rerun." +
+			(mediatedWebEnabled() ? ' A separate foreground web script can declare one exact operation: @options {"web":{"kind":"fetch","url":"https://example.org/"}} or {"web":{"kind":"search","query":"public terms"}}. Pi asks the operator before sending; after approval use await webResult() to read the response. For a fixed web array of up to three requests, Pi reviews the items and confirms which to send; use await webResults() for results in declaration order. That VM has no callable tools.' : "") +
+			(mediatedPatchEnabled() ? ' For one opt-in Patch, declare the exact patch text in @options {"patch":"..."} with a lone semicolon body. Pi shows the diff and requires approval. No JavaScript runs.' : "") +
+			(mediatedTerminalEnabled() ? ' For one opt-in isolated Terminal command, declare @options {"terminal":"literal command"} with a lone semicolon body. Pi reviews the command. No JavaScript, stdin, background jobs, or tool chaining.' : "") +
 			(continuationEnabled ? ' Experimental continuation: use @options {"continuation":"start"} with a generator body that yields "harmony_status" once, then returns. Use continuation: "async" for a normal async function body with sequential harmony_status, harmony_check_patch_syntax or limited harmony_find, harmony_script_list and harmony_grep calls. A waiting syntax operation can be resumed without redispatch. Resume with the checkpoint ID as the continuation option and a lone semicolon as the body.' : "") +
 			(replEnabled ? " Foreground REPL cells have no tools: repl: true saves JSON via store/load; repl: \"lexical\" saves variables and functions. A lexical cell returns its last expression." : ""),
 		promptSnippet: "Compose Harmony read-only operations in one script.",
@@ -115,6 +124,40 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			};
 			check();
 			const source = boundedScript(input);
+			if (source.terminal !== undefined) {
+				if (!model) throw new Error("Code Mode Terminal requires a verified model recipient.");
+				return runMediatedTerminal(ctx, id, model, source.terminal, turn, () => {
+					check();
+					if (!permits(TERMINAL_TOOL) || !ctx.tools.some(tool => tool.name === TERMINAL_TOOL)) {
+						throw new Error("Terminal is outside the active primary profile.");
+					}
+				});
+			}
+			if (source.patch !== undefined) {
+				return runMediatedPatch(ctx, id, source.patch, turn, () => {
+					check();
+					if (!permits(APPLY_PATCH_TOOL) || !ctx.tools.some(tool => tool.name === APPLY_PATCH_TOOL)) {
+						throw new Error("The patch is outside the active primary profile.");
+					}
+				});
+			}
+			if (source.web) {
+				if (!model || !ctx.hasUI) throw new Error("Mediated web access requires an interactive operator and a verified model.");
+				await validateWebScriptSyntax(source.code, turn);
+				const { output, authorize } = await runMediatedWeb(ctx, id, model, source.web, turn, name => {
+					check();
+					if (!permits(name) || !ctx.tools.some(tool => tool.name === name)) {
+						throw new Error("The web operation is outside the active profile.");
+					}
+				});
+				await authorize();
+				const result = await executeScript({ source, tools: [], signal: turn, webEvidence: output,
+					async call() { throw new Error("Mediated web scripts cannot call tools."); } });
+				await authorize();
+				return { ...mediatedWebDelivery.stageChecked(ctx, CODE_TOOL, id, model, [
+					{ type: "text", text: webProjection(result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")) },
+				], authorize), ...(result.isError ? { isError: true } : {}) };
+			}
 			if (source.continuation) {
 				const checkContinuation = (): void => {
 					check();

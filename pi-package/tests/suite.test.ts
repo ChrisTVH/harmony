@@ -16,6 +16,8 @@ import "./unit/agents/definition.ts";
 import "./unit/agents/store.ts";
 import "./unit/agents/guidance.ts";
 import "./unit/codemode/source.ts";
+import "./unit/codemode/native-backend.ts";
+import "./unit/codemode/web-batch-review.ts";
 import "./unit/codemode/jobs.ts";
 import "./unit/codemode/recovery.ts";
 import "./unit/codemode/repl.ts";
@@ -54,3 +56,7 @@ import "./integration/codemode/wire.ts";
 import "./integration/codemode/recovery-wire.ts";
 import "./integration/codemode/lexical-wire.ts";
 import "./integration/codemode/continuation-wire.ts";
+
+import "./integration/codemode/web-wire.ts";
+import "./integration/codemode/patch-wire.ts";
+import "./integration/codemode/terminal-wire.ts";

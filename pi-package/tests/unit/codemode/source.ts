@@ -17,3 +17,40 @@ test("Harmony Code Mode bounds the script, deadline and displayed output", () =>
 		"// @options: {}",
 	]) assert.throws(() => boundedScript({ code }));
 });
+
+test("mediated web admits only bounded declared foreground operations", () => {
+	const web = { kind: "fetch", url: "https://example.org/" };
+	const source = (options: object): string => "// @options: " + JSON.stringify(options) + "\nreturn await webResult();";
+	assert.deepEqual(boundedScript({ code: source({ web }) }).web, web);
+	const batch = [web, { kind: "search", query: "public fixture" }];
+	assert.deepEqual(boundedScript({ code: source({ web: batch }) }).web, batch);
+	for (const options of [
+		{ web, background: true }, { web, timeout: 500 }, { web, repl: true }, { web, continuation: "async" },
+		{ web: [] }, { web: [web, web, web, web] }, { web: [web], timeout: 50 }, { web: { ...web, query: "fixture" } },
+	]) assert.throws(() => boundedScript({ code: source(options) }));
+});
+
+test("mediated Patch accepts one literal proposal and no JavaScript or other mode", () => {
+	const patch = "*** Begin Patch\n*** Add File: note.txt\n+fixture\n*** End Patch";
+	const directive = (extra: object = {}, body = ";"): string =>
+		"// @options: " + JSON.stringify({ patch, ...extra }) + "\n" + body;
+	assert.equal(boundedScript({ code: directive() }).patch, patch);
+	assert.throws(() => boundedScript({ code: directive({}, "return 7;") }));
+	for (const extra of [
+		{ background: true }, { continuation: "async" }, { repl: true }, { timeout_ms: 10 },
+		{ web: { kind: "search", query: "fixture" } }, { patch: "\0" }, { patch: "😀".repeat(4097) },
+	]) assert.throws(() => boundedScript({ code: directive(extra) }));
+});
+
+test("mediated Terminal requires a bounded literal command and no other mode", () => {
+	const terminal = "printf fixture";
+	const code = (extra: object = {}, body = ";"): string =>
+		"// @options: " + JSON.stringify({ terminal, ...extra }) + "\n" + body;
+	assert.equal(boundedScript({ code: code() }).terminal, terminal);
+	assert.throws(() => boundedScript({ code: code({}, "return 0;") }));
+	for (const options of [
+		{ background: true }, { patch: "patch" }, { web: { kind: "search", query: "fixture" } },
+		{ continuation: "async" }, { repl: true }, { timeout_ms: 8000 }, { terminal: "\0" },
+		{ terminal: "  " }, { terminal: "é".repeat(1025) },
+	]) assert.throws(() => boundedScript({ code: code(options) }));
+});

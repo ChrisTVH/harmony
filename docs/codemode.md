@@ -21,6 +21,118 @@ needed by the primary. The catalogue can include `harmony_script_read`,
 does not apply a patch. A file that requires approval must be read through
 the ordinary top-level interaction, not from a script.
 
+## Review one web operation
+
+With both `HARMONY_CODEMODE=1` and `HARMONY_CODEMODE_WEB=1`, a foreground
+script may declare one exact public URL or search query on its first line.
+Fetch also requires `HARMONY_WEBFETCH_ENABLED=1`; search needs an enabled
+provider. The active profile must permit the operation. Use an absolute
+`HARMONY_BIN`; the mediated web backend starts outside the project. Replacing the backend
+during review invalidates the approval.
+
+```js
+// @options: {"web":{"kind":"fetch","url":"https://example.org/"}}
+const page = await webResult();
+return page.split("\n").slice(0, 12).join("\n");
+```
+
+For search, use `"web":{"kind":"search","query":"public search terms"}`.
+Pi presents the exact normalized URL or query, the possible search providers,
+and the result recipient. Approval is required even if the policy allows the
+operation. Cancel or deny before sending to make no external request.
+Harmony checks JavaScript syntax before opening the review, without running it.
+The operator review runs before the interpreter starts; the script deadline
+does not limit time to answer. The web backend keeps its own request limits.
+
+After the approved request, the VM receives text as untrusted evidence. It
+has no callable tools, filesystem access, model calls, or raw network access.
+It cannot follow a URL from the response, add a request, detach, or resume a
+checkpoint. To use a URL found in a response, start a separate review.
+
+Pi stores a withheld receipt rather than the web response or the script's
+derived output. Harmony rechecks the original profile, resource, branch, and
+model before delivering that output once. The declared URL or query is part
+of the saved script, so it must not contain secrets. The model can still
+repeat what it received in its own reply. Patch, Terminal, and other effects
+are not callable from a web script.
+
+### Approve a fixed batch
+
+Use an array of one to three fetches or searches. Pi normalizes and checks
+the entire list locally before showing it, rejects duplicate requests, then
+lets the operator select or skip each item. Only the final confirmation sends
+anything. Cancelling stops the current turn. An all-skipped batch sends nothing
+and lets the turn continue. Search entries retain the
+provider list displayed at review; a newly enabled provider cannot receive
+the query through that approval.
+
+```js
+// @options: {"web":[{"kind":"fetch","url":"https://example.org/"},{"kind":"search","query":"public documentation"}]}
+return (await webResults()).map(item => item.state === "completed"
+  ? item.text.slice(0, 400)
+  : "Skipped");
+```
+
+Selected requests run in declaration order with fresh permission checks.
+Results preserve the original order and use `{state: "skipped"}` or
+`{state: "completed", text}`. If a selected operation is denied or fails
+after dispatch has begun, Harmony stops the remaining requests and does not
+retry. Requests already sent cannot be recalled. The resulting script output
+has the same one-time delivery rules as a single web request.
+
+## Review one patch
+
+Set `HARMONY_CODEMODE=1` and `HARMONY_CODEMODE_PATCH=1` and launch Pi with
+the existing Patch opt-in and an authorized project. This pilot requires an
+absolute native `HARMONY_BIN` and does not run an external formatter. The
+active profile must allow the paths and the patch operation.
+
+```js
+// @options: {"patch":"*** Begin Patch\n*** Add File: note.txt\n+Reviewed text\n*** End Patch"}
+;
+```
+
+The declaration holds one literal patch of at most 16 KiB. Pi shows the exact
+diff and asks for permission before writing. Rust checks that the reviewed
+plan still matches before applying it. The semicolon is a placeholder: no
+JavaScript runs, and the patch cannot be combined with web access, a batch,
+Terminal, background jobs, or checkpoints.
+
+The model and journal receive a status only, never the generated diff or old
+file contents. The declared patch text is still part of the saved tool call;
+do not put secrets in it. An uncertain or partial result must be inspected
+before retrying. This uses the existing trusted-workspace or dedicated-tmpfs
+boundary. It adds no confinement guarantee to ordinary trusted directories.
+
+## Review one isolated terminal command
+
+Enable `HARMONY_CODEMODE_TERMINAL=1` alongside `HARMONY_CODEMODE=1` and the
+existing isolated Terminal profile. Set `HARMONY_TERMINAL_ROOT` to the same
+project as `HARMONY_READ_ROOT` and use an absolute native `HARMONY_BIN`.
+Trusted Terminal mode does not qualify. The backend must advertise
+`terminal_wait_without_output` so a command can finish even when the profile
+forbids reading its output.
+
+```js
+// @options: {"terminal":"printf 'hello from the isolated shell\n'"}
+;
+```
+
+Pi reviews the exact command, shell, selected read-only file copies, and
+one-time output recipient. The backend rechecks the approval before starting
+the command inside Bubblewrap. The declaration is limited to 2 KiB and the
+command has a five-second process limit. The semicolon is a placeholder: no
+JavaScript runs. There is no stdin, PTY, background job, reusable session,
+web access, or Patch in this mode. Closing the private connection retires
+the isolated process instead of transferring it to the job monitor.
+
+Up to 4 KiB of output and the exit status can reach the approved model once
+if the profile permits observation. Without that permission, Harmony waits for
+completion without returning output. Pi saves only a receipt as the tool
+result. The declared command itself remains in the model's saved tool call,
+so do not put secrets in it. Output can be truncated or withheld; an
+unconfirmed shutdown is not a reason to retry automatically.
+
 ## Run in the foreground or background
 
 The first line may be a Pi `// @options:` JSON directive:
@@ -261,7 +373,7 @@ authorized source for metadata but do not reread its text. The exact model route
 output once, and Pi's journal stores only a withheld receipt. This does not
 prevent a model from repeating a name in its own response.
 
-General handoff for other backend jobs, permission-mediated network and
-writes, and agent/model orchestration remain
+The separate foreground web pilot does not provide reconnectable network
+jobs. General job handoff, writes, and agent/model orchestration remain
 pending. Lexical REPL cells still restore only idle checkpoints, and data
 cells retain explicit JSON values.
