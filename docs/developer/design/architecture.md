@@ -36,6 +36,24 @@ shared helper only when at least two callers need the same contract.
 For example, PDF conversion and Rust formatting share bounded subprocess
 capture, but terminal PTYs and persistent sessions have different needs.
 
+
+## Memory statement integrity
+
+An approved statement is stored as a canonical field, value, Pi source and
+UTC day. Storage assigns the revision before encoding the row. Memory binds
+the canonical tuple and that exact revision with a domain-separated SHA-256
+seal. The seal stays in the SQLite record and is not returned by the operator
+protocol or sent to the model. It detects inconsistencies and corruption;
+it is not authentication against someone who can rewrite the user's database.
+
+Existing typed records with an explicit supported Pi source remain readable
+as legacy records. A reviewed change replaces the legacy record atomically
+with a sealed one. Missing provenance, an unsupported source, duplicate
+active keys, or an invalid seal is withheld rather than silently promoted
+to a user statement. A failed verification does not repair or erase a row.
+The topic index remains a separate metadata view; opening or compacting a
+topic validates its current statements.
+
 ## Pi feature boundaries
 
 Keep extension entry points stable. Register tools and lifecycle hooks in

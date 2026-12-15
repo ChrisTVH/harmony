@@ -456,6 +456,7 @@ name = "harmony-memory"
 version = "0.0.0"
 dependencies = [
  "harmony-storage",
+ "ring",
  "serde",
  "serde_json",
  "time",

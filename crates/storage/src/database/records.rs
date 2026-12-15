@@ -256,6 +256,59 @@ impl Records<'_> {
         }
     }
 
+    /// Store a value derived from the exact revision SQLite will publish. The
+    /// callback runs before writing; expected-revision checks still govern the write.
+    pub fn put_bound(
+        &self,
+        key: &Key,
+        expected: Option<&Revision>,
+        build: impl FnOnce(&Revision) -> Result<String>,
+    ) -> Result<Revision> {
+        let mut statement = self
+            .connection
+            .statement(c"SELECT lower(hex(randomblob(16)))", &[])?;
+        let revision = Revision::parse(
+            &statement
+                .step()?
+                .ok_or(Error::InvalidDatabase)?
+                .text(0, 32)?,
+        )?;
+        drop(statement);
+        let value = build(&revision)?;
+        if value.len() > MAX_VALUE_BYTES {
+            return Err(Error::Limit);
+        }
+        let base = [
+            Param::Text(self.domain),
+            Param::Text(self.project),
+            Param::Text(key.as_str()),
+            Param::Text(&value),
+            Param::Text(revision.as_str()),
+        ];
+        if let Some(expected) = expected {
+            let [domain, project, key, value, revision] = base;
+            self.write(
+                c"UPDATE records SET value=?4, revision=?5
+                WHERE domain=?1 AND project=?2 AND key=?3 AND revision=?6 RETURNING revision",
+                &[
+                    domain,
+                    project,
+                    key,
+                    value,
+                    revision,
+                    Param::Text(expected.as_str()),
+                ],
+            )
+        } else {
+            self.write(
+                c"INSERT INTO records (domain, project, key, value, revision)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT (domain, project, key) DO NOTHING RETURNING revision",
+                &base,
+            )
+        }
+    }
+
     /// Keep related scoped record changes atomic. A returned error rolls back all writes.
     pub fn atomic<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         self.connection.transaction(run)

@@ -259,3 +259,29 @@ fn opening_existing_never_initializes_and_read_only_does_not_reserve_a_writer() 
             .is_none()
     );
 }
+
+#[test]
+fn bound_writes_publish_the_revision_used_to_build_the_value() {
+    let home = Home::new();
+    let db = Storage::open(home.path()).unwrap();
+    let key = Key::parse("bound").unwrap();
+    let records = db.memory();
+    let first = records
+        .put_bound(&key, None, |revision| Ok(revision.as_str().into()))
+        .unwrap();
+    assert_eq!(records.get(&key).unwrap().unwrap().value, first.as_str());
+    assert!(
+        records
+            .put_bound(&key, Some(&first), |_| Err(harmony_storage::Error::Limit))
+            .is_err()
+    );
+    assert_eq!(records.get(&key).unwrap().unwrap().revision, first);
+    let second = records
+        .put_bound(&key, Some(&first), |revision| Ok(revision.as_str().into()))
+        .unwrap();
+    assert_eq!(records.get(&key).unwrap().unwrap().value, second.as_str());
+    assert!(matches!(
+        records.put_bound(&key, Some(&first), |revision| Ok(revision.as_str().into())),
+        Err(harmony_storage::Error::Conflict)
+    ));
+}

@@ -9,6 +9,9 @@ pub(crate) enum Slot {
     WritingFormat,
     WritingExamples,
     CodingExplanation,
+    TestScope,
+    ReviewOrder,
+    ReferenceOrder,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
@@ -16,15 +19,17 @@ pub(crate) enum Slot {
 pub(crate) enum Topic {
     Writing,
     Coding,
+    Workflow,
 }
 
 impl Topic {
-    pub(crate) const ALL: [Self; 2] = [Self::Writing, Self::Coding];
+    pub(crate) const ALL: [Self; 3] = [Self::Writing, Self::Coding, Self::Workflow];
 
     pub(crate) fn index_key(self) -> Key {
         Key::parse(match self {
             Self::Writing => "index-writing",
             Self::Coding => "index-coding",
+            Self::Workflow => "index-workflow",
         })
         .expect("static Memory index key")
     }
@@ -41,6 +46,11 @@ impl Topic {
                 "Code explanation style",
                 &["code", "programacion"],
             ),
+            Self::Workflow => (
+                "Workflow",
+                "Testing, review, and reference preferences",
+                &["work", "flujo"],
+            ),
         }
     }
 
@@ -48,6 +58,7 @@ impl Topic {
         match self {
             Self::Writing => &[Slot::WritingFormat, Slot::WritingExamples],
             Self::Coding => &[Slot::CodingExplanation],
+            Self::Workflow => &[Slot::TestScope, Slot::ReviewOrder, Slot::ReferenceOrder],
         }
     }
 }
@@ -60,6 +71,7 @@ impl Slot {
             Self::Language | Self::Detail => None,
             Self::WritingFormat | Self::WritingExamples => Some(Topic::Writing),
             Self::CodingExplanation => Some(Topic::Coding),
+            Self::TestScope | Self::ReviewOrder | Self::ReferenceOrder => Some(Topic::Workflow),
         }
     }
 
@@ -70,6 +82,9 @@ impl Slot {
             Self::WritingFormat => "writing-format",
             Self::WritingExamples => "writing-examples",
             Self::CodingExplanation => "coding-explanation",
+            Self::TestScope => "test-scope",
+            Self::ReviewOrder => "review-order",
+            Self::ReferenceOrder => "reference-order",
         })
         .expect("static Memory key")
     }
@@ -81,6 +96,9 @@ impl Slot {
             Self::WritingFormat => matches!(value, "prose" | "bullets"),
             Self::WritingExamples => matches!(value, "none" | "one" | "several"),
             Self::CodingExplanation => matches!(value, "summary" | "step-by-step"),
+            Self::TestScope => matches!(value, "targeted-tests" | "full-suite"),
+            Self::ReviewOrder => matches!(value, "blocking-first" | "file-by-file"),
+            Self::ReferenceOrder => matches!(value, "local-first" | "official-first"),
         }
     }
 }

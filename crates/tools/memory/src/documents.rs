@@ -10,7 +10,7 @@ use crate::{
 };
 
 const MAX_DOCUMENT_BYTES: usize = 768;
-const MAX_INDEX_BYTES: usize = 256;
+const MAX_INDEX_BYTES: usize = 384;
 
 #[derive(Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +84,7 @@ fn valid_day(day: &str) -> bool {
         .is_ok()
 }
 
-fn check_state(value: &str) -> Result<Option<State>> {
+fn check_state(topic: Topic, value: &str) -> Result<Option<State>> {
     if value.len() > MAX_INDEX_BYTES {
         return Err(Error::InvalidDatabase);
     }
@@ -93,13 +93,13 @@ fn check_state(value: &str) -> Result<Option<State>> {
         && (state.size < 2
             || state.size > MAX_DOCUMENT_BYTES
             || state.line_revisions.is_empty()
-            || state.line_revisions.len() > 2
+            || state.line_revisions.len() > topic.slots().len()
             || state
                 .line_revisions
                 .iter()
                 .any(|revision| Revision::parse(revision).is_err())
             || state.sources.is_empty()
-            || state.sources.len() > 2
+            || state.sources.len() > 3
             || state.sources.windows(2).any(|pair| pair[0] >= pair[1])
             || !valid_day(&state.latest_line_utc)
             || state
@@ -114,7 +114,7 @@ fn check_state(value: &str) -> Result<Option<State>> {
 
 pub(crate) fn index(records: &Records<'_>, topic: Topic) -> Result<Option<Document>> {
     if let Some(row) = records.get(&topic.index_key())? {
-        return Ok(check_state(&row.value)?
+        return Ok(check_state(topic, &row.value)?
             .map(|state| Document::from_state(topic, state, Some(&row.revision))));
     }
     // Pre-index Memory records stay readable. The next actual topic update
@@ -128,7 +128,7 @@ pub(crate) fn open(records: &Records<'_>, topic: Topic) -> Result<(Vec<Entry>, O
     let mut state = summarize(&rows)?;
     let revision = match records.get(&topic.index_key())? {
         Some(index) => {
-            let mut stored = check_state(&index.value)?;
+            let mut stored = check_state(topic, &index.value)?;
             let edited_utc = stored.as_mut().and_then(|state| state.edited_utc.take());
             if stored != state {
                 return Err(Error::InvalidDatabase);
@@ -156,7 +156,7 @@ pub(crate) fn refresh(records: &Records<'_>, topic: Topic, edit_day: Option<&str
         state.edited_utc = edit_day.map(str::to_owned).or_else(|| {
             previous
                 .as_ref()
-                .and_then(|row| check_state(&row.value).ok().flatten())
+                .and_then(|row| check_state(topic, &row.value).ok().flatten())
                 .and_then(|stored| stored.edited_utc)
         });
     }
@@ -167,4 +167,20 @@ pub(crate) fn refresh(records: &Records<'_>, topic: Topic, edit_day: Option<&str
     }
     records.put(&key, &value, previous.as_ref().map(|row| &row.revision))?;
     Ok(true)
+}
+
+/// A second invalid slot may prevent rebuilding the topic immediately. Drop
+/// only its derived index in this case so it cannot advertise outdated facts.
+pub(crate) fn refresh_after_recovery(records: &Records<'_>, topic: Topic, day: &str) -> Result<()> {
+    match refresh(records, topic, Some(day)) {
+        Ok(_) => Ok(()),
+        Err(Error::InvalidDatabase) => {
+            let key = topic.index_key();
+            if let Some(index) = records.get(&key)? {
+                records.remove(&key, &index.revision)?;
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }

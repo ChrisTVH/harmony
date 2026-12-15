@@ -4,5 +4,6 @@
 mod broker;
 mod catalog;
 mod documents;
+mod provenance;
 
 pub use broker::serve;

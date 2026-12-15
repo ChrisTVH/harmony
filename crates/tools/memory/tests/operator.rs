@@ -257,7 +257,7 @@ fn topic_metadata_is_separate_and_corrupt_body_is_not_opened_for_the_index() {
     // Simulate an invalid record written by another trusted local subsystem.
     let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
-    let key = Key::parse("writing-format").unwrap();
+    let key = Key::parse("sealed-writing-format").unwrap();
     let revision = records.get(&key).unwrap().unwrap().revision;
     records
         .put(
@@ -294,7 +294,7 @@ fn compact_builds_missing_indexes_without_rewriting_facts_and_is_idempotent() {
     assert!(before["ok"]["document"]["revision"].is_null());
     assert_eq!(
         home.request(json!({"action":"compact"}))["ok"]["updated"],
-        2
+        3
     );
     let after = home.request(json!({"action":"topic","topic":"writing"}));
     assert_eq!(before["ok"]["entries"], after["ok"]["entries"]);
@@ -363,10 +363,308 @@ fn forgetting_a_newer_statement_updates_the_topic_day_without_redating_older_fac
     );
     assert_eq!(
         home.request(json!({"action":"compact"}))["ok"]["updated"],
-        1
+        2
     );
     assert_eq!(
         home.request(json!({"action":"topic","topic":"writing"})),
         after
+    );
+}
+
+#[test]
+fn workflow_index_is_bounded_and_keeps_preferences_separate_from_other_topics() {
+    let home = Home::new();
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"review-order","value":"file-by-file"}))["ok"]["unchanged"],
+        false
+    );
+    assert_eq!(
+        home.request(json!({"action":"capture","preferences":[
+            {"slot":"test-scope","value":"targeted-tests","expected":null},
+            {"slot":"reference-order","value":"local-first","expected":null}
+        ]}))["ok"]["saved"],
+        2
+    );
+    let document = home.request(json!({"action":"topic","topic":"workflow"}));
+    let public = &document["ok"]["document"];
+    let body = document["ok"]["entries"].as_array().unwrap();
+    assert_eq!(body.len(), 3);
+    assert_eq!(body[0]["value"], "targeted-tests");
+    assert_eq!(body[1]["value"], "file-by-file");
+    assert_eq!(body[2]["value"], "local-first");
+    assert_eq!(public["sources"], json!(["pi-operator", "pi-conversation"]));
+    assert!(public["size"].as_u64().unwrap() <= 768);
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["index"],
+        json!([public])
+    );
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"coding"}))["ok"]["entries"],
+        json!([])
+    );
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"test-scope","value":"never-test"}))["error"],
+        "unsupported_preference"
+    );
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"review-order","value":"hide-risks"}))["error"],
+        "unsupported_preference"
+    );
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"workflow"})),
+        document
+    );
+}
+
+#[test]
+fn the_full_reviewed_catalogue_fits_the_wire_budget_with_revision_tokens() {
+    let home = Home::new();
+    let mut changes = Vec::new();
+    for (slot, before, after) in [
+        ("language", "es", "ja"),
+        ("detail", "balanced", "detailed"),
+        ("writing-format", "prose", "bullets"),
+        ("writing-examples", "one", "several"),
+        ("coding-explanation", "summary", "step-by-step"),
+        ("test-scope", "full-suite", "targeted-tests"),
+        ("review-order", "file-by-file", "blocking-first"),
+        ("reference-order", "local-first", "official-first"),
+    ] {
+        assert_eq!(
+            home.request(json!({"action":"set","slot":slot,"value":before}))["ok"]["unchanged"],
+            false
+        );
+        let entry = home.request(json!({"action":"inspect","slot":slot}));
+        changes
+            .push(json!({"slot":slot,"value":after,"expected":entry["ok"]["entry"]["revision"]}));
+    }
+    let result = home.request(json!({"action":"capture","preferences":changes}));
+    assert_eq!(result["ok"]["saved"], 8);
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["index"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn draft_preserves_a_distinct_source_and_accepts_only_reviewed_typed_fields() {
+    let home = Home::new();
+    assert_eq!(
+        home.request(json!({"action":"save_draft","text":"SYNTHETIC-PRIVATE","preferences":[] }))["error"],
+        "invalid_request"
+    );
+    assert!(!home.0.join(".pi/harmony/storage").exists());
+    assert_eq!(
+        home.request(json!({"action":"save_draft","preferences":[
+            {"slot":"test-scope","value":"targeted-tests","expected":null},
+            {"slot":"review-order","value":"file-by-file","expected":null}
+        ]}))["ok"]["saved"],
+        2
+    );
+    assert_eq!(
+        home.request(json!({"action":"capture","preferences":[
+            {"slot":"reference-order","value":"local-first","expected":null}
+        ]}))["ok"]["saved"],
+        1
+    );
+    let info = home.request(json!({"action":"topic","topic":"workflow"}));
+    assert_eq!(info["ok"]["entries"][0]["source"], "pi-draft");
+    assert_eq!(info["ok"]["entries"][0]["provenance"], "stated");
+    assert_eq!(
+        info["ok"]["document"]["sources"],
+        json!(["pi-conversation", "pi-draft"])
+    );
+    let revision = info["ok"]["entries"][1]["revision"].clone();
+    assert_eq!(home.request(json!({"action":"set","slot":"review-order","value":"blocking-first","expected":revision}))["ok"]["unchanged"], false);
+    let info = home.request(json!({"action":"topic","topic":"workflow"}));
+    assert_eq!(
+        info["ok"]["document"]["sources"],
+        json!(["pi-operator", "pi-conversation", "pi-draft"])
+    );
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["index"][0],
+        info["ok"]["document"]
+    );
+}
+
+#[test]
+fn only_verified_current_records_are_returned_and_seals_stay_internal() {
+    let home = Home::new();
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"test-scope","value":"targeted-tests"}))["ok"]["unchanged"],
+        false
+    );
+    let current = home.request(json!({"action":"topic","topic":"workflow"}));
+    let line = &current["ok"]["entries"][0];
+    assert_eq!(line["provenance"], "stated");
+    assert!(line.get("seal").is_none());
+    assert!(current["ok"]["document"].get("seal").is_none());
+
+    // A storage fixture with a stale/corrupted revision must fail integrity validation.
+    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    let key = Key::parse("sealed-test-scope").unwrap();
+    let previous = records.get(&key).unwrap().unwrap();
+    let new_revision = records
+        .put(&key, &previous.value, Some(&previous.revision))
+        .unwrap();
+    assert_ne!(new_revision.as_str(), previous.revision.as_str());
+    assert_eq!(
+        home.request(json!({"action":"inspect","slot":"test-scope"}))["error"],
+        "unavailable"
+    );
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"workflow"}))["error"],
+        "unavailable"
+    );
+    assert_eq!(
+        home.request(json!({"action":"compact"}))["error"],
+        "unavailable"
+    );
+}
+
+#[test]
+fn unlabelled_and_inferred_legacy_rows_are_not_promoted() {
+    let home = Home::new();
+    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    let key = Key::parse("language").unwrap();
+    let old = records
+        .put(&key, r#"{"value":"en","updated_utc":"2025-01-01"}"#, None)
+        .unwrap();
+    assert_eq!(
+        home.request(json!({"action":"inspect","slot":"language"}))["error"],
+        "unavailable"
+    );
+    let inferred = records
+        .put(
+            &key,
+            r#"{"value":"en","updated_utc":"2025-01-01","source":"inferred"}"#,
+            Some(&old),
+        )
+        .unwrap();
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["error"],
+        "unavailable"
+    );
+    assert_eq!(
+        records.get(&key).unwrap().unwrap().revision.as_str(),
+        inferred.as_str()
+    );
+    assert!(
+        records
+            .get(&Key::parse("sealed-language").unwrap())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn reviewed_changes_seal_labelled_legacy_values_without_duplicating_them() {
+    let home = Home::new();
+    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    let old_key = Key::parse("detail").unwrap();
+    let old = records
+        .put(
+            &old_key,
+            r#"{"value":"brief","updated_utc":"2025-01-01","source":"pi-conversation"}"#,
+            None,
+        )
+        .unwrap();
+    let inspect =
+        || home.request(json!({"action":"inspect","slot":"detail"}))["ok"]["entry"].clone();
+    let before = inspect();
+    assert_eq!(before["source"], "pi-conversation");
+    assert_eq!(
+        home.request(
+            json!({"action":"set","slot":"detail","value":"brief","expected":old.as_str()})
+        )["ok"]["unchanged"],
+        true
+    );
+    assert_eq!(inspect(), before);
+    assert_eq!(
+        home.request(
+            json!({"action":"set","slot":"detail","value":"balanced","expected":old.as_str()})
+        )["ok"]["unchanged"],
+        false
+    );
+    let after = inspect();
+    assert_eq!(after["value"], "balanced");
+    assert_eq!(after["source"], "pi-operator");
+    assert!(records.get(&old_key).unwrap().is_none());
+    let sealed = records
+        .get(&Key::parse("sealed-detail").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(after["revision"], sealed.revision.as_str());
+    assert!(
+        serde_json::from_str::<Value>(&sealed.value).unwrap()["seal"]
+            .as_str()
+            .is_some_and(|seal| seal.len() == 64)
+    );
+    assert_eq!(
+        home.request(json!({"action":"forget","slot":"detail","expected":after["revision"]}))["ok"]
+            ["forgotten"],
+        true
+    );
+    assert_eq!(inspect(), Value::Null);
+}
+
+#[test]
+fn operator_can_remove_invalid_rows_without_disclosing_values_or_overwriting_a_concurrent_edit() {
+    let home = Home::new();
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"language","value":"en"}))["ok"]["unchanged"],
+        false
+    );
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"detail","value":"brief"}))["ok"]["unchanged"],
+        false
+    );
+    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    let key = Key::parse("sealed-language").unwrap();
+    let healthy = records.get(&key).unwrap().unwrap();
+    assert_eq!(
+        home.request(json!({"action":"inspect_damaged","slot":"language"}))["ok"]["revisions"],
+        json!([])
+    );
+    assert_eq!(home.request(json!({"action":"forget_damaged","slot":"language","expected":[healthy.revision.as_str()]}))["error"], "conflict");
+
+    let damaged = records
+        .put(
+            &key,
+            "synthetic unrecoverable content",
+            Some(&healthy.revision),
+        )
+        .unwrap();
+    let review = home.request(json!({"action":"inspect_damaged","slot":"language"}));
+    assert_eq!(review, json!({"ok":{"revisions":[damaged.as_str()]}}));
+    let latest = records
+        .put(&key, "different invalid content", Some(&damaged))
+        .unwrap();
+    assert_eq!(
+        home.request(
+            json!({"action":"forget_damaged","slot":"language","expected":[damaged.as_str()]})
+        )["error"],
+        "conflict"
+    );
+    assert_eq!(
+        home.request(
+            json!({"action":"forget_damaged","slot":"language","expected":[latest.as_str()]})
+        )["ok"]["forgotten"],
+        true
+    );
+    assert_eq!(
+        home.request(json!({"action":"inspect","slot":"language"}))["ok"]["entry"],
+        Value::Null
+    );
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["base"][0]["value"],
+        "brief"
     );
 }

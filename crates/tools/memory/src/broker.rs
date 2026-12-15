@@ -8,16 +8,15 @@ use std::{
 use harmony_storage::{Error, Records, Revision, Storage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use time::{Date, OffsetDateTime};
+use time::OffsetDateTime;
 
 use crate::{
     catalog::{Slot, Topic},
-    documents,
+    documents, provenance,
 };
 
 const MAX_INPUT: u64 = 1024;
-const MAX_CAPTURE: usize = 5;
-const MAX_STORED_SLOT_BYTES: usize = 128;
+const MAX_CAPTURE: usize = 8;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -30,12 +29,22 @@ enum Request {
     Inspect {
         slot: Slot,
     },
+    InspectDamaged {
+        slot: Slot,
+    },
+    ForgetDamaged {
+        slot: Slot,
+        expected: Vec<String>,
+    },
     Set {
         slot: Slot,
         value: String,
         expected: Option<String>,
     },
     Capture {
+        preferences: Vec<Captured>,
+    },
+    SaveDraft {
         preferences: Vec<Captured>,
     },
     Forget {
@@ -52,21 +61,14 @@ struct Captured {
     expected: Option<String>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize, Default, Eq, PartialEq, Ord, PartialOrd)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Source {
-    #[default]
-    PiOperator,
-    PiConversation,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Stored {
-    value: String,
-    updated_utc: String,
-    #[serde(default)]
-    source: Source,
+    #[serde(rename = "pi-operator")]
+    Operator,
+    #[serde(rename = "pi-conversation")]
+    Conversation,
+    #[serde(rename = "pi-draft")]
+    Draft,
 }
 
 #[derive(Serialize)]
@@ -119,31 +121,16 @@ fn db(home: &Path, access: Open) -> harmony_storage::Result<Option<Storage>> {
 }
 
 fn entry(records: &Records<'_>, slot: Slot) -> harmony_storage::Result<Option<Entry>> {
-    let Some(record) = records.get(&slot.key())? else {
-        return Ok(None);
-    };
-    if record.value.len() > MAX_STORED_SLOT_BYTES {
-        return Err(Error::InvalidDatabase);
-    }
-    let stored: Stored = serde_json::from_str(&record.value).map_err(|_| Error::InvalidDatabase)?;
-    if !slot.accepts(&stored.value)
-        || stored.updated_utc.len() != 10
-        || Date::parse(
-            &stored.updated_utc,
-            time::macros::format_description!("[year]-[month]-[day]"),
-        )
-        .is_err()
-    {
-        return Err(Error::InvalidDatabase);
-    }
-    Ok(Some(Entry {
-        slot,
-        value: stored.value,
-        updated_utc: stored.updated_utc,
-        revision: record.revision.as_str().into(),
-        source: stored.source,
-        provenance: "stated",
-    }))
+    provenance::load(records, slot).map(|row| {
+        row.map(|row| Entry {
+            slot,
+            value: row.fact.value,
+            updated_utc: row.fact.updated_utc,
+            revision: row.revision.as_str().into(),
+            source: row.fact.source,
+            provenance: "stated",
+        })
+    })
 }
 
 pub(crate) fn entries(
@@ -166,6 +153,58 @@ fn snapshot(records: Option<&Records<'_>>) -> harmony_storage::Result<Value> {
         }
     }
     Ok(json!({ "base": base, "index": index }))
+}
+
+fn capture(
+    home: &Path,
+    preferences: Vec<Captured>,
+    source: Source,
+) -> harmony_storage::Result<Value> {
+    if preferences.is_empty() || preferences.len() > MAX_CAPTURE {
+        return Err(Error::Limit);
+    }
+    let mut changes = Vec::with_capacity(preferences.len());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut topics = std::collections::BTreeSet::new();
+    let today = OffsetDateTime::now_utc().date().to_string();
+    for Captured {
+        slot,
+        value,
+        expected,
+    } in preferences
+    {
+        let key = slot.key();
+        if !slot.accepts(&value) || !seen.insert(key.as_str().to_owned()) {
+            return Err(Error::Limit);
+        }
+        let revision = expected.as_deref().map(Revision::parse).transpose()?;
+        let fact = provenance::Fact {
+            value,
+            updated_utc: today.clone(),
+            source,
+        };
+        topics.extend(slot.topic());
+        changes.push((slot, fact, revision));
+    }
+    let db = db(
+        home,
+        if changes.iter().all(|(_, _, revision)| revision.is_none()) {
+            Open::Create
+        } else {
+            Open::Existing
+        },
+    )?
+    .ok_or(Error::Conflict)?;
+    let records = db.memory();
+    records.atomic(|| {
+        for (slot, fact, expected) in &changes {
+            provenance::put(&records, *slot, fact, expected.as_ref())?;
+        }
+        for topic in topics {
+            documents::refresh(&records, topic, Some(&today))?;
+        }
+        Ok(json!({ "saved": changes.len() }))
+    })
 }
 
 fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
@@ -199,76 +238,58 @@ fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
                     return Ok(json!({ "unchanged": true }));
                 }
                 let updated_utc = OffsetDateTime::now_utc().date().to_string();
-                let value = serde_json::to_string(&Stored {
+                let fact = provenance::Fact {
                     value,
                     updated_utc: updated_utc.clone(),
-                    source: Source::PiOperator,
-                })
-                .map_err(|_| Error::InvalidDatabase)?;
-                records.put(&slot.key(), &value, expected.as_ref())?;
+                    source: Source::Operator,
+                };
+                provenance::put(&records, slot, &fact, expected.as_ref())?;
                 if let Some(topic) = slot.topic() {
                     documents::refresh(&records, topic, Some(&updated_utc))?;
                 }
                 Ok(json!({ "unchanged": false }))
             })
         }
-        Request::Capture { preferences } => {
-            if preferences.is_empty() || preferences.len() > MAX_CAPTURE {
-                return Err(Error::Limit);
-            }
-            let mut changes = Vec::with_capacity(preferences.len());
-            let mut seen = std::collections::BTreeSet::new();
-            let mut topics = std::collections::BTreeSet::new();
-            let today = OffsetDateTime::now_utc().date().to_string();
-            for Captured {
-                slot,
-                value,
-                expected,
-            } in preferences
-            {
-                let key = slot.key();
-                if !slot.accepts(&value) || !seen.insert(key.as_str().to_owned()) {
-                    return Err(Error::Limit);
-                }
-                let revision = expected.as_deref().map(Revision::parse).transpose()?;
-                let stored = serde_json::to_string(&Stored {
-                    value,
-                    updated_utc: today.clone(),
-                    source: Source::PiConversation,
-                })
-                .map_err(|_| Error::InvalidDatabase)?;
-                topics.extend(slot.topic());
-                changes.push((key, stored, revision));
-            }
-            let db = db(
-                home,
-                if changes.iter().all(|(_, _, revision)| revision.is_none()) {
-                    Open::Create
-                } else {
-                    Open::Existing
-                },
-            )?
-            .ok_or(Error::Conflict)?;
-            let records = db.memory();
-            records.atomic(|| {
-                for (key, value, expected) in &changes {
-                    records.put(key, value, expected.as_ref())?;
-                }
-                for topic in topics {
-                    documents::refresh(&records, topic, Some(&today))?;
-                }
-                Ok(json!({ "saved": changes.len() }))
-            })
-        }
+        Request::Capture { preferences } => capture(home, preferences, Source::Conversation),
+        Request::SaveDraft { preferences } => capture(home, preferences, Source::Draft),
         Request::Forget { slot, expected } => {
             let revision = Revision::parse(&expected)?;
             let storage = db(home, Open::Existing)?.ok_or(Error::Conflict)?;
             let records = storage.memory();
             records.atomic(|| {
-                records.remove(&slot.key(), &revision)?;
+                provenance::remove(&records, slot, &revision)?;
                 if let Some(topic) = slot.topic() {
                     let today = OffsetDateTime::now_utc().date().to_string();
                     documents::refresh(&records, topic, Some(&today))?;
+                }
+                Ok(json!({ "forgotten": true }))
+            })
+        }
+        Request::InspectDamaged { slot } => {
+            let Some(db) = db(home, Open::Read)? else {
+                return Ok(json!({ "revisions": [] }));
+            };
+            let records = db.memory();
+            records.snapshot(|| {
+                let rows = provenance::damaged(&records, slot)?;
+                Ok(json!({ "revisions": rows.iter().map(|(_, revision)| revision.as_str()).collect::<Vec<_>>() }))
+            })
+        }
+        Request::ForgetDamaged { slot, expected } => {
+            if !(1..=2).contains(&expected.len()) {
+                return Err(Error::Conflict);
+            }
+            let expected = expected
+                .iter()
+                .map(|revision| Revision::parse(revision))
+                .collect::<harmony_storage::Result<Vec<_>>>()?;
+            let db = db(home, Open::Existing)?.ok_or(Error::Conflict)?;
+            let records = db.memory();
+            records.atomic(|| {
+                provenance::remove_damaged(&records, slot, &expected)?;
+                if let Some(topic) = slot.topic() {
+                    let today = OffsetDateTime::now_utc().date().to_string();
+                    documents::refresh_after_recovery(&records, topic, &today)?;
                 }
                 Ok(json!({ "forgotten": true }))
             })
@@ -307,7 +328,10 @@ fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
         Request::Inspect { slot } => {
             let storage = db(home, Open::Read)?;
             let entry = match storage {
-                Some(db) => entry(&db.memory(), slot)?,
+                Some(db) => {
+                    let records = db.memory();
+                    records.snapshot(|| entry(&records, slot))?
+                }
                 None => None,
             };
             Ok(json!({ "entry": entry }))
