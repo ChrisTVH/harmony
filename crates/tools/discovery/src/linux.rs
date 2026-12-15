@@ -71,6 +71,10 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     pub(crate) fn open() -> Result<Self, Error> {
+        if let Some(raw) = std::env::var_os(crate::SCOPE_ENV) {
+            let (root, policy) = crate::scope::open(&raw)?;
+            return Ok(Self { root, policy });
+        }
         let policy = harmony_core::permissions::LocalPolicy::load_workspace(None)?;
         fs::open(
             ".",
@@ -95,6 +99,10 @@ impl Workspace {
     pub(crate) fn directory(&self, path: &str) -> Result<fs::Dir, Error> {
         let fd = self.open_entry(path, OFlags::RDONLY | OFlags::DIRECTORY)?;
         fs::Dir::new(fd).map_err(denied)
+    }
+
+    pub(crate) fn readable_directory(&self, path: &str) -> Result<OwnedFd, Error> {
+        self.open_entry(path, OFlags::RDONLY | OFlags::DIRECTORY)
     }
 
     /// An approved listing may settle only Discover at this exact directory.

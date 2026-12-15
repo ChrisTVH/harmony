@@ -8,11 +8,17 @@ use regex::RegexBuilder;
 use rustix::fs::{self, FileType, OFlags};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    time::{Duration, Instant},
+};
 
 const MAX_FILE: usize = 512 * 1024;
 const MAX_TOTAL: usize = 32 * 1024 * 1024;
 const MAX_LINE: usize = 1024;
+// Reserve headroom in the 64 KiB JSONL frame for the response and escaped ID.
+const MAX_CAPTURE_BYTES: usize = 56 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,10 +57,36 @@ fn clipped_match(line: &str, matched: regex::Match<'_>) -> Value {
         "match_start_byte": matched.start(), "match_end_byte": matched.end()})
 }
 
+fn revision(file: &File) -> Result<String, Error> {
+    let m = fs::fstat(file).map_err(denied)?;
+    Ok(format!(
+        "{}:{}:{}:{}:{}:{}:{}",
+        m.st_dev, m.st_ino, m.st_size, m.st_mtime, m.st_mtime_nsec, m.st_ctime, m.st_ctime_nsec
+    ))
+}
+
+fn stale() -> Error {
+    Error::new(
+        "stale_discovery",
+        "A source changed; the saved excerpts cannot be delivered.",
+    )
+}
+
 pub(crate) fn grep(params: Option<Value>) -> Result<Value, Error> {
+    run(params, false)
+}
+
+pub(crate) fn capture(params: Option<Value>) -> Result<Value, Error> {
+    run(params, true)
+}
+
+fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
     let params: Params =
         serde_json::from_value(params.unwrap_or(Value::Null)).map_err(|_| bad_params())?;
     let context = params.context.unwrap_or(0);
+    if capture && (context > 1 || params.hidden == Some(true) || params.limit.unwrap_or(8) > 8) {
+        return Err(bad_params());
+    }
     if params.pattern.is_empty() || params.pattern.len() > 1024 || context > 5 {
         return Err(bad_params());
     }
@@ -82,7 +114,8 @@ pub(crate) fn grep(params: Option<Value>) -> Result<Value, Error> {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut scanned = 0;
     let mut skipped = 0;
-    let mut result = Results::new(params.limit.unwrap_or(100))?;
+    let mut result = Results::new(params.limit.unwrap_or(if capture { 8 } else { 100 }))?;
+    let mut sources = BTreeMap::new();
     let mut visit = |path: &str| -> Result<bool, Error> {
         if Instant::now() >= deadline || scanned >= MAX_TOTAL {
             return Ok(false);
@@ -107,9 +140,15 @@ pub(crate) fn grep(params: Option<Value>) -> Result<Value, Error> {
             Err(error) => return Err(error),
         };
         let limit = MAX_FILE.min(MAX_TOTAL - scanned);
-        let loaded = read_bounded(file, limit).map_err(|_| {
+        let before_read = capture.then(|| revision(&file)).transpose()?;
+        let loaded = read_bounded(&file, limit).map_err(|_| {
             Error::new("discovery_failed", "A workspace file failed while reading.")
         })?;
+        if let Some(expected) = &before_read
+            && revision(&file)? != *expected
+        {
+            return Err(stale());
+        }
         scanned += loaded.bytes.len() + usize::from(loaded.exceeded);
         if loaded.exceeded && limit < MAX_FILE {
             return Ok(false);
@@ -140,6 +179,11 @@ pub(crate) fn grep(params: Option<Value>) -> Result<Value, Error> {
             if !result.add(item) {
                 return Ok(false);
             }
+            if let Some(expected) = &before_read {
+                sources
+                    .entry(path.to_owned())
+                    .or_insert_with(|| expected.clone());
+            }
         }
         Ok(true)
     };
@@ -158,7 +202,121 @@ pub(crate) fn grep(params: Option<Value>) -> Result<Value, Error> {
             ));
         }
     };
-    Ok(
-        json!({"matches":result.items,"truncated":result.truncated || !complete,"skipped_files":skipped}),
-    )
+    let truncated = result.truncated || !complete;
+    if capture {
+        return bounded_capture(&base, result.items, truncated, skipped, &sources);
+    }
+    Ok(json!({"matches":result.items,"truncated":truncated,"skipped_files":skipped}))
+}
+
+fn bounded_capture(
+    base: &str,
+    mut matches: Vec<Value>,
+    mut truncated: bool,
+    skipped: usize,
+    sources: &BTreeMap<String, String>,
+) -> Result<Value, Error> {
+    loop {
+        let retained: std::collections::BTreeSet<_> = matches
+            .iter()
+            .filter_map(|item| item["path"].as_str())
+            .collect();
+        let evidence: Vec<_> = sources
+            .iter()
+            .filter(|(path, _)| retained.contains(path.as_str()))
+            .map(|(path, revision)| json!({ "path": path, "revision": revision }))
+            .collect();
+        let capture = json!({"base":base,"sources":evidence,
+            "result":{"matches":matches,"truncated":truncated,"skipped_files":skipped}});
+        if serde_json::to_vec(&capture)
+            .expect("capture serializes")
+            .len()
+            <= MAX_CAPTURE_BYTES
+        {
+            return Ok(capture);
+        }
+        if matches.pop().is_none() {
+            return Err(Error::new(
+                "limit_exceeded",
+                "Grep capture exceeds the response budget.",
+            ));
+        }
+        truncated = true;
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliverySource {
+    path: String,
+    revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delivery {
+    base: String,
+    sources: Vec<DeliverySource>,
+}
+
+pub(crate) fn check_delivery(params: Option<Value>) -> Result<Value, Error> {
+    let input: Delivery =
+        serde_json::from_value(params.unwrap_or(Value::Null)).map_err(|_| bad_params())?;
+    let base = normalize(&input.base)?;
+    if base != input.base || input.sources.len() > 8 {
+        return Err(bad_params());
+    }
+    let workspace = Workspace::open()?;
+    let _base = workspace.open_entry(&base, OFlags::PATH)?;
+    for source in input.sources {
+        let path = normalize(&source.path)?;
+        if path == "."
+            || path != source.path
+            || source.revision.is_empty()
+            || source.revision.len() > 192
+            || (base != "."
+                && path != base
+                && !path
+                    .strip_prefix(&base)
+                    .is_some_and(|rest| rest.starts_with('/')))
+        {
+            return Err(bad_params());
+        }
+        if revision(&workspace.regular(&path)?)? != source.revision {
+            return Err(stale());
+        }
+    }
+    Ok(json!({ "checked": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_budget_includes_escaped_text_and_retained_sources() {
+        let mut sources = BTreeMap::new();
+        let mut matches = Vec::new();
+        for index in 0..8 {
+            let path = format!("fixture-{index}/{}.txt", "\"".repeat(247));
+            let item = json!({"path":path, "match":clipped(&"\t".repeat(1024)),
+                "before":[clipped(&"\t".repeat(1024))],"after":[clipped(&"\t".repeat(1024))]});
+            sources.insert(path, "1:2:3:4:5:6:7".to_owned());
+            matches.push(item);
+        }
+        let capture = bounded_capture(".", matches, false, 0, &sources)
+            .unwrap_or_else(|error| panic!("{}", error.code));
+        let matches = capture["result"]["matches"].as_array().unwrap();
+        let proof = capture["sources"].as_array().unwrap();
+        assert_eq!(capture["result"]["truncated"], true);
+        assert!(!matches.is_empty() && matches.len() < 8);
+        assert_eq!(matches.len(), proof.len());
+        assert!(
+            matches
+                .iter()
+                .zip(proof)
+                .all(|(item, source)| item["path"] == source["path"])
+        );
+        assert!(serde_json::to_vec(&capture).unwrap().len() <= MAX_CAPTURE_BYTES);
+    }
 }

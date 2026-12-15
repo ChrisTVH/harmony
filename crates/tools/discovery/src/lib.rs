@@ -4,6 +4,23 @@ use serde_json::Value;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod scope;
+
+pub const SCOPE_ENV: &str = "HARMONY_DISCOVERY_SCOPE";
+
+/// A neutral, scoped subprocess only exposes these read-only operations.
+pub fn scoped_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "fs.find"
+            | "fs.list"
+            | "fs.grep_capture"
+            | "fs.find_check_delivery"
+            | "fs.list_check_delivery"
+            | "fs.grep_check_delivery"
+    )
+}
+#[cfg(target_os = "linux")]
 mod listing;
 #[cfg(target_os = "linux")]
 mod review;
@@ -88,6 +105,27 @@ pub fn list(params: Option<Value>) -> Result<Value, Error> {
     }
 }
 
+pub const LIST_CHECK_DELIVERY: Capability = Capability {
+    operation: "fs.list_check_delivery",
+    summary: "Recheck current discovery policy on an exact directory page without listing it again.",
+    permissions: &["read"],
+};
+
+pub fn list_check_delivery(params: Option<Value>) -> Result<Value, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        listing::check_delivery(params)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = params;
+        Err(Error::new(
+            "discovery_unavailable",
+            "Workspace discovery requires Linux.",
+        ))
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod find;
 #[cfg(target_os = "linux")]
@@ -114,6 +152,27 @@ pub fn find(params: Option<Value>) -> Result<Value, Error> {
     }
 }
 
+pub const FIND_CHECK_DELIVERY: Capability = Capability {
+    operation: "fs.find_check_delivery",
+    summary: "Recheck current policy on exact discovery paths without searching.",
+    permissions: &["read"],
+};
+
+pub fn find_check_delivery(params: Option<Value>) -> Result<Value, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        find::check_delivery(params)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = params;
+        Err(Error::new(
+            "discovery_unavailable",
+            "Workspace discovery requires Linux.",
+        ))
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod grep;
 
@@ -127,6 +186,48 @@ pub fn grep(params: Option<Value>) -> Result<Value, Error> {
     #[cfg(target_os = "linux")]
     {
         grep::grep(params)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = params;
+        Err(Error::new(
+            "discovery_unavailable",
+            "Workspace discovery requires Linux.",
+        ))
+    }
+}
+
+pub const GREP_CAPTURE: Capability = Capability {
+    operation: "fs.grep_capture",
+    summary: "Capture bounded excerpts with source revisions for a continuation.",
+    permissions: &["read"],
+};
+
+pub const GREP_CHECK_DELIVERY: Capability = Capability {
+    operation: "fs.grep_check_delivery",
+    summary: "Recheck permissions and revisions before disclosing saved excerpts.",
+    permissions: &["read"],
+};
+
+pub fn grep_capture(params: Option<Value>) -> Result<Value, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        grep::capture(params)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = params;
+        Err(Error::new(
+            "discovery_unavailable",
+            "Workspace discovery requires Linux.",
+        ))
+    }
+}
+
+pub fn grep_check_delivery(params: Option<Value>) -> Result<Value, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        grep::check_delivery(params)
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -131,3 +131,51 @@ pub(super) fn enumerate(
         "skipped_non_utf8":skipped_non_utf8}),
     )
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryPage {
+    path: String,
+    names: Vec<String>,
+}
+
+pub(crate) fn check_delivery(params: Option<Value>) -> Result<Value, Error> {
+    let page: DeliveryPage =
+        serde_json::from_value(params.unwrap_or(Value::Null)).map_err(|_| bad_params())?;
+    let path = normalize(&page.path)?;
+    if path != page.path || page.names.len() > 16 {
+        return Err(bad_params());
+    }
+    let workspace = Workspace::open()?;
+    let deny = || {
+        Error::new(
+            "permission_denied",
+            "Workspace policy no longer permits the listing.",
+        )
+    };
+    let directory = workspace.readable_directory(&path)?;
+    for name in page.names {
+        if name.is_empty() || name.len() > 255 || name.contains('/') || name == "." {
+            return Err(bad_params());
+        }
+        let entry = if path == "." {
+            name.clone()
+        } else {
+            format!("{path}/{name}")
+        };
+        if normalize(&entry)? != entry || !workspace.visible_child(&entry) {
+            return Err(deny());
+        }
+        // A listing includes symlink names as metadata, never their targets.
+        use rustix::fs::{self, Mode, OFlags, ResolveFlags};
+        fs::openat2(
+            &directory,
+            &name,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        )
+        .map_err(denied)?;
+    }
+    Ok(json!({"checked": true}))
+}

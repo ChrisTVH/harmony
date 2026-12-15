@@ -523,3 +523,221 @@ fn secondary_permission_fields_must_be_omitted_rather_than_null() {
         assert_eq!(result["error"]["code"], "invalid_request");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replayed_find_names_are_reauthorized_without_repeating_the_search() {
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp =
+        Temp(std::env::temp_dir().join(format!("harmony-find-delivery-{}", std::process::id())));
+    std::fs::create_dir(&temp.0).unwrap();
+    let root = temp.0.join("project");
+    let home = temp.0.join("home");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(root.join("public.txt"), "public fixture").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .current_dir(&root)
+        .env("HOME", home)
+        .env("HARMONY_READ_ROOT", &root)
+        .env(
+            "HARMONY_PERMISSION_RULES",
+            r#"{"rules":[
+            {"action":"read","resource":"reserved","effect":"deny"},
+            {"action":"discover","resource":"pending","effect":"ask"}
+        ]}"#,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, candidate) in ["public.txt", "reserved/file.txt", "pending/file.txt"]
+        .into_iter()
+        .enumerate()
+    {
+        writeln!(stdin, "{}", json!({
+            "id": id.to_string(), "version": 1, "operation": "fs.find_check_delivery", "require_policy": true,
+            "params": {"paths": [candidate]}
+        })).unwrap();
+    }
+    for (id, directory, names) in [
+        ("page", ".", json!(["public.txt"])),
+        ("empty-revoked-page", "reserved", json!([])),
+        ("revoked-entry", ".", json!(["pending"])),
+    ] {
+        writeln!(stdin, "{}", json!({
+            "id": id, "version": 1, "operation": "fs.list_check_delivery", "require_policy": true,
+            "params": {"path": directory, "names": names}
+        })).unwrap();
+    }
+    drop(stdin);
+    let reply = child.wait_with_output().unwrap();
+    assert!(reply.status.success());
+    let lines: Vec<Value> = String::from_utf8(reply.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines[0]["result"]["checked"], true);
+    assert_eq!(lines[1]["error"]["code"], "permission_denied");
+    assert_eq!(lines[2]["error"]["code"], "permission_denied");
+    assert_eq!(lines[3]["result"]["checked"], true);
+    assert_eq!(lines[4]["error"]["code"], "permission_denied");
+    assert_eq!(lines[5]["error"]["code"], "permission_denied");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn grep_receipts_require_original_source_revision_and_current_read_access() {
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp =
+        Temp(std::env::temp_dir().join(format!("harmony-grep-delivery-{}", std::process::id())));
+    let root = temp.0.join("project");
+    let home = temp.0.join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let source = root.join("fixture.txt");
+    std::fs::write(&source, "fixture original").unwrap();
+    let invoke = |rules: &str, operation: &str, params: Value| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .current_dir(&root)
+            .env("HOME", &home)
+            .env("HARMONY_READ_ROOT", &root)
+            .env("HARMONY_PERMISSION_RULES", rules)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{}", json!({
+            "id": "grep-receipt", "version": 1, "operation": operation, "require_policy": true, "params": params
+        })).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let captured = invoke(
+        "{}",
+        "fs.grep_capture",
+        json!({
+            "path": "fixture.txt", "pattern": "fixture", "literal": true, "limit": 1
+        }),
+    );
+    assert_eq!(
+        captured["result"]["result"]["matches"][0]["match"]["text"],
+        "fixture original"
+    );
+    let proof =
+        json!({"base": captured["result"]["base"], "sources": captured["result"]["sources"]});
+    assert_eq!(
+        invoke("{}", "fs.grep_check_delivery", proof.clone())["result"]["checked"],
+        true
+    );
+    let denied = invoke(
+        r#"{"hard_deny":[{"action":"read","resource":"fixture.txt","effect":"deny"}]}"#,
+        "fs.grep_check_delivery",
+        proof.clone(),
+    );
+    assert_eq!(denied["error"]["code"], "permission_denied");
+    std::fs::write(source, "fixture replaced with a different revision").unwrap();
+    assert_eq!(
+        invoke("{}", "fs.grep_check_delivery", proof)["error"]["code"],
+        "stale_discovery"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn neutral_discovery_checks_directory_identity_and_project_relative_policy() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp = Temp(
+        std::env::temp_dir().join(format!("harmony-neutral-discovery-{}", std::process::id())),
+    );
+    let root = temp.0.join("root");
+    let cwd = root.join("project");
+    let home = temp.0.join("home");
+    std::fs::create_dir_all(cwd.join("docs")).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(cwd.join("docs/fixture.txt"), "fixture").unwrap();
+    let base = root.metadata().unwrap();
+    let project = cwd.metadata().unwrap();
+    let scope = json!({"cwd":cwd,"dev":base.dev().to_string(),"ino":base.ino().to_string(),
+        "cwd_dev":project.dev().to_string(),"cwd_ino":project.ino().to_string()});
+    let invoke = |scope: &Value, rules: &str, operation: &str, params: Value| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .current_dir("/")
+            .env("HOME", &home)
+            .env("HARMONY_READ_ROOT", &root)
+            .env("HARMONY_DISCOVERY_SCOPE", scope.to_string())
+            .env("HARMONY_PERMISSION_RULES", rules)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "{}", json!({
+            "id":"scope", "version":1, "operation":operation, "params":params, "require_policy":true
+        })).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let proof = json!({"paths":["docs/fixture.txt"]});
+    assert_eq!(
+        invoke(&scope, "{}", "fs.find_check_delivery", proof.clone())["result"]["checked"],
+        true
+    );
+    let policy = r#"{"hard_deny":[{"action":"read","resource":"project/docs","effect":"deny"}]}"#;
+    assert_eq!(
+        invoke(&scope, policy, "fs.find_check_delivery", proof.clone())["error"]["code"],
+        "permission_denied"
+    );
+    for field in ["cwd_ino", "ino"] {
+        let mut different = scope.clone();
+        different[field] = json!("0");
+        assert_eq!(
+            invoke(&different, "{}", "fs.find_check_delivery", proof.clone())["error"]["code"],
+            "workspace_required"
+        );
+    }
+    assert_eq!(
+        invoke(&scope, "{}", "read.file", json!({}))["error"]["code"],
+        "workspace_required"
+    );
+
+    let docs = cwd.join("docs");
+    std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o100)).unwrap();
+    let revoked = std::fs::read_dir(&docs).is_err();
+    if revoked {
+        assert_eq!(
+            invoke(&scope, "{}", "fs.find_check_delivery", proof)["error"]["code"],
+            "discovery_failed"
+        );
+        assert_eq!(
+            invoke(
+                &scope,
+                "{}",
+                "fs.list_check_delivery",
+                json!({"path":"docs","names":["fixture.txt"]})
+            )["error"]["code"],
+            "discovery_failed"
+        );
+    }
+    std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o700)).unwrap();
+}

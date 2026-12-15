@@ -122,6 +122,21 @@ impl LocalPolicy {
         Ok(policy)
     }
 
+    /// The caller has opened and verified this root-relative workspace.
+    /// A scoped discovery process has no interactive approval channel.
+    pub fn load_scoped_workspace(relative: &std::path::Path) -> Result<Self, crate::Error> {
+        if std::env::var_os("HARMONY_PERMISSION_RULES").is_none()
+            || relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(blocked());
+        }
+        let mut policy = Self::load()?.without_saved();
+        policy.workspace_prefix = relative.to_str().ok_or_else(blocked)?.into();
+        Ok(policy)
+    }
+
     /// Delegation is not a continuation of the primary's interactive approvals.
     pub fn without_saved(mut self) -> Self {
         self.saved.clear();

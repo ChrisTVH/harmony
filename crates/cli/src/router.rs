@@ -29,7 +29,7 @@ pub(crate) struct Router<P> {
 
 impl<P: Provider> Router<P> {
     // Discovery and dispatch are derived from the same operation list.
-    const OPERATIONS: [Operation<P>; 35] = [
+    const OPERATIONS: [Operation<P>; 39] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -158,12 +158,28 @@ impl<P: Provider> Router<P> {
             handler: |router, params| router.listings.approve(params),
         },
         Operation {
+            capability: harmony_discovery::LIST_CHECK_DELIVERY,
+            handler: |_, params| harmony_discovery::list_check_delivery(params),
+        },
+        Operation {
             capability: harmony_discovery::FIND,
             handler: |_, params| harmony_discovery::find(params),
         },
         Operation {
+            capability: harmony_discovery::FIND_CHECK_DELIVERY,
+            handler: |_, params| harmony_discovery::find_check_delivery(params),
+        },
+        Operation {
             capability: harmony_discovery::GREP,
             handler: |_, params| harmony_discovery::grep(params),
+        },
+        Operation {
+            capability: harmony_discovery::GREP_CAPTURE,
+            handler: |_, params| harmony_discovery::grep_capture(params),
+        },
+        Operation {
+            capability: harmony_discovery::GREP_CHECK_DELIVERY,
+            handler: |_, params| harmony_discovery::grep_check_delivery(params),
         },
         Operation {
             capability: Capability {
@@ -277,12 +293,13 @@ impl<P: Provider> Router<P> {
             ))
         } else if (request.operation.starts_with("read.")
             || request.operation.starts_with("webfetch.")
-            || request.operation.starts_with("external."))
+            || request.operation.starts_with("external.")
+            || request.operation == harmony_discovery::GREP_CAPTURE.operation)
             && request.id.len() > 256
         {
             Err(Error::new(
                 "invalid_request",
-                "Read and web fetch IDs must be at most 256 UTF-8 bytes.",
+                "Read, web fetch and grep capture IDs must be at most 256 UTF-8 bytes.",
             ))
         } else if !project_read_allowed(
             &request.operation,
@@ -343,14 +360,30 @@ impl<P: Provider> Router<P> {
 }
 
 fn project_read_allowed(operation: &str, patch_root: Option<&std::path::Path>) -> bool {
+    if std::env::var_os(harmony_discovery::SCOPE_ENV).is_some() {
+        // The discovery backend opens the attested workspace from the neutral cwd.
+        return harmony_discovery::scoped_operation(operation);
+    }
     let patch = matches!(operation, "patch.preview" | "apply_patch");
     let read = operation.starts_with("read.")
         || matches!(
             operation,
-            "fs.list" | "fs.list_prepare" | "fs.list_approve" | "fs.find" | "fs.grep"
+            "fs.list"
+                | "fs.list_prepare"
+                | "fs.list_approve"
+                | "fs.list_check_delivery"
+                | "fs.find"
+                | "fs.find_check_delivery"
+                | "fs.grep"
+                | "fs.grep_capture"
+                | "fs.grep_check_delivery"
         );
     if !(patch || read)
         || (operation != harmony_read::DELEGATED.operation
+            && operation != harmony_discovery::FIND_CHECK_DELIVERY.operation
+            && operation != harmony_discovery::LIST_CHECK_DELIVERY.operation
+            && operation != harmony_discovery::GREP_CAPTURE.operation
+            && operation != harmony_discovery::GREP_CHECK_DELIVERY.operation
             && std::env::var("HARMONY_REQUIRE_READ_ROOT").as_deref() != Ok("1"))
     {
         return true;
