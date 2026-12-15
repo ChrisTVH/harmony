@@ -808,3 +808,31 @@ fn a_damaged_slot_and_index_do_not_hide_other_verified_memory() {
         "targeted-tests"
     );
 }
+
+#[test]
+fn disabling_memory_blocks_reads_and_writes_without_erasing_stored_data() {
+    let home = Home::new();
+    let prefs = home.0.join(".pi/harmony/preferences.toml");
+    let state = home.0.join(".pi/harmony/storage/state.sqlite3");
+    fs::write(&prefs, "version = 1\n[features]\nmemory = false\n").unwrap();
+    let set = json!({"action":"set","slot":"language","value":"es"});
+    assert_eq!(home.request(set.clone())["error"], "disabled");
+    assert!(!state.exists());
+    fs::write(&prefs, "version = 1\n[features]\nknowledge = false\n").unwrap();
+    assert_eq!(home.request(set)["ok"]["unchanged"], false);
+    let before = fs::read(&state).unwrap();
+    fs::write(&prefs, "version = 1\n[features]\nmemory = false\n").unwrap();
+    for action in [
+        json!({"action":"snapshot"}),
+        json!({"action":"compact"}),
+        json!({"action":"forget","slot":"language","expected":"0".repeat(32)}),
+    ] {
+        assert_eq!(home.request(action)["error"], "disabled");
+    }
+    assert_eq!(fs::read(&state).unwrap(), before);
+    fs::write(&prefs, "version = 1").unwrap();
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["base"][0]["value"],
+        "es"
+    );
+}

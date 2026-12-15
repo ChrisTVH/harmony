@@ -7,9 +7,10 @@ import { Value } from "typebox/value";
 import type { CommandRoute } from "../src/commands/router.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Destination } from "../src/interaction/delivery.ts";
 import { reviewChoice } from "../src/interaction/review.ts";
+import { featurePreferences, observePreferences } from "../src/preferences/operator.ts";
 import { launchProfile, primaryScope } from "../src/permissions/primary-context.ts";
 import { reviewLocalMemoryDraft } from "../src/memory/draft.ts";
-import { MAX_TOPIC_PROMPT_BYTES, relevantMemoryTopics } from "../src/memory/relevance.ts";
+import { MAX_TOPIC_PROMPT_BYTES, relevantMemoryTopics, skipMemoryForPrompt } from "../src/memory/relevance.ts";
 import { MemoryDisclosure } from "../src/memory/disclosure.ts";
 import { registerMemoryCapture } from "../src/memory/capture.ts";
 import { MemoryClient, MemoryConflict, type Topic, TopicSchema, choices, renderEntries, resolveTopic, slot, supported, topicMetadata, topics } from "../src/memory/client.ts";
@@ -39,7 +40,8 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 	const forced = new WeakSet<object>();
 	const warnedDegraded = new WeakSet<object>();
 	const degradedNotice = "Memory skipped entries that could not be verified; other entries are still available.";
-	const prepared = new WeakMap<object, { digest: string; session: string }>();
+	const prepared = new WeakMap<object, { digest?: string; session: string; skip: boolean }>();
+	const skipped = new WeakSet<object>();
 	interface Turn { readonly matching: ReadonlySet<Topic>; indexed: ReadonlySet<Topic> }
 	const turns = new WeakMap<object, Turn>();
 	const issuedTurns = new WeakMap<object, { turn?: Turn }>();
@@ -47,21 +49,27 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 	const sameLaunch = () => homedir() === home && process.env.HARMONY_BIN === binary &&
 		process.env.HARMONY_PRIMARY_AGENT === agent && process.env.HARMONY_PERMISSION_RULES === rules;
 	const eligible = (ctx: ExtensionContext, bind = false) =>
-		sameLaunch() && ctx.hasUI && !!profile && !!agent && primary.check(ctx, bind) && !ctx.signal?.aborted;
+		sameLaunch() && featurePreferences(ctx).memory && ctx.hasUI && !!profile && !!agent &&
+		primary.check(ctx, bind) && !ctx.signal?.aborted;
 	const grant = (ctx: ExtensionContext) => {
 		const current = grants.get(ctx.sessionManager);
 		return current && current.session === ctx.sessionManager.getSessionId() && current.cwd === ctx.cwd &&
-			!forced.has(ctx.sessionManager) && sameDestination(ctx.model, current.recipient) && eligible(ctx) ? current : undefined;
+			!forced.has(ctx.sessionManager) && !skipped.has(ctx.sessionManager) && sameDestination(ctx.model, current.recipient) && eligible(ctx) ? current : undefined;
 	};
 	function clear(ctx: ExtensionContext, interrupt = false) {
 		const owner = ctx.sessionManager;
 		grants.delete(owner);
 		prepared.delete(owner);
 		turns.delete(owner);
+		skipped.delete(owner);
 		epochs.set(owner, {});
 		delivery.clear(ctx);
 		if (interrupt && disclosure.pending(owner) && !ctx.isIdle()) ctx.abort();
 	}
+
+	observePreferences(pi, (_owner, _approval, ctx) => {
+		if (!featurePreferences(ctx).memory) clear(ctx, true);
+	});
 
 	pi.on("session_start", (_event, ctx) => { clear(ctx); forced.delete(ctx.sessionManager); });
 	pi.on("session_tree", (_event, ctx) => { clear(ctx, true); });
@@ -70,14 +78,18 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 	pi.on("input", (event, ctx) => {
 		const owner = ctx.sessionManager;
 		prepared.delete(owner);
+		const operator = event.source === "interactive" || event.source === "rpc";
+		const skip = operator && skipMemoryForPrompt(event.text);
 		if (event.streamingBehavior !== undefined) {
 			// A queued operator message must not inherit the previous topic selection.
 			turns.delete(owner);
+			if (skip) skipped.add(owner);
 			delivery.clear(ctx);
 			return;
 		}
-		if ((event.source === "interactive" || event.source === "rpc") && Buffer.byteLength(event.text) <= MAX_TOPIC_PROMPT_BYTES) {
-			prepared.set(owner, { digest: promptDigest(event.text), session: owner.getSessionId() });
+		if (operator) {
+			const digest = Buffer.byteLength(event.text) <= MAX_TOPIC_PROMPT_BYTES ? promptDigest(event.text) : undefined;
+			if (digest !== undefined || skip) prepared.set(owner, { digest, skip, session: owner.getSessionId() });
 		}
 	});
 	pi.on("before_agent_start", (event, ctx) => {
@@ -87,8 +99,9 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 		turns.delete(owner);
 		if (event.systemPromptOptions.forceSystemPrompt !== undefined) { forced.add(owner); return; }
 		forced.delete(owner);
-		if (event.messageType === "user" && input?.session === owner.getSessionId() &&
-			Buffer.byteLength(event.prompt) <= MAX_TOPIC_PROMPT_BYTES && promptDigest(event.prompt) === input.digest) {
+		if (event.messageType !== "user" || input?.session !== owner.getSessionId()) return;
+		if (input.skip) { skipped.add(owner); return; }
+		if (!skipped.has(owner) && Buffer.byteLength(event.prompt) <= MAX_TOPIC_PROMPT_BYTES && promptDigest(event.prompt) === input.digest) {
 			turns.set(owner, { matching: relevantMemoryTopics(event.prompt), indexed: new Set() });
 		}
 	});
@@ -96,6 +109,7 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 		disclosure.begin(ctx.sessionManager);
 		issuedTurns.delete(ctx.sessionManager);
 		turns.delete(ctx.sessionManager);
+		skipped.delete(ctx.sessionManager);
 		delivery.clear(ctx);
 	});
 
@@ -207,7 +221,7 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 			"Local Memory could not complete the operation. No details were sent to the model.", "warning");
 	}
 	registerMemoryCapture(pi, client, eligible, failure);
-	return [{
+	const routes: CommandRoute[] = [{
 		group: "memory", action: "enable", description: "Share supported Memory with the current primary model until this session closes or changes.",
 		async run(ctx) {
 			const model = physicalDestination(ctx.model);
@@ -335,4 +349,14 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 			} catch (error) { failure(ctx, error); }
 		},
 	}];
+	return routes.map(route => route.action === "disable" ? route : {
+		...route,
+		async run(ctx, argument) {
+			if (!featurePreferences(ctx).memory) {
+				ctx.ui.notify("Memory is disabled in Harmony preferences.", "info");
+				return;
+			}
+			await route.run(ctx, argument);
+		},
+	});
 }

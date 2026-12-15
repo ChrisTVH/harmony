@@ -93,3 +93,8 @@ test("the draft editor rejects a whole paste before insertion when its UTF-8 bud
 	assert.equal(boundedDraftPaste("x".repeat(16_385), 0), undefined);
 	assert.equal(boundedDraftPaste("invalid\x1b", 0), undefined);
 });
+
+test("a one-turn Memory opt-out also excludes capture even with a supported statement", () => {
+	assert.deepEqual(extractMemoryRequest("Sin Memory:\nRemember: detail=brief"),
+		{ preferences: [], omitted: false });
+});

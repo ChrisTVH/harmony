@@ -145,6 +145,11 @@ and a small index with that model. The index shows the name, summary, and
 UTC update day of each populated topic, not its values. The read-only
 `harmony_memory` tool can load a relevant topic by name.
 
+Start a message with `Sin Memory:` or `Without Memory:` to skip automatic
+Memory reads and capture for that turn. This does not change the session's
+grant or remove text that is already part of the conversation. Memory
+returns to its prior setting on the next turn.
+
 `/harmony memory disable` stops new disclosure without deleting anything.
 If a request already has Memory prepared, Pi cancels that turn rather than
 sending the old context. Pi does not warm its provider cache by replaying

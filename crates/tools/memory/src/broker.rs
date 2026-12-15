@@ -353,6 +353,16 @@ fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
 pub fn serve(home: &Path, input: impl Read, mut output: impl Write) -> io::Result<()> {
     let mut bytes = Vec::new();
     input.take(MAX_INPUT + 1).read_to_end(&mut bytes)?;
+    let (source, preferences) = harmony_storage::load_preferences(Some(home));
+    if !preferences.features.memory {
+        let error = if source == harmony_storage::PreferencesSource::Invalid {
+            "unavailable"
+        } else {
+            "disabled"
+        };
+        return serde_json::to_writer(&mut output, &json!({ "error": error }))
+            .map_err(io::Error::other);
+    }
     let request = (bytes.len() as u64 <= MAX_INPUT)
         .then(|| serde_json::from_slice::<Request>(&bytes).ok())
         .flatten();

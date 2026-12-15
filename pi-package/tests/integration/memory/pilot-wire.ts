@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 	const home = join(dir, "home");
 	const cwd = join(dir, "project");
 	const sessions = join(dir, "sessions");
+	const preferences = join(home, ".pi/harmony/preferences.toml");
 	await Promise.all([mkdir(cwd), mkdir(sessions), mkdir(join(home, ".pi/harmony"), { recursive: true, mode: 0o700 })]);
 	const memory = new MemoryClient(harmonyBin, home);
 	let phase = 0;
@@ -43,15 +44,18 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					assert.match(body, /topic is not eligible for the current request/);
 					assert.match(body, /Remember: language=ja/);
 				}
+			} else if (current === 6) {
+				assert.match(body, /\[stated\] language = es/, "the next prompt keeps the earlier session grant");
+				assert.match(body, /No topic matches this request/);
 			} else {
 				assert.doesNotMatch(body, /\[stated\] (?:language|writing-examples)|memory\/writing: Writing format and examples/);
-				if (current === 5) assert.match(body, /Memory needs an authorized primary session/);
+				if (current === 5 || current === 8 || current === 11) assert.match(body, /Memory needs an authorized primary session/);
 			}
 			const frame = (delta: object, reason: string | null) => "data: " + JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
 				choices: [{ index: 0, delta, finish_reason: reason }],
 			}) + "\n\n";
-			const usesMemory = current === 0 || current === 2 || current === 4;
+			const usesMemory = current === 0 || current === 2 || current === 4 || current === 7 || current === 10;
 			const call = usesMemory ? { role: "assistant", tool_calls: [{ index: 0, id: "memory-read-" + current, type: "function",
 				function: { name: "harmony_memory", arguments: '{"topic":"writing"}' } },
 				...(current === 2 ? [{ index: 1, id: "source-fixture", type: "function",
@@ -84,6 +88,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		let reviewed = 0;
 		let sawTopic = false;
 		let sawCompaction = false;
+		let sawDisabled = false;
 		const notices: string[] = [];
 		let done = false;
 		try {
@@ -129,6 +134,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					sawCompaction = true;
 				}
 				if (event?.type === "extension_ui_request" && event.method === "notify") {
+					if (line.includes("Memory is disabled in Harmony preferences.")) sawDisabled = true;
 					if (line.includes("Sensitive details are not saved in Memory.")) notices.push("en");
 					if (line.includes("Los datos sensibles no se guardan en Memory.")) notices.push("es");
 					assert.doesNotMatch(line, /SYNTHETIC-PRIVATE/);
@@ -145,6 +151,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 						ask("enable", "/harmony memory enable");
 					}
 					if (event.id === "enable") ask("model", "What writing guidance applies?");
+					if (event.id === "reload-off") ask("show-off", "/harmony memory show");
+					if (event.id === "show-off") ask("model-off", "Remember: detail=detailed");
+					if (event.id === "reload-on") ask("requires-consent", "What writing guidance applies?");
 					if (event.id === "disable") ask("after-disable", [
 						"Reply without optional memory.",
 						"Recuerda que prefiero respuestas breves.",
@@ -157,14 +166,24 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 				}
 				if (event?.type === "agent_settled") {
 					if (++promptNumber === 1) ask("unrelated", "Count the characters in this quote:\n> writing documentation");
-					else if (promptNumber === 2) ask("disable", "/harmony memory disable");
-					else if (promptNumber === 3) ask("decline", "Remember: coding-explanation=step-by-step");
+					else if (promptNumber === 2) ask("skip", "Sin Memory: What writing guidance applies?\nRemember: coding-explanation=summary");
+					else if (promptNumber === 3) ask("resume", "What is 2 plus 2?");
+					else if (promptNumber === 4) {
+						await writeFile(preferences, "version = 1\n[features]\nmemory = false\n", { mode: 0o600 });
+						ask("reload-off", "/harmony preferences reload");
+					} else if (promptNumber === 5) {
+						await writeFile(preferences, "version = 1\n[features]\nmemory = true\n", { mode: 0o600 });
+						ask("reload-on", "/harmony preferences reload");
+					}
+					else if (promptNumber === 6) ask("disable", "/harmony memory disable");
+					else if (promptNumber === 7) ask("decline", "Remember: coding-explanation=step-by-step");
 					else { done = true; break; }
 				}
 			}
 			if (failure) throw failure;
 			assert.ok(done);
-			assert.equal(phase, 7);
+			assert.equal(phase, 13);
+			assert.ok(sawDisabled, "local commands respect the disabled preference");
 			assert.equal(reviewed, 2);
 			assert.ok(sawTopic && sawCompaction, "Pi displayed the local topic and completed index compaction");
 			assert.deepEqual(notices, ["en", "es"], "one local notice per draft or request, even for two sensitive lines");

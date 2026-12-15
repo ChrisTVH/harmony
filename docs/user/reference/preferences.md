@@ -1,4 +1,4 @@
-# Approval preferences
+# Harmony preferences
 
 On Linux, starting a Harmony session creates a commented
 `~/.pi/harmony/preferences.toml` if it is missing. Existing files are
@@ -7,8 +7,25 @@ They are not policy rules. They cannot change a launcher profile, allow a
 denied action, or replace a mandatory approval.
 
 In Pi, use `/harmony preferences show` to see the effective values.
-Use `/harmony preferences reload` after editing the file. The changes
-apply to subsequent requests. Use `/harmony preferences validate` to check the
+Use `/harmony preferences reload` after editing the file.
+
+### Memory and Knowledge
+
+```toml
+[features]
+memory = true
+knowledge = true
+```
+
+Both switches default to `true`, including in older preference files that
+omit this section. Set either to `false` to stop that feature's reads and
+writes without deleting its data. Reloading with Memory disabled revokes
+the current Pi grant; turning it back on still requires fresh consent to
+share Memory with a model. Knowledge remains unavailable in Pi until its
+separate integration is wired. An invalid preference file leaves both
+features off until it is fixed.
+
+The changes apply to subsequent requests. Use `/harmony preferences validate` to check the
 file without applying it; diagnostics show the relevant known field or line
 without echoing values. Reload is read-only, and neither
 initialization nor loading opens SQLite.

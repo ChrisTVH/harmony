@@ -2,6 +2,14 @@ import type { Topic } from "./client.ts";
 
 export const MAX_TOPIC_PROMPT_BYTES = 16_384;
 
+// Honor a leading operator instruction without inspecting the rest of a
+// potentially large prompt. Quoted examples and code do not count.
+export function skipMemoryForPrompt(prompt: string): boolean {
+	const start = prompt.slice(0, 512).replace(/^(?:[ \t]*\r?\n)*/u, "");
+	return /^ {0,3}(?:sin (?:usar |consultar )?(?:la )?(?:memoria|memory)|no (?:uses|consultes|utilices) (?:la )?(?:memoria|memory)|without (?:using )?memory|(?:do not|don't) (?:use|consult) memory)(?=$|[ \t]*(?:[.,;:!?]|\r?\n|$))/iu.test(start);
+}
+
+
 // A conservative, bilingual pilot. Use whole words or phrases rather than
 // substring matches. These are retrieval hints, not inferences saved in Memory.
 const topics: ReadonlyArray<readonly [Topic, RegExp]> = [

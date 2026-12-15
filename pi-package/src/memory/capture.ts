@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewChoice } from "../interaction/review.ts";
+import { skipMemoryForPrompt } from "./relevance.ts";
 import { type CapturedPreference, type MemoryClient, type ReviewedPreference, type Slot, slot, supported } from "./client.ts";
 
 export const MAX_MEMORY_DRAFT_BYTES = 16_384;
@@ -45,7 +46,7 @@ function explicitSensitiveNotice(line: string): NoticeLanguage | undefined {
 }
 
 export function extractMemoryRequest(text: string): Extraction {
-	return extract(text, false);
+	return skipMemoryForPrompt(text) ? { preferences: [], omitted: false } : extract(text, false);
 }
 
 export function extractMemoryDraft(text: string): Extraction {
