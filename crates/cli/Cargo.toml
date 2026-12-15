@@ -15,6 +15,7 @@ harmony-terminal.workspace = true
 harmony-read.workspace = true
 harmony-discovery.workspace = true
 harmony-checks.workspace = true
+harmony-secret.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 serde.workspace = true

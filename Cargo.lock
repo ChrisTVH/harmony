@@ -399,6 +399,7 @@ dependencies = [
  "harmony-discovery",
  "harmony-patch",
  "harmony-read",
+ "harmony-secret",
  "harmony-status",
  "harmony-terminal",
  "harmony-webfetch",
@@ -477,6 +478,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "zip",
+]
+
+[[package]]
+name = "harmony-secret"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

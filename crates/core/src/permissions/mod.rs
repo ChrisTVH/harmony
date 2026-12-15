@@ -17,6 +17,11 @@ pub enum Effect {
 
 const ACTIONS: &[(&str, Effect)] = &[
     ("question", Effect::Allow),
+    ("secret.probe", Effect::Ask),
+    ("secret.sudo", Effect::Deny),
+    ("secret.api", Effect::Deny),
+    ("secret.ssh", Effect::Deny),
+    ("secret.ssh.command", Effect::Ask),
     ("delegate", Effect::Ask),
     ("skill", Effect::Deny),
     ("external_directory", Effect::Deny),

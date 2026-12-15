@@ -406,14 +406,18 @@ impl LocalPolicy {
             resources,
             Some(&self.actor),
             &self.session,
-            &self.saved,
+            if action == "secret.ssh.command" {
+                &[]
+            } else {
+                &self.saved
+            },
             if self.profile.is_some() {
                 Effect::Deny
             } else {
                 baseline
             },
         );
-        if baseline == Effect::Ask {
+        if baseline == Effect::Ask && action != "secret.ssh.command" {
             effect.max(Effect::Ask)
         } else {
             effect

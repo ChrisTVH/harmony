@@ -20,3 +20,4 @@ harmony-read = { path = "crates/tools/read" }
 harmony-generic = { path = "crates/generic" }
 harmony-discovery = { path = "crates/tools/discovery" }
 harmony-checks = { path = "crates/tools/checks" }
+harmony-secret = { path = "crates/tools/secret" }
