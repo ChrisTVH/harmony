@@ -97,3 +97,27 @@ test("read reports safe decoder diagnostics without retaining raw error text", (
 		assert.equal(hasLegacyReadContent({ ...message, ...result }), false);
 	}
 });
+
+test("clearing a staged receipt notifies its owner once", async () => {
+	const model = fixtureModel("A", ["text"]);
+	const destination = physicalDestination(model);
+	assert.ok(destination);
+	const ctx = { model, sessionManager: { getLeafId: () => "branch" } };
+	const delivery = restrictedDelivery("marker", "withheld", () => true);
+	let discarded = 0;
+	let projected = 0;
+	const content = [{ type: "text" as const, text: "private fixture" }];
+	const stage = (id: string) => ({ role: "toolResult", toolName: "report", toolCallId: id,
+		...delivery.stageChecked(ctx, "report", id, destination, content, async () => {},
+			undefined, () => { projected++; }, () => { discarded++; }) });
+	const abandoned = stage("old");
+	delivery.clear(ctx);
+	delivery.clear(ctx);
+	assert.equal(discarded, 1);
+	assert.equal(projected, 0);
+	assert.equal(await delivery.projectChecked([abandoned], ctx), undefined);
+	await delivery.projectChecked([stage("new")], ctx);
+	delivery.clear(ctx);
+	assert.equal(discarded, 1);
+	assert.equal(projected, 1);
+});

@@ -21,8 +21,9 @@ interface Delivery {
 	content: Content[];
 	authorize?: () => Promise<void>;
 	onProjected?: () => void;
+	onDiscarded?: () => void;
 }
-interface StageOptions { metadata?: object; authorize?: () => Promise<void>; onProjected?: () => void }
+interface StageOptions { metadata?: object; authorize?: () => Promise<void>; onProjected?: () => void; onDiscarded?: () => void }
 interface DeliveryContext {
 	sessionManager: Pick<ExtensionContext["sessionManager"], "getLeafId">;
 	model?: unknown;
@@ -35,7 +36,7 @@ interface RestrictedDelivery {
 	fence(ctx: DeliveryContext): () => boolean;
 	stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[], metadata?: object): Receipt;
 	stageChecked(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
-		authorize: () => Promise<void>, metadata?: object, onProjected?: () => void): Receipt;
+		authorize: () => Promise<void>, metadata?: object, onProjected?: () => void, onDiscarded?: () => void): Receipt;
 	project<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): T[] | undefined;
 	projectChecked<T extends Transcript>(messages: readonly T[], ctx: DeliveryContext): Promise<T[] | undefined>;
 }
@@ -83,13 +84,19 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 	const pending = new WeakMap<object, Delivery>();
 	const generations = new WeakMap<object, object>();
 	const restrictedHistory = new WeakSet<object>();
+	function discard(manager: object): void {
+		const delivery = pending.get(manager);
+		pending.delete(manager);
+		delivery?.onDiscarded?.();
+	}
 	function stage(ctx: DeliveryContext, tool: string, callId: string, model: Destination, content: Content[],
-		{ metadata, authorize, onProjected }: StageOptions): Receipt {
+		{ metadata, authorize, onProjected, onDiscarded }: StageOptions): Receipt {
 		if (!physicalDestination(model) || !sameDestination(ctx.model, model) || ctx.signal?.aborted || !ctx.sessionManager) {
 			throw new Error("The destination for this restricted result is no longer available.");
 		}
 		const token = randomUUID();
-		pending.set(ctx.sessionManager, { token, callId, tool, model, content, authorize, onProjected });
+		discard(ctx.sessionManager);
+		pending.set(ctx.sessionManager, { token, callId, tool, model, content, authorize, onProjected, onDiscarded });
 		return { content: [{ type: "text", text: withheld }], details: { ...metadata, [marker]: token } };
 	}
 
@@ -110,13 +117,13 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 	return {
 		used: ctx => restrictedHistory.has(ctx.sessionManager),
 		clear(ctx) {
-			pending.delete(ctx.sessionManager);
+			discard(ctx.sessionManager);
 			generations.set(ctx.sessionManager, {});
 		},
 		fence,
 		stage: (ctx, tool, callId, model, content, metadata) => stage(ctx, tool, callId, model, content, { metadata }),
-		stageChecked: (ctx, tool, callId, model, content, authorize, metadata, onProjected) =>
-			stage(ctx, tool, callId, model, content, { authorize, metadata, onProjected }),
+		stageChecked: (ctx, tool, callId, model, content, authorize, metadata, onProjected, onDiscarded) =>
+			stage(ctx, tool, callId, model, content, { authorize, metadata, onProjected, onDiscarded }),
 		project: (messages, ctx) => project(messages, ctx, pending.get(ctx.sessionManager)),
 		async projectChecked(messages, ctx) {
 			const manager = ctx.sessionManager;
@@ -134,7 +141,7 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 			}
 			if (pending.get(manager) !== delivery) return project(messages, ctx, undefined);
 			if (!approved) {
-				pending.delete(manager);
+				discard(manager);
 				return project(messages, ctx, undefined);
 			}
 			return project(messages, ctx, delivery, true);
@@ -149,8 +156,11 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 			if (!isSource(msg)) return msg;
 			if (delivery && msg.toolName === delivery.tool && msg.toolCallId === delivery.callId) {
 				const approved = !consumed && (!delivery.authorize || checked) && receiptMatches(msg, ctx, delivery);
+				if (!consumed && pending.get(ctx.sessionManager) === delivery) {
+					if (approved) pending.delete(ctx.sessionManager);
+					else discard(ctx.sessionManager);
+				}
 				consumed = true;
-				pending.delete(ctx.sessionManager);
 				changed = true;
 				if (approved) {
 					restrictedHistory.add(ctx.sessionManager);

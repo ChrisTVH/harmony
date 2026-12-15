@@ -117,6 +117,10 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 		...(controls?.topP !== undefined ? { top_p: controls.topP } : {}),
 		...(controls?.reasoningEffort !== undefined ? { reasoning_effort: controls.reasoningEffort } : {}),
 	});
+	return parseReply(await requestBoundedCompletion(endpoint, body, signal, admit), verifyModel ? endpoint.model : undefined);
+}
+
+export async function requestBoundedCompletion(endpoint: Endpoint, body: string, signal: AbortSignal, admit?: (bytes: number) => void): Promise<unknown> {
 	const bytes = Buffer.byteLength(body);
 	if (bytes > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
 	signal.throwIfAborted();
@@ -133,5 +137,5 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 		void response.body?.cancel().catch(() => {});
 		throw new Error("The secondary endpoint rejected the request.");
 	}
-	return parseReply(await boundedJson(response), verifyModel ? endpoint.model : undefined);
+	return boundedJson(response);
 }
