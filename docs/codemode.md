@@ -139,6 +139,92 @@ REPL; snapshots are not encrypted.
 A different engine build or a modified checkpoint fails closed. Start a
 fresh session or return to a branch before the old checkpoint in that case.
 
+## Resume a suspended interpreter (experimental)
+
+Enable this pilot with `HARMONY_CODEMODE=1 HARMONY_CODEMODE_CONTINUATION=1 pi`.
+It is separate from the REPL and normal background scripts. A generator can
+suspend at exactly one supported operation, the local backend status check:
+
+```js
+// @options: {"continuation":"start","timeout_ms":300000}
+const started = Date.now();
+const status = yield "harmony_status";
+return [started, JSON.parse(status).ready];
+```
+
+The first invocation returns a checkpoint ID without calling the backend.
+After reopening the same primary session, use the ID in the directive with an
+empty statement as the script body:
+
+```js
+// @options: {"continuation":"00000000-0000-4000-8000-000000000000"}
+;
+```
+
+Use `{"continuation":"list"}` with the same empty body to find unexpired IDs
+on the active branch. The original deadline includes time between launches.
+Renewing the opt-in does not renew the deadline.
+
+The worker restores the suspended QuickJS frame itself, not the earlier source.
+Harmony checks the current policy, model route, session ancestry and physical
+workspace before starting or resuming. It writes a durable claim before calling
+Pi's status tool, then seals the result before sending it into the generator.
+After interruption, it can reuse a saved result without launching the tool
+again. If a claim exists but its result was never confirmed, the run is
+indeterminate and Harmony will not retry that operation. Final output is cached
+after completion. Pure computation after the yield can run again if its final
+output was not yet committed.
+
+The session journal holds just the ID, scope, deadline and checkpoint digest.
+Snapshots and receipts live in private authenticated files; they are not
+encrypted. Up to 16 recent checkpoint directories are kept per session.
+Starting a continuation cleans directories older than the maximum deadline
+plus a grace period. Records are published atomically without overwriting
+another result. Generator mode does not attach to a live
+backend process. Use the async mode below for the detachable syntax operation.
+
+### Resume normal asynchronous JavaScript
+
+The same opt-in also supports a normal async function body:
+
+```js
+// @options: {"continuation":"async","timeout_ms":300000}
+const first = await tools.harmony_status({});
+const second = await tools.harmony_status({});
+return [JSON.parse(first).ready, JSON.parse(second).ready];
+```
+
+The first call saves the program without dispatching a tool. Resume with the
+same checkpoint ID and a lone semicolon. Each resume dispatches at most one
+new operation and returns `checkpointed` if the script reaches another
+`await`. The catalogue can include `harmony_status` and
+`harmony_check_patch_syntax`, according to the active profile. There may be up
+to eight calls per script, one outstanding call at a time. A parallel batch
+is rejected before its calls can start.
+
+Unlike the generator pilot, this mode reconstructs the interpreter with
+Pi's deterministic replay API. Pure JavaScript runs again against the original
+clock, random seed, VM fingerprint and ordered receipts; confirmed backend
+calls do not run again. Each new dispatch is claimed durably first. A claim
+without a confirmed receipt is never retried by Harmony. An unexpired
+checkpoint still requires the same session, scope and current tool permissions.
+
+A syntax call is authorized through Pi's normal tool hooks, then runs once in
+a short-lived worker outside Pi. It accepts only bounded patch text and invokes
+Rust's syntax parser, not preview or apply. Pi returns `waiting` while the
+sealed receipt is pending. Reopening the same session and resuming the checkpoint
+can retrieve the original result even when Pi exited before the worker finished.
+
+The Bun worker starts outside the project without loading project runtime or
+environment configuration. It uses the absolute `HARMONY_BIN` supplied by the
+Harmony launcher and does not inherit credentials or saved approvals.
+An invalid patch rejects the script's await, including after reopening Pi.
+The worker can finish a
+previously authorized parse after Pi closes, but displaying its output still
+requires current authorization. A missing receipt after the worker lease
+expires becomes `indeterminate`. No terminal, network, writes or ordinary
+background scripts are reconnectable through this path.
+
 ## OpenCode parity
 
 This implements the portable one-shot path: a confined interpreter, typed
@@ -149,8 +235,9 @@ network global. An authorization change or a branch/model switch stops
 the current script. The script VM's state is not carried across calls.
 
 Foreground-to-background handoff works in a running Pi instance, and status
-survives a restart. Resuming an interrupted interpreter as OpenCode does needs
-a checkpointable runner that can reconnect to prior operations without
-repeating them. Lexical cells restore only idle VM checkpoints, and data cells
-retain explicit JSON values. Resumable interpreter handoff, permission-mediated
-network and write operations, and agent/model orchestration are still pending.
+survives a restart. Continuations restore a generator or replay an async
+script without repeating confirmed operations. Async syntax checks can outlive
+Pi and be rejoined by receipt. General handoff for other backend jobs,
+permission-mediated network and writes, and agent/model orchestration remain
+pending. Lexical REPL cells still restore only idle checkpoints, and data
+cells retain explicit JSON values.

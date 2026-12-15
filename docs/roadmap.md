@@ -62,6 +62,9 @@ These next steps are not available capabilities until implemented and verified.
 - Optional foreground data cells persist bounded JSON along the active branch.
 - Optional lexical cells restore idle QuickJS variables and closures without
   replaying source.
-- Remaining OpenCode parity: resumable interpreter handoff, gated write and
-  HTTP operations, and agent/model orchestration. Preserve
-  operation-level approvals and verify each boundary before enabling it.
+- The optional continuation restores a suspended generator or replays an
+  async script, reusing confirmed receipts. A read-only syntax check can
+  survive the Pi process and return its original receipt after reopening.
+- Remaining OpenCode parity: broader tool coverage and backend job reconnection,
+  gated writes and HTTP, and agent/model orchestration. Preserve operation-level
+  approvals and verify each boundary before enabling it.

@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { HarmonyError, request } from "../transport/request.ts";
+import { scheduleNestedSyntax } from "../codemode/continuation-task.ts";
+import { request } from "../transport/request.ts";
 
-import { parsePatchSyntax, syntaxErrorLine } from "./schema.ts";
+import { parsePatchSyntax } from "./schema.ts";
+import { patchSyntaxError } from "./syntax-error.ts";
 
 export function registerPatchSyntax(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -12,6 +14,11 @@ export function registerPatchSyntax(pi: ExtensionAPI): void {
 		parameters: Type.Object({ patchText: Type.String() }, { additionalProperties: false }),
 		async execute(id, { patchText }, signal, _onUpdate, ctx) {
 			try {
+				signal?.throwIfAborted();
+				if (await scheduleNestedSyntax(patchText)) return {
+					content: [{ type: "text", text: "The read-only syntax check was scheduled." }],
+					details: {},
+				};
 				const result = parsePatchSyntax(await request("patch.check_syntax", ctx.cwd, signal, {
 					id,
 					params: { patchText },
@@ -24,12 +31,8 @@ export function registerPatchSyntax(pi: ExtensionAPI): void {
 					details: result,
 				};
 			} catch (error) {
-				if (error instanceof HarmonyError && error.code === "invalid_patch") {
-					const line = syntaxErrorLine(error.data);
-					if (line !== undefined) {
-						throw new Error(`Line ${line}: ${error.message}`, { cause: error });
-					}
-				}
+				const message = patchSyntaxError(error);
+				if (message !== undefined) throw new Error(message, { cause: error });
 				throw error;
 			}
 		},

@@ -15,9 +15,12 @@ export function isScriptChild(owner: object, parent: string | undefined): boolea
 	return current !== undefined && current.owner === owner && current.parent === parent;
 }
 
-export function backendRules(value: string | undefined): string | undefined {
-	if (!scope.getStore()) return value;
+export function rulesWithoutSavedGrants(value: string | undefined): string {
 	const parsed: unknown = value === undefined ? undefined : JSON.parse(value);
 	if (!Value.Check(Settings, parsed)) throw new Error("Code Mode requires a valid Harmony permission profile.");
 	return JSON.stringify({ ...parsed, saved: [] });
+}
+
+export function backendRules(value: string | undefined): string | undefined {
+	return scope.getStore() ? rulesWithoutSavedGrants(value) : value;
 }
