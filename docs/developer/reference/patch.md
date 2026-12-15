@@ -71,9 +71,10 @@ directory is not a substitute for this filesystem-wide boundary.
 
 ## `apply_patch`
 
-Apply the exact plan after the operator has reviewed the workspace and every
-diff. Pi requires an interactive decision even when the policy allows the
-route. Direct clients must obtain real consent before invoking it.
+Apply the exact plan after obtaining consent required by local policy. Pi may
+skip a routine dialog for its bound workspace in permissive mode, but still
+requires the exact plan and obeys managed reviews. Direct clients are
+responsible for enforcing their own operator approval contract.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |

@@ -18,9 +18,11 @@ import webfetch from "./extensions/webfetch.ts";
 import websearch from "./extensions/websearch.ts";
 import { scriptBroker } from "./src/codemode/broker.ts";
 import { registerHarmonyCommands, type CommandRoute } from "./src/commands/router.ts";
+import { registerPreferences } from "./src/preferences/operator.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
 export default function (pi: ExtensionAPI): void {
+	const preferences = registerPreferences(pi);
 	const broker = scriptBroker(pi);
 	authorizedSources(pi);
 	discovery(broker.host);
@@ -40,5 +42,5 @@ export default function (pi: ExtensionAPI): void {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal, ...code, ...orchestration, ...ssh]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...preferences, ...plan, ...terminal, ...code, ...orchestration, ...ssh]);
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { approvalPreferences } from "../preferences/operator.ts";
 import { modelIdentity } from "../interaction/delivery.ts";
 import { reviewSecretApproval } from "./review.ts";
 import type { FormField } from "./form-frame.ts";
@@ -21,11 +22,25 @@ export function permitsSessionApproval(rules: string | undefined): boolean {
 
 type Scope = readonly unknown[];
 type ApprovalContext = Pick<ExtensionContext, "sessionManager" | "cwd" | "model">;
+type HighRisk = ReturnType<typeof approvalPreferences>["high_risk"];
+type RememberKind = "remember_http_approvals" | "remember_ssh_approvals" | "remember_sudo_approvals";
+
+function rememberKind(scope: Scope): RememberKind | undefined {
+	switch (scope[0]) {
+		case "api": return "remember_http_approvals";
+		case "ssh-auth":
+		case "ssh-operation": return "remember_ssh_approvals";
+		case "sudo": return "remember_sudo_approvals";
+		default: return undefined;
+	}
+}
 
 export class SecretApprovals {
-	private readonly sessions = new WeakMap<object, Set<string>>();
+	private readonly sessions = new WeakMap<object, Map<string, RememberKind>>();
 
 	private key(ctx: ApprovalContext, scope: Scope): string | undefined {
+		const kind = rememberKind(scope);
+		if (!kind || !approvalPreferences(ctx).high_risk[kind]) return;
 		const rules = process.env.HARMONY_PERMISSION_RULES;
 		const model = modelIdentity(ctx.model);
 		if (!model || !permitsSessionApproval(rules)) return;
@@ -50,14 +65,21 @@ export class SecretApprovals {
 
 	remember(ctx: ApprovalContext, scope: Scope): void {
 		const key = this.key(ctx, scope);
-		if (!key) return;
-		const records = this.sessions.get(ctx.sessionManager) ?? new Set<string>();
+		const kind = rememberKind(scope);
+		if (!key || !kind) return;
+		const records = this.sessions.get(ctx.sessionManager) ?? new Map<string, RememberKind>();
 		if (records.size >= 64 && !records.has(key)) {
-			const first = records.values().next().value;
+			const first = records.keys().next().value;
 			if (first !== undefined) records.delete(first);
 		}
-		records.add(key);
+		records.set(key, kind);
 		this.sessions.set(ctx.sessionManager, records);
+	}
+
+	revokeDisabled(owner: object, settings: HighRisk): void {
+		const records = this.sessions.get(owner);
+		if (!records) return;
+		for (const [key, kind] of records) if (!settings[kind]) records.delete(key);
 	}
 
 	clear(owner: object): boolean {

@@ -13,7 +13,7 @@ page, not search, file contents or child access.
 
 For a text file, ask for the lines you need. For a PDF, request a page.
 With a vision model, Pi can show supported images and render PDF pages
-after approval. Use the [file format catalogue](../../developer/reference/read.md#readfile) and
+after an operator review if required. Use the [file format catalogue](../../developer/reference/read.md#readfile) and
 [discovery limits](../../developer/reference/discovery.md) when a selection is refused or truncated.
 
 ## Review and apply a patch

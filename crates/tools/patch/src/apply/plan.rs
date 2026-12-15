@@ -147,6 +147,7 @@ pub(crate) fn review_or_apply(
 ) -> Result<Outcome, Error> {
     let operations = parse_patch(patch_text)?;
     let policy = harmony_core::permissions::LocalPolicy::load_workspace(Some(workspace))?;
+    let mut review_required = false;
     for operation in &operations {
         let mut paths = vec![operation.path.as_str()];
         if let Action::Update { to: Some(to), .. } = &operation.action {
@@ -156,6 +157,7 @@ pub(crate) fn review_or_apply(
         for path in paths {
             validate_path(path).map_err(fs_error)?;
             policy.workspace_path("read", path)?;
+            review_required |= policy.workspace_protected_review("patch.apply", path);
             for (offset, _) in path.match_indices('/') {
                 resources.insert(&path[..offset], ());
             }
@@ -171,7 +173,7 @@ pub(crate) fn review_or_apply(
     if let Some(formatter) = formatter {
         plan.format_final_files(formatter)?;
     }
-    let review = plan.review(&root, workspace, patch_text)?;
+    let review = plan.review(&root, workspace, patch_text, review_required)?;
     let Some(approval) = approval else {
         return Ok(Outcome::Preview(review));
     };

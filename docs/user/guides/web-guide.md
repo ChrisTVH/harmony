@@ -1,7 +1,8 @@
 # Search and read the web in Pi
 
 Search finds URLs; fetch reads a known public HTTPS URL. Neither follows
-links from returned content. Both require an operator review before sending.
+links from returned content. Both follow the [approval mode](../reference/preferences.md). Strict mode and
+mandatory rules require review before sending.
 
 - [Enable search](#enable-search)
 - [Review a search](#review-a-search)
@@ -26,8 +27,8 @@ A fixed provider never falls back. Endpoints are fixed and redirects disabled.
 ## Review a search
 
 `harmony_websearch` shows the exact trimmed query and possible providers.
-It waits for an explicit decision while the turn remains live and passes the
-reviewed provider IDs to Harmony. If availability changes, Harmony searches
+When a review is required, it waits for an explicit decision while the turn
+remains live. It sends only the provider IDs in the validated request plan. If availability changes, Harmony searches
 only within the reviewed list or fails without sending the query. Older
 Harmony binaries reject this additional field instead of dispatching.
 The network

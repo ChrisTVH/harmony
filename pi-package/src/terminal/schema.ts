@@ -9,6 +9,7 @@ const Review = Type.Object({
 	shell: Shell, ticket: Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-review-[0-9]+$" }),
 	cwd: Type.String(), command: Type.String(), tty: Type.Boolean(),
 	timeout_ms: Type.Integer({ minimum: 1, maximum: 600000 }),
+	review_required: Type.Optional(Type.Boolean()),
 	isolation: Type.Optional(Type.Object({
 		mode: Type.Literal("bubblewrap-v1"),
 		files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 16 }),

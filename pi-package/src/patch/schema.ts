@@ -27,6 +27,7 @@ const Preview = Type.Object({
 	workspace: Type.String({ minLength: 1 }),
 	approval: Type.String({ pattern: "^[0-9a-f]{64}$" }),
 	diffs: Diffs,
+	review_required: Type.Optional(Type.Boolean()),
 }, closed);
 const Applied = Type.Object({ changes: Changes, diffs: Diffs }, closed);
 const Partial = Type.Object({

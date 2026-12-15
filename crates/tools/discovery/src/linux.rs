@@ -117,6 +117,11 @@ impl Workspace {
         self.open_scoped(path, OFlags::RDONLY | OFlags::DIRECTORY)
     }
 
+    pub(crate) fn protected_review(&self, path: &str) -> bool {
+        self.policy.workspace_protected_review("discover", path)
+            || self.policy.workspace_protected_review("read", path)
+    }
+
     pub(crate) fn standing_scope(&self, path: &str) -> Option<serde_json::Value> {
         self.policy.workspace_standing_scope("discover", path)
     }

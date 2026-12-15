@@ -107,8 +107,10 @@ RPC client that obtains real operator consent. A headless client must not
 stand in for the operator. See [permissions](../reference/permissions.md).
 
 The Harmony launcher enables [all Code Mode modes](codemode.md) by default.
-Web, Patch, Terminal and delegation still require the configuration above
-and operator review. Use `HARMONY_CODEMODE=0 pi` to turn Code Mode off.
+Web, Patch, Terminal and delegation still require the configuration above.
+Under the default permissive mode, routine reviews can be skipped for eligible
+effects; managed or otherwise mandatory approvals stay in force. Choose the
+mode and tool exceptions in [preferences](../reference/preferences.md). Use `HARMONY_CODEMODE=0 pi` to turn Code Mode off.
 
 ## Manage Pi MCP servers
 

@@ -55,9 +55,10 @@ pub(super) fn prepare(reviews: &mut ListReviews, params: Option<Value>) -> Resul
         .map_err(|_| stale())?
         .as_nanos();
     let id = format!("{:x}-{now:x}-{}", std::process::id(), reviews.counter);
+    let review_required = workspace.protected_review(&page.path);
     let mut result = json!({"review_id":id,"path":page.path,"workspace":cwd,
-        "after":page.after,"limit":page.limit});
-    if let Some(standing) = workspace.standing_scope(&page.path) {
+        "after":page.after,"limit":page.limit,"review_required":review_required});
+    if !review_required && let Some(standing) = workspace.standing_scope(&page.path) {
         result["standing"] = standing;
     }
     reviews.pending = Some(Pending {

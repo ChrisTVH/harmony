@@ -208,7 +208,7 @@ process.exit(result.exitCode);
 				child.stdin.write(JSON.stringify({ type: "get_state", id: "opened" }) + "\n");
 				for await (const line of lines) {
 					const event = parseRpcEvent(line);
-					assert.notEqual(event?.type, "extension_ui_request");
+					if (event?.type === "extension_ui_request") assert.equal(event.method, "notify");
 					if (event?.type === "response" && event.id === "opened") {
 						assert.equal(phase, 0);
 						child.stdin.write(JSON.stringify({ type: "prompt", message: "Run the continuation fixture." }) + "\n");

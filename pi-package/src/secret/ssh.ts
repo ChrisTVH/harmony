@@ -140,7 +140,9 @@ export async function authenticateSsh(
 		if (first.kind === "host-key") trustHost(approvedPin);
 		const bytes = await enterSecret(ctx, active, {
 			title: "SSH password",
-			lines: [`${target.user}@${target.endpoint}`, "Host key verified · One use · Not saved"],
+			lines: [`${target.user}@${target.endpoint}`, "Host key verified · Password not saved.",
+				retain ? "Authenticate and keep this connection open for later tasks under SSH policy." :
+					"Verify the password only; no command will run."],
 			placeholder: "Type or paste password", submitLabel: "Authenticate",
 			limit: 512,
 		});

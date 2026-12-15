@@ -1,3 +1,4 @@
+import { strictPreferences } from "../../fixtures/preferences.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -82,12 +83,18 @@ for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "sear
 		});
 		try {
 			await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
+			await strictPreferences(home);
 			await writeFile(outbound, "");
 			await writeFile(checks, "");
 			await writeFile(providerProbes, "");
 			// Only inert responses from example.org; the real binary still evaluates permissions.
 			await writeFile(backend, `#!${process.execPath}
 import { appendFileSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+if (process.argv[2] === "--operator-init-preferences" || process.argv[2] === "--operator-preferences") {
+	const tool = spawnSync(${JSON.stringify(harmonyBin)}, process.argv.slice(2), { stdio: "inherit" });
+	process.exit(tool.status ?? 1);
+}
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -173,7 +180,7 @@ process.stdout.write(JSON.stringify({id,status:"ok",result}) + "\\n", () => proc
 					// The raw RPC events (including nested results) never carry the web body.
 					assert.doesNotMatch(line, new RegExp(marker, "u"));
 					const event = parseRpcEvent(line);
-					if (event?.type === "extension_ui_request") {
+					if (event?.type === "extension_ui_request" && event.method !== "notify") {
 						prompts++;
 						assert.ok(event.options && event.id);
 						assert.equal(await readFile(outbound, "utf8"), "");

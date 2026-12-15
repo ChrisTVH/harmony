@@ -6,7 +6,8 @@ import { JsonlSessionClient } from "../transport/session.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination } from "../interaction/delivery.ts";
 import { quotedField } from "../interaction/quote.ts";
 import { stopTurn } from "../interaction/lifecycle.ts";
-import { decideStanding, saveStanding } from "../permissions/operator.ts";
+import { decideStanding, saveStanding, standingEnabled } from "../permissions/operator.ts";
+import { permissive } from "../preferences/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import { ListParameters, parseListing, parseListReview, type ListRequest } from "./schema.ts";
 import { ListInput, scheduleNested, schedulingDetached } from "../codemode/continuations/continuation-task.ts";
@@ -43,9 +44,9 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 	try {
 		const preview = parseListReview(await client.request("fs.list_prepare", input, deadline()), input, realpathSync(ctx.cwd));
 		assertCurrent();
-		const grant = exactGrant(preview.standing, ctx.cwd, "list.page",
+		const grant = preview.review_required === false && standingEnabled(ctx, "remember_directory_listings") ? exactGrant(preview.standing, ctx.cwd, "list.page",
 			[preview.path, preview.after, preview.limit, recipient],
-			JSON.stringify([preview.path, preview.after, preview.limit, recipientLabel(recipient)]));
+			JSON.stringify([preview.path, preview.after, preview.limit, recipientLabel(recipient)])) : undefined;
 		const detail = [
 			"Scope: one page of names and entry types; no recursion or file contents",
 			"Working directory: " + quotedField(preview.workspace),
@@ -55,7 +56,7 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 			"Model: " + quotedField(recipientLabel(recipient)),
 			...(grant ? [grant.label, "Always allows this same page to include future entries."] : []),
 		].join("\n");
-		const choice = await decideStanding(ctx, "Send this directory page to the selected model?", detail, "List this page once", signal, grant);
+		const choice = preview.review_required === false && permissive(ctx, "discovery") ? "once" : await decideStanding(ctx, "Send this directory page to the selected model?", detail, "List this page once", "remember_directory_listings", signal, grant);
 		if (!choice) {
 			stopTurn(ctx);
 			throw new Error("Directory listing declined. No entries were returned.");
@@ -63,7 +64,7 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 		assertCurrent();
 		const result = parseListing(await client.request("fs.list_approve", { review_id: preview.review_id }, deadline()), input);
 		content = [{ type: "text", text: renderDiscovery(result) }];
-		if (choice === "remember") remember = () => saveStanding(ctx, grant);
+		if (choice === "remember") remember = () => saveStanding(ctx, "remember_directory_listings", grant);
 	} finally {
 		await client.close(true);
 	}

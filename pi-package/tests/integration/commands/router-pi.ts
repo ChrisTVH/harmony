@@ -29,7 +29,7 @@ export default function (pi: ExtensionAPI): void {
 			assert.equal(editor.shouldTriggerFileCompletion?.(["/model "], 0, 7), false);
 			const groups = await editor.getSuggestions(["/harmony "], 0, 9, options);
 			assert.ok(groups);
-			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "plan"]);
+			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "preferences", "plan"]);
 			const line = "/harmony plan sh";
 			const actions = await editor.getSuggestions([line], 0, line.length, options);
 			assert.ok(actions?.items[0]);

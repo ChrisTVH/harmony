@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { harnessPreferences } from "../preferences/operator.ts";
 
 const ENTRY = "harmony-instructions-reloaded";
 const Layer = Type.Union([
@@ -41,7 +42,7 @@ export function instructionReloads(pi: ExtensionAPI): (ctx: ExtensionContext, re
 		if (previous?.session !== session) return;
 		const changed = Array.from(new Set([...previous.revisions.keys(), ...revisions.keys()]))
 			.filter(layer => previous.revisions.get(layer) !== revisions.get(layer));
-		if (changed.length) pi.appendEntry(ENTRY, { layers: changed });
+		if (changed.length && harnessPreferences(ctx).announce_instruction_reload) pi.appendEntry(ENTRY, { layers: changed });
 	};
 }
 
@@ -63,6 +64,6 @@ export function skillReloads(pi: ExtensionAPI): (ctx: ExtensionContext, id: stri
 			if (oldest !== undefined) state.skills.delete(oldest);
 		}
 		state.skills.set(id, revision);
-		if (previous !== undefined && previous !== revision) pi.appendEntry(ENTRY, { layers: ["skill"] });
+		if (previous !== undefined && previous !== revision && harnessPreferences(ctx).announce_instruction_reload) pi.appendEntry(ENTRY, { layers: ["skill"] });
 	};
 }

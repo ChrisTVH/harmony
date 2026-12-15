@@ -15,7 +15,7 @@ interface GrantStore {
 	list(): StoredEntry[];
 	revoke(key: string): boolean;
 }
-export type GrantOperation = "question" | "read.text" | "list.page";
+export type GrantOperation = "question" | "read.text" | "list.page" | "external.read";
 const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 function hasCode(error: unknown, code: string): boolean {
 	return typeof error === "object" && error !== null && "code" in error && error.code === code;

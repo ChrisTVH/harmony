@@ -4,8 +4,9 @@ const MAX_LEASES = 8;
 
 /** Holds only private native channel references, never credential bytes. */
 export class ApiKeyLease {
-	private readonly entries = new Map<string, ApiPipe>();
+	private readonly entries = new Map<string, { pipe: ApiPipe; approval?: string }>();
 	private generation = 0;
+	private approvalGeneration = 0;
 	private authority: string | undefined;
 
 	bindAuthority(authority: string): void {
@@ -28,28 +29,46 @@ export class ApiKeyLease {
 		return hadKeys;
 	}
 
+	approvalFence(): () => boolean {
+		const generation = this.approvalGeneration;
+		return () => this.approvalGeneration === generation;
+	}
+
+	forgetApprovals(): boolean {
+		this.approvalGeneration++;
+		let any = false;
+		for (const entry of this.entries.values()) {
+			if (entry.approval !== undefined) { delete entry.approval; any = true; }
+		}
+		return any;
+	}
+
 	private clear(scope: string): boolean {
-		const pipe = this.entries.get(scope);
-		if (!pipe) return false;
+		const entry = this.entries.get(scope);
+		if (!entry) return false;
 		this.entries.delete(scope);
-		pipe.close();
+		entry.pipe.close();
 		return true;
 	}
 
 	get(scope: string): ApiPipe | undefined {
-		const pipe = this.entries.get(scope);
-		if (pipe?.isOpen()) return pipe;
-		if (pipe) this.clear(scope);
+		const entry = this.entries.get(scope);
+		if (entry?.pipe.isOpen()) return entry.pipe;
+		if (entry) this.clear(scope);
 	}
 
-	remember(scope: string, pipe: ApiPipe): boolean {
+	approved(scope: string, digest: string): boolean {
+		return this.get(scope) !== undefined && this.entries.get(scope)?.approval === digest;
+	}
+
+	remember(scope: string, pipe: ApiPipe, approval?: string): boolean {
 		if (!pipe.isOpen()) return false;
 		this.clear(scope);
 		if (this.entries.size >= MAX_LEASES) {
 			const oldest = this.entries.keys().next().value;
 			if (oldest !== undefined) this.clear(oldest);
 		}
-		this.entries.set(scope, pipe);
+		this.entries.set(scope, { pipe, approval });
 		return true;
 	}
 }

@@ -6,6 +6,10 @@ import { AgentId } from "../src/agents/definition.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Transcript } from "../src/interaction/delivery.ts";
 import { quotedField as quote } from "../src/interaction/quote.ts";
 import { reviewPages } from "../src/interaction/review.ts";
+import { decideStanding, saveStanding, standingEnabled, useStanding } from "../src/permissions/operator.ts";
+import { exactGrant } from "../src/permissions/store.ts";
+import { StandingScopeSchema, type GrantEntry } from "../src/permissions/schema.ts";
+import { stopTurn } from "../src/interaction/lifecycle.ts";
 import { checkPolicy, type Action } from "../src/permissions/policy.ts";
 import { launchProfile, primaryScope } from "../src/permissions/primary-context.ts";
 import { loadSkill } from "../src/skills/store.ts";
@@ -20,6 +24,8 @@ const ExternalParams = Type.Object({ path: Type.String({ minLength: 1, maxLength
 const Prepared = Type.Object({
 	root: Type.String({ minLength: 1, maxLength: 2048 }), path: Type.String({ minLength: 1, maxLength: 6145 }),
 	approval: Type.String({ pattern: "^[0-9a-f]{32}$" }),
+	standing: Type.Optional(StandingScopeSchema),
+	root_identity: Type.Optional(Type.String({ pattern: "^[0-9]+:[0-9]+$" })),
 }, { additionalProperties: false });
 const ExternalText = Type.Object({ path: Type.String(), text: Type.String({ maxLength: 8192 }) }, { additionalProperties: false });
 
@@ -118,17 +124,33 @@ export default function (pi: ExtensionAPI): void {
 			const approved = scope(ctx, signal);
 			const client = new JsonlSessionClient(ctx.cwd, {}, "Harmony external read", true);
 			let result: string;
+			let remember: GrantEntry | undefined;
+			let saved: GrantEntry | undefined;
+			const requireSavedGrant = () => {
+				if (saved && (!sameLaunch() || !primary.check(ctx) || !useStanding(ctx, "external_read", saved))) {
+					throw new Error("The saved external read permission changed; request a fresh review.");
+				}
+			};
 			try {
 				const preview = await client.request("external.prepare", params, signal);
 				if (!Value.Check(Prepared, preview) || preview.root !== externalRoot) throw new Error("Invalid external read preview.");
 				approved.current();
-				if (!await reviewPages(ctx, "Read outside this project?", [
+				const grant = preview.root_identity && standingEnabled(ctx, "external_read") ?
+					exactGrant(preview.standing, ctx.cwd, "external.read", [preview.root, preview.root_identity, preview.path, approved.model, rules],
+						JSON.stringify([preview.path, recipientLabel(approved.model)])) : undefined;
+				const choice = await decideStanding(ctx, "Read outside this project?", [
 					"Directory: " + quote(preview.root), "File: " + quote(preview.path),
-					"Recipient: " + quote(recipientLabel(approved.model)), "Read only; at most 8192 UTF-8 bytes. No permission is saved.",
-				].join("\n"), "Read this file once", signal, { action: "external_directory", resources: [preview.root] })) {
+					"Recipient: " + quote(recipientLabel(approved.model)), "Read only; at most 8192 UTF-8 bytes.",
+					grant ? "Saved permission covers this exact file, including later updates. No other path is covered." : "No permission is saved.",
+				].join("\n"), "Read this file once", "external_read", signal, grant);
+				if (!choice || (choice === "saved" && !grant)) {
+					stopTurn(ctx);
 					throw new Error("External read declined.");
 				}
+				if (choice === "remember") remember = grant;
+				if (choice === "saved") saved = grant;
 				approved.current();
+				requireSavedGrant();
 				const text = await client.request("external.read", { ...params, approval: preview.approval }, signal);
 				if (!Value.Check(ExternalText, text) || text.path !== preview.path ||
 					Buffer.byteLength(text.text) > 8192) throw new Error("Invalid external text result.");
@@ -137,7 +159,13 @@ export default function (pi: ExtensionAPI): void {
 				await client.close();
 			}
 			approved.current();
-			return delivery.stage(ctx, EXTERNAL, id, approved.model, [{ type: "text", text: result }]);
+			requireSavedGrant();
+			// Delivery owns the projection fence: appending the receipt advances the original leaf.
+			const content = [{ type: "text" as const, text: result }];
+			const staged = saved ? delivery.stageChecked(ctx, EXTERNAL, id, approved.model, content, async () => requireSavedGrant()) :
+				delivery.stage(ctx, EXTERNAL, id, approved.model, content);
+			if (remember) saveStanding(ctx, "external_read", remember);
+			return staged;
 		},
 	});
 }

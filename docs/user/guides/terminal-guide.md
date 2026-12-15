@@ -1,8 +1,9 @@
 # Run commands in Pi
 
 Enable one Terminal profile in the trusted launcher, then ask Pi to run a
-command. Each start requires approval of the exact command and its output
-recipient. Named Harmony profiles permit only isolated Terminal.
+command. When review is required, it covers the exact command and its output
+recipient. The [approval mode](../reference/preferences.md) can skip routine
+reviews only for eligible isolated commands. Named Harmony profiles permit only isolated Terminal.
 
 - [Choose a profile](#choose-a-profile)
 - [Foreground and background](#foreground-and-background-in-pi)
@@ -42,7 +43,7 @@ There is no host home, network, agent socket, or inherited credential
 environment. No descriptors other than private stdio and the inputs to
 Bubblewrap are passed through. Setup errors never activate trusted mode.
 
-Terminal approvals are still required. This profile is not a CPU or process
+Managed and mandatory reviews are still required. This profile is not a CPU or process
 quota and does not provide a hostile multi-tenant security boundary. It
 does not sandbox the Pi host, Patch, or other tools.
 

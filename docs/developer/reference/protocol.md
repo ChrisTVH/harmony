@@ -276,7 +276,10 @@ precise command grant. API approvals bind the registered profile and the
 exact values and presence of every field except those the operator
 explicitly lists in `sessionVariableFields`. For example, translation text
 can change while the approved target language stays fixed. With no list,
-the entire body stays fixed. The review shows which fields may vary.
+the entire body stays fixed. The review shows which fields may vary. A private
+credential lease does not by itself authorize a different HTTP request. In
+permissive mode the operator can approve the reviewed request scope when
+remembering the credential, without authorizing changes to fixed fields.
 Cross-profile transfers and SSH host-key trust still require
 their own review. Sudo never remembers the password, even if the operator
 remembers approval for the fixed read-only diagnostic.

@@ -18,6 +18,64 @@ type Fixture = {
 
 const fixtures: Fixture[] = [
 	{
+		name: "permissive mode", extension: "preferences/permissive-pi.ts", linux: true,
+		marker: "managed reviews, exact external grants and strict fallback verified",
+		env: cwd => ({
+			HARMONY_READ_ROOT: cwd, HARMONY_EXTERNAL_READ_ROOT: join(cwd, "..", "external"),
+			HARMONY_APPLY_PATCH_ROOT: cwd, HARMONY_APPLY_PATCH_TRUSTED: "1",
+			HARMONY_TERMINAL_ROOT: cwd, HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_FILES: "[]",
+			HARMONY_PERMISSION_RULES: JSON.stringify({
+				profile: "fixture", profiles: { fixture: [
+					{ action: "read", resource: "*", effect: "allow" },
+					{ action: "read", resource: "managed-dir/within.txt", effect: "ask" },
+					{ action: "read", resource: "optional.txt", effect: "ask" },
+					{ action: "discover", resource: "*", effect: "allow" },
+					{ action: "discover", resource: "review-list", effect: "ask" },
+					{ action: "discover", resource: "managed-dir", effect: "ask" },
+					{ action: "patch.apply", resource: "*", effect: "ask" },
+					{ action: "terminal.exec", resource: "*", effect: "ask" },
+					{ action: "terminal.observe", resource: "*", effect: "allow" },
+					{ action: "web.fetch", resource: "*", effect: "ask" },
+					{ action: "external_directory", resource: join(cwd, "..", "external"), effect: "ask" },
+				] },
+				force_ask: [{ action: "read", resource: "managed.txt", effect: "ask" },
+					{ action: "web.fetch", resource: "https://managed.example/", effect: "ask" }],
+				hard_deny: [{ action: "web.fetch", resource: "https://denied.example/", effect: "deny" }],
+				no_save: [{ action: "read", resource: "managed-dir", effect: "deny" }],
+			}),
+		}),
+		async setup(cwd) {
+			const external = join(cwd, "..", "external");
+			await Promise.all([mkdir(external), mkdir(join(cwd, "review-list")), mkdir(join(cwd, "managed-dir"))]);
+			await Promise.all([
+				writeFile(join(cwd, "optional.txt"), "optional fixture"),
+				writeFile(join(cwd, "managed.txt"), "managed fixture"),
+				writeFile(join(cwd, "managed-dir", "within.txt"), "managed shared fixture"),
+				writeFile(join(external, "first.txt"), "first fixture"),
+				writeFile(join(external, "second.txt"), "second fixture"),
+				writeFile(join(external, ".env"), "synthetic fixture"),
+			]);
+		},
+	},
+	{
+		name: "approval preferences", extension: "preferences/approval-pi.ts", linux: true,
+		marker: "grouped settings, tools, harness and strict fallback verified",
+		env: cwd => ({ HARMONY_TERMINAL_ROOT: cwd, HARMONY_TERMINAL_TRUSTED: "1" }),
+		async setup(cwd) {
+			const folder = join(cwd, "..", "home", ".pi", "harmony");
+			await mkdir(folder, { recursive: true });
+			await writeFile(join(folder, "preferences.toml"), [
+				"version = 1", "[approvals.low_risk]", "remember_questions = false",
+				"[approvals.moderate_risk]", "confirm_ssh_listings = true",
+				"[approvals.high_risk]", "remember_http_credentials = false",
+				"[tools.read]", "default_lines = 2",
+				"[tools.terminal]", "foreground_wait_ms = 0",
+				"[harness]", "announce_instruction_reload = false", "announce_terminal_job_start = false",
+			].join("\n"));
+			await writeFile(join(cwd, "sample.txt"), "first\nsecond\nthird\nfourth\n");
+		},
+	},
+	{
 		name: "operator commands", extension: "commands/router-pi.ts",
 		marker: "single operator command and editor completion",
 		env: () => ({ HARMONY_ORCHESTRATION_ENABLED: "1" }),

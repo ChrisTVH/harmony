@@ -1,11 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerInteraction } from "../../../extensions/interaction.ts";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
+import { registerPreferences } from "../../../src/preferences/operator.ts";
 import { registerSecret } from "../../../extensions/secret.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerInteraction(pi);
-	registerHarmonyCommands(pi, registerSecret(pi));
+	const preferences = process.env.HARMONY_FIXTURE_PREFERENCES === "1" ? registerPreferences(pi) : [];
+	registerHarmonyCommands(pi, [...preferences, ...registerSecret(pi)]);
 	pi.on("session_start", (_event, ctx) => { ctx.ui.notify("HARMONY_SECRET_TEST_READY"); });
 	const baseUrl = process.env.HARMONY_FIXTURE_ORIGIN;
 	if (!baseUrl) throw new Error("Missing local fixture origin.");

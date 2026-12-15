@@ -35,7 +35,14 @@ impl ExternalReviews {
         let mut bytes = [0u8; 16];
         SystemRandom::new().fill(&mut bytes).map_err(|_| denied())?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        let preview = json!({ "root": root, "path": file, "approval": token });
+        let mut preview = json!({ "root": root, "path": file, "approval": token });
+        if let Some(standing) = descriptor.standing.as_ref() {
+            preview["standing"] = standing.clone();
+            preview["root_identity"] = json!(format!(
+                "{}:{}",
+                descriptor.root.st_dev, descriptor.root.st_ino
+            ));
+        }
         self.0 = Some(Review {
             token,
             file,
@@ -75,6 +82,7 @@ impl ExternalReviews {
 
 struct Descriptor {
     root: fs::Stat,
+    standing: Option<Value>,
     file: std::os::fd::OwnedFd,
 }
 
@@ -191,6 +199,7 @@ fn resolve(
         read_paths.push(path.to_str().ok_or_else(denied)?);
     }
     policy.reviewed("read", &read_paths)?;
+    let standing = policy.external_standing_scope(project, root_name, &read_paths);
 
     let parent = fs::openat2(
         fs::CWD,
@@ -222,6 +231,7 @@ fn resolve(
         root,
         Descriptor {
             root: root_info,
+            standing,
             file: descriptor,
         },
     ))

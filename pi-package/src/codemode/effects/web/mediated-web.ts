@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import type { ReviewAuthority } from "../../../interaction/review.ts";
-import { checkPolicy } from "../../../permissions/policy.ts";
+import { automaticReview, checkPolicy } from "../../../permissions/policy.ts";
 import { recipientLabel, restrictedDelivery, type Destination } from "../../../interaction/delivery.ts";
 import { WEB_CONTEXT_NOTE } from "../../../web/provenance.ts";
 import { withScriptScope } from "../../authority.ts";
@@ -173,7 +173,14 @@ export async function runMediatedWeb(ctx: ExtensionToolContext, parent: string, 
 		}
 		return prepared;
 	});
-	const choices = await reviewWebBatch(ctx, model, items.map(item => item.plan), signal,
+	const auto = await scoped(async () => {
+		for (const item of items) {
+			const scope = planScope(item.plan);
+			if (!await automaticReview({ cwd: "/", sessionManager: owner }, scope.action, [scope.resource], signal)) return false;
+		}
+		return true;
+	});
+	const choices = auto ? items.map(() => true) : await reviewWebBatch(ctx, model, items.map(item => item.plan), signal,
 		() => { for (const item of items) check(toolName(item.input.kind)); });
 	if (!choices) {
 		stopTurn(ctx);
@@ -191,7 +198,11 @@ export async function runMediatedWeb(ctx: ExtensionToolContext, parent: string, 
 		if (!choices[index]) output.push({ state: "skipped" });
 		else {
 			try {
-				await authorizeResource(toolName(item.input.kind), planScope(item.plan));
+				const scope = planScope(item.plan);
+				await authorizeResource(toolName(item.input.kind), scope);
+				if (auto && !await scoped(() => automaticReview({ cwd: "/", sessionManager: owner }, scope.action, [scope.resource], signal))) {
+					throw new Error("The request now needs operator approval.");
+				}
 				const evidence = await dispatch(item.input, item.plan);
 				output.push({ state: "completed", text: evidence.text });
 			} catch {

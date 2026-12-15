@@ -6,6 +6,7 @@ import { quotedReadField, readWithApproval } from "../src/read/approval.ts";
 import { JsonlSessionClient } from "../src/transport/session.ts";
 import { parseTextPage, type TextPage } from "../src/read/schema.ts";
 import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readAuthority, readDeliveryFence, readDestination, recipientLabel, sameDestination, sanitizeReadError, transientRead } from "../src/read/delivery.ts";
+import { toolPreferences } from "../src/preferences/operator.ts";
 import { registerVisualRead } from "../src/read/visual.ts";
 
 function visible(text: string): string {
@@ -53,13 +54,14 @@ function renderPage(page: TextPage): string {
 const TextParameters = Type.Object({
 	path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path; directories and symlinks are not read." }),
 	offset: Type.Optional(Type.Integer({ minimum: -16777216, maximum: 16777216, description: "One-based line or negative offset from the end; default 1." })),
-	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page; default 2000, also subject to a byte limit." })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page. If omitted, uses the operator preference (baseline 2000). The byte limit also applies." })),
 	line_byte_offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 16777215, description: "Text only: byte index within the positive offset line; follow the returned line continuation." })),
 	page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF page, PPT/PPTX slide, or XLSX sheet number (default 1)." })),
 }, { additionalProperties: false });
 
 async function executeTextRead(id: string, params: Static<typeof TextParameters>, signal: AbortSignal | undefined,
 	ctx: ExtensionContext, allowReview: boolean): Promise<AgentToolResult<unknown>> {
+	const input = { ...params, limit: params.limit ?? toolPreferences(ctx).read.default_lines };
 	const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony read", true);
 	const destination = readDestination(ctx.model);
 	const assertAuthority = readAuthority(ctx);
@@ -75,13 +77,13 @@ async function executeTextRead(id: string, params: Static<typeof TextParameters>
 	};
 	let read;
 	try {
-		read = await readWithApproval(client, { ...params, view: "text" }, ctx, signal,
+		read = await readWithApproval(client, { ...input, view: "text" }, ctx, signal,
 			destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined, allowReview);
 	} finally {
 		await client.close(true);
 	}
 	read.active.throwIfAborted();
-	const result = parseTextPage(read.result, params);
+	const result = parseTextPage(read.result, input);
 	const content = [{ type: "text" as const, text: renderPage(result) }];
 	if (read.kind === "reviewed") {
 		if (!allowReview) throw new Error("Reviewed reads must be top-level calls.");

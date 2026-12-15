@@ -118,34 +118,56 @@ the [isolated profile](../../developer/reference/terminal.md) when the relevant 
 
 ## Action catalogue
 
+Risk groups help operators choose controls. They do not change how rules
+match, the unnamed defaults, or the mandatory approval for any action.
+See [Approval preferences](preferences.md) for options this policy can use.
+
+### Low risk: scoped local state and operator interaction
+
+These actions do not establish authority to reach a new destination or run a command.
+
 | Action | Resource | Unnamed default | What it authorizes or controls |
 | --- | --- | --- | --- |
 | `status` | `backend` | `allow` | Read backend readiness; requires Allow. |
 | `plan.read` | `branch` | `allow` | Read the current Pi branch checklist; requires Allow. |
 | `plan.write` | `branch` | `allow` | Replace the checklist; both plan actions must Allow. |
 | `question` | `operator` | `allow` | Open an operator questionnaire; answers do not grant unrelated permissions. |
-| `secret.probe` | `local-probe` | `ask` | Run the opt-in offline Secret test. Every use requires submission in the local Pi TUI; no real credentials. |
-| `secret.sudo` | `local::process-list` | `deny` | Run the fixed read-only diagnostic on this computer, after an explicit review and private local sudo prompt. |
-| `secret.api` | `target::POST https://endpoint/path` | `deny` | Permit a registered API destination. Pi reviews the request before taking a one-use key in its masked field. |
-| `secret.ssh` | `user@endpoint#fingerprint` | `deny` | Open an SSH connection through Secret. Requires consent in the local Pi TUI. |
-| `secret.ssh.command` | `user@endpoint#fingerprint::command` | `ask` | Authorize commands on the active SSH connection. Initial approval can cover commands and folder listing; later commands use the local rule without re-entering the SSH password. |
-| `skill` | Harmony skill ID | `deny` | Load one local `SKILL.md`; Ask shows the exact instructions before delivery. Does not run scripts or grant any other tool. |
-| `external_directory` | Canonical absolute directory | `deny` | Gate the separately opted-in external text reader. The exact file also needs Read eligibility and operator review. It does not expand ordinary workspace access. |
 | `read` | Workspace path | `allow` | Read text or approve an exact range; ancestor traversal must already be allowed. |
-| `view` | Workspace path | `allow` | Read image data or a rendered PDF page in addition to Read; no saved visual grants. |
 | `discover` | Workspace path | `allow` | List, find or grep within the permitted workspace. Only an exact nonrecursive listing page can be interactively approved; find and grep do not prompt. |
 | `patch.syntax` | `patch` | `allow` | Parse patch text without filesystem access; requires Allow. |
+| `secret.probe` | `local-probe` | `ask` | Run the opt-in offline Secret test. Every use requires submission in the local Pi TUI; no real credentials. |
+
+### Moderate risk: wider reads, inspection and limited operational effects
+
+Scope, recipient and opt-in checks still apply. An authenticated SSH directory listing is a limited operation governed by the high-risk SSH command action.
+
+| Action | Resource | Unnamed default | What it authorizes or controls |
+| --- | --- | --- | --- |
+| `view` | Workspace path | `allow` | Read image data or a rendered PDF page in addition to Read; no saved visual grants. |
+| `skill` | Harmony skill ID | `deny` | Load one local `SKILL.md`; Ask shows the exact instructions before delivery. Does not run scripts or grant any other tool. |
+| `external_directory` | Canonical absolute directory | `deny` | Gate the separately opted-in external text reader. The exact file also needs Read eligibility and operator review. It does not expand ordinary workspace access. |
+| `terminal.observe` | Connection-local terminal session ID | `allow` | Read output and status through the observation path; requires Allow. |
+| `terminal.cancel` | Connection-local terminal session ID | `allow` | Cancel the session; it does not grant access to its output. |
+| `delegate.propose` | Exact project-root-relative proposal paths | `ask` | Allow an inert proposal for those targets, including both move paths and any missing parents that may be created. Requires a profile opt-in and `patch.syntax`. |
+| `delegate.check` | `json.syntax:<project-root-relative path>` | `ask` | Validate an approved indexed JSON snapshot. No text is disclosed unless explicitly approved separately. |
+
+### High risk: writes, remote effects, credentials and delegation
+
+These actions can send data to another recipient, modify files, run commands, or authorize a new external session.
+
+| Action | Resource | Unnamed default | What it authorizes or controls |
+| --- | --- | --- | --- |
 | `patch.apply` | Source and destination paths, including ancestors | `ask` | Review and apply an exact plan in an opted-in workspace; Read policy still applies to existing contents used by the plan. |
 | `terminal.exec` | Exact command text | `ask` | Review and start a local command. A named profile can use only the isolated Terminal mode. |
-| `terminal.observe` | Connection-local terminal session ID | `allow` | Read output and status through the observation path; requires Allow. |
 | `terminal.input` | Connection-local terminal session ID | `ask` | Review input or pipe EOF; the operation also needs observation permission. |
-| `terminal.cancel` | Connection-local terminal session ID | `allow` | Cancel the session; it does not grant access to its output. |
 | `web.search` | Exact trimmed query | `ask` | Approve sending a query to the reviewed provider. |
 | `web.fetch` | Canonical HTTPS URL | `ask` | Approve the exact destination before network access; no saved grants. |
 | `delegate` | Secondary ID | `ask` | Approve a specific read-only job; requires a named primary profile. |
-| `delegate.propose` | Exact project-root-relative proposal paths | `ask` | Allow an inert proposal for those targets, including both move paths and any missing parents that may be created. Requires a profile opt-in and `patch.syntax`. |
 | `delegate.review` | Reviewer secondary ID | `ask` | Review a specific sealed proposal; requires a profile opt-in and explicit approval to disclose it. |
-| `delegate.check` | `json.syntax:<project-root-relative path>` | `ask` | Validate an approved indexed JSON snapshot. No text is disclosed unless explicitly approved separately. |
+| `secret.api` | `target::POST https://endpoint/path` | `deny` | Permit a registered API destination. Pi reviews the request before using the credential bound to the registered profile. A one-shot profile never remembers the value. |
+| `secret.ssh` | `user@endpoint#fingerprint` | `deny` | Open an SSH connection through Secret. Requires consent in the local Pi TUI. |
+| `secret.ssh.command` | `user@endpoint#fingerprint::command` | `ask` | Authorize commands on the active SSH connection. Initial approval can cover commands and folder listing; later commands use the local rule without re-entering the SSH password. |
+| `secret.sudo` | `local::process-list` | `deny` | Run the fixed read-only diagnostic on this computer, after an explicit review and private local sudo prompt. |
 
 Workspace policy resources are relative to the configured project root
 when `HARMONY_READ_ROOT` is set. Tool input paths are still relative to
@@ -179,8 +201,9 @@ separate from the configured project. A named policy, explicit project
 root, `external_directory` eligibility on that directory, and `read`
 eligibility on the absolute file and its directory ancestors up to that
 root are required. Use `harmony_read_external` with a relative path
-inside that separate root. Pi always asks once for the exact file and
-recipient, even if both rules say Allow. Only regular plain UTF-8 text
+inside that separate root. Pi requires approval for the exact file and
+recipient even if both rules say Allow. In permissive mode you can save
+an eligible approval for that exact scope. Only regular plain UTF-8 text
 files up to 8192 bytes are supported; symlinks, hard links, mount
 crossings within the external root, and sensitive paths are refused.
 If the reviewed file changes, the read fails instead of using the

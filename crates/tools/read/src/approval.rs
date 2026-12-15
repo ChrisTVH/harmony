@@ -89,10 +89,13 @@ impl Reader {
             if let Some(detail) = input.detail {
                 result["detail"] = serde_json::json!(detail);
             }
+            let policy = harmony_core::permissions::LocalPolicy::load_workspace(None)?;
+            let review_required = policy.workspace_protected_review("read", &path)
+                || (view == "image" && policy.workspace_protected_review("view", &path));
+            result["review_required"] = serde_json::json!(review_required);
             if view == "text"
-                && let Some(standing) =
-                    harmony_core::permissions::LocalPolicy::load_workspace(None)?
-                        .workspace_standing_scope("read", &path)
+                && !review_required
+                && let Some(standing) = policy.workspace_standing_scope("read", &path)
             {
                 result["standing"] = standing;
             }

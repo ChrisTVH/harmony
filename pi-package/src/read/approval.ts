@@ -8,7 +8,8 @@ import type { JsonlSessionClient } from "../transport/session.ts";
 import { quotedField as quotedReadField } from "../interaction/quote.ts";
 export { quotedReadField };
 import { stopTurn } from "../interaction/lifecycle.ts";
-import { decideStanding, saveStanding } from "../permissions/operator.ts";
+import { decideStanding, saveStanding, standingEnabled } from "../permissions/operator.ts";
+import { permissive } from "../preferences/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import type { Destination } from "../interaction/delivery.ts";
 import { RasterDetail } from "./schema.ts";
@@ -27,6 +28,7 @@ const Review = Type.Object({
 	line_byte_offset: Type.Union([Type.Integer({ minimum: 0, maximum: 16777215 }), Type.Null()]),
 	page: Type.Union([Type.Integer({ minimum: 1, maximum: 1000000 }), Type.Null()]),
 	standing: Type.Optional(StandingScopeSchema),
+	review_required: Type.Optional(Type.Boolean()),
 	detail: Type.Optional(RasterDetail),
 	image_index: Type.Optional(Type.Integer({ minimum: 1, maximum: 128 })),
 	asset_name: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
@@ -71,7 +73,7 @@ export async function readWithApproval(
 	if (!recipient) throw new Error("An approved read requires a verified model recipient.");
 	const preview = parseReadReview(await client.request("read.prepare", input, timedRead(signal)), input, realpathSync(ctx.cwd));
 	recipient?.assertCurrent();
-	const grant = !visual && recipient.destination ? exactGrant(preview.standing, ctx.cwd, "read.text",
+	const grant = preview.review_required === false && !visual && recipient.destination && standingEnabled(ctx, "remember_text_reads") ? exactGrant(preview.standing, ctx.cwd, "read.text",
 		[preview.path, preview.offset, preview.limit, preview.line_byte_offset, preview.page, recipient.destination],
 		JSON.stringify([preview.path, preview.offset, preview.limit, preview.line_byte_offset, preview.page, recipient.label()])) : undefined;
 	const leaf = ctx.sessionManager?.getLeafId();
@@ -88,8 +90,8 @@ export async function readWithApproval(
 			visual ? ["For Office packages, list image indices only."] : []),
 		...(grant ? [grant.label, "Always allows future text in this exact range, even if the file contents change."] : []),
 	].join("\n");
-	const choice = await decideStanding(ctx, visual ? "Show this image to the selected model?" : "Send text from this exact file to the selected model?",
-		shown, visual ? "Show this image once" : "Read this file once", signal, grant);
+	const choice = preview.review_required === false && permissive(ctx, "read") ? "once" : await decideStanding(ctx, visual ? "Show this image to the selected model?" : "Send text from this exact file to the selected model?",
+		shown, visual ? "Show this image once" : "Read this file once", "remember_text_reads", signal, grant);
 	if (!choice) {
 		stopTurn(ctx);
 		throw new Error("File read declined. No content was returned.");
@@ -102,6 +104,6 @@ export async function readWithApproval(
 		signal?.throwIfAborted();
 		ctx.signal?.throwIfAborted();
 		recipient.assertCurrent();
-		if (ctx.sessionManager?.getLeafId() === leaf) saveStanding(ctx, grant);
+		if (ctx.sessionManager?.getLeafId() === leaf) saveStanding(ctx, "remember_text_reads", grant);
 	} : undefined };
 }

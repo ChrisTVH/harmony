@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +10,11 @@ import { fileURLToPath } from "node:url";
 import { httpRegistry } from "./http-fixtures.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
-for (const mode of ["single", "batch", "unconfirmed", "sudo", "approval", "recovery", "one-shot"] as const) {
+for (const mode of ["single", "batch", "unconfirmed", "sudo", "approval", "recovery", "one-shot", "permissive"] as const) {
 const batchMode = mode === "batch" || mode === "unconfirmed";
+const exerciseFixedBody = mode === "approval" || mode === "permissive";
 test.skipIf(!piCli || process.platform !== "linux")(
+	mode === "permissive" ? "Secret permissive reuses credentials and reviews changed fixed fields" :
 	mode === "approval" ? "Secret can reuse approval with new text, but not new settings or after reload" :
 	mode === "one-shot" ? "Secret prompts for each one-shot password while reusing consent" :
 	mode === "recovery" ? "Secret explains rejected sibling calls and reports HTTP 204 without retries" :
@@ -21,6 +23,11 @@ test.skipIf(!piCli || process.platform !== "linux")(
 		batchMode ? "Pi runs a model-drafted Secret batch with ordered output references" : "Pi remembers a key privately across turns and asks again after forgetting it", async () => {
 	assert.ok(piCli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-secret-api-"));
+	if (mode === "permissive") {
+		const settings = join(home, ".pi", "harmony");
+		await mkdir(settings, { recursive: true });
+		await writeFile(join(settings, "preferences.toml"), 'version = 1\n[approvals]\nmode = "permissive"\n');
+	}
 	const sessions = join(home, "sessions");
 	const broker = join(home, "broker.mjs");
 	const wrapper = join(home, "harmony");
@@ -57,7 +64,7 @@ test.skipIf(!piCli || process.platform !== "linux")(
 		'const request = JSON.parse(input.subarray(4, end)); input = input.subarray(end); appendFileSync(audit, "request\\n");',
 		'assert.equal(request.target, ' + JSON.stringify(mode === "one-shot" ? "one-shot-service" : "text-service") + ');',
 		'if (request.body.target_lang === "EN") assert.deepEqual(request.body, {text:["Hola"],target_lang:"EN"});',
-		mode === "approval" ?
+		exerciseFixedBody ?
 			'else assert.ok(["Hello","New text"].includes(request.body.text[0]) && request.body.target_lang === "ES");' :
 			'else assert.deepEqual(request.body, {text:["Hello"],target_lang:"ES"});',
 		mode === "unconfirmed" ? 'if (request.body.target_lang === "EN") process.exit(17);' : '',
@@ -78,19 +85,19 @@ test.skipIf(!piCli || process.platform !== "linux")(
 			const body = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			assert.ok(!body.includes(apiKey), "Credential reached the model.");
 			const step = requests++;
-			assert.ok(step < (mode === "approval" ? 8 : 6));
+			assert.ok(step < (exerciseFixedBody ? 8 : 6));
 			if (mode === "recovery") {
 				if (step === 1) assert.ok(body.includes("use one api-batch") && body.includes("No calls ran."));
 				if (step === 3) assert.ok(body.includes("HTTP 204 (success)") && body.includes("Do not repeat"));
-			} else if (step === 1 || step === 3) assert.ok(body.includes(mode === "sudo" ? "1 0 root Ss init" : mode === "approval" && step === 3 ? "Texto nuevo" : "Hola"));
+			} else if (step === 1 || step === 3) assert.ok(body.includes(mode === "sudo" ? "1 0 root Ss init" : exerciseFixedBody && step === 3 ? "Texto nuevo" : "Hola"));
 			if (batchMode && step === 1) {
 				if (mode === "unconfirmed") {
 					assert.ok(body.includes("step-unconfirmed") && body.includes("may have been sent"));
 				} else assert.ok(body.includes("Hello again"));
 			}
-			if (step === (mode === "approval" ? 7 : 5)) assert.ok(body.includes("No key was sent."));
-			if (mode === "approval" && step === 5) assert.ok(body.includes("No key was requested or sent."));
-			const requestArgs = mode === "approval" && (step === 2 || step === 4) ?
+			if (step === (exerciseFixedBody ? 7 : 5)) assert.ok(body.includes("No key was sent."));
+			if (exerciseFixedBody && step === 5) assert.ok(body.includes("No key was requested or sent."));
+			const requestArgs = exerciseFixedBody && (step === 2 || step === 4) ?
 				{ ...args, apiBody: JSON.stringify({ text: ["New text"], target_lang: step === 2 ? "ES" : "FR" }) } : args;
 			const event = (delta: object, finish_reason: string | null): string => "data: " +
 				JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
@@ -110,7 +117,7 @@ test.skipIf(!piCli || process.platform !== "linux")(
 	const child = Bun.spawn([process.execPath, piCli, "--agent-dir", join(home, "agent"), "--session-dir", sessions,
 		"--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates",
 		"-e", fileURLToPath(new URL("./probe-pi.ts", import.meta.url)), "--provider", "harmony-secret-fixture", "--model", "fixture"], {
-		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color",
+		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color", HARMONY_FIXTURE_PREFERENCES: mode === "permissive" ? "1" : undefined,
 			HARMONY_BIN: wrapper, HARMONY_SECRET_BROKER_SHA256: createHash("sha256").update(await readFile(wrapper)).digest("hex"), HARMONY_SECRET_API: "1", HARMONY_SECRET_HTTP_PROFILES: httpRegistry, HARMONY_SECRET_LOCAL_SUDO: "1", HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:" + addr.port + "/v1",
 			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "secret.api",
 				resource: "text-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.api", resource: "one-shot-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.sudo", resource: "local::process-list", effect: "ask" }] }),
@@ -245,15 +252,16 @@ test.skipIf(!piCli || process.platform !== "linux")(
 		await until("HOLA_DONE_1");
 		await Bun.sleep(200);
 		const second = screen.length;
-		terminal.write(mode === "approval" ? "Translate New text.\r" : "Translate Hello again.\r");
-		if (mode !== "approval") {
+		terminal.write(exerciseFixedBody ? "Translate New text.\r" : "Translate Hello again.\r");
+		if (mode !== "approval" && mode !== "permissive") {
 			await until("Use the key remembered", 8000, second);
 			terminal.write("a");
 		}
 		await until("HOLA_DONE_3");
 		assert.equal(await readFile(audit, "utf8"), "open\nrequest\nrequest\n");
 		assert.ok(!screen.includes("Type or paste API key", second));
-		if (mode === "approval") {
+		if (mode === "permissive") assert.ok(!screen.includes("Send this API request?", second));
+		if (exerciseFixedBody) {
 			assert.ok(!screen.includes("Send this API request?", second));
 			await Bun.sleep(250);
 			const different = screen.length;
@@ -262,6 +270,8 @@ test.skipIf(!piCli || process.platform !== "linux")(
 			await until("Use the key remembered", 8000, different);
 			terminal.write("\x1b");
 			await until("HOLA_DONE_5");
+			assert.equal(await readFile(audit, "utf8"), "open\nrequest\nrequest\n");
+			assert.ok(!screen.includes("Type or paste API key", different));
 		}
 		await Bun.sleep(mode === "approval" ? 600 : 200);
 		const reload = screen.length;
@@ -274,8 +284,8 @@ test.skipIf(!piCli || process.platform !== "linux")(
 		terminal.write("a");
 		await until("Type or paste API key", 8000, third);
 		terminal.write("\x1b");
-		await until(mode === "approval" ? "HOLA_DONE_7" : "HOLA_DONE_5");
-		assert.equal(requests, mode === "approval" ? 8 : 6);
+		await until(exerciseFixedBody ? "HOLA_DONE_7" : "HOLA_DONE_5");
+		assert.equal(requests, exerciseFixedBody ? 8 : 6);
 		assert.ok(!screen.includes(apiKey), "Credential appeared on screen.");
 		const histories = (await readdir(sessions)).filter(file => file.endsWith(".jsonl"));
 		assert.equal(histories.length, 1);

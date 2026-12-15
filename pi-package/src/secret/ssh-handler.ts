@@ -6,6 +6,7 @@ import { result, type SecretResult } from "./outcome.ts";
 import { randomUUID } from "node:crypto";
 import { SSH_DESTINATION, SSH_EXEC, SSH_LIST, SSH_CLOSE, type SecretInput } from "./contract.ts";
 import { brokerTarget } from "./broker.ts";
+import { automaticReview } from "../permissions/policy.ts";
 import { reviewSecret, reviewSecretApproval } from "./review.ts";
 import { authenticateSsh, configuredSsh, sshEndpointKey, sshLabel, sshProposalEnabled, sshTarget, validSshDestination } from "./ssh.ts";
 import { commandLaunch, commandResource, directoryPath, eligibleCommands, grantCurrent, listGrantedDirectories, runGrantedCommand, type SshCommandGrant } from "./session.ts";
@@ -107,7 +108,9 @@ export function sshHandlers(declined: WeakSet<object>, approvals: SecretApproval
 				const display = `${destination.user}@${destination.endpoint}`;
 				const scope = (pin: string): readonly unknown[] => ["ssh-auth", resource(pin), commands ?? [], listDirectories, flexible];
 				const draftScope = scope(known ?? "unverified");
-				const consent = known && approvals.has(ctx, draftScope) ? "once" :
+				const automatic = !commands?.length &&
+					await automaticReview(ctx, "secret.ssh", [resource(known ?? "unverified")], active);
+				const consent = automatic || (known && approvals.has(ctx, draftScope)) ? "once" :
 					await reviewSecretApproval(ctx, keepConnection ? "Authorize this SSH command session?" : "Verify SSH authentication once?", [
 					{ label: "Destination", value: "Remote SSH" },
 					{ label: "Host", value: display },
@@ -119,7 +122,8 @@ export function sshHandlers(declined: WeakSet<object>, approvals: SecretApproval
 				], active, approvals.available(ctx, draftScope));
 				if (consent === "cancel") return active.aborted ? "cancelled" : "declined";
 				if (!await approved(known ?? "unverified", active)) return "cancelled";
-				const authenticated = await authenticateSsh(ctx, destination, known, binary, active, approved,
+				const authenticated = await authenticateSsh(ctx, destination, known, binary, active, async (pin, live) =>
+					await approved(pin, live) && (!automatic || await automaticReview(ctx, "secret.ssh", [resource(pin)], live)),
 					async (pin, live) => {
 						const reviewed = sshTarget(destination, pin);
 						if (!reviewed || sessionPins.has(endpoint)) return false;

@@ -1,10 +1,11 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { API_BODY_BYTES, API_BATCH_BYTES, API_BATCH_STEPS } from "./api-limits.ts";
 import { Value } from "typebox/value";
+import { automaticReview } from "../permissions/policy.ts";
 import { checkPolicy } from "../interaction/lifecycle.ts";
 import { ApiBatch, OutputRef, type Batch, type Step, type Profile } from "./api-batch-schema.ts";
 import { apiBindings, apiResource, matchesField, validBody, type ApiBinding, type ApiScalar } from "./api-target.ts";
-import { apiEnabled, useApi } from "./api.ts";
+import { apiEnabled, hasHttpApproval, httpApprovalScope, useApi } from "./api.ts";
 import type { SecretApprovals } from "./approvals.ts";
 import { reviewSecret } from "./review.ts";
 import type { ApiKeyLease } from "./api-lease.ts";
@@ -82,7 +83,15 @@ export async function runApiBatch(ctx: ExtensionContext, input: unknown, signal:
 		[...new Set(sources.values())].map(source => "\n  Reads " + source.binding.output.name +
 			" from " + source.step.id + " (" + source.profile.id + ")").join("") +
 		"\n  " + JSON.stringify(step.values)).join("\n");
-	if (!await reviewSecret(ctx, "Review Secret batch?", review +
+	const automatic = plan.steps.every(({ profile, binding, step, sources }) => {
+		const profileScope = JSON.stringify(profile);
+		const leaseScope = JSON.stringify([binding, profileScope]);
+		return binding.credentialLifetime !== "one-shot" && sources.size === 0 && validBody(binding, step.values) &&
+			lease.get(leaseScope) !== undefined &&
+			hasHttpApproval(ctx, approvals, lease, leaseScope, httpApprovalScope(binding, step.values, profileScope));
+	}) &&
+		await automaticReview(ctx, "secret.api", resources, signal);
+	if (!automatic && !await reviewSecret(ctx, "Review Secret batch?", review +
 		"\n\nReferences are resolved after earlier steps. Cross-profile transfers need their own review.", signal)) {
 		return { status: "declined", text: "Secret batch declined. No requests were sent." };
 	}
@@ -103,6 +112,7 @@ export async function runApiBatch(ctx: ExtensionContext, input: unknown, signal:
 				profileScope: JSON.stringify(profile),
 				display: "Step " + step.id + " · " + profile.label + (external.length ? "\nTransfers output from " + external.join(", ") : ""),
 				forceReview: external.length > 0,
+				requireAutomatic: automatic,
 			});
 			if (!live()) return batchResult("step-unconfirmed", output, step.id, false);
 			if (reply.status !== "api-ok" || !reply.output) {

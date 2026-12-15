@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { recipientLabel, restrictedDelivery, type Destination } from "../../../interaction/delivery.ts";
 import { quotedField } from "../../../interaction/quote.ts";
+import { permissiveWorkspace } from "../../../preferences/operator.ts";
 import { reviewPages } from "../../../interaction/review.ts";
 import { TerminalClient, WAIT_SLICE_MS } from "../../../terminal/client.ts";
 import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalReview } from "../../../terminal/schema.ts";
@@ -115,7 +116,12 @@ export async function runMediatedTerminal(ctx: ExtensionToolContext, id: string,
 				command, shell: "bash", workdir: ".", tty: false, wait_ms: WAIT_SLICE_MS, timeout_ms: LIFETIME_MS,
 			}, signal, () => check(true)), { cwd: root, command, shell: "bash", tty: false, timeout_ms: LIFETIME_MS, isolatedFiles: files });
 			const ticket = { ticket: preview.ticket };
-			const accepted = await reviewPages(ctx, "Run one isolated Code Mode command?", [
+			const automatic = preview.review_required === false && permissiveWorkspace(ctx, root, "terminal");
+			if (automatic) {
+				const checked = await connection.request("terminal.check_prepared", ticket, signal, () => check(true));
+				if (!Value.Check(TicketChecked, checked) || !permissiveWorkspace(ctx, root, "terminal")) throw new Error("Terminal approval scope changed.");
+			}
+			const accepted = automatic || await reviewPages(ctx, "Run one isolated Code Mode command?", [
 				"Directory: " + quotedField(preview.cwd),
 				"One-time output recipient: " + quotedField(recipientLabel(model)),
 				"Isolation: read-only copies, private temporary storage, no host network or home.",

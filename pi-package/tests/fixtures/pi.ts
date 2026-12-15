@@ -14,7 +14,7 @@ export function toolContext(base: ExtensionContext, overrides: Partial<Extension
 }
 
 export interface FixtureTool {
-	execute(id: string, params: unknown, signal: AbortSignal | undefined, update: undefined,
+	execute(id: string, params: unknown, signal: AbortSignal | undefined, update: ((value: AgentToolResult<unknown>) => void) | undefined,
 		context: ExtensionToolContext): Promise<AgentToolResult<unknown>>;
 	prepareLoadout?: (loadout: ToolLoadout) => ToolLoadoutChanges | undefined;
 }

@@ -19,4 +19,5 @@ file writes, commands and outbound requests have separate approval rules.
 - [Agent files and generation fields](reference/agents.md)
 - [Secondary launcher profiles](reference/secondary-profiles.md)
 - [Policy format and action catalogue](reference/permissions.md)
+- [Approval preferences by risk](reference/preferences.md)
 - [Questions](reference/question.md) and [session plans](reference/plan.md)

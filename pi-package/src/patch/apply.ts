@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { HarmonyError, MutationOutcomeUnknown, request } from "../transport/request.ts";
 import { mediatedPatchReview } from "../codemode/effects/patch/mediated-patch.ts";
+import { permissiveWorkspace } from "../preferences/operator.ts";
 import { reviewPages } from "../interaction/review.ts";
 
 import { parsePatchApplied, parsePatchPreview, type PatchPreview } from "./schema.ts";
@@ -64,7 +65,7 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 	pi.registerTool({
 		name: "harmony_apply_patch",
 		label: "Harmony Apply Patch",
-		description: "Preview an exact patch, ask the operator to approve it, and apply it in the trusted workspace. Add File and Move to can create missing parent directories in the same reviewed plan. Check workspace state before retrying a partial or unknown result.",
+		description: "Preview an exact patch, obtain approval if required, and apply it in the trusted workspace. Add File and Move to can create missing parent directories in the same reviewed plan. Check workspace state before retrying a partial or unknown result.",
 		executionMode: "sequential",
 		renderCall(args, _theme, { argsComplete }) { return previewPatchCall(args, argsComplete); },
 		parameters: input,
@@ -82,9 +83,11 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 				if (failure) return failure;
 				throw error;
 			}
+			let automatic: boolean;
 			try {
 				mediated?.check();
-				if (!await approve(review, ctx, mode, signal, mediated !== undefined)) {
+				automatic = review.review_required === false && permissiveWorkspace(ctx, review.workspace, "patch");
+				if (!automatic && !await approve(review, ctx, mode, signal, mediated !== undefined)) {
 					if (mediated) return mediated.finish("declined");
 					throw new Error("Patch was not approved. No files were changed.");
 				}
@@ -97,9 +100,21 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 			}
 			onUpdate?.({ content: [{ type: "text", text: "Applying the approved plan. Waiting for filesystem confirmation." }],
 				details: { status: "applying" as const } });
-			let result: unknown;
 			try {
 				mediated?.check();
+				assertScope(id);
+				signal?.throwIfAborted();
+				// Saving the Code Mode intent may have yielded to an operator mode change.
+				if (automatic && !permissiveWorkspace(ctx, review.workspace, "patch")) {
+					if (mediated) return mediated.finish("stale");
+					throw new Error("Automatic patch approval changed. Request a fresh review; no files were changed.");
+				}
+			} catch (error) {
+				if (mediated) return mediated.finish("rejected");
+				throw error;
+			}
+			let result: unknown;
+			try {
 				result = await send("apply_patch", ctx.cwd, signal, { id, lifecycle: "mutation", params: { patchText, approval: review.approval } });
 			} catch (error) {
 				if (mediated) {

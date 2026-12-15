@@ -2,13 +2,20 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantEntry } from "./schema.ts";
 import { grantStore } from "./store.ts";
 import type { CommandRoute } from "../commands/router.ts";
+import { approvalPreferences, permissive } from "../preferences/operator.ts";
 import { reviewChoice } from "../interaction/review.ts";
 
 type StandingDecision = "once" | "remember" | "saved";
+type StandingCategory = keyof ReturnType<typeof approvalPreferences>["low_risk"] | "external_read";
+
+export function standingEnabled(ctx: ExtensionContext, category: StandingCategory): boolean {
+	return category === "external_read" ? permissive(ctx, "read") : approvalPreferences(ctx).low_risk[category];
+}
+
 const ALWAYS = "Always allow this exact scope";
 
-export function useStanding(ctx: ExtensionContext, grant?: GrantEntry): boolean {
-	if (!ctx.hasUI || !grant || ctx.signal?.aborted) return false;
+export function useStanding(ctx: ExtensionContext, category: StandingCategory, grant?: GrantEntry): boolean {
+	if (!ctx.hasUI || !standingEnabled(ctx, category) || !grant || ctx.signal?.aborted) return false;
 	try { return grantStore().has(grant.key); }
 	catch {
 		ctx.ui.notify("Saved Harmony permissions unavailable. A fresh approval is required.", "warning");
@@ -16,8 +23,8 @@ export function useStanding(ctx: ExtensionContext, grant?: GrantEntry): boolean 
 	}
 }
 
-export function saveStanding(ctx: ExtensionContext, grant?: GrantEntry): void {
-	if (!ctx.hasUI || !grant || ctx.signal?.aborted) return;
+export function saveStanding(ctx: ExtensionContext, category: StandingCategory, grant?: GrantEntry): void {
+	if (!ctx.hasUI || !standingEnabled(ctx, category) || !grant || ctx.signal?.aborted) return;
 	try {
 		grantStore().save(grant.key, grant.label);
 		ctx.ui.notify("Harmony permission saved. Revoke it with /harmony permissions revoke.", "info");
@@ -27,10 +34,10 @@ export function saveStanding(ctx: ExtensionContext, grant?: GrantEntry): void {
 }
 
 export async function decideStanding(ctx: ExtensionContext, title: string, detail: string, once: string,
-	signal?: AbortSignal, grant?: GrantEntry): Promise<StandingDecision | undefined> {
+	category: StandingCategory, signal?: AbortSignal, grant?: GrantEntry): Promise<StandingDecision | undefined> {
 	if (signal?.aborted || ctx.signal?.aborted) return undefined;
-	if (useStanding(ctx, grant)) return "saved";
-	return await reviewChoice(ctx, title, detail, once, signal, undefined, grant ? ALWAYS : undefined);
+	if (useStanding(ctx, category, grant)) return "saved";
+	return await reviewChoice(ctx, title, detail, once, signal, undefined, grant && standingEnabled(ctx, category) ? ALWAYS : undefined);
 }
 
 function permissionLabels(entries: readonly GrantEntry[]): string[] {

@@ -1,10 +1,21 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import interaction from "../../../extensions/interaction.ts";
 import sources from "../../../extensions/authorized-sources.ts";
+import { grantStore } from "../../../src/permissions/store.ts";
+import { registerPreferences } from "../../../src/preferences/operator.ts";
 
 export default function (pi: ExtensionAPI): void {
 	interaction(pi);
+	registerPreferences(pi);
 	sources(pi);
+	let externalReturns = 0;
+	pi.on("tool_result", event => {
+		if (event.toolName !== "harmony_read_external" || event.input.path !== "note.txt" || event.isError) return;
+		if (++externalReturns !== 3) return;
+		// Synthetic operator revocation before the staged receipt goes to the provider.
+		const store = grantStore();
+		for (const grant of store.list()) store.revoke(grant.key);
+	});
 	pi.registerProvider("authority-fixture", {
 		baseUrl: process.env.HARMONY_FIXTURE_ORIGIN ?? "",
 		apiKey: "fixture",

@@ -18,6 +18,8 @@ Other trusted clients ───────────────────�
 | `crates/cli/` | Build the service, frame requests and responses, dispatch operations, and publish the same operation table as capabilities. |
 | `crates/cli/src/project_scope.rs` | Launcher-selected project scope and delegation attestation, shared by tool dispatch and operator goals. |
 | `crates/core/` | Wire types, structured errors, common workspace restrictions, ordered permission decisions, and trusted launch policy. |
+| `crates/storage/src/preferences/` | Operator TOML schema, private file access, diagnostics, and the tracked first-run template. Independent of SQLite. |
+| `crates/storage/src/database/` | Private SQLite location, connection, and scoped Memory and Knowledge record storage. Independent of the TOML parser. |
 | `crates/generic/` | Reusable infrastructure without policy: bounded I/O, encoding, Linux descriptor reopening, and short-lived subprocess capture. |
 | `crates/tools/<name>/` | One tool family per crate; the request contract, data access and tool behavior stay with the owner. |
 | `pi-package/index.ts` | Package entry point. Composes extensions and registers one operator command. |

@@ -158,7 +158,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi runs the opt-in Harmony 
 				child.stdin.write(JSON.stringify({ type: "prompt", message: "Run the fixture." }) + "\n");
 				for await (const line of lines) {
 					const event = parseRpcEvent(line);
-					assert.notEqual(event?.type, "extension_ui_request");
+					if (event?.type === "extension_ui_request") assert.equal(event.method, "notify");
 					if (event?.type === "agent_settled" && (!job || retrieved || failure)) { settled = true; break; }
 				}
 				if (failure) throw failure;

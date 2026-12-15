@@ -2,19 +2,29 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
-for (const mode of ["ordinary", "initial", "managed"] as const) {
+for (const mode of ["ordinary", "initial", "managed", "review preferences", "permissive"] as const) {
 const initialTask = mode === "initial";
 const managed = mode === "managed";
+const preferences = mode === "review preferences";
+const permissive = mode === "permissive";
 test.skipIf(!piCli || process.platform !== "linux")("SSH retains authentication across turns (" + mode + ")", async () => {
 	assert.ok(piCli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-ssh-commands-"));
+	if (preferences || permissive) {
+		const settings = join(home, ".pi", "harmony");
+		await mkdir(settings, { recursive: true });
+		await writeFile(join(settings, "preferences.toml"), permissive ? 'version = 1\n[approvals]\nmode = "permissive"\n' : [
+			"version = 1", "[approvals]", 'mode = "strict"', "[approvals.moderate_risk]", "confirm_ssh_listings = true",
+			"[approvals.high_risk]", "confirm_ssh_commands = true",
+		].join("\n"));
+	}
 	const helper = join(home, "backend");
 	const engine = join(home, "engine.mjs");
 	const audit = join(home, "audit");
@@ -115,6 +125,7 @@ test.skipIf(!piCli || process.platform !== "linux")("SSH retains authentication 
 		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color",
 			HARMONY_BIN: helper, HARMONY_SECRET_BROKER_SHA256: createHash("sha256").update(await readFile(helper)).digest("hex"), HARMONY_SECRET_SSH: "1", HARMONY_SECRET_SSH_ENDPOINT: "127.0.0.1:2201",
 			HARMONY_SECRET_SSH_USER: "fixture", HARMONY_SECRET_SSH_SHA256: pin,
+			HARMONY_FIXTURE_PREFERENCES: preferences || permissive ? "1" : undefined,
 			HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${addr.port}/v1`,
 			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "secret.ssh", resource: "fixture@127.0.0.1:2201#*", effect: "ask" },
 				{ action: "secret.ssh.command", resource: "fixture@127.0.0.1:2201#*::whoami", effect: "allow" },
@@ -138,11 +149,14 @@ test.skipIf(!piCli || process.platform !== "linux")("SSH retains authentication 
 		await until("HARMONY_SECRET_TEST_READY", 25_000);
 		await Bun.sleep(250);
 		terminal.write(initialTask ? "Connect by SSH and run pwd.\r" : "Connect by SSH.\r");
-		await until("Authorize this SSH command session?");
-		assert.ok(screen.includes("Keep this connection open for later tasks"));
-		if (!initialTask && !managed) await until("This session");
-		terminal.write(initialTask || managed ? "a" : "s");
+		if (!permissive) {
+			await until("Authorize this SSH command session?");
+			assert.ok(screen.includes("Keep this connection open for later tasks"));
+			if (!initialTask && !managed) await until("This session");
+			terminal.write(initialTask || managed ? "a" : "s");
+		}
 		await until("Type or paste password");
+		if (permissive) assert.ok(!screen.includes("Authorize this SSH command session?"));
 		terminal.write("\x1b[200~" + password + "\x1b[201~");
 		await until("•".repeat(password.length));
 		terminal.write("\r");
@@ -152,7 +166,7 @@ test.skipIf(!piCli || process.platform !== "linux")("SSH retains authentication 
 		assert.equal(await readFile(audit, "utf8"), initialAudit);
 		let approvalStart = screen.length;
 		terminal.write("List folders now.\r");
-		if (managed) {
+		if (managed || preferences) {
 			await until("List this directory on the open SSH session?", 8000, approvalStart);
 			assert.equal(await readFile(audit, "utf8"), initialAudit);
 			approvalStart = screen.length;

@@ -26,5 +26,6 @@ pub(crate) struct FileDiff {
 pub struct Preview {
     pub(crate) workspace: String,
     pub(crate) approval: String,
+    pub(crate) review_required: bool,
     pub(crate) diffs: Vec<FileDiff>,
 }

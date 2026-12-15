@@ -20,6 +20,7 @@ const Review = Type.Object({
 	review_id: Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-[0-9]+$" }),
 	path: Path, workspace: Type.String({ minLength: 1 }), limit: Limit, after: Cursor,
 	standing: Type.Optional(StandingScopeSchema),
+	review_required: Type.Optional(Type.Boolean()),
 }, closed);
 const Listing = Type.Object({
 	path: Path, next_after: Cursor, skipped_non_utf8: Count,

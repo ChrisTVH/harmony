@@ -2,7 +2,6 @@ import { JsonlSessionClient } from "../transport/session.ts";
 import { parseTerminalResult, type TerminalResult } from "./schema.ts";
 
 export const MAX_WAIT_MS = 15_000;
-export const FOREGROUND_WAIT_MS = 5_000;
 export const WAIT_SLICE_MS = 750;
 
 export class TerminalClient extends JsonlSessionClient {

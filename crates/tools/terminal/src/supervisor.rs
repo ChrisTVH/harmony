@@ -394,6 +394,10 @@ impl State {
             "timeout_ms": review.timeout.as_millis(),
         });
         if let Some(snapshot) = &review.snapshot {
+            response["review_required"] = json!(
+                harmony_core::permissions::LocalPolicy::load()?
+                    .protected_review("terminal.exec", &[&review.command])
+            );
             response["isolation"] =
                 json!({ "mode": "bubblewrap-v1", "files": snapshot.files().collect::<Vec<_>>() });
         }

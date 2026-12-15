@@ -79,11 +79,13 @@ impl Plan {
         root: &Root,
         workspace: &Path,
         text: &str,
+        review_required: bool,
     ) -> Result<Preview, Error> {
         let mut digest = Context::new(&SHA256);
         field(&mut digest, b"harmony-patch-review-v2");
         field(&mut digest, workspace.as_os_str().as_encoded_bytes());
         field(&mut digest, text.as_bytes());
+        field(&mut digest, &[u8::from(review_required)]);
         field(
             &mut digest,
             &serde_json::to_vec(&root.fingerprint_identity().map_err(fs_error)?)
@@ -215,6 +217,7 @@ impl Plan {
             workspace: workspace.display().to_string(),
             approval,
             diffs,
+            review_required,
         };
         // Size check includes JSON escaping, not just the rendered diff bytes.
         if serde_json::to_vec(&result)

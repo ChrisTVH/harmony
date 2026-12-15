@@ -385,6 +385,15 @@ fn check_permission(params: Option<Value>) -> Result<Value, Error> {
             json!({"effect": effect, "fresh_review": policy.requires_fresh_review(&input.action, &input.resources)}),
         );
     }
+    if matches!(
+        input.action.as_str(),
+        "secret.ssh" | "secret.api" | "web.fetch" | "web.search" | "terminal.input"
+    ) && effect != harmony_core::permissions::Effect::Deny
+    {
+        return Ok(
+            json!({"effect": effect, "fresh_review": policy.protected_review(&input.action, &input.resources)}),
+        );
+    }
     if input.action == "question"
         && input.resources == ["operator"]
         && let Some(standing) = policy.standing_scope("question", "operator")

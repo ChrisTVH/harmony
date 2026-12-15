@@ -3,6 +3,7 @@ import { Value } from "typebox/value";
 import type { CommandRoute } from "../src/commands/router.ts";
 import { SecretApprovals } from "../src/secret/approvals.ts";
 import type { ApiKeyLease } from "../src/secret/api-lease.ts";
+import { observePreferences } from "../src/preferences/operator.ts";
 import { apiEnabled } from "../src/secret/api.ts";
 import { PROBE_DESTINATION, SECRET_TOOL, SecretParameters } from "../src/secret/contract.ts";
 import { handleHttp } from "../src/secret/http-handler.ts";
@@ -20,6 +21,12 @@ export function registerSecret(pi: ExtensionAPI): CommandRoute[] {
 	const apiLeases = new WeakMap<object, ApiKeyLease>();
 	const approvals = new SecretApprovals();
 	const ssh = sshHandlers(declined, approvals);
+	observePreferences(pi, (owner, preferences) => {
+		const high = preferences.high_risk;
+		if (!high.remember_http_credentials) apiLeases.get(owner)?.forget();
+		else if (!high.remember_http_approvals) apiLeases.get(owner)?.forgetApprovals();
+		approvals.revokeDisabled(owner, high);
+	});
 	pi.on("before_agent_start", (_event, ctx) => { declined.delete(ctx.sessionManager); });
 	pi.on("session_shutdown", (_event, ctx) => { apiLeases.get(ctx.sessionManager)?.forget(); approvals.clear(ctx.sessionManager); ssh.shutdown(ctx.sessionManager); });
 	pi.on("session_tree", (_event, ctx) => { apiLeases.get(ctx.sessionManager)?.forget(); approvals.clear(ctx.sessionManager); ssh.close(ctx.sessionManager); });
@@ -53,5 +60,9 @@ export function registerSecret(pi: ExtensionAPI): CommandRoute[] {
 		{ group: "api", action: "forget", description: "Forget the API key remembered for this Pi session.",
 			async run(ctx) { ctx.ui.notify(apiLeases.get(ctx.sessionManager)?.forget() ? "Remembered API key forgotten." : "No API key is remembered."); } },
 		{ group: "secret", action: "forget-approvals", description: "Forget temporary Secret approvals without clearing keys.",
-			async run(ctx) { ctx.ui.notify(approvals.clear(ctx.sessionManager) ? "Temporary Secret approvals cleared." : "No temporary Secret approvals."); } }];
+			async run(ctx) {
+				const leaseApprovals = apiLeases.get(ctx.sessionManager)?.forgetApprovals();
+				const savedApprovals = approvals.clear(ctx.sessionManager);
+				ctx.ui.notify(leaseApprovals || savedApprovals ? "Temporary Secret approvals cleared." : "No temporary Secret approvals.");
+			} }];
 }

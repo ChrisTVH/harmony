@@ -1,0 +1,185 @@
+# Approval preferences
+
+On Linux, starting a Harmony session creates a commented
+`~/.pi/harmony/preferences.toml` if it is missing. Existing files are
+never overwritten. Edit it to control whether Pi offers or reuses certain approvals and where it asks again.
+They are not policy rules. They cannot change a launcher profile, allow a
+denied action, or replace a mandatory approval.
+
+In Pi, use `/harmony preferences show` to see the effective values.
+Use `/harmony preferences reload` after editing the file. The changes
+apply to subsequent requests. Use `/harmony preferences validate` to check the
+file without applying it; diagnostics show the relevant known field or line
+without echoing values. Reload is read-only, and neither
+initialization nor loading opens SQLite.
+
+## File format
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `version` | integer | yes | — | Schema version. Use `1`. |
+
+Without a file, Harmony uses permissive mode. A malformed, unreadable
+or unsupported file switches to strict mode, disables approval and credential reuse
+and requires the extra SSH confirmations until corrected. Pi reports the
+failure without displaying file contents. Preferences are global and
+operator-owned; the file is not read from the project.
+
+## `[approvals]`
+
+`mode = "strict"` keeps the normal approval dialogs.
+`mode = "permissive"` (default) skips routine dialogs in interactive Pi sessions
+for workspace Read and directory listings, workspace Patch, isolated
+Terminal and configured public web operations. Find and Grep still
+only search eligible workspace paths. This does not enable disabled
+tools, expand their filesystem or network scopes, or change limits.
+
+For Secret, the masked credential prompt and first-use SSH host trust
+still require input. An SSH connection without initial commands can
+use the credential dialog as consent to connect. Subsequent commands
+follow the configured SSH policy. HTTP requests can reuse a valid
+credential for the same registered binding without re-entering it. A changed
+fixed request field requires a new approval; only the configured variable fields
+may vary under a saved approval. Consent bundled with remembering a
+credential expires with that credential. New credentials, cross-profile transfers, and local sudo
+keep their reviews.
+
+External reads always require approval for a new exact file and model
+recipient under the launcher-authorized root. In permissive mode Pi
+can save that approval for later sessions or use it once. Changing the
+project, external root identity, profile, policy or model invalidates
+reuse. Manage saved approvals with `/harmony permissions list` and
+`/harmony permissions revoke`. Switching to strict mode suspends
+reuse of those grants without deleting them. External writes and
+unisolated Terminal are not enabled by this setting.
+
+To select strict mode explicitly:
+
+```toml
+version = 1
+
+[approvals]
+mode = "strict"
+```
+
+## Session and project overrides
+
+Use `/harmony preferences mode strict` or `permissive` for the current
+open session only; `inherit` restores the project or global value. The
+command cannot override the safe fallback for an invalid preferences file.
+
+Trusted project overrides live in the same operator-owned global TOML, never
+in the repository. Use `[[projects]]` with the exact canonical project
+root (use `realpath`). Up to 16 distinct existing directories are supported.
+Aliases, missing directories, and non-directory paths trigger the strict safe
+fallback on startup or reload rather than silently using the global mode.
+`/harmony preferences validate` previews the matching project and configured
+mode without applying changes. On a match, a project mode
+replaces the global mode unless the current session has an override.
+Preferences never grant permissions beyond the launcher policy.
+
+```toml
+version = 1
+
+[approvals.review]
+web = true
+
+[[projects]]
+root = "/home/user/work/project"
+mode = "permissive"
+
+[projects.review]
+patch = true
+```
+
+The available keys under `[approvals.review]` and `[projects.review]`
+are `read`, `discovery`, `patch`, `terminal`, `web`, and `secret`.
+A value of `true` keeps that tool family's strict-mode dialogs even in
+permissive mode. It does not turn existing Allow rules into Ask or remove
+eligible saved decisions. A project cannot clear a global exception.
+
+## `[approvals.low_risk]`
+
+Remember choices only for eligible Pi-managed approvals in exact scopes.
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `remember_text_reads` | boolean | no | `true` | Offer and reuse exact workspace text-range approvals. |
+| `remember_directory_listings` | boolean | no | `true` | Offer and reuse approvals for an exact nonrecursive workspace directory page. |
+| `remember_questions` | boolean | no | `true` | Offer and reuse approval to open questionnaires. Answers still require submission. |
+
+Disabling a setting suspends that kind of Pi-managed approval. It does
+not delete persistent grants or change the launcher policy.
+
+## `[approvals.moderate_risk]`
+
+Ask again for an authenticated read-only remote operation.
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `confirm_ssh_listings` | boolean | no | `false` | Require a fresh review for every permitted SSH directory listing. With `false`, initial session consent can cover ordinary listings. |
+
+## `[approvals.high_risk]`
+
+Restrict reuse around credentials or commands.
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `remember_http_approvals` | boolean | no | `true` | Offer and reuse eligible exact Secret HTTP approvals in the current Pi session. |
+| `remember_ssh_approvals` | boolean | no | `true` | Offer and reuse eligible SSH session or exact command approvals. Does not remember the SSH password. |
+| `remember_sudo_approvals` | boolean | no | `true` | Offer and reuse approval for the fixed local process diagnostic. Does not remember the sudo password. |
+| `remember_http_credentials` | boolean | no | `true` | Let the operator opt into temporary retention for eligible profiles. Disabling this revokes remembered HTTP credentials on reload. One-shot profiles never retain them. |
+| `confirm_ssh_commands` | boolean | no | `false` | Require a fresh review for every permitted remote command, including previously approved exact commands. |
+
+## `[tools.read]`
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `default_lines` | integer | no | `2000` | Lines per text page when a read omits `limit`; range 1–2000. An explicit limit wins and the byte cap still applies. |
+
+## `[tools.terminal]`
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `foreground_wait_ms` | integer | no | `5000` | Initial wait before handing a running command to the background; range 0–15000 ms. Explicit `waitMs` or `background` wins. Does not change the command's lifetime. |
+
+## `[harness]`
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `announce_instruction_reload` | boolean | no | `true` | Add a new informational notice when Harmony instructions change. Does not stop reloads, remove existing notices or suppress validation warnings. |
+| `announce_terminal_job_start` | boolean | no | `true` | Show the informational toast when a Terminal job moves to the background. Completion notices, job tracking and the stop command remain available. |
+
+## Mandatory protections
+
+The [risk-grouped policy catalogue](permissions.md#action-catalogue)
+lists all actions and defaults. The following cannot be relaxed here:
+
+- **Low risk:** answers to Questions still require explicit submission.
+- **Moderate risk:** external reads still need their opted-in root and
+  exact file and recipient scope. Visual attachments cannot use saved
+  grants. Secondary snapshots and proposal scopes remain restricted.
+- **High risk:** checks for exact patches, Terminal actions, outbound web
+  requests, cross-recipient delegation and Secret remain in force.
+  Cross-profile Secret transfers, first-use SSH host trust, one-shot
+  credentials and the HTTP credential lifetime retain their protections.
+  Code Mode keeps the rules of each operation it invokes.
+
+Managed `hard_deny`, `force_ask` and `no_save` rules take precedence in
+every category. A preference cannot turn a denied action into an allowed
+one or grant new capabilities.
+
+## Example
+
+Require a fresh review for each SSH listing and decline HTTP credential
+retention, without changing other defaults:
+
+```toml
+version = 1
+
+[approvals.moderate_risk]
+confirm_ssh_listings = true
+
+[approvals.high_risk]
+remember_http_credentials = false
+```

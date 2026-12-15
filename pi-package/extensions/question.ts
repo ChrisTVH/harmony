@@ -3,7 +3,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { policyDecision, interact, stopTurn } from "../src/interaction/lifecycle.ts";
 import { physicalDestination, recipientLabel, sameDestination } from "../src/interaction/delivery.ts";
-import { decideStanding, saveStanding } from "../src/permissions/operator.ts";
+import { decideStanding, saveStanding, standingEnabled } from "../src/permissions/operator.ts";
 import { exactGrant } from "../src/permissions/store.ts";
 import { questions, runForm, validateQuestions, type Answer, type Prompt } from "../src/questions/form.ts";
 
@@ -73,11 +73,11 @@ export function registerQuestion(pi: ExtensionAPI): void {
 			const standing = decision.effect === "ask" ? decision.standing : undefined;
 			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
 			const destination = standing ? physicalDestination(ctx.model) : undefined;
-			const grant = effect === "ask" && destination ? exactGrant(standing, ctx.cwd, "question",
+			const grant = effect === "ask" && destination && standingEnabled(ctx, "remember_questions") ? exactGrant(standing, ctx.cwd, "question",
 				["operator", destination], recipientLabel(destination)) : undefined;
 			const choice = grant && await decideStanding(ctx, "Allow this model to present questionnaires?", [
 				grant.label, "Allows opening questionnaires only. Answers still require an explicit submission.",
-			].join("\n"), "Present this questionnaire once", signal, grant);
+			].join("\n"), "Present this questionnaire once", "remember_questions", signal, grant);
 			if (grant && !choice) {
 				stopTurn(ctx);
 				return response({ status: "cancelled" });
@@ -117,7 +117,7 @@ export function registerQuestion(pi: ExtensionAPI): void {
 				stopTurn(ctx);
 				return response({ status: "cancelled" });
 			}
-			if (choice === "remember" && !signal?.aborted) saveStanding(ctx, grant);
+			if (choice === "remember" && !signal?.aborted) saveStanding(ctx, "remember_questions", grant);
 			return outcome;
 		},
 	});

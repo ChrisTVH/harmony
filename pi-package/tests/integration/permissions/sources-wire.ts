@@ -46,6 +46,8 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		{ name: "harmony_read_external", args: { path: "./denied.txt" }, result: /external_scope/ },
 		{ name: "harmony_read_external", args: { path: "changed.txt" }, result: /external_changed/ },
 		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /APPROVED-EXTERNAL-FIXTURE/ },
+		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /APPROVED-EXTERNAL-FIXTURE/ },
+		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /reviewed source was not retained/ },
 	];
 	let turn = 0;
 	let failure: unknown;
@@ -108,8 +110,11 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 				}
 				if (event?.type === "agent_settled") { finished = true; break; }
 				if (event?.type !== "extension_ui_request" || event.method !== "select" || !event.id) continue;
-				const choice = event.options?.at(-1);
-				assert.ok(choice === "Next page" || choice === "Load skill once" || choice === "Read this file once");
+				const choices = event.options ?? [];
+				const choice = choices.includes("Next page") ? "Next page" :
+					approvals === 4 && choices.includes("Always allow this exact scope") ? "Always allow this exact scope" :
+					choices.find(label => label === "Read this file once" || label === "Load skill once");
+				assert.ok(choice === "Next page" || choice === "Load skill once" || choice === "Read this file once" || choice === "Always allow this exact scope");
 				if (choice !== "Next page") {
 					approvals++;
 					if (approvals === 3) await writeFile(join(skillDir, "SKILL.md"), changedSkill);

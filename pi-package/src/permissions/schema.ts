@@ -12,7 +12,7 @@ export const EntrySchema = Type.Object({
 	label: Type.String({ minLength: 1 }),
 }, closed);
 const Decision = Type.Union([
-	Type.Object({ effect: Type.Literal("allow") }, closed),
+	Type.Object({ effect: Type.Literal("allow"), fresh_review: Type.Optional(Type.Boolean()) }, closed),
 	Type.Object({ effect: Type.Literal("deny") }, closed),
 	Type.Object({ effect: Type.Literal("ask"), standing: Type.Optional(StandingScopeSchema), fresh_review: Type.Optional(Type.Boolean()) }, closed),
 ]);

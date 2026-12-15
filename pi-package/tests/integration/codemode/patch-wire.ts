@@ -1,3 +1,4 @@
+import { strictPreferences } from "../../fixtures/preferences.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -62,6 +63,7 @@ for (const variant of ["disabled", "denied", "cancel", "stale", "apply", "status
 		});
 		try {
 			await Promise.all([mkdir(cwd), mkdir(home), mkdir(sessions, { mode: 0o700 })]);
+			await strictPreferences(home);
 			await writeFile(file, untouched);
 			await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 			const address = server.address();

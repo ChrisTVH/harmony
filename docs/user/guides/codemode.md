@@ -15,7 +15,9 @@ package without the launcher, set the flags shown in this guide explicitly.
 
 The launcher does not configure Web providers, a trusted Patch root, an isolated
 Terminal profile, or secondary models for you. Each mediated effect still
-requires the existing tool configuration, current policy and operator review.
+requires the existing tool configuration and current policy. Eligible Web,
+Patch and isolated Terminal effects follow the selected [approval mode](../reference/preferences.md),
+while mandatory reviews and delegation still require operator consent.
 Saved approvals do not carry into Code Mode.
 
 `api(name)` and `describeTool(name)` return signature text, not evidence.

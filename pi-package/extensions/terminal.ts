@@ -5,8 +5,10 @@ import { Type, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 
 import { request } from "../src/transport/request.ts";
+import { automaticReview } from "../src/permissions/policy.ts";
 import { reviewPages, type ReviewAuthority } from "../src/interaction/review.ts";
-import { FOREGROUND_WAIT_MS, MAX_WAIT_MS, TerminalClient, WAIT_SLICE_MS } from "../src/terminal/client.ts";
+import { MAX_WAIT_MS, TerminalClient, WAIT_SLICE_MS } from "../src/terminal/client.ts";
+import { harnessPreferences, permissiveWorkspace, toolPreferences } from "../src/preferences/operator.ts";
 import { registerTerminalNotices, TerminalJobs } from "../src/terminal/jobs.ts";
 
 import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalJobs, supportsTerminalReview, type TerminalResult } from "../src/terminal/schema.ts";
@@ -37,7 +39,7 @@ function contained(root: string, cwd: string): boolean {
 	return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
 }
 
-const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_WAIT_MS, description: "Milliseconds to wait for output or exit (default: 5000 at start, 100 for input; input, EOF and cancel use at most 750)." }));
+const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_WAIT_MS, description: "Milliseconds to wait for output or exit (default at start comes from operator preferences (baseline 5000); default for input is 100, with at most 750 for input, EOF or cancel)." }));
 
 export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
@@ -201,7 +203,7 @@ export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 			const monitor = jobs ??= new TerminalJobs(connection, pi, () => ++nextJob, () => activeRequests === 0,
 				() => process.env.HARMONY_PERMISSION_RULES === policy,
 				() => client === connection && scopeEpoch === epoch ? retire(ctx, false) : Promise.resolve());
-			const waitMs = params.background ? 0 : params.waitMs ?? FOREGROUND_WAIT_MS;
+			const waitMs = params.background ? 0 : params.waitMs ?? toolPreferences(ctx).terminal.foreground_wait_ms;
 			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
 				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
 				wait_ms: Math.min(waitMs, WAIT_SLICE_MS), timeout_ms: params.timeoutMs,
@@ -214,7 +216,11 @@ export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 				assertPolicy();
 			} : { action: "terminal.exec", resources: [preview.command] };
 			try {
-				await ask(ctx, "Allow this local command?", [
+				if (preview.isolation && preview.review_required === false && permissiveWorkspace(ctx, root, "terminal")) {
+					if (typeof authority !== "function") throw new Error("Terminal isolation could not be verified.");
+					await authority(signal ?? ctx.signal ?? AbortSignal.timeout(5000));
+					if (!permissiveWorkspace(ctx, root, "terminal")) throw new Error("Terminal approval mode changed. Request the command again.");
+				} else await ask(ctx, "Allow this local command?", [
 					`Directory: ${quoted(preview.cwd)}`,
 					`Output recipient: ${quoted(recipientLabel(destination))}`,
 					...(preview.isolation ? [
@@ -239,7 +245,7 @@ export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 					process.env.HARMONY_PERMISSION_RULES === policy;
 				const announce = (result: TerminalResult): number | undefined => {
 					const job = monitor.track(result, ctx, preview.timeout_ms, authorized);
-					if (job !== undefined) ctx.ui.notify(`Harmony Terminal #${job} is running. Stop: /harmony terminal stop ${job}`, "info");
+					if (job !== undefined && harnessPreferences(ctx).announce_terminal_job_start) ctx.ui.notify(`Harmony Terminal #${job} is running. Stop: /harmony terminal stop ${job}`, "info");
 					return job;
 				};
 				let result = started;
@@ -289,7 +295,8 @@ export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
 			bytes(chars, 4096, "chars");
 			if (chars && params.action && params.action !== "send") throw new Error("Input cannot be combined with EOF or cancel.");
 			if (signal?.aborted) throw new DOMException("Terminal input cancelled.", "AbortError");
-			if (chars || params.action === "eof") {
+			if ((chars || params.action === "eof") && !(files !== undefined && permissiveWorkspace(ctx, root, "terminal") &&
+				await automaticReview(ctx, "terminal.input", [params.sessionId], signal))) {
 				await ask(ctx, "Allow this terminal input?", `Session: ${quoted(params.sessionId)}\n${chars ? quoted(chars) : "Close stdin (EOF)"}`, { action: "terminal.input", resources: [params.sessionId] }, signal);
 			}
 			assertPolicy();

@@ -1,3 +1,4 @@
+import { strictPreferences } from "../../fixtures/preferences.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -59,6 +60,7 @@ for (const variant of ["disabled", "trusted", "denied", "cancel", "withheld", "t
 		});
 		try {
 			await Promise.all([mkdir(cwd), mkdir(home), mkdir(sessions)]);
+			await strictPreferences(home);
 			await writeFile(join(cwd, "approved.txt"), secret);
 			await writeFile(join(cwd, "not-selected.txt"), "not exposed");
 			await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
@@ -91,7 +93,7 @@ for (const variant of ["disabled", "trusted", "denied", "cancel", "withheld", "t
 				for await (const line of lines) {
 					assert.doesNotMatch(line, new RegExp(secret, "u"));
 					const event = parseRpcEvent(line);
-					if (event?.type === "extension_ui_request") {
+					if (event?.type === "extension_ui_request" && event.method !== "notify") {
 						pages++;
 						assert.ok(event.options && event.id);
 						const value = variant === "cancel" ? "Cancel" : event.options.at(-1);

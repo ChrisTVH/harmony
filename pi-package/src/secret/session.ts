@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { approvalPreferences } from "../preferences/operator.ts";
 import { sameDestination, type Destination } from "../interaction/delivery.ts";
 import { interact, policyDecision } from "../interaction/lifecycle.ts";
 import { reviewScopedSecret, type SecretApprovals } from "./approvals.ts";
@@ -80,6 +81,7 @@ export async function runGrantedCommand(ctx: ExtensionContext, grant: SshCommand
 		operations: index >= 0 ? [command] : ["operation:session-commands", command],
 		ordinaryReview: index < 0 ? command : undefined,
 		title: "Run this command on the open SSH session?",
+		confirm: () => approvalPreferences(ctx).high_risk.confirm_ssh_commands,
 		target: command,
 		run: active => index >= 0 ? grant.pipe.run(index, active) : grant.pipe.execute(command, active),
 	}, approvals, signal);
@@ -91,6 +93,7 @@ export async function listGrantedDirectories(ctx: ExtensionContext, grant: SshCo
 	return runAuthorized(ctx, grant, {
 		operations: ["operation:list-directories", "operation:list-directories:" + path],
 		title: "List this directory on the open SSH session?",
+		confirm: () => approvalPreferences(ctx).moderate_risk.confirm_ssh_listings,
 		target: path,
 		run: active => grant.pipe.list(path, active),
 	}, approvals, signal);
@@ -99,6 +102,7 @@ export async function listGrantedDirectories(ctx: ExtensionContext, grant: SshCo
 interface SshOperation {
 	operations: string[];
 	ordinaryReview?: string;
+	confirm: () => boolean;
 	title: string;
 	target: string;
 	run: (signal: AbortSignal) => ReturnType<CommandPipe["run"]>;
@@ -113,7 +117,7 @@ async function runAuthorized(ctx: ExtensionContext, grant: SshCommandGrant, oper
 		if (!current()) return blocked;
 		const decision = await policyDecision(ctx, "secret.ssh.command", resources, active);
 		if (decision.effect === "deny" || !current()) return blocked;
-		const mandatory = decision.effect === "ask" && decision.fresh_review !== false;
+		const mandatory = (decision.effect === "ask" && decision.fresh_review !== false) || operation.confirm();
 		const ordinary = operation.ordinaryReview === undefined || mandatory ? undefined :
 			await policyDecision(ctx, "secret.ssh.command", [commandResource(grant.resource, operation.ordinaryReview)], active);
 		if (ordinary?.effect === "deny" || !current()) return blocked;
@@ -122,7 +126,7 @@ async function runAuthorized(ctx: ExtensionContext, grant: SshCommandGrant, oper
 			["ssh-operation", grant.resource, operation.operations], mandatory)) return blocked;
 		if (!current()) return blocked;
 		const verified = await policyDecision(ctx, "secret.ssh.command", resources, active);
-		if (verified.effect === "deny" || (verified.effect === "ask" && verified.fresh_review !== false && !mandatory) ||
+		if (verified.effect === "deny" || ((verified.effect === "ask" && verified.fresh_review !== false || operation.confirm()) && !mandatory) ||
 			!current()) return blocked;
 		const outcome = await operation.run(active);
 		if (outcome.status === "unknown") return { status: "command-unknown", text: "SSH connection closed or command outcome is unknown. Do not retry automatically." };
