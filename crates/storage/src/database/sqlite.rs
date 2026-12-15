@@ -12,8 +12,8 @@ enum Stmt {}
 const OK: c_int = 0;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
+const OPEN_READONLY: c_int = 0x0000_0001;
 const OPEN_READWRITE: c_int = 0x0000_0002;
-const OPEN_CREATE: c_int = 0x0000_0004;
 const OPEN_NOFOLLOW: c_int = 0x0100_0000;
 
 #[link(name = "libsqlite3.so.0", kind = "dylib", modifiers = "+verbatim")]
@@ -58,20 +58,22 @@ pub(super) struct Connection(NonNull<Db>);
 
 impl Connection {
     pub(super) fn open(filename: &CStr) -> Result<Self> {
+        Self::open_with(filename, OPEN_READWRITE)
+    }
+
+    pub(super) fn read_only(filename: &CStr) -> Result<Self> {
+        Self::open_with(filename, OPEN_READONLY)
+    }
+
+    fn open_with(filename: &CStr, mode: c_int) -> Result<Self> {
         // SAFETY: the version query has no arguments and does not require an open database.
         if unsafe { sqlite3_libversion_number() } < 3_037_000 {
             return Err(Error::UnsupportedSqlite);
         }
         let mut db = null_mut();
         // SAFETY: filename is NUL-terminated; db is an output pointer. NULL selects the default VFS.
-        let code = unsafe {
-            sqlite3_open_v2(
-                filename.as_ptr(),
-                &mut db,
-                OPEN_READWRITE | OPEN_CREATE | OPEN_NOFOLLOW,
-                null(),
-            )
-        };
+        let code =
+            unsafe { sqlite3_open_v2(filename.as_ptr(), &mut db, mode | OPEN_NOFOLLOW, null()) };
         if code != OK {
             if !db.is_null() {
                 // SAFETY: SQLite returns a closable handle even for some failed opens.
@@ -136,7 +138,15 @@ impl Connection {
     }
 
     pub(super) fn transaction<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.execute(c"BEGIN IMMEDIATE")?;
+        self.in_transaction(c"BEGIN IMMEDIATE", run)
+    }
+
+    pub(super) fn read_transaction<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.in_transaction(c"BEGIN", run)
+    }
+
+    fn in_transaction<T>(&self, begin: &CStr, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.execute(begin)?;
         let mut transaction = Transaction {
             connection: self,
             committed: false,

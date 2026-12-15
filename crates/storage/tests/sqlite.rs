@@ -220,3 +220,42 @@ archive = true
         .unwrap();
     assert_eq!(fs::read(paths.preferences_toml()).unwrap(), example);
 }
+
+#[test]
+fn opening_existing_never_initializes_and_read_only_does_not_reserve_a_writer() {
+    let home = Home::new();
+    let path = home.path();
+    assert!(Storage::open_existing(path, true).unwrap().is_none());
+    assert!(Storage::open_existing(path, false).unwrap().is_none());
+    assert!(!path.join("storage").exists());
+
+    let writer = Storage::open(path).unwrap();
+    let key = Key::parse("fixture").unwrap();
+    let revision = writer.memory().put(&key, "committed", None).unwrap();
+    writer
+        .memory()
+        .atomic(|| {
+            writer.memory().put(&key, "uncommitted", Some(&revision))?;
+            let reader = Storage::open_existing(path, true)?.unwrap();
+            assert_eq!(reader.memory().get(&key)?.unwrap().value, "committed");
+            assert!(
+                reader
+                    .memory()
+                    .put(&Key::parse("no-write")?, "fixture", None)
+                    .is_err()
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        writer.memory().get(&key).unwrap().unwrap().value,
+        "uncommitted"
+    );
+    assert!(
+        writer
+            .memory()
+            .get(&Key::parse("no-write").unwrap())
+            .unwrap()
+            .is_none()
+    );
+}

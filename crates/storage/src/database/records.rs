@@ -77,14 +77,15 @@ pub struct IndexEntry {
     pub revision: Revision,
 }
 
-/// Owns one local SQLite connection. Neither construction nor writes are exposed to Pi in this stage.
+/// Owns one local SQLite connection. Operator subsystems enforce domain policy
+/// before reading or writing records; the workspace protocol does not expose it.
 pub struct Storage(Connection);
 
 impl Storage {
     /// Open a private database below an existing, trusted Harmony home.
     pub fn open(harmony_home: &Path) -> Result<Self> {
         let paths = StoragePaths::resolve(harmony_home)?;
-        let filename = location::database(&paths)?;
+        let filename = location::database(&paths, true)?;
         let connection = Connection::open(&filename)?;
         connection.execute(c"PRAGMA trusted_schema = OFF")?;
         connection.transaction(|| {
@@ -102,6 +103,37 @@ impl Storage {
         })?;
         connection.execute(c"PRAGMA secure_delete = ON")?;
         Ok(Self(connection))
+    }
+
+    /// Open an existing database without creating it, acquiring a writer reservation,
+    /// or migrating an uninitialized schema. No database means `None`.
+    pub fn open_existing(harmony_home: &Path, read_only: bool) -> Result<Option<Self>> {
+        let paths = StoragePaths::resolve(harmony_home)?;
+        let filename = match location::database(&paths, false) {
+            Ok(filename) => filename,
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let connection = if read_only {
+            Connection::read_only(&filename)?
+        } else {
+            Connection::open(&filename)?
+        };
+        connection.execute(c"PRAGMA trusted_schema = OFF")?;
+        connection.read_transaction(|| {
+            if connection.number(c"PRAGMA application_id")? != APPLICATION_ID
+                || connection.number(c"PRAGMA user_version")? != SCHEMA_VERSION
+            {
+                return Err(Error::InvalidDatabase);
+            }
+            validate_schema(&connection)
+        })?;
+        if !read_only {
+            connection.execute(c"PRAGMA secure_delete = ON")?;
+        }
+        Ok(Some(Self(connection)))
     }
 
     pub fn memory(&self) -> Records<'_> {
@@ -224,6 +256,16 @@ impl Records<'_> {
         }
     }
 
+    /// Keep related scoped record changes atomic. A returned error rolls back all writes.
+    pub fn atomic<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.connection.transaction(run)
+    }
+
+    /// Read related records from a single consistent snapshot without reserving a writer lock.
+    pub fn snapshot<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.connection.read_transaction(run)
+    }
+
     pub fn remove(&self, key: &Key, expected: &Revision) -> Result<()> {
         let params = [
             Param::Text(self.domain),
@@ -262,7 +304,7 @@ mod tests {
         let home = support::Home::new();
         drop(Storage::open(home.path()).unwrap());
         let paths = StoragePaths::resolve(home.path()).unwrap();
-        let filename = location::database(&paths).unwrap();
+        let filename = location::database(&paths, false).unwrap();
         let db = Connection::open(&filename).unwrap();
         db.execute(c"CREATE TABLE obsolete (value TEXT)").unwrap();
         drop(db);
