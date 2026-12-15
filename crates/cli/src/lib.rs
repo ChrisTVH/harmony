@@ -3,6 +3,7 @@
 #[cfg(target_os = "linux")]
 mod goals;
 mod jsonl;
+mod project_scope;
 mod router;
 
 use std::io::{self, BufRead, Write};

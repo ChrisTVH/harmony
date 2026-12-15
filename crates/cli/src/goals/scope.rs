@@ -13,7 +13,7 @@ fn unavailable() -> Error {
 pub(super) fn current() -> Result<Scope, Error> {
     let policy = LocalPolicy::load()?;
     let profile = policy.profile_name().ok_or_else(unavailable)?;
-    let (root, cwd) = crate::router::project_read_scope().ok_or_else(unavailable)?;
+    let (root, cwd) = crate::project_scope::project_read_scope().ok_or_else(unavailable)?;
     let scope = |path: &Path| -> Option<(u64, u64, u64, u32)> {
         let metadata = path.metadata().ok()?;
         if !metadata.is_dir() {
