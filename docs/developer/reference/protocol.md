@@ -69,3 +69,201 @@ policy check, text-read preparation or directory-list preparation. Its
 `project` and `profile` identify the trusted launcher scope. This is
 eligibility metadata, not an approval or a new route. Clients must still
 authorize the exact operation and preserve any reviewed-delivery rules.
+
+## Offline Secret probe
+
+The Linux Pi TUI pilot is off by default. Start it with an absolute
+`HARMONY_BIN` and `HARMONY_SECRET_PROBE=1`. If a named profile is active it
+must permit `secret.probe` for `local-probe`; every call still requires
+the operator to submit in the focused dialog. The only public test value is
+`harmony-fixture-v1`. Do not enter real credentials.
+
+The dialog sends one bounded value to a dedicated invocation of
+`--operator-secret-probe` over stdin, not to the JSONL tool router. The child
+has an empty environment and returns a fixed response. Pi returns only a
+status and an opaque receipt ID on success. The probe has no real credential
+consumer, storage, retrieval, or network. It is unavailable in Code Mode,
+secondary profiles, RPC, print, and JSON. The host, terminal and installed
+extensions must be trusted.
+
+## SSH password authentication
+
+The Linux TUI pilot uses the installed `libssh2.so.1` if available.
+Enable it per launch with `HARMONY_SECRET_SSH=1`, an absolute
+`HARMONY_BIN`, and these operator-supplied values:
+
+| Setting | Value |
+| --- | --- |
+| `HARMONY_SECRET_SSH_ENDPOINT` | Literal IP and port, e.g. `192.0.2.10:22` or `[2001:db8::10]:22`. |
+| `HARMONY_SECRET_SSH_USER` | Login name, 1–64 ASCII letters, digits, dots, hyphens or underscores. |
+| `HARMONY_SECRET_SSH_SHA256` | Full, lowercase hexadecimal SHA-256 fingerprint of the trusted server public host key. |
+
+Under `HARMONY_PERMISSION_RULES`, allow or ask for `secret.ssh` with the
+exact resource `user@endpoint#fingerprint`. The default is deny. Supply
+the pin from a trusted operator source, not by trusting the first key
+advertised by the network. The model can select `ssh-auth` but cannot
+supply the host, login, fingerprint, password or command.
+
+Pi confirms the exact destination before starting an SSH handshake. The
+dedicated child returns `ready` only after verifying the configured
+fingerprint on that connection. Then Pi opens a hidden field and rechecks
+authority before sending the password through the child's private stdin.
+The native client makes one password-authentication attempt. On approval,
+the ordinary `ssh-auth` flow leaves that connection available for commands
+if the launch policy and the initial dialog allow them. If the policy
+denies command access, authentication alone opens no command channel.
+Closing the prompt or revoking authority before submission withholds the
+password.
+Cancellation after submission cannot recall authentication already sent.
+Dismissing a dialog before submitting a password returns a status-only
+receipt to the current model. Secret refuses another prompt in that turn.
+An interrupted or changed session does not start a new turn to deliver a
+receipt.
+No password file, environment value, or model argument is used.
+
+For a disposable operator session, the separate
+`HARMONY_SECRET_SSH_PROPOSED=1` opt-in allows the model to propose only a
+login and literal endpoint from the conversation. This applies only if no
+fixed target is configured. Before dialing an unknown host, Pi checks the
+`user@endpoint#unverified` resource and obtains explicit consent. The child
+presents the public fingerprint from the actual SSH handshake and waits.
+Pi separately checks the exact fingerprint resource and shows the key to
+the operator for explicit acceptance. First-use acceptance trusts the
+key presented by the endpoint; it does not independently establish its
+identity. The child matches the approved fingerprint to the same live
+connection before reading any password.
+
+Accepted fingerprints are kept per endpoint in memory for this Pi session
+only; closing or reloading Pi drops them. Harmony neither writes to nor
+reads OpenSSH's `known_hosts` in this pilot. A changed key for an already
+accepted endpoint is blocked without a password prompt. A fixed operator
+pin always takes precedence. The pilot never stores the password.
+
+
+Authentication opens the session without running a command. The initial
+review can also cover up to eight exact commands for work already requested.
+A later turn reuses the live connection, not the password. Use
+`ssh-list-directories` for a listing starting at the SSH login directory.
+Use `ssh-exec` for other tasks; a local `allow` rule can cover a new command,
+`ask` reviews its exact text, and `deny` blocks it. The resource is
+`user@endpoint#fingerprint::command`. An optional
+`HARMONY_SECRET_SSH_COMMANDS` ceiling restricts the session to that list
+and disables the additional session operations. The initial session
+permissions use `operation:session-commands` and
+`operation:list-directories`; per-path denials still apply.
+Each remote channel has closed stdin, bounded output, and a deadline.
+For already configured sudo privileges, use noninteractive `sudo -n`;
+no SSH password is cached or reused for sudo authentication.
+The connection closes after 30 minutes of inactivity or when its session,
+branch, selected model, or authority changes. Close it from Pi with
+`/harmony ssh close`; there is no automatic reconnection.
+Remote output is treated as untrusted data and can appear in the Pi history
+as an ordinary tool result. Closing the transport cannot undo an already
+issued remote command.
+
+
+### Trusted credential broker
+
+SSH and API consumers require the SHA-256 digest of the trusted executable
+in `HARMONY_SECRET_BROKER_SHA256`, supplied by the operator's launcher,
+not the workspace or the model. The Linux runner uses the system Python
+bootstrap to verify the bytes, seal the verified image and execute that same
+image. Replacing the path after verification does not replace the process
+receiving the credential. Secret checks capabilities and permissions
+through the same verified runner; the policy check only inherits the
+resolved rules, not the launch environment or credentials. Secret refuses Pi's built-in Bash and Harmony's
+trusted, unisolated terminal. This is not isolation from an independently
+compromised operating-system account.
+
+Reviews in Pi are paginated to the current terminal dimensions. Enter
+advances, Escape cancels and a separate explicit approval is available only
+after displaying the last page. Validation failures and unconfirmed
+requests do not trigger automatic retries.
+
+
+### Secret: registered HTTP operations
+
+Set HARMONY_SECRET_API=1 and pass HARMONY_SECRET_HTTP_PROFILES as JSON
+from the operator-owned launcher. The runtime has no built-in providers.
+Each profile specifies one exact HTTPS endpoint, HTTP method, a supported
+authentication header and optional prefix, declared public input fields,
+and one named response projection. Supply a matching secret.api rule for
+the resource composed of profile ID, method and URL. A profile carries
+no credential value. The model can discover permitted schemas through
+api-catalog, send data to a profile through api-request, or use api-batch
+to reference published values from prior steps. It cannot supply an
+endpoint or an authentication header.
+
+The following is an example profile, not a built-in provider:
+
+~~~json
+[
+  {
+    "id":"text-service",
+    "label":"Translation service",
+    "operation":"translate",
+    "url":"https://translate.example.invalid/v1/translate",
+    "method":"POST",
+    "auth":{"header":"authorization","prefix":"Bearer "},
+    "fields":[
+      {"name":"text","kind":"strings","required":true},
+      {"name":"target_lang","kind":"string","required":true}
+    ],
+    "sessionVariableFields":["text"],
+    "output":{"name":"translations","path":["translations","*","text"]}
+  }
+]
+~~~
+
+Supported methods: GET, POST, PUT, PATCH and DELETE. Supported input kinds:
+string, strings, number, boolean. Response projections traverse named
+JSON keys; a star projects across an array. Only scalar values selected
+by the projection are returned. Secrets are injected by the verified
+broker via a private pipe. Redirects, proxies and automatic retries are
+disabled. HTTP error bodies are withheld. API requests are bounded to
+768 bytes of JSON; an api-batch has at most four steps and 4 KiB of metadata.
+Send one top-level Secret call without sibling calls. Use one api-batch for
+multiple requests, or one api-request per assistant response.
+Drafts cannot replace registered bindings. A transfer between profiles
+always gets a separate review with the actual resolved request. Failed
+or unconfirmed steps stop the batch, without undoing prior external work.
+An HTTP success with no usable projected output reports the status code
+and stops a batch without retrying. A request that did not receive a
+verified status is reported separately.
+
+Keys may be remembered for ten minutes, separately per profile and
+session. Changes to the registry or broker identity invalidate reuse.
+To change the launch registry or the pinned binary hash, start a new Pi
+process rather than reloading the extension.
+When using the Bun launcher, a fresh process can also be needed for
+changes to imported TypeScript modules: a fixture confirmed that Pi emitted
+the reload event while retaining the previously imported module.
+
+### Local sudo diagnostic pilot
+
+The opt-in sudo-processes consumer accepts no additional arguments and
+requires HARMONY_SECRET_LOCAL_SUDO=1 and a secret.sudo rule for
+local::process-list. Pi reviews the operation on this computer, then asks
+for the local password in its private field. The verified broker runs
+only the system process-list command. It supplies the password only when
+sudo asks, does not remember it, and does not return command arguments.
+
+### Temporary approvals
+
+When the local policy permits reuse, the final page of an eligible Secret
+review offers `a` for one approval and `s` for the exact operation during
+this session. SSH approvals bind the destination and fingerprint and the
+precise command grant. API approvals bind the registered profile and the
+exact values and presence of every field except those the operator
+explicitly lists in `sessionVariableFields`. For example, translation text
+can change while the approved target language stays fixed. With no list,
+the entire body stays fixed. The review shows which fields may vary.
+Cross-profile transfers and SSH host-key trust still require
+their own review. Sudo never remembers the password, even if the operator
+remembers approval for the fixed read-only diagnostic.
+
+Every use still rechecks local policy. A policy with forced review or
+no-save rules disables temporary approval. Approvals are in memory only,
+separate from temporary keys; they are discarded when changing the model
+or branch, closing the session, or calling `/reload`. Use
+`/harmony secret forget-approvals` to clear them without discarding keys.

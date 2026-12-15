@@ -124,6 +124,11 @@ the [isolated profile](../../developer/reference/terminal.md) when the relevant 
 | `plan.read` | `branch` | `allow` | Read the current Pi branch checklist; requires Allow. |
 | `plan.write` | `branch` | `allow` | Replace the checklist; both plan actions must Allow. |
 | `question` | `operator` | `allow` | Open an operator questionnaire; answers do not grant unrelated permissions. |
+| `secret.probe` | `local-probe` | `ask` | Run the opt-in offline Secret test. Every use requires submission in the local Pi TUI; no real credentials. |
+| `secret.sudo` | `local::process-list` | `deny` | Run the fixed read-only diagnostic on this computer, after an explicit review and private local sudo prompt. |
+| `secret.api` | `target::POST https://endpoint/path` | `deny` | Permit a registered API destination. Pi reviews the request before taking a one-use key in its masked field. |
+| `secret.ssh` | `user@endpoint#fingerprint` | `deny` | Open an SSH connection through Secret. Requires consent in the local Pi TUI. |
+| `secret.ssh.command` | `user@endpoint#fingerprint::command` | `ask` | Authorize commands on the active SSH connection. Initial approval can cover commands and folder listing; later commands use the local rule without re-entering the SSH password. |
 | `skill` | Harmony skill ID | `deny` | Load one local `SKILL.md`; Ask shows the exact instructions before delivery. Does not run scripts or grant any other tool. |
 | `external_directory` | Canonical absolute directory | `deny` | Gate the separately opted-in external text reader. The exact file also needs Read eligibility and operator review. It does not expand ordinary workspace access. |
 | `read` | Workspace path | `allow` | Read text or approve an exact range; ancestor traversal must already be allowed. |
