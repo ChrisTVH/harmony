@@ -63,8 +63,11 @@ These next steps are not available capabilities until implemented and verified.
 - Optional lexical cells restore idle QuickJS variables and closures without
   replaying source.
 - The optional continuation restores a suspended generator or replays an
-  async script, reusing confirmed receipts. A read-only syntax check can
-  survive the Pi process and return its original receipt after reopening.
+  async script, reusing confirmed receipts. Read-only syntax checks, bounded
+  Find and Grep searches, and List pages can survive Pi and return their original
+  receipts after reopening. Discovery outputs are authorized again and projected
+  to the approved recipient
+  without entering Pi history as tool output.
 - Remaining OpenCode parity: broader tool coverage and backend job reconnection,
   gated writes and HTTP, and agent/model orchestration. Preserve operation-level
   approvals and verify each boundary before enabling it.

@@ -20,15 +20,24 @@ const Outcome = Type.Tuple([Type.Number(), Type.Boolean()]);
 const Paused = Type.Object({ id: Type.String(), state: Type.Literal("checkpointed"), confirmed: Type.Literal(1) });
 const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Object({ content: Type.Unknown() })) });
 
-for (const variant of ["generator", "async", "async-syntax", "async-invalid"] as const) {
+for (const variant of ["generator", "async", "async-syntax", "async-invalid", "async-find", "async-find-revoked", "async-list", "async-list-revoked", "async-list-ask", "async-grep", "async-grep-stale"] as const) {
 test.skipIf(!piCli || process.platform !== "linux")(`Pi reopens Code Mode ${variant} continuation through the real backend`, async () => {
 	assert.ok(piCli);
 	const box = await mkdtemp(join(tmpdir(), "harmony-continuation-wire-"));
 	const home = join(box, "home"), cwd = join(box, "project"), sessions = join(box, "sessions");
 	const invalid = variant === "async-invalid";
-	const detached = variant === "async-syntax" || invalid;
+	const stale = variant === "async-grep-stale";
+	const grep = variant === "async-grep" || stale;
+	const excerpt = "marker saved excerpt";
+	const ask = variant === "async-list-ask";
+	const listing = variant === "async-list" || variant === "async-list-revoked" || ask;
+	const revokeDelivery = variant === "async-find-revoked" || variant === "async-list-revoked";
+	const discovery = variant === "async-find" || variant === "async-find-revoked" || listing || grep;
+	const detached = variant === "async-syntax" || invalid || discovery;
+	const publicName = "rejoin-discovery-fixture.txt";
 	const backend = join(box, "backend");
 	const launched = join(box, "launched"), release = join(box, "release"), finished = join(box, "finished");
+	const reviews = join(box, "reviews");
 	let phase = 0;
 	let launch = 0;
 	let reopened = false;
@@ -45,6 +54,10 @@ test.skipIf(!piCli || process.platform !== "linux")(`Pi reopens Code Mode ${vari
 			const directive = "// @options: " + JSON.stringify({ continuation: reopened ? ticket : variant === "generator" ? "start" : "async" }) + "\n";
 			const source = reopened ? ";" : variant === "generator"
 				? 'const started = Date.now(); const reply = yield "harmony_status"; return [started, JSON.parse(reply).ready];'
+				: ask ? 'try { await tools.harmony_script_list({path:"docs",limit:1}); return false; } catch (error) { return error.message.includes("without approval"); }'
+				: grep ? 'return JSON.parse(await tools.harmony_grep({pattern:"marker",literal:true,limit:1}));'
+				: listing ? 'return JSON.parse(await tools.harmony_script_list({path:"docs",limit:1}));'
+				: discovery ? 'return JSON.parse(await tools.harmony_find({pattern:"*.txt"}));'
 				: invalid ? 'const started = Date.now(); try { await tools.harmony_check_patch_syntax({ patchText: "not a patch" }); return [started, false]; }' +
 					' catch (error) { return [started, typeof error.message === "string" && error.message.length > 0]; }'
 				: detached ? "const started = Date.now(); const result = await tools.harmony_check_patch_syntax({ patchText: " +
@@ -52,7 +65,11 @@ test.skipIf(!piCli || process.platform !== "linux")(`Pi reopens Code Mode ${vari
 					" }); return [started, result.includes('fixture.txt')];"
 				: "const started = Date.now(); const first = await tools.harmony_status({}); " +
 					"const second = await tools.harmony_status({}); return [started, JSON.parse(first).ready && JSON.parse(second).ready];";
-			if (step === 1) {
+			if (step === 1 && (revokeDelivery || stale) && launch === 3) {
+				assert.match(checked(Type.String(), request.messages.at(-1)?.content), /workspace discovery output is not retained/u);
+				assert.ok(!raw.includes(publicName));
+				assert.ok(!raw.includes(excerpt));
+			} else if (step === 1) {
 				const result = JSON.parse(checked(Type.String(), request.messages.at(-1)?.content));
 				if (detached && launch === 2) {
 					const waiting = Type.Object({ id: Type.String(), state: Type.Literal("waiting"), confirmed: Type.Literal(0) });
@@ -62,9 +79,31 @@ test.skipIf(!piCli || process.platform !== "linux")(`Pi reopens Code Mode ${vari
 				} else if (reopened) {
 					const finished = checked(Finished, result);
 					assert.equal(finished.id, ticket);
-					const [started, ready] = checked(Outcome, JSON.parse(finished.output));
-					assert.ok(started <= suspendedAt);
-					assert.equal(ready, true);
+					if (ask) {
+						assert.equal(JSON.parse(finished.output), true);
+						assert.ok(!raw.includes(publicName));
+					} else if (grep) {
+						const result = checked(Type.Object({ matches: Type.Array(Type.Object({
+							path: Type.String(), match: Type.Object({ text: Type.String() }),
+						})) }), JSON.parse(finished.output));
+						assert.equal(result.matches[0]?.path, publicName);
+						assert.equal(result.matches[0]?.match.text, excerpt);
+						assert.doesNotMatch(raw, /reserved-fixture/u);
+					} else if (listing) {
+						const page = checked(Type.Object({ path: Type.String(), entries: Type.Array(Type.Object({ name: Type.String(), kind: Type.String() })), next_after: Type.String() }), JSON.parse(finished.output));
+						assert.equal(page.path, "docs");
+						assert.deepEqual(page.entries, [{ name: publicName, kind: "file" }]);
+						assert.equal(page.next_after, publicName);
+						assert.doesNotMatch(raw, /reserved-fixture|z-next-fixture/u);
+					} else if (discovery) {
+						const found = checked(Type.Object({ paths: Type.Array(Type.String()), truncated: Type.Boolean() }), JSON.parse(finished.output));
+						assert.deepEqual(found.paths, [publicName]);
+						assert.doesNotMatch(raw, /reserved-fixture/u);
+					} else {
+						const [started, ready] = checked(Outcome, JSON.parse(finished.output));
+						assert.ok(started <= suspendedAt);
+						assert.equal(ready, true);
+					}
 				} else {
 					ticket = checked(Started, result).id;
 					suspendedAt = Date.now();
@@ -82,24 +121,53 @@ test.skipIf(!piCli || process.platform !== "linux")(`Pi reopens Code Mode ${vari
 	});
 	try {
 		await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
+		if (discovery) {
+			const directory = listing ? join(cwd, "docs") : cwd;
+			if (listing) {
+				await mkdir(directory);
+				await writeFile(join(directory, "z-next-fixture.txt"), "next page");
+			}
+			await writeFile(join(directory, publicName), grep ? excerpt : "fixture");
+			await writeFile(join(directory, "reserved-fixture.txt"), "marker not discoverable");
+		}
 		if (detached) {
 			await writeFile(join(cwd, ".env"), "HARMONY_WORKSPACE_FIXTURE=project-only\n");
 			await writeFile(backend, `#!${process.execPath}
-import { existsSync, appendFileSync, writeFileSync } from "node:fs";
+import { existsSync, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const input = await Bun.stdin.text();
-const isSyntax = JSON.parse(input).operation === "patch.check_syntax";
-if (isSyntax) {
+const operation = JSON.parse(input).operation;
+const isDiscovery = operation === "fs.find" || operation === "fs.list" || operation === "fs.grep_capture";
+const work = operation === "patch.check_syntax" || isDiscovery;
+const isDelivery = operation.endsWith("_check_delivery");
+if (work || isDelivery) {
 	const policy = JSON.parse(process.env.HARMONY_PERMISSION_RULES);
 	if (process.cwd() !== "/" || process.env.HARMONY_WORKSPACE_FIXTURE || process.env.HARMONY_SECONDARY_TOKEN ||
 		!Array.isArray(policy.saved) || policy.saved.length) process.exit(6);
+	if ((isDiscovery || isDelivery) && JSON.parse(process.env.HARMONY_DISCOVERY_SCOPE || "null")?.cwd !== ${JSON.stringify(cwd)}) process.exit(7);
+}
+if (work) {
 	appendFileSync(${JSON.stringify(launched)}, ${JSON.stringify("issued\n")});
 	const stop = Date.now() + 4000;
 	while (!existsSync(${JSON.stringify(release)}) && Date.now() < stop) await Bun.sleep(25);
 	if (!existsSync(${JSON.stringify(release)})) process.exit(5);
 }
-const result = Bun.spawnSync([${JSON.stringify(harmonyBin)}], { stdin: new TextEncoder().encode(input) });
+if (${revokeDelivery} && operation === ${JSON.stringify(listing ? "fs.list_check_delivery" : "fs.find_check_delivery")}) {
+	appendFileSync(${JSON.stringify(reviews)}, "x");
+	if (readFileSync(${JSON.stringify(reviews)}, "utf8").length >= 3) {
+		const policy = JSON.parse(process.env.HARMONY_PERMISSION_RULES);
+		policy.hard_deny = [{ action: "read", resource: ${JSON.stringify(listing ? "docs/" + publicName : publicName)}, effect: "deny" }];
+		process.env.HARMONY_PERMISSION_RULES = JSON.stringify(policy);
+	}
+}
+if (${stale} && operation === "fs.grep_check_delivery") {
+	appendFileSync(${JSON.stringify(reviews)}, "x");
+	if (readFileSync(${JSON.stringify(reviews)}, "utf8").length === 3) {
+		writeFileSync(${JSON.stringify(join(cwd, publicName))}, "marker changed after replay");
+	}
+}
+const result = Bun.spawnSync([${JSON.stringify(harmonyBin)}], { stdin: new TextEncoder().encode(input), env: { ...process.env } });
 process.stdout.write(result.stdout);
-if (isSyntax && result.exitCode === 0) writeFileSync(${JSON.stringify(finished)}, "done");
+if (work && result.exitCode === 0) writeFileSync(${JSON.stringify(finished)}, "done");
 process.exit(result.exitCode);
 `, { mode: 0o700 });
 		}
@@ -120,9 +188,16 @@ process.exit(result.exitCode);
 				env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: detached ? backend : harmonyBin,
 					HARMONY_CODEMODE: "1", HARMONY_CODEMODE_CONTINUATION: "1",
 					...(detached ? { HARMONY_SECONDARY_TOKEN: "fixture-must-not-reach-worker" } : {}), HARMONY_READ_ROOT: cwd, HARMONY_ROLES_FIXTURE_ORIGIN: origin,
-					HARMONY_PERMISSION_RULES: JSON.stringify({profile: "scripts", profiles: { scripts: [
+					HARMONY_PERMISSION_RULES: JSON.stringify({profile: "scripts",
+						...(ask ? { saved: [{ project: cwd, profile: "scripts", action: "discover", resource: "docs" }] } : {}),
+						profiles: { scripts: [
 						{ action: "status", resource: "*", effect: "allow" },
 						...(detached ? [{ action: "patch.syntax", resource: "patch", effect: "allow" }] : []),
+						...(discovery ? [
+							{ action: "discover", resource: "*", effect: "allow" }, { action: "read", resource: "*", effect: "allow" },
+							{ action: "read", resource: listing ? "docs/reserved-fixture.txt" : "reserved-fixture.txt", effect: "deny" },
+						] : []),
+						...(ask ? [{ action: "discover", resource: "docs", effect: "ask" }] : []),
 					] } }) },
 			});
 			const closed = once(child, "close");
@@ -133,6 +208,7 @@ process.exit(result.exitCode);
 				child.stdin.write(JSON.stringify({ type: "get_state", id: "opened" }) + "\n");
 				for await (const line of lines) {
 					const event = parseRpcEvent(line);
+					assert.notEqual(event?.type, "extension_ui_request");
 					if (event?.type === "response" && event.id === "opened") {
 						assert.equal(phase, 0);
 						child.stdin.write(JSON.stringify({ type: "prompt", message: "Run the continuation fixture." }) + "\n");
@@ -177,6 +253,12 @@ process.exit(result.exitCode);
 		const journal = await readFile(path, "utf8");
 		assert.equal(journal.split("\n").filter(line => line.includes('"customType":"harmony-codemode-continuation-v1"')).length, 1);
 		assert.doesNotMatch(journal, /"encoded"|"seal-key"/u);
+		if (discovery) {
+			assert.ok(!journal.includes(publicName), "The discovered filename entered Pi history.");
+			assert.match(journal, /workspace discovery output is not retained/u);
+			assert.ok(!journal.includes(excerpt), "The excerpt entered Pi history.");
+			if (revokeDelivery || stale) assert.equal(await readFile(reviews, "utf8"), "xxx");
+		}
 	} finally {
 		server.close(); server.closeAllConnections();
 		await rm(box, { recursive: true, force: true });

@@ -13,7 +13,7 @@ import { digest, loadKey } from "./checkpoint-files.ts";
 import { publishReplCheckpoint } from "./checkpoint.ts";
 import { pruneContinuations } from "./continuation-retention.ts";
 import { continuationRecords } from "./continuation-records.ts";
-import { launchSyntaxTask, TaskResult, TaskSpec, withSyntaxScheduler } from "./continuation-task.ts";
+import { launchContinuationTask, type DetachedRequest, type DiscoveryEvidence, type FindWorkspace, TaskResult, TaskSpec, withDetachedScheduler } from "./continuation-task.ts";
 import { stepContinuation } from "./continuation-runtime.ts";
 import { HEX, Snapshot } from "./lexical-protocol.ts";
 import { JOB_ID_PATTERN } from "./recovery.ts";
@@ -35,8 +35,16 @@ const Text = Type.String({ maxLength: 4000 });
 type Context = Pick<ExtensionContext, "cwd" | "sessionManager"> & { readonly model?: unknown };
 interface Operations {
 	allowed(name: AsyncToolName): boolean;
-	syntax(patchText: string, signal: AbortSignal): Promise<void>;
+	syntax?(patchText: string, signal: AbortSignal): Promise<void>;
+	find?: {
+		workspace: FindWorkspace;
+		dispatch(request: Extract<DetachedRequest, { name: "harmony_find" | "harmony_script_list" | "harmony_grep" }>, signal: AbortSignal): Promise<void>;
+		authorize(evidence: DiscoveryEvidence, signal: AbortSignal): Promise<void>;
+	};
 }
+type Reply = { id: string; state: "checkpointed" | "unconfirmed" | "waiting" | "indeterminate"; deadline?: number; confirmed?: number; message?: string }
+	| { id: string; state: "completed"; output: string; discoveryEvidence?: DiscoveryEvidence }
+	| { id: string; deadline: number }[];
 type StatusCall = (id: string, signal: AbortSignal) => Promise<string>;
 
 interface Records extends AsyncJournal {
@@ -98,7 +106,7 @@ function records(dir: FileHandle, key: string, scope: string, id: string): Recor
 			if (!Value.Check(TaskResult, result) || result.operation !== operation) throw new Error("Invalid detached continuation receipt.");
 			return result;
 		},
-		launch: (step, spec, check) => launchSyntaxTask(dir, { read, write, prepare }, { scope, job: id, step }, spec, check),
+		launch: (step, spec, check) => launchContinuationTask(dir, { read, write, prepare }, { scope, job: id, step }, spec, check),
 		async recordStep(id, value) {
 			if (!Value.Check(AsyncReceipt, value) || !await write("receipt-" + id, value)) {
 				throw new Error("Could not confirm the asynchronous continuation receipt.");
@@ -119,7 +127,7 @@ function bounded(text: string): string {
 export async function runContinuation(
 	pi: Pick<ExtensionAPI, "appendEntry">, ctx: Context, rules: string | undefined, source: ScriptSource,
 	check: () => void, turn: AbortSignal, call: StatusCall, home = homedir(), operations?: Operations,
-): Promise<unknown> {
+): Promise<Reply> {
 	const mode = source.continuation;
 	const path = ctx.sessionManager.getSessionFile();
 	const leaf = ctx.sessionManager.getLeafId();
@@ -130,10 +138,18 @@ export async function runContinuation(
 	const stat = statSync(cwd, { bigint: true });
 	const scope = digest(JSON.stringify([session, cwd, String(stat.dev), String(stat.ino), model, rules]));
 	const directory = [".pi", "harmony", "codemode", "continuations", session];
-	const supported: readonly AsyncToolName[] = ["harmony_status", "harmony_check_patch_syntax"];
-	const tools = supported.filter(name => operations ? operations.allowed(name) : name === "harmony_status");
+	const supported: readonly AsyncToolName[] = ["harmony_status", "harmony_check_patch_syntax", "harmony_find", "harmony_script_list", "harmony_grep"];
+	const permitted = (name: AsyncToolName): boolean =>
+		(operations ? operations.allowed(name) : name === "harmony_status") &&
+		(name !== "harmony_find" && name !== "harmony_script_list" && name !== "harmony_grep" || operations?.find !== undefined);
+	const tools = supported.filter(permitted);
+	const findScope = operations?.find ? digest(JSON.stringify(operations.find.workspace)) : undefined;
 	const checkOperation = (name: AsyncToolName): void => {
-		if (!(operations ? operations.allowed(name) : name === "harmony_status")) throw new Error("The continuation operation is no longer permitted.");
+		if (!permitted(name)) throw new Error("The continuation operation is no longer permitted.");
+	};
+	const authorizeDiscovery = async (evidence: DiscoveryEvidence, signal: AbortSignal): Promise<void> => {
+		if (!operations?.find) throw new Error("The discovery workspace is unavailable.");
+		await operations.find.authorize(evidence, signal);
 	};
 
 	const allowed = (): void => {
@@ -168,7 +184,8 @@ export async function runContinuation(
 		let program: Static<typeof Prepared>;
 		if (mode === "async") {
 			if (!tools.length) throw new Error("No read-only continuation operations are available.");
-			program = { kind: "async", code: source.code, outputBytes: source.outputBytes, startedAt, seed: randomBytes(4).readUInt32LE(), tools };
+			program = { kind: "async", code: source.code, outputBytes: source.outputBytes, startedAt, seed: randomBytes(4).readUInt32LE(), tools,
+				...((tools.includes("harmony_find") || tools.includes("harmony_script_list") || tools.includes("harmony_grep")) && findScope ? { findScope } : {}) };
 		} else {
 			checkOperation("harmony_status");
 			const first = await stepContinuation({ phase: "start", code: source.code, outputBytes: source.outputBytes }, signal);
@@ -214,25 +231,54 @@ export async function runContinuation(
 		const declared: readonly AsyncToolName[] = "kind" in prepared ? prepared.tools ?? ["harmony_status"] : ["harmony_status"];
 		const checkCatalogue = (): void => { for (const name of declared) checkOperation(name); };
 		checkCatalogue();
-		const done = await store.finished();
+		const discovery = "kind" in prepared && (declared.includes("harmony_find") || declared.includes("harmony_script_list") || declared.includes("harmony_grep"));
+		if (discovery && (!prepared.findScope || prepared.findScope !== findScope)) {
+			throw new Error("The continuation discovery workspace changed.");
+		}
+		const done = discovery ? undefined : await store.finished();
 		live();
 		checkCatalogue();
 		if (done !== undefined) return { id: marker.id, state: "completed", output: done };
 		if ("kind" in prepared) {
 			const next = await advanceAsync(prepared, store, live, signal, async (step, request, identity, active) => {
 				if (request.name === "harmony_status") return { kind: "result", value: await call(marker.id + "/" + step, active) };
-				if (!operations) throw new Error("Detached syntax is unavailable.");
+				if (!operations) throw new Error("Detached read-only operations are unavailable.");
 				let launched = false;
-				await withSyntaxScheduler({ patchText: request.args.patchText, async start() {
-					await store.launch(step, { cwd, dev: String(stat.dev), ino: String(stat.ino), request: request.args,
-						operation: identity, expires: Math.min(marker.deadline, Date.now() + 10_000) },
+				await withDetachedScheduler({ request, async start() {
+					const workspace = request.name !== "harmony_check_patch_syntax" ? operations.find?.workspace : undefined;
+					if (request.name !== "harmony_check_patch_syntax" && !workspace) throw new Error("The discovery workspace is unavailable.");
+					await store.launch(step, { cwd, dev: String(stat.dev), ino: String(stat.ino),
+						request: request.name === "harmony_check_patch_syntax" ? request.args : request,
+						operation: identity, expires: Math.min(marker.deadline, Date.now() + 10_000),
+						...(workspace ? { workspace } : {}) },
 						() => { live(); active.throwIfAborted(); checkOperation(request.name); });
 					launched = true;
-				} }, () => operations.syntax(request.args.patchText, active));
-				if (!launched) throw new Error("Pi did not admit the detached syntax operation.");
+				} }, async () => {
+					if (request.name !== "harmony_check_patch_syntax") {
+						if (!operations.find) throw new Error("Detached discovery is unavailable.");
+						await operations.find.dispatch(request, active);
+					} else {
+						if (!operations.syntax) throw new Error("Detached syntax is unavailable.");
+						await operations.syntax(request.args.patchText, active);
+					}
+				});
+				if (!launched) throw new Error("Pi did not admit the detached operation.");
 				return { kind: "scheduled" };
-			}, checkOperation);
+			}, checkOperation, authorizeDiscovery);
 			live();
+			if (next.state === "completed" && discovery) {
+				const receipts = await store.receipts();
+				const discoveryEvidence = {
+					paths: [...new Set(receipts.flatMap(value => value.paths ?? []))],
+					bases: [...new Set(receipts.flatMap(value => value.base ? [value.base] : []))],
+					pages: receipts.flatMap(value => value.page ? [value.page] : []),
+					greps: receipts.flatMap(value => value.grep ? [value.grep] : []),
+				};
+				await authorizeDiscovery(discoveryEvidence, signal);
+				live();
+				checkCatalogue();
+				return { id: marker.id, ...next, discoveryEvidence };
+			}
 			if (next.state === "completed") await store.recordFinished(next.output);
 			live();
 			checkCatalogue();

@@ -9,6 +9,8 @@ import { stopTurn } from "../interaction/lifecycle.ts";
 import { decideStanding, saveStanding } from "../permissions/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import { ListParameters, parseListing, parseListReview, type ListRequest } from "./schema.ts";
+import { ListInput, scheduleNested, schedulingDetached } from "../codemode/continuation-task.ts";
+import { Value } from "typebox/value";
 import { renderDiscovery } from "./search.ts";
 
 const TOOL = "harmony_ls";
@@ -97,6 +99,16 @@ export function registerListing(pi: ExtensionAPI): void {
 		description: "List one allowed workspace directory page without following links or prompting for approval.",
 		exposure: "codemode",
 		parameters: ListParameters,
-		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx, false),
+		async execute(id, params, signal, _update, ctx) {
+			if (schedulingDetached()) {
+				signal?.throwIfAborted();
+				const args = { path: params.path ?? ".", ...(params.after === undefined ? {} : { after: params.after }), limit: params.limit ?? 16 };
+				if (!Value.Check(ListInput, args) || !await scheduleNested({ name: SCRIPT_LIST, args })) {
+					throw new Error("Invalid detached directory page.");
+				}
+				return { content: [{ type: "text", text: "The limited workspace page was scheduled." }], details: {} };
+			}
+			return list(id, params, signal, ctx, false);
+		},
 	});
 }

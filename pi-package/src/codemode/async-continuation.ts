@@ -4,20 +4,20 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 
 import { digest } from "./checkpoint-files.ts";
-import { SyntaxInput, TaskResult } from "./continuation-task.ts";
+import { type DetachedRequest, type DiscoveryEvidence, continuationGrepArgs, FindInput, ListInput, SyntaxInput, TaskResult } from "./continuation-task.ts";
 
 export const MAX_ASYNC_CALLS = 8;
 const StatusArgs = Type.Object({}, { additionalProperties: false });
-const ToolName = Type.Union([Type.Literal("harmony_status"), Type.Literal("harmony_check_patch_syntax")]);
+const ToolName = Type.Union([Type.Literal("harmony_status"), Type.Literal("harmony_check_patch_syntax"), Type.Literal("harmony_find"), Type.Literal("harmony_script_list"), Type.Literal("harmony_grep")]);
 export type AsyncToolName = Static<typeof ToolName>;
-export type AsyncOperation = { name: "harmony_status" } |
-	{ name: "harmony_check_patch_syntax"; args: Static<typeof SyntaxInput> };
+export type AsyncOperation = { name: "harmony_status" } | DetachedRequest;
 export const AsyncProgram = Type.Object({
 	kind: Type.Literal("async"), code: Type.String({ minLength: 1, maxLength: 32_768 }),
 	startedAt: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 	seed: Type.Integer({ minimum: 0, maximum: 0xffffffff }),
 	outputBytes: Type.Integer({ minimum: 1, maximum: 4000 }),
-	tools: Type.Optional(Type.Array(ToolName, { minItems: 1, maxItems: 2, uniqueItems: true })),
+	findScope: Type.Optional(Type.String({ minLength: 64, maxLength: 64 })),
+	tools: Type.Optional(Type.Array(ToolName, { minItems: 1, maxItems: 5, uniqueItems: true })),
 }, { additionalProperties: false });
 export type AsyncProgram = Static<typeof AsyncProgram>;
 
@@ -47,6 +47,7 @@ export async function advanceAsync(
 	program: AsyncProgram, journal: AsyncJournal, check: () => void, signal: AbortSignal,
 	call: (id: number, operation: AsyncOperation, identity: string, signal: AbortSignal) => Promise<Dispatch>,
 	checkOperation: (name: AsyncToolName) => void,
+	authorizeDiscovery: (evidence: DiscoveryEvidence, signal: AbortSignal) => Promise<void>,
 ): Promise<Result> {
 	check();
 	const transcript = await journal.receipts();
@@ -116,6 +117,19 @@ export async function advanceAsync(
 			liveCall = true;
 		}
 		if (receipt.operation !== identity) throw new Error("The replayed continuation operation changed.");
+		if (operation.name === "harmony_find" && receipt.outcome.ok) {
+			if (!receipt.paths || !receipt.base) throw new Error("The workspace search receipt is missing its path evidence.");
+			await authorizeDiscovery({ paths: receipt.paths, bases: [receipt.base], pages: [], greps: [] }, active);
+			guard();
+		} else if (operation.name === "harmony_script_list" && receipt.outcome.ok) {
+			if (!receipt.page) throw new Error("The directory page receipt is missing its entry evidence.");
+			await authorizeDiscovery({ paths: [], bases: [], pages: [receipt.page], greps: [] }, active);
+			guard();
+		} else if (operation.name === "harmony_grep" && receipt.outcome.ok) {
+			if (!receipt.grep) throw new Error("The resumed excerpts are missing their source evidence.");
+			await authorizeDiscovery({ paths: [], bases: [], pages: [], greps: [receipt.grep] }, active);
+			guard();
+		}
 		checkOperation(operation.name);
 		confirmed++;
 		run.deliver(confirmed, receipt.at, issued, receipt.outcome);
@@ -137,6 +151,32 @@ export async function advanceAsync(
 				} else if (request.name === "harmony_check_patch_syntax" && Value.Check(SyntaxInput, request.args) &&
 					Buffer.byteLength(request.args.patchText) <= 16_384) {
 					requested = { name: "harmony_check_patch_syntax", args: { patchText: request.args.patchText } };
+				} else if (request.name === "harmony_find" && typeof request.args === "object" && request.args !== null) {
+					const FindArgs = Type.Partial(FindInput, { additionalProperties: false });
+					if (!Value.Check(FindArgs, request.args) || !request.args.pattern) {
+						fail(new Error("Invalid continuation find arguments."));
+						return;
+					}
+					requested = { name: "harmony_find", args: {
+						pattern: request.args.pattern, path: request.args.path ?? ".", limit: request.args.limit ?? 16,
+					} };
+				} else if (request.name === "harmony_script_list" && typeof request.args === "object" && request.args !== null) {
+					const ListArgs = Type.Partial(ListInput, { additionalProperties: false });
+					if (!Value.Check(ListArgs, request.args)) {
+						fail(new Error("Invalid continuation directory page arguments."));
+						return;
+					}
+					const { path, after, limit } = request.args;
+					requested = { name: "harmony_script_list", args: {
+						path: path ?? ".", ...(after === undefined ? {} : { after }), limit: limit ?? 16,
+					} };
+				} else if (request.name === "harmony_grep") {
+					const args = continuationGrepArgs(request.args);
+					if (!args) {
+						fail(new Error("Invalid continuation text search arguments."));
+						return;
+					}
+					requested = { name: "harmony_grep", args };
 				} else {
 					fail(new Error("Invalid continuation arguments."));
 					return;

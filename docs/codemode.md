@@ -198,9 +198,13 @@ The first call saves the program without dispatching a tool. Resume with the
 same checkpoint ID and a lone semicolon. Each resume dispatches at most one
 new operation and returns `checkpointed` if the script reaches another
 `await`. The catalogue can include `harmony_status` and
-`harmony_check_patch_syntax`, according to the active profile. There may be up
-to eight calls per script, one outstanding call at a time. A parallel batch
-is rejected before its calls can start.
+`harmony_check_patch_syntax`, `harmony_find`, `harmony_script_list`, and
+`harmony_grep`, according to the active profile. Discovery tools require an
+explicit workspace root. Find and List return at most 16 visible paths or
+entries and never read file contents. Directory traversal in Find and Grep
+excludes hidden paths. Resumable Grep returns at most eight UTF-8 matches with
+up to one line of context on each side. Each script allows up to eight calls,
+one outstanding call at a time. A parallel batch is rejected before dispatch.
 
 Unlike the generator pilot, this mode reconstructs the interpreter with
 Pi's deterministic replay API. Pure JavaScript runs again against the original
@@ -219,7 +223,9 @@ The Bun worker starts outside the project without loading project runtime or
 environment configuration. It uses the absolute `HARMONY_BIN` supplied by the
 Harmony launcher and does not inherit credentials or saved approvals.
 An invalid patch rejects the script's await, including after reopening Pi.
-The worker can finish a
+Detached discovery also starts the backend outside the project. Rust verifies
+the authorized root and working directory identities before opening paths
+relative to the verified directory descriptor. The worker can finish a
 previously authorized parse after Pi closes, but displaying its output still
 requires current authorization. A missing receipt after the worker lease
 expires becomes `indeterminate`. No terminal, network, writes or ordinary
@@ -237,7 +243,25 @@ the current script. The script VM's state is not carried across calls.
 Foreground-to-background handoff works in a running Pi instance, and status
 survives a restart. Continuations restore a generator or replay an async
 script without repeating confirmed operations. Async syntax checks can outlive
-Pi and be rejoined by receipt. General handoff for other backend jobs,
-permission-mediated network and writes, and agent/model orchestration remain
+Pi and be rejoined by receipt, as can limited workspace searches and directory
+pages. Call `tools.harmony_script_list({path: "docs", limit: 16})` and pass
+the returned `next_after` as `after` for the next page. A saved page keeps its original order and cursor. If a saved entry is no
+longer accessible, Harmony withholds the page instead of recomputing it. This
+mode never prompts for approval or uses saved grants; a page requiring
+approval must be requested as a separate, ordinary List call.
+
+Discovery receipts are stored privately. Harmony rechecks the directory,
+original names and current Read and Discover rules before replay and again
+before delivery; it does not run the original search or list again. For Grep,
+the receipt also binds every returned excerpt to its source's filesystem
+identity, size and modification metadata. Grep budgets the complete capture,
+including source evidence, before sending it. If the file changes, the saved
+excerpts are withheld rather than searching again. These checks open the
+authorized source for metadata but do not reread its text. The exact model route receives the
+output once, and Pi's journal stores only a withheld receipt. This does not
+prevent a model from repeating a name in its own response.
+
+General handoff for other backend jobs, permission-mediated network and
+writes, and agent/model orchestration remain
 pending. Lexical REPL cells still restore only idle checkpoints, and data
 cells retain explicit JSON values.

@@ -1,5 +1,6 @@
-import { backendRules } from "../codemode/authority.ts";
+import { backendRules, rulesWithoutSavedGrants } from "../codemode/authority.ts";
 import { spawn } from "node:child_process";
+import { isAbsolute } from "node:path";
 
 import { decodeResponse, encodeRequest, MAX_LINE_BYTES, RESPONSE_TOO_LARGE, responseError } from "./frame.ts";
 export { HarmonyError } from "./frame.ts";
@@ -8,9 +9,13 @@ export class MutationOutcomeUnknown extends Error {}
 const WIRE_ID = "harmony-pi";
 
 interface RequestFields { id?: string; params?: unknown }
+interface DiscoveryScope {
+	path: string; home: string; dev: string; ino: string;
+	cwd: string; cwd_dev: string; cwd_ino: string;
+}
 type RequestOptions = RequestFields & (
-	| { lifecycle?: "read"; timeoutMs?: number }
-	| { lifecycle: "mutation"; timeoutMs?: never }
+	| { lifecycle?: "read"; timeoutMs?: number; discovery?: DiscoveryScope }
+	| { lifecycle: "mutation"; timeoutMs?: never; discovery?: never }
 );
 
 export function request(operation: string, cwd: string, signal?: AbortSignal, options: RequestOptions = {}): Promise<unknown> {
@@ -39,8 +44,23 @@ function exchange(operation: string, cwd: string, signal: AbortSignal | undefine
 		const deadline = mutation ? undefined : AbortSignal.timeout(options.timeoutMs ?? 5000);
 		const unknownOutcome = (reason: string) =>
 			new MutationOutcomeUnknown(`${reason} ${channel === "goal" ? "Goal outcome is unknown; inspect the record before retrying." : "Patch outcome is unknown; verify the workspace before retrying."}`);
-		const child = spawn(process.env.HARMONY_BIN || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
-			cwd, env: { ...process.env, HARMONY_PERMISSION_RULES: backendRules(process.env.HARMONY_PERMISSION_RULES), HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0" },
+		const binary = process.env.HARMONY_BIN;
+		const discovery = options.discovery;
+		if (discovery && (!binary || !isAbsolute(binary))) {
+			reject(new Error("Scoped discovery requires an absolute HARMONY_BIN."));
+			return;
+		}
+		const child = spawn(binary || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
+			cwd: discovery ? "/" : cwd,
+			env: { ...(!discovery && process.env),
+				...(discovery && { HOME: discovery.home, HARMONY_READ_ROOT: discovery.path, HARMONY_REQUIRE_READ_ROOT: "1" }),
+				HARMONY_DISCOVERY_SCOPE: discovery ? JSON.stringify({
+					cwd: discovery.cwd, dev: discovery.dev, ino: discovery.ino, cwd_dev: discovery.cwd_dev, cwd_ino: discovery.cwd_ino,
+				}) : undefined,
+				HARMONY_PERMISSION_RULES: discovery ? rulesWithoutSavedGrants(process.env.HARMONY_PERMISSION_RULES) :
+					backendRules(process.env.HARMONY_PERMISSION_RULES), HARMONY_SECONDARY_TOKEN: undefined,
+				HARMONY_TERMINAL_MODE: "disabled", HARMONY_TERMINAL_TRUSTED: "0",
+			},
 			...(deadline && { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, killSignal: "SIGKILL" as const }),
 			stdio: ["pipe", "pipe", "ignore"],
 		});

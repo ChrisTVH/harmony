@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { scheduleNestedSyntax } from "../codemode/continuation-task.ts";
+import { scheduleNested } from "../codemode/continuation-task.ts";
 import { request } from "../transport/request.ts";
 
 import { parsePatchSyntax } from "./schema.ts";
@@ -15,7 +15,7 @@ export function registerPatchSyntax(pi: ExtensionAPI): void {
 		async execute(id, { patchText }, signal, _onUpdate, ctx) {
 			try {
 				signal?.throwIfAborted();
-				if (await scheduleNestedSyntax(patchText)) return {
+				if (await scheduleNested({ name: "harmony_check_patch_syntax", args: { patchText } })) return {
 					content: [{ type: "text", text: "The read-only syntax check was scheduled." }],
 					details: {},
 				};
