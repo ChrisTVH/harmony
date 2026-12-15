@@ -45,6 +45,7 @@ fn main() -> io::Result<()> {
             &serde_json::json!({
                 "source": source, "approvals": preferences.approvals,
             "tools": preferences.tools, "harness": preferences.harness,
+                "features": preferences.features,
                 "projects": preferences.projects, "diagnostic": diagnostic,
             }),
         )

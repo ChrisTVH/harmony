@@ -3,7 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../commands/router.ts";
 import { loadPreferences as loadOperatorFile } from "./load.ts";
-import { defaultSnapshot, strictApprovals, type ApprovalMode, type ReviewTool, type ApprovalPreferences, type ToolPreferences, type HarnessPreferences, type PreferenceSnapshot } from "./schema.ts";
+import { defaultSnapshot, disabledFeatures, strictApprovals, type FeaturePreferences, type ApprovalMode, type ReviewTool, type ApprovalPreferences, type ToolPreferences, type HarnessPreferences, type PreferenceSnapshot } from "./schema.ts";
 
 interface Effective {
 	snapshot: PreferenceSnapshot;
@@ -13,9 +13,9 @@ interface Effective {
 }
 const states = new WeakMap<object, Effective>();
 // Start requiring reviews until the operator's preference source has been verified.
-const unloaded: PreferenceSnapshot = { ...defaultSnapshot, approvals: strictApprovals };
+const unloaded: PreferenceSnapshot = { ...defaultSnapshot, approvals: strictApprovals, features: disabledFeatures };
 
-type Observer = (owner: ExtensionContext["sessionManager"], current: ApprovalPreferences) => void;
+type Observer = (owner: ExtensionContext["sessionManager"], current: ApprovalPreferences, ctx: ExtensionContext) => void;
 const observers = new WeakMap<ExtensionAPI, Observer[]>();
 
 type PreferenceContext = Pick<ExtensionContext, "sessionManager">;
@@ -45,7 +45,7 @@ async function loadPreferences(cwd: string, initialize = false): Promise<Prefere
 		catch { return false; }
 	};
 	if (projectRoot(cwd) && snapshot.projects.every(project => canonicalDirectory(project.root))) return snapshot;
-	return { ...defaultSnapshot, source: "invalid", approvals: strictApprovals, diagnostic: { code: "projects", field: "projects" } };
+	return { ...defaultSnapshot, source: "invalid", approvals: strictApprovals, features: disabledFeatures, diagnostic: { code: "projects", field: "projects" } };
 }
 
 function preferences(ctx: PreferenceContext): PreferenceSnapshot {
@@ -68,6 +68,10 @@ function preferences(ctx: PreferenceContext): PreferenceSnapshot {
 
 export function approvalPreferences(ctx: PreferenceContext): ApprovalPreferences {
 	return preferences(ctx).approvals;
+}
+
+export function featurePreferences(ctx: PreferenceContext): FeaturePreferences {
+	return preferences(ctx).features;
 }
 
 export function toolPreferences(ctx: PreferenceContext): ToolPreferences {
@@ -112,6 +116,7 @@ function summary(ctx: PreferenceContext): string {
 		...section("approvals.high_risk", snapshot.approvals.high_risk),
 		...Object.entries(snapshot.tools).flatMap(([name, settings]) => section("tools." + name, settings)),
 		...section("harness", snapshot.harness),
+		...section("features", snapshot.features),
 		"Managed denials, mandatory reviews and credential lifetimes are unchanged."].join("\n");
 }
 
@@ -150,7 +155,7 @@ export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
 		if (effective.mode === "permissive" && previous !== "permissive" && ctx.hasUI) {
 			ctx.ui.notify("Harmony permissive mode is active. Workspace and mandatory policy restrictions still apply.", "info");
 		}
-		for (const observer of observers.get(pi) ?? []) observer(owner, effective);
+		for (const observer of observers.get(pi) ?? []) observer(owner, effective, ctx);
 		if (snapshot.source === "invalid" && ctx.hasUI) {
 			ctx.ui.notify(diagnosis(snapshot) + ". Approval reuse is disabled and extra SSH confirmation is on.", "warning");
 		}

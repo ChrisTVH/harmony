@@ -17,6 +17,8 @@ pub struct Preferences {
     #[serde(default)]
     pub harness: Harness,
     #[serde(default)]
+    pub features: Features,
+    #[serde(default)]
     pub projects: Vec<ProjectPreferences>,
 }
 
@@ -27,7 +29,24 @@ impl Default for Preferences {
             approvals: Approvals::default(),
             tools: Tools::default(),
             harness: Harness::default(),
+            features: Features::default(),
             projects: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Features {
+    pub memory: bool,
+    pub knowledge: bool,
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Self {
+            memory: true,
+            knowledge: true,
         }
     }
 }
@@ -183,6 +202,10 @@ pub(super) fn invalid_preferences() -> (PreferencesSource, Preferences) {
             version: VERSION,
             tools: Tools::default(),
             harness: Harness::default(),
+            features: Features {
+                memory: false,
+                knowledge: false,
+            },
             projects: Vec::new(),
             approvals: Approvals {
                 mode: ApprovalMode::Strict,

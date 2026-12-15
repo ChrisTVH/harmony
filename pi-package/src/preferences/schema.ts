@@ -39,11 +39,13 @@ const Harness = Type.Object({
 	announce_terminal_job_start: Type.Boolean(),
 }, closed);
 
+const Features = Type.Object({ memory: Type.Boolean(), knowledge: Type.Boolean() }, closed);
 const Preferences = Type.Object({
 	source: Type.Union([Type.Literal("file"), Type.Literal("defaults"), Type.Literal("invalid")]),
 	approvals: Approvals,
 	tools: Tools,
 	harness: Harness,
+	features: Type.Optional(Features),
 	projects: Type.Array(Type.Object({ root: Type.String({ minLength: 1, maxLength: 512 }), mode: Type.Optional(Mode), review: Review }, closed), { maxItems: 16 }),
 	diagnostic: Type.Union([Diagnostic, Type.Null()]),
 }, closed);
@@ -56,7 +58,10 @@ export type ToolPreferences = Static<typeof Tools>;
 export type HarnessPreferences = Static<typeof Harness>;
 const defaultTools: ToolPreferences = { read: { default_lines: 2000 }, terminal: { foreground_wait_ms: 5000 } };
 const defaultHarness: HarnessPreferences = { announce_instruction_reload: true, announce_terminal_job_start: true };
-export type PreferenceSnapshot = Static<typeof Preferences>;
+export type FeaturePreferences = Static<typeof Features>;
+export const disabledFeatures: FeaturePreferences = { memory: false, knowledge: false };
+const defaultFeatures: FeaturePreferences = { memory: true, knowledge: true };
+export type PreferenceSnapshot = Static<typeof Preferences> & { features: FeaturePreferences };
 
 export const defaultApprovals: ApprovalPreferences = {
 	mode: "permissive",
@@ -77,13 +82,13 @@ export const strictApprovals: ApprovalPreferences = {
 };
 
 export const defaultSnapshot: PreferenceSnapshot = {
-	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, projects: [], diagnostic: null,
+	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, features: defaultFeatures, projects: [], diagnostic: null,
 };
 
 export function parsePreferences(value: unknown): PreferenceSnapshot {
 	if (!Value.Check(Preferences, value) || value.source === "invalid") {
 		const diagnosis = Value.Check(Preferences, value) ? value.diagnostic : null;
-		return { ...defaultSnapshot, source: "invalid", approvals: strictApprovals, diagnostic: diagnosis ?? { code: "backend" } };
+		return { ...defaultSnapshot, source: "invalid", approvals: strictApprovals, features: disabledFeatures, diagnostic: diagnosis ?? { code: "backend" } };
 	}
-	return value.source === "defaults" ? defaultSnapshot : value;
+	return value.source === "defaults" ? defaultSnapshot : { ...value, features: value.features ?? defaultFeatures };
 }

@@ -245,3 +245,42 @@ fn preferences_report_safe_diagnostics_and_validate_project_roots() {
     assert_eq!(diagnostic.line, Some(3));
     assert!(!format!("{diagnostic:?}").contains("private-fixture"));
 }
+
+#[test]
+fn memory_and_knowledge_are_independent_and_fail_closed_on_invalid_preferences() {
+    use harmony_storage::{PreferencesSource, initialize_preferences, load_preferences};
+    let home = Home::new();
+    let root = home.path().join(".pi/harmony");
+    let path = root.join("preferences.toml");
+    let (source, defaults) = load_preferences(Some(home.path()));
+    assert_eq!(source, PreferencesSource::Defaults);
+    assert!(defaults.features.memory && defaults.features.knowledge);
+    let (source, initialized) = initialize_preferences(Some(home.path()));
+    assert_eq!(source, PreferencesSource::File);
+    assert!(initialized.features.memory && initialized.features.knowledge);
+    let generated = fs::read_to_string(&path).unwrap();
+    assert!(generated.contains("[features]\nmemory") || generated.contains("[features]\n#"));
+    for (toml, memory, knowledge) in [
+        ("version = 1", true, true),
+        ("version = 1\n[features]\nmemory = false", false, true),
+        ("version = 1\n[features]\nknowledge = false", true, false),
+        (
+            "version = 1\n[features]\nmemory = false\nknowledge = false",
+            false,
+            false,
+        ),
+    ] {
+        fs::write(&path, toml).unwrap();
+        let (source, settings) = load_preferences(Some(home.path()));
+        assert_eq!(source, PreferencesSource::File);
+        assert_eq!(
+            (settings.features.memory, settings.features.knowledge),
+            (memory, knowledge)
+        );
+    }
+    fs::write(&path, "version = 1\n[features]\nmemory = \"false\"").unwrap();
+    let (source, settings) = load_preferences(Some(home.path()));
+    assert_eq!(source, PreferencesSource::Invalid);
+    assert!(!settings.features.memory && !settings.features.knowledge);
+    assert!(!root.join("storage").exists());
+}

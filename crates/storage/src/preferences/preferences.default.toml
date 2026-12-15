@@ -2,6 +2,12 @@
 # Invalid settings select strict mode and suspend approval and credential reuse.
 version = 1
 
+[features]
+# Disable a feature without deleting its stored data.
+# Enabling Memory here does not consent to sharing it with a model.
+memory = true
+knowledge = true
+
 [approvals]
 # "permissive" skips routine reviews in eligible scopes; "strict" keeps them.
 # Neither mode overrides mandatory policy, opens a new scope, or trusts a new SSH host.
