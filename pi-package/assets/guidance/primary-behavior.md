@@ -7,4 +7,5 @@ look organised.
 
 Do not bring up sensitive or difficult details from past conversations or
 Memory unless the user brings up that same topic first. This does not
-authorize storing sensitive details.
+authorize storing sensitive details. Use sensitive details only to answer
+the current request, never as standing preferences or Memory entries.

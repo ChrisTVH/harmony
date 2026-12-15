@@ -12,6 +12,7 @@ test("Memory accepts only known states explicitly requested by the operator", ()
 	].join("\n")), {
 		preferences: [{ slot: "language", value: "es" }, { slot: "detail", value: "balanced" }, { slot: "writing-examples", value: "one" }],
 		omitted: true,
+		sensitiveNotice: "en",
 	});
 });
 
@@ -44,6 +45,7 @@ test("Memory captures workflow preferences but rejects qualifiers and requests t
 		preferences: [{ slot: "test-scope", value: "targeted-tests" },
 			{ slot: "review-order", value: "file-by-file" }, { slot: "reference-order", value: "official-first" }],
 		omitted: true,
+		sensitiveNotice: "en",
 	});
 });
 
@@ -59,8 +61,27 @@ test("The local draft picks only operator-reviewable facts, never surrounding te
 	assert.deepEqual(extractMemoryDraft(text), {
 		preferences: [{ slot: "reference-order", value: "official-first" }, { slot: "review-order", value: "file-by-file" }],
 		omitted: true,
+		sensitiveNotice: "en",
 	});
 	assert.deepEqual(extractMemoryRequest("I prefer official documentation first."), { preferences: [], omitted: false });
+});
+
+test("sensitive remember requests keep only a single localized notice flag", () => {
+	for (const label of ["health", "religion", "sexual-orientation", "ethnic origin", "political beliefs",
+		"disability", "income", "debt", "balance"]) {
+		assert.deepEqual(extractMemoryRequest(`Remember: ${label}=SYNTHETIC`), {
+			preferences: [], omitted: true, sensitiveNotice: "en",
+		});
+	}
+	assert.deepEqual(extractMemoryRequest([
+		"Recuerda que mis ingresos son SINTÉTICOS.",
+		"Remember that my religion is SYNTHETIC.",
+		"Remember: detail=brief",
+	].join("\n")), { preferences: [{ slot: "detail", value: "brief" }], omitted: true, sensitiveNotice: "es" });
+	assert.deepEqual(extractMemoryRequest("Explain health insurance.\n> Remember: disability=SYNTHETIC"),
+		{ preferences: [], omitted: false });
+	assert.deepEqual(extractMemoryRequest("Remember: healthcare-plan=SYNTHETIC"),
+		{ preferences: [], omitted: true });
 });
 
 test("the draft editor rejects a whole paste before insertion when its UTF-8 budget is exhausted", async () => {

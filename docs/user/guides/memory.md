@@ -32,6 +32,21 @@ same preference, inspect it again before retrying.
 
 Memory does not accept free text, biographical details, transcript imports,
 or model-generated entries. The model cannot write or delete preferences.
+Every write uses an exact value from the built-in catalogue. A request to
+remember something cannot override that restriction. Memory never stores
+identification or bank-account numbers, immigration status, caste, abuse
+history, suicide, self-harm or eating-disorder details, criminal records,
+whether you are a minor, or the model's psychological inferences about you.
+These limits govern Memory; they do not change Pi's normal chat history or
+the selected provider's handling of ordinary conversation messages.
+
+Health, religion, sexual orientation, ethnic origin, political beliefs,
+disability, and financial details (such as income, debts, and balances)
+can be relevant to the current request but are not Memory entries. If
+you explicitly ask to remember a recognized category, Pi shows one local
+notice without repeating the details. Any supported preferences in the
+same request still go through their normal review. Unrecognized requests
+remain excluded by the same closed catalogue.
 The primary does not bring up sensitive or difficult details from past
 conversations or Memory unless you bring up that same topic first. This
 rule does not make sensitive details eligible for storage.
@@ -57,8 +72,10 @@ Remember that I prefer blocking findings first.
 After a successful answer, Pi offers a local review of the recognized
 preferences. It skips unsupported requests, quoted or fenced examples,
 conflicting values, and unchanged preferences. Approving the review saves
-only the listed values, as one batch. Declining stores nothing, and a
-concurrent edit causes the whole batch to fail. An aborted turn does not
+only the listed values, as one batch. Confirm only your own preferences,
+not a quote, suggestion, tool result, or text copied from another person.
+Declining stores nothing, and a concurrent edit causes the whole batch to
+fail. Switching model, branch, or session invalidates an unfinished review. An aborted turn does not
 offer a review. Use one complete declaration per line. A temporary or
 conditional statement is not a durable preference. Workflow preferences
 guide where to start; they do not skip required tests, suppress findings,
@@ -94,19 +111,31 @@ client, its own retention settings are separate from Harmony's.
 ```
 
 A topic is a bounded document of current statements. Its metadata records
-its name, description, known aliases, sources, last update day in UTC, and
-size. That update day changes when a statement is removed, even if the
+its logical path, catalogue name, description, known aliases, sources,
+last update day in UTC, and exact size in bytes of the serialized entries.
+Names and descriptions are generated from the closed catalogue rather than
+free text. Sources come from the entries themselves. Creation times, exact
+times of day, and verification seals are not shown. That update day changes when a statement is removed, even if the
 remaining statements are older. Each statement keeps its own date, source,
 and revision. The document body
 is limited to 768 UTF-8 bytes. Updating a field replaces the old value, so
 repeated statements and superseded values do not lengthen a document.
 
-The model receives the separate topic index and only opens a body on
-request. Edits update the topic index in the same SQLite transaction.
-`compact` rebuilds missing or outdated index records without rewriting
-facts or calling a model. Repeating it on a current index leaves revisions
-unchanged. Older records are readable before their first compaction;
-compacting them gives the index a version without changing the facts.
+The model receives the separate topic index, not every topic body. A local
+English/Spanish filter opens eligibility only for indexed topics relevant to
+the current operator's own instructions, excluding Markdown quotes and
+code blocks. The model must then request a matching topic
+by name. For unrelated requests, Pi does not read any topic body. Edits update the topic index in the same SQLite transaction.
+`compact` rebuilds missing or outdated index records and removes obsolete
+empty markers without rewriting facts or calling a model. Repeating it on a current index leaves revisions
+unchanged. Older, unindexed documents remain readable with the local
+`topic` command. They do not appear in the model index until an edit or
+compaction builds their index; an index lookup never reads their bodies.
+
+An invalid record or index is excluded from the shared snapshot without
+hiding the other verified documents. Pi warns locally without displaying
+the invalid contents. An older compatible backend can omit the logical
+path; Pi derives it from the validated topic identifier.
 
 ## Enable context for one primary session
 

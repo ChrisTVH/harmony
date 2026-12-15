@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { relevantMemoryTopics } from "../../../src/memory/relevance.ts";
+
+test("Memory matches bounded current prompts by whole words in English and Spanish", () => {
+	assert.deepEqual([...relevantMemoryTopics("Explíca esta función y sus pruebas.")], ["coding", "workflow"]);
+	assert.deepEqual([...relevantMemoryTopics("What writing guidance applies?")], ["writing"]);
+	assert.deepEqual([...relevantMemoryTopics("Read memory/workflow")], ["workflow"]);
+	assert.deepEqual([...relevantMemoryTopics("What is 2 plus 2?")], []);
+	assert.deepEqual([...relevantMemoryTopics("overwritten contesting postdocumentation")], []);
+	assert.deepEqual([...relevantMemoryTopics("write " + "é".repeat(8192))], []);
+});
+
+test("quoted or fenced topic words do not grant relevance; natural coding requests can match", () => {
+	assert.deepEqual([...relevantMemoryTopics("How does this code work?")], ["coding"]);
+	assert.deepEqual([...relevantMemoryTopics("Explica cómo funciona este código")], ["coding"]);
+	assert.deepEqual([...relevantMemoryTopics("Count this quote:\n> writing\ndocumentation")], []);
+	assert.deepEqual([...relevantMemoryTopics("Count these characters: “writing documentation”")], []);
+	assert.deepEqual([...relevantMemoryTopics("Count these lines:\n~~~md\nwriting and documentation\n~~~")], []);
+	assert.deepEqual([...relevantMemoryTopics("> writing documentation\n\nExplica cómo funciona este código")], ["coding"]);
+});

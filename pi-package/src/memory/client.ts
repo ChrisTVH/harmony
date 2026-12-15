@@ -43,6 +43,7 @@ const EntrySchema = Type.Object({ slot: SlotSchema, value: Type.String({ minLeng
 	updated_utc: Day, revision: Revision, source: Source, provenance: Type.Literal("stated") }, closed);
 const Document = Type.Object({
 	topic: TopicSchema,
+	path: Type.Optional(Type.Union([Type.Literal("memory/writing"), Type.Literal("memory/coding"), Type.Literal("memory/workflow")])),
 	name: Type.Union([Type.Literal("Writing"), Type.Literal("Coding"), Type.Literal("Workflow")]),
 	description: Type.Union([Type.Literal("Writing format and examples"), Type.Literal("Code explanation style"),
 		Type.Literal("Testing, review, and reference preferences")]),
@@ -52,7 +53,7 @@ const Document = Type.Object({
 	revision: Type.Union([Revision, Type.Null()]),
 }, closed);
 const Snapshot = Type.Object({ base: Type.Array(EntrySchema, { maxItems: 2 }),
-	index: Type.Array(Document, { maxItems: topics.length }) }, closed);
+	index: Type.Array(Document, { maxItems: topics.length }), degraded: Type.Optional(Type.Literal(true)) }, closed);
 const TopicResult = Type.Object({ entries: Type.Array(EntrySchema, { maxItems: 3 }),
 	document: Type.Union([Document, Type.Null()]) }, closed);
 const Inspect = Type.Object({ entry: Type.Union([EntrySchema, Type.Null()]) }, closed);
@@ -69,9 +70,14 @@ export function supported(key: Slot, value: string): boolean {
 	return (choices[key] as readonly string[]).includes(value);
 }
 
+function validDay(day: string): boolean {
+	const date = new Date(`${day}T00:00:00.000Z`);
+	return Number.isFinite(date.getTime()) && date.toISOString().startsWith(`${day}T`);
+}
+
 function verified(entries: Entry[], keys: readonly Slot[]): Entry[] {
 	if (new Set(entries.map(entry => entry.slot)).size !== entries.length ||
-		entries.some(entry => !keys.includes(entry.slot) || !supported(entry.slot, entry.value))) {
+		entries.some(entry => !keys.includes(entry.slot) || !supported(entry.slot, entry.value) || !validDay(entry.updated_utc))) {
 		throw new Error("Invalid Memory response.");
 	}
 	return entries;
@@ -79,7 +85,8 @@ function verified(entries: Entry[], keys: readonly Slot[]): Entry[] {
 
 function verifiedDocument(document: Static<typeof Document>): boolean {
 	const staticMetadata = topicMetadata[document.topic];
-	return document.name === staticMetadata.name && document.description === staticMetadata.description &&
+	return (document.path === undefined || document.path === `memory/${document.topic}`) && validDay(document.updated_utc) &&
+		document.name === staticMetadata.name && document.description === staticMetadata.description &&
 		staticMetadata.aliases.every((alias, index) => document.aliases[index] === alias) &&
 		new Set(document.sources).size === document.sources.length;
 }
@@ -126,7 +133,7 @@ export class MemoryClient {
 		if (new Set(result.index.map(item => item.topic)).size !== result.index.length || result.index.some(item => !verifiedDocument(item))) {
 			throw new Error("Invalid Memory index.");
 		}
-		return result;
+		return { ...result, index: result.index.map(document => ({ ...document, path: `memory/${document.topic}` })) };
 	}
 	async topic(topic: Topic, signal?: AbortSignal) {
 		const result = await this.request({ action: "topic", topic }, signal);
@@ -134,11 +141,12 @@ export class MemoryClient {
 		const entries = verified(result.entries, topicSlots[topic]);
 		const document = result.document;
 		if ((!document && entries.length > 0) || (document && (!entries.length || document.topic !== topic ||
-			!verifiedDocument(document) || JSON.stringify([...new Set(entries.map(entry => entry.source))].sort()) !==
+			!verifiedDocument(document) || document.size !== Buffer.byteLength(JSON.stringify(entries)) ||
+			JSON.stringify([...new Set(entries.map(entry => entry.source))].sort()) !==
 				JSON.stringify([...document.sources].sort())))) {
 			throw new Error("Invalid Memory document.");
 		}
-		return { entries, document };
+		return { entries, document: document && { ...document, path: `memory/${document.topic}` } };
 	}
 
 	async compact(signal?: AbortSignal): Promise<number> {

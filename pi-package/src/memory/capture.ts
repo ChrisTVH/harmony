@@ -30,7 +30,19 @@ const Natural: ReadonlyMap<string, CapturedPreference> = new Map([
 	["prefiero consultar primero la documentación oficial", { slot: "reference-order", value: "official-first" }],
 ]);
 
-interface Extraction { preferences: CapturedPreference[]; omitted: boolean }
+type NoticeLanguage = "en" | "es";
+interface Extraction { preferences: CapturedPreference[]; omitted: boolean; sensitiveNotice?: NoticeLanguage }
+
+// These labels select a local notice only. Anything outside the closed
+// preference catalogue remains unwritable, even when no label matches.
+const SensitiveLabel = /^(?:(?:my|i have|mi|mis|tengo) +)?(?:health|medical(?: condition)?|salud|condicion medica|religion|religious beliefs|creencias religiosas|sexual[ -]orientation|orientacion sexual|ethnic[ -]origin|ethnicity|origen etnico|etnia|political[ -]beliefs|political views|creencias politicas|disability|discapacidad|finances|financial[ -]details|finanzas|datos financieros|income|ingresos|debt|deuda|deudas|balance|bank balance|saldo|saldos)(?![a-z0-9_-])/u;
+
+function explicitSensitiveNotice(line: string): NoticeLanguage | undefined {
+	const head = line.slice(0, 160).normalize("NFD").toLowerCase().replace(/\p{M}/gu, "");
+	const request = /^(remember|recuerda)(?:: *| +(?:(?:that|que) +)?)/u.exec(head);
+	if (!request || !SensitiveLabel.test(head.slice(request[0].length))) return;
+	return request[1] === "recuerda" ? "es" : "en";
+}
 
 export function extractMemoryRequest(text: string): Extraction {
 	return extract(text, false);
@@ -43,6 +55,7 @@ export function extractMemoryDraft(text: string): Extraction {
 function extract(text: string, draft: boolean): Extraction {
 	const candidates = new Map<Slot, string | null>();
 	let omitted = false;
+	let sensitiveNotice: NoticeLanguage | undefined;
 	if (Buffer.byteLength(text) > MAX_MEMORY_DRAFT_BYTES) return { preferences: [], omitted };
 	let fence: { marker: string; length: number } | undefined;
 	for (const line of text.split(/\r?\n/u)) {
@@ -56,6 +69,8 @@ function extract(text: string, draft: boolean): Extraction {
 		}
 		if (fence || !line.trim() || /^[ \t>]/u.test(line)) continue;
 		if (!draft && !/^(?:recuerda|remember)(?:[: ]|$)/iu.test(line)) continue;
+		const notice = explicitSensitiveNotice(line);
+		if (notice) { sensitiveNotice ??= notice; omitted = true; continue; }
 		let candidate: CapturedPreference | undefined;
 		if (line.length <= 120 && !/[\x00-\x1f\x7f]/u.test(line)) {
 			const normalized = line.trimEnd().normalize("NFC").toLowerCase();
@@ -76,11 +91,12 @@ function extract(text: string, draft: boolean): Extraction {
 			omitted = true;
 		} else candidates.set(candidate.slot, candidate.value);
 	}
-	return { preferences: [...candidates].flatMap(([slot, value]) => value === null ? [] : [{ slot, value }]), omitted };
+	return { preferences: [...candidates].flatMap(([slot, value]) => value === null ? [] : [{ slot, value }]), omitted,
+		...(sensitiveNotice ? { sensitiveNotice } : {}) };
 }
 
 interface Prepared extends Extraction { hash: string; session: string; cwd: string }
-interface Active extends Extraction { session: string; cwd: string; completed: boolean }
+interface Active extends Extraction { session: string; cwd: string; completed: boolean; lifetime: object }
 const stamp = (text: string) => createHash("sha256").update(text).digest("hex");
 
 export function registerMemoryCapture(
@@ -91,14 +107,20 @@ export function registerMemoryCapture(
 ): void {
 	const prepared = new WeakMap<object, Prepared>();
 	const active = new WeakMap<object, Active>();
-	function clear(ctx: ExtensionContext) { prepared.delete(ctx.sessionManager); active.delete(ctx.sessionManager); }
-	pi.on("session_start", (_event, ctx) => clear(ctx));
-	pi.on("session_tree", (_event, ctx) => clear(ctx));
-	pi.on("session_shutdown", (_event, ctx) => clear(ctx));
-	pi.on("model_select", (_event, ctx) => clear(ctx));
+	const lifetimes = new WeakMap<object, object>();
+	function invalidate(ctx: ExtensionContext) {
+		const owner = ctx.sessionManager;
+		prepared.delete(owner);
+		active.delete(owner);
+		lifetimes.delete(owner);
+	}
+	pi.on("session_start", (_event, ctx) => invalidate(ctx));
+	pi.on("session_tree", (_event, ctx) => invalidate(ctx));
+	pi.on("session_shutdown", (_event, ctx) => invalidate(ctx));
+	pi.on("model_select", (_event, ctx) => invalidate(ctx));
 
 	pi.on("input", (event, ctx) => {
-		prepared.delete(ctx.sessionManager);
+		invalidate(ctx);
 		// No source derived from tools, extensions, assistants, prompt imports, or another turn.
 		if ((event.source !== "interactive" && event.source !== "rpc") || !ctx.hasUI ||
 			event.streamingBehavior !== undefined || event.images?.length) return;
@@ -108,13 +130,15 @@ export function registerMemoryCapture(
 	});
 	pi.on("before_agent_start", (event, ctx) => {
 		const pending = prepared.get(ctx.sessionManager);
-		clear(ctx);
+		invalidate(ctx);
 		if (!pending || event.messageType !== "user" || !eligible(ctx, true) || event.images?.length ||
 			event.systemPromptOptions.forceSystemPrompt !== undefined ||
 			pending.session !== ctx.sessionManager.getSessionId() || pending.cwd !== ctx.cwd ||
 			Buffer.byteLength(event.prompt) > MAX_MEMORY_DRAFT_BYTES || stamp(event.prompt) !== pending.hash) return;
-		active.set(ctx.sessionManager, { preferences: pending.preferences, omitted: pending.omitted,
-			session: pending.session, cwd: pending.cwd, completed: false });
+		const { preferences, omitted, sensitiveNotice, session, cwd } = pending;
+		const lifetime = {};
+		lifetimes.set(ctx.sessionManager, lifetime);
+		active.set(ctx.sessionManager, { preferences, omitted, sensitiveNotice, session, cwd, completed: false, lifetime });
 	});
 	pi.on("agent_before_settle", ({ outcome }, ctx) => {
 		const pending = active.get(ctx.sessionManager);
@@ -122,14 +146,19 @@ export function registerMemoryCapture(
 	});
 	pi.on("agent_settled", async ({ aborted }, ctx) => {
 		const pending = active.get(ctx.sessionManager);
-		clear(ctx);
 		const manager = ctx.sessionManager;
+		if (!pending) return;
+		active.delete(manager);
 		const leaf = manager.getLeafId();
-		const current = () => pending && eligible(ctx) && ctx.sessionManager === manager &&
+		const current = () => lifetimes.get(manager) === pending.lifetime && eligible(ctx) && ctx.sessionManager === manager &&
 			pending.session === manager.getSessionId() && pending.cwd === ctx.cwd && leaf === manager.getLeafId();
-		if (aborted || !pending?.completed || !current()) return;
-		try { await reviewCapture(ctx, client, pending, () => Boolean(current()), "conversation"); }
-		catch (error) { if (current()) failure(ctx, error); }
+		try {
+			if (!aborted && pending.completed && current()) await reviewCapture(ctx, client, pending, current, "conversation");
+		} catch (error) {
+			if (current()) failure(ctx, error);
+		} finally {
+			if (lifetimes.get(manager) === pending.lifetime) lifetimes.delete(manager);
+		}
 	});
 }
 
@@ -137,7 +166,9 @@ export function registerMemoryCapture(
 export async function reviewCapture(ctx: ExtensionContext, client: MemoryClient,
 	extraction: Extraction, current: () => boolean, source: "conversation" | "draft"): Promise<void> {
 	if (!current()) return;
-	if (extraction.omitted) ctx.ui.notify("Memory saves only supported, unambiguous preferences, not sensitive details or requests to hide risks.", "info");
+	if (extraction.sensitiveNotice) ctx.ui.notify(extraction.sensitiveNotice === "es" ?
+		"Los datos sensibles no se guardan en Memory." : "Sensitive details are not saved in Memory.", "info");
+	else if (extraction.omitted) ctx.ui.notify("Memory saves only supported, unambiguous preferences, not sensitive details or requests to hide risks.", "info");
 	const proposed: ReviewedPreference[] = [];
 	const lines: string[] = [];
 	for (const preference of extraction.preferences) {
@@ -150,13 +181,13 @@ export async function reviewCapture(ctx: ExtensionContext, client: MemoryClient,
 	}
 	if (!current()) return;
 	if (!proposed.length) {
-		if (source === "draft") ctx.ui.notify("No new supported preferences in this draft.", "info");
+		if (source === "draft" && !extraction.sensitiveNotice) ctx.ui.notify("No new supported preferences in this draft.", "info");
 		return;
 	}
 	const local = source === "draft";
 	const accepted = await reviewChoice(ctx, local ? "Save your stated preferences from this draft?" : "Remember these stated preferences?",
 		[...lines, local ? "Confirm these are your own preferences. The draft itself is discarded." :
-			"Only these values are saved locally in Memory."].join("\n"),
+			"Confirm these are your own preferences, not quoted material or a model suggestion. Only these values are saved."].join("\n"),
 		local ? "Save my stated preferences" : "Save stated preferences", ctx.signal);
 	if (accepted !== "once" || !current()) return;
 	const saved = await client.capture(proposed, ctx.signal, source);

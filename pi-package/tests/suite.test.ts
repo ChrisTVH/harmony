@@ -80,4 +80,7 @@ import "./integration/secret/review-fixes.ts";
 
 import "./integration/memory/pilot-wire.ts";
 import "./unit/memory/capture.ts";
+import "./unit/memory/client.ts";
 import "./unit/memory/disclosure.ts";
+import "./unit/memory/relevance.ts";
+import "./unit/memory/provenance.ts";
