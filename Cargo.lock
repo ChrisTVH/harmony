@@ -397,6 +397,7 @@ dependencies = [
  "harmony-checks",
  "harmony-core",
  "harmony-discovery",
+ "harmony-memory",
  "harmony-patch",
  "harmony-read",
  "harmony-secret",
@@ -448,6 +449,16 @@ version = "0.0.0"
 dependencies = [
  "rustix",
  "tokio",
+]
+
+[[package]]
+name = "harmony-memory"
+version = "0.0.0"
+dependencies = [
+ "harmony-storage",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

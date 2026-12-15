@@ -18,6 +18,7 @@ harmony-checks.workspace = true
 harmony-secret.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+harmony-memory = { path = "../tools/memory" }
 harmony-storage = { path = "../storage", default-features = false, features = ["preferences"] }
 serde.workspace = true
 ring = "0.17"

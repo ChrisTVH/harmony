@@ -1,0 +1,170 @@
+//! Topic bodies contain only the current stated values. A separate index row
+//! allows startup context to select a topic without opening its body.
+use harmony_storage::{Error, Records, Result, Revision};
+use serde::{Deserialize, Serialize};
+use time::Date;
+
+use crate::{
+    broker::{Entry, Source, entries},
+    catalog::Topic,
+};
+
+const MAX_DOCUMENT_BYTES: usize = 768;
+const MAX_INDEX_BYTES: usize = 256;
+
+#[derive(Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct State {
+    #[serde(rename = "updated_utc")]
+    latest_line_utc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edited_utc: Option<String>,
+    // Size of the canonical JSON document body, including internal revision fields.
+    size: usize,
+    sources: Vec<Source>,
+    line_revisions: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Document {
+    topic: Topic,
+    name: &'static str,
+    description: &'static str,
+    aliases: &'static [&'static str],
+    updated_utc: String,
+    size: usize,
+    sources: Vec<Source>,
+    revision: Option<String>,
+}
+
+impl Document {
+    fn from_state(topic: Topic, state: State, revision: Option<&Revision>) -> Self {
+        let (name, description, aliases) = topic.metadata();
+        Self {
+            topic,
+            name,
+            description,
+            aliases,
+            updated_utc: state.edited_utc.unwrap_or(state.latest_line_utc),
+            size: state.size,
+            sources: state.sources,
+            revision: revision.map(|revision| revision.as_str().into()),
+        }
+    }
+}
+
+fn summarize(rows: &[Entry]) -> Result<Option<State>> {
+    let Some(latest) = rows.iter().map(|row| row.updated_utc.as_str()).max() else {
+        return Ok(None);
+    };
+    let size = serde_json::to_vec(rows)
+        .map_err(|_| Error::InvalidDatabase)?
+        .len();
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(Error::Limit);
+    }
+    let mut sources = rows.iter().map(|row| row.source).collect::<Vec<_>>();
+    sources.sort_unstable();
+    sources.dedup();
+    Ok(Some(State {
+        latest_line_utc: latest.into(),
+        edited_utc: None,
+        size,
+        sources,
+        line_revisions: rows.iter().map(|row| row.revision.clone()).collect(),
+    }))
+}
+
+fn valid_day(day: &str) -> bool {
+    day.len() == 10
+        && Date::parse(
+            day,
+            time::macros::format_description!("[year]-[month]-[day]"),
+        )
+        .is_ok()
+}
+
+fn check_state(value: &str) -> Result<Option<State>> {
+    if value.len() > MAX_INDEX_BYTES {
+        return Err(Error::InvalidDatabase);
+    }
+    let parsed: Option<State> = serde_json::from_str(value).map_err(|_| Error::InvalidDatabase)?;
+    if let Some(state) = &parsed
+        && (state.size < 2
+            || state.size > MAX_DOCUMENT_BYTES
+            || state.line_revisions.is_empty()
+            || state.line_revisions.len() > 2
+            || state
+                .line_revisions
+                .iter()
+                .any(|revision| Revision::parse(revision).is_err())
+            || state.sources.is_empty()
+            || state.sources.len() > 2
+            || state.sources.windows(2).any(|pair| pair[0] >= pair[1])
+            || !valid_day(&state.latest_line_utc)
+            || state
+                .edited_utc
+                .as_deref()
+                .is_some_and(|day| !valid_day(day)))
+    {
+        return Err(Error::InvalidDatabase);
+    }
+    Ok(parsed)
+}
+
+pub(crate) fn index(records: &Records<'_>, topic: Topic) -> Result<Option<Document>> {
+    if let Some(row) = records.get(&topic.index_key())? {
+        return Ok(check_state(&row.value)?
+            .map(|state| Document::from_state(topic, state, Some(&row.revision))));
+    }
+    // Pre-index Memory records stay readable. The next actual topic update
+    // compacts them in place and writes its index in the same transaction.
+    Ok(summarize(&entries(records, topic.slots())?)?
+        .map(|state| Document::from_state(topic, state, None)))
+}
+
+pub(crate) fn open(records: &Records<'_>, topic: Topic) -> Result<(Vec<Entry>, Option<Document>)> {
+    let rows = entries(records, topic.slots())?;
+    let mut state = summarize(&rows)?;
+    let revision = match records.get(&topic.index_key())? {
+        Some(index) => {
+            let mut stored = check_state(&index.value)?;
+            let edited_utc = stored.as_mut().and_then(|state| state.edited_utc.take());
+            if stored != state {
+                return Err(Error::InvalidDatabase);
+            }
+            if let Some(state) = &mut state {
+                state.edited_utc = edited_utc;
+            }
+            Some(index.revision)
+        }
+        None => None,
+    };
+    Ok((
+        rows,
+        state.map(|state| Document::from_state(topic, state, revision.as_ref())),
+    ))
+}
+
+/// Must run in the same write transaction as the associated statements.
+pub(crate) fn refresh(records: &Records<'_>, topic: Topic, edit_day: Option<&str>) -> Result<bool> {
+    let rows = entries(records, topic.slots())?;
+    let key = topic.index_key();
+    let previous = records.get(&key)?;
+    let mut state = summarize(&rows)?;
+    if let Some(state) = &mut state {
+        state.edited_utc = edit_day.map(str::to_owned).or_else(|| {
+            previous
+                .as_ref()
+                .and_then(|row| check_state(&row.value).ok().flatten())
+                .and_then(|stored| stored.edited_utc)
+        });
+    }
+    // An empty marker keeps an emptied topic out of the index without probing its rows.
+    let value = serde_json::to_string(&state).map_err(|_| Error::InvalidDatabase)?;
+    if previous.as_ref().is_some_and(|row| row.value == value) {
+        return Ok(false);
+    }
+    records.put(&key, &value, previous.as_ref().map(|row| &row.revision))?;
+    Ok(true)
+}

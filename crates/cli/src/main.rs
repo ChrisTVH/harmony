@@ -6,6 +6,25 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     #[cfg(target_os = "linux")]
+    if command.as_deref() == Some(std::ffi::OsStr::new("--operator-memory")) {
+        if args.next().is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Memory accepts no arguments.",
+            ));
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Memory requires operator HOME.",
+                )
+            })?;
+        return harmony_memory::serve(&home, io::stdin().lock(), io::stdout().lock());
+    }
+    #[cfg(target_os = "linux")]
     if command
         .as_deref()
         .is_some_and(|arg| arg == "--operator-preferences" || arg == "--operator-init-preferences")
