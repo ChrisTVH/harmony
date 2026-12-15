@@ -56,6 +56,7 @@ if [ "${HARMONY_READ_ROOT+x}" != x ]; then
 fi
 HARMONY_BIN=${HARMONY_BIN-"$HOME/.local/bin/harmony"}
 HARMONY_PRIMARY_AGENT=${HARMONY_PRIMARY_AGENT-harmony}
+HARMONY_CODEMODE=${HARMONY_CODEMODE-1}
 if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
     HARMONY_PERMISSION_RULES='{"profile":"harmony","profiles":{"harmony":[
             {"action":"status","resource":"backend","effect":"allow"},
@@ -75,7 +76,7 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
             {"action":"web.search","resource":"*","effect":"ask"}
         ]}}'
 fi
-export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES
+export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
 
 if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SESSION_DIR-}" ]; then
     session_dir="$HOME/.pi/harmony/sessions"

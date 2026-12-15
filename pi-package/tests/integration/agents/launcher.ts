@@ -98,9 +98,13 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		const bin = join(home, ".bun", "bin");
 		const sessionDir = join(home, ".pi", "harmony", "sessions");
 		await Promise.all([mkdir(bin, { recursive: true }), mkdir(sessionDir, { recursive: true, mode: 0o750 })]);
-		await writeFile(join(bin, "bun"), '#!/bin/sh\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
-		const launch = (...args: string[]) => spawnSync("/bin/sh", [launcher, ...args],
-			{ cwd: home, env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" });
+		await writeFile(join(bin, "bun"), '#!/bin/sh\nprintf "codemode=%s\\000" "${HARMONY_CODEMODE-unset}"\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
+		const launchWith = (env: NodeJS.ProcessEnv, ...args: string[]) => spawnSync("/bin/sh", [launcher, ...args],
+			{ cwd: home, env: { HOME: home, PATH: process.env.PATH, ...env }, encoding: "utf8" });
+		const launch = (...args: string[]) => launchWith({}, ...args);
+		assert.ok(launch("--no-session").stdout.startsWith("codemode=1\0"));
+		assert.ok(launchWith({ HARMONY_CODEMODE: "0" }, "--no-session").stdout.startsWith("codemode=0\0"));
+		assert.ok(launch("--native").stdout.startsWith("codemode=unset\0"));
 		assert.equal(launch("--name", "--no-session").status, 1);
 		assert.equal(launch("--", "--no-session").status, 1);
 		assert.equal(launch("--no-session").status, 0);
