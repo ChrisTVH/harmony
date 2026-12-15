@@ -18,6 +18,22 @@ with a normal-mode tool surface, not with a copy of the root's orchestrator
 authority. Switching modes requires a new root session; reopening does not
 upgrade a session or restart a job.
 
+## Target decision ownership
+
+The root primary is accountable for the plan, delegated assignments,
+evaluation, retries and final integration. It should not ask the operator
+to make routine decisions for each child or secondary. The target is one
+operator approval for a bounded branch or batch with known recipients and
+inputs, then root-led decisions within that grant. Scope expansion, a new
+recipient, or a mandatory review still goes to the operator. The broker
+enforces the authorized scope and all live policies; the root cannot grant
+authority it does not have or pass standing approvals, credentials or
+private history to children.
+
+The current read-only pilot still has separate review gates for assignment,
+secondary dispatch and report release. The general permissive preference
+does not bypass them. Normal mode remains unchanged.
+
 ## First delivery
 
 Use one level of primary children. If the root is depth zero, a child
