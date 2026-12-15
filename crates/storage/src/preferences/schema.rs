@@ -1,0 +1,258 @@
+//! Preferences schema, defaults and bounded validation.
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+use super::diagnostic::PreferenceDiagnostic;
+
+const VERSION: u16 = 1;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preferences {
+    version: u16,
+    #[serde(default)]
+    pub approvals: Approvals,
+    #[serde(default)]
+    pub tools: Tools,
+    #[serde(default)]
+    pub harness: Harness,
+    #[serde(default)]
+    pub projects: Vec<ProjectPreferences>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            approvals: Approvals::default(),
+            tools: Tools::default(),
+            harness: Harness::default(),
+            projects: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    Strict,
+    #[default]
+    Permissive,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Approvals {
+    pub mode: ApprovalMode,
+    pub review: ReviewPreferences,
+    pub low_risk: LowRisk,
+    pub moderate_risk: ModerateRisk,
+    pub high_risk: HighRisk,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewPreferences {
+    pub read: bool,
+    pub discovery: bool,
+    pub patch: bool,
+    pub terminal: bool,
+    pub web: bool,
+    pub secret: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectPreferences {
+    pub root: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ApprovalMode>,
+    #[serde(default)]
+    pub review: ReviewPreferences,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LowRisk {
+    pub remember_text_reads: bool,
+    pub remember_directory_listings: bool,
+    pub remember_questions: bool,
+}
+
+impl Default for LowRisk {
+    fn default() -> Self {
+        Self {
+            remember_text_reads: true,
+            remember_directory_listings: true,
+            remember_questions: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModerateRisk {
+    pub confirm_ssh_listings: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HighRisk {
+    pub remember_http_approvals: bool,
+    pub remember_ssh_approvals: bool,
+    pub remember_sudo_approvals: bool,
+    pub remember_http_credentials: bool,
+    pub confirm_ssh_commands: bool,
+}
+
+impl Default for HighRisk {
+    fn default() -> Self {
+        Self {
+            remember_http_approvals: true,
+            remember_ssh_approvals: true,
+            remember_sudo_approvals: true,
+            remember_http_credentials: true,
+            confirm_ssh_commands: false,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tools {
+    pub read: ReadBehavior,
+    pub terminal: TerminalBehavior,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReadBehavior {
+    pub default_lines: u16,
+}
+
+impl Default for ReadBehavior {
+    fn default() -> Self {
+        Self {
+            default_lines: 2_000,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TerminalBehavior {
+    pub foreground_wait_ms: u16,
+}
+
+impl Default for TerminalBehavior {
+    fn default() -> Self {
+        Self {
+            foreground_wait_ms: 5_000,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Harness {
+    pub announce_instruction_reload: bool,
+    pub announce_terminal_job_start: bool,
+}
+
+impl Default for Harness {
+    fn default() -> Self {
+        Self {
+            announce_instruction_reload: true,
+            announce_terminal_job_start: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PreferencesSource {
+    File,
+    Defaults,
+    Invalid,
+}
+
+pub(super) fn invalid_preferences() -> (PreferencesSource, Preferences) {
+    (
+        PreferencesSource::Invalid,
+        Preferences {
+            version: VERSION,
+            tools: Tools::default(),
+            harness: Harness::default(),
+            projects: Vec::new(),
+            approvals: Approvals {
+                mode: ApprovalMode::Strict,
+                review: ReviewPreferences::default(),
+                low_risk: LowRisk {
+                    remember_text_reads: false,
+                    remember_directory_listings: false,
+                    remember_questions: false,
+                },
+                moderate_risk: ModerateRisk {
+                    confirm_ssh_listings: true,
+                },
+                high_risk: HighRisk {
+                    remember_http_approvals: false,
+                    remember_ssh_approvals: false,
+                    remember_sudo_approvals: false,
+                    remember_http_credentials: false,
+                    confirm_ssh_commands: true,
+                },
+            },
+        },
+    )
+}
+
+pub(super) fn parse(text: &str) -> Result<Preferences, PreferenceDiagnostic> {
+    let parsed: Preferences = toml::from_str(text).map_err(|error: toml::de::Error| {
+        let mut diagnostic = PreferenceDiagnostic::code("toml");
+        diagnostic.line = error.span().map(|span| {
+            1 + text
+                .as_bytes()
+                .iter()
+                .take(span.start)
+                .filter(|&&byte| byte == b'\n')
+                .count()
+        });
+        diagnostic
+    })?;
+    if parsed.version != VERSION {
+        return Err(PreferenceDiagnostic::field("version", "version"));
+    }
+    if !(1..=2_000).contains(&parsed.tools.read.default_lines) {
+        return Err(PreferenceDiagnostic::field(
+            "range",
+            "tools.read.default_lines",
+        ));
+    }
+    if parsed.tools.terminal.foreground_wait_ms > 15_000 {
+        return Err(PreferenceDiagnostic::field(
+            "range",
+            "tools.terminal.foreground_wait_ms",
+        ));
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    if parsed.projects.len() > 16
+        || parsed.projects.iter().any(|p| {
+            p.root.len() > 512
+                || p.root == "/"
+                || !Path::new(&p.root).is_absolute()
+                || p.root
+                    .split('/')
+                    .skip(1)
+                    .any(|part| matches!(part, "" | "." | ".."))
+                || p.root.chars().any(char::is_control)
+                || !paths.insert(&p.root)
+                || !std::fs::canonicalize(&p.root).is_ok_and(|canonical| {
+                    canonical.as_os_str() == Path::new(&p.root).as_os_str() && canonical.is_dir()
+                })
+        })
+    {
+        return Err(PreferenceDiagnostic::field("projects", "projects"));
+    }
+    Ok(parsed)
+}

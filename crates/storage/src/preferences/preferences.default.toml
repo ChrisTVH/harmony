@@ -1,0 +1,58 @@
+# Harmony operator preferences. Edit this file, then use /harmony preferences reload in Pi.
+# Invalid settings select strict mode and suspend approval and credential reuse.
+version = 1
+
+[approvals]
+# "permissive" skips routine reviews in eligible scopes; "strict" keeps them.
+# Neither mode overrides mandatory policy, opens a new scope, or trusts a new SSH host.
+mode = "permissive"
+
+[approvals.low_risk]
+# Offer and reuse saved approvals for these exact operations.
+remember_text_reads = true
+remember_directory_listings = true
+remember_questions = true
+
+[approvals.moderate_risk]
+# Require another review for listings on an authenticated SSH connection.
+confirm_ssh_listings = false
+
+[approvals.high_risk]
+# Reuse eligible approvals only within the current Pi session.
+remember_http_approvals = true
+remember_ssh_approvals = true
+remember_sudo_approvals = true
+# Allow eligible API credentials to be kept temporarily in memory, never on disk.
+remember_http_credentials = true
+# Require a fresh review for every SSH command.
+confirm_ssh_commands = false
+
+[tools.read]
+# Default text-page length when the tool call omits its limit (1–2000).
+default_lines = 2000
+
+[tools.terminal]
+# Initial wait in milliseconds (0–15000), not the process lifetime.
+foreground_wait_ms = 5000
+
+[harness]
+# Suppress only these notices by setting their values to false.
+announce_instruction_reload = true
+announce_terminal_job_start = true
+
+# Optional: keep strict-mode dialogs for individual tool families.
+[approvals.review]
+read = false
+discovery = false
+patch = false
+terminal = false
+web = false
+secret = false
+
+# Optional: use realpath for each existing project directory. Do not put this
+# in the project's files. Project reviews can only add exceptions.
+# [[projects]]
+# root = "/home/user/work/project"
+# mode = "strict"
+# [projects.review]
+# patch = true

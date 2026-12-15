@@ -18,6 +18,7 @@ harmony-checks.workspace = true
 harmony-secret.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+harmony-storage = { path = "../storage", default-features = false, features = ["preferences"] }
 serde.workspace = true
 ring = "0.17"
 rustix = { version = "1.1.6", features = ["fs", "process"] }

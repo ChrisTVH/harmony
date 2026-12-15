@@ -1,0 +1,16 @@
+[package]
+name = "harmony-storage"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Private, scoped SQLite storage for Harmony on Linux"
+
+[features]
+default = ["sqlite", "preferences"]
+sqlite = []
+preferences = ["dep:serde", "dep:toml", "dep:rustix"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+serde = { workspace = true, optional = true }
+toml = { version = "0.8.23", default-features = false, features = ["parse"], optional = true }
+rustix = { version = "1.1.6", features = ["fs"], optional = true }

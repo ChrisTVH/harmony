@@ -6,6 +6,32 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     #[cfg(target_os = "linux")]
+    if command
+        .as_deref()
+        .is_some_and(|arg| arg == "--operator-preferences" || arg == "--operator-init-preferences")
+    {
+        if args.next().is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Preferences accepts no arguments.",
+            ));
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let initialize =
+            command.as_deref() == Some(std::ffi::OsStr::new("--operator-init-preferences"));
+        let (source, preferences, diagnostic) =
+            harmony_storage::inspect_preferences(home.as_deref(), initialize);
+        return serde_json::to_writer(
+            io::stdout().lock(),
+            &serde_json::json!({
+                "source": source, "approvals": preferences.approvals,
+            "tools": preferences.tools, "harness": preferences.harness,
+                "projects": preferences.projects, "diagnostic": diagnostic,
+            }),
+        )
+        .map_err(io::Error::other);
+    }
+    #[cfg(target_os = "linux")]
     if command.as_deref() == Some(std::ffi::OsStr::new("--operator-secret-sudo-diagnostic")) {
         if args.next().is_some() {
             return Err(io::Error::new(
