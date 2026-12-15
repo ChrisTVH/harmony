@@ -1,11 +1,12 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { constants, realpathSync, statSync } from "node:fs";
-import { link, open, readdir, unlink, type FileHandle } from "node:fs/promises";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
+import { readdir, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { anchored, readOperatorFile, withOperatorDirectory } from "../agents/operator-files.ts";
+import { withOperatorDirectory } from "../agents/operator-files.ts";
+import { digest, loadKey, readCheckpointFile, writeOnce } from "./checkpoint-files.ts";
 import { verifyJournalAsync } from "../agents/session-journal.ts";
 import { physicalDestination } from "../interaction/delivery.ts";
 import { HEX, MAX_CHECKPOINT, Snapshot } from "./lexical-protocol.ts";
@@ -19,42 +20,9 @@ const LIMIT = MAX_CHECKPOINT + 1024;
 const MAX_IMAGES = 128;
 type Context = Pick<ExtensionContext, "cwd" | "sessionManager"> & { readonly model?: unknown };
 
-function digest(value: string): string {
-	return createHash("sha256").update(value).digest("hex");
-}
-
 function sign(key: string, scope: string, snapshot: Snapshot): string {
 	return createHmac("sha256", Buffer.from(key, "hex")).update(scope)
 		.update(snapshot.engine).update(snapshot.encoded).digest("hex");
-}
-
-function exists(error: unknown): boolean {
-	return typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
-}
-
-async function writeOnce(dir: FileHandle, name: string, value: string): Promise<boolean> {
-	const temp = anchored(dir, ".tmp-" + randomUUID());
-	const file = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-	try {
-		try { await file.writeFile(value, "utf8"); await file.sync(); }
-		finally { await file.close(); }
-		try { await link(temp, anchored(dir, name)); }
-		catch (error) { if (exists(error)) return false; throw error; }
-		return true;
-	} finally {
-		await unlink(temp);
-		await dir.sync();
-	}
-}
-
-async function loadKey(dir: FileHandle, create: boolean): Promise<string> {
-	let key = await readOperatorFile(dir, ".seal-key", 64, true, true);
-	if (key === undefined && create) {
-		await writeOnce(dir, ".seal-key", randomBytes(32).toString("hex"));
-		key = await readOperatorFile(dir, ".seal-key", 64, false, true);
-	}
-	if (!Value.Check(Key, key)) throw new Error("The lexical REPL checkpoint key is unavailable.");
-	return key;
 }
 
 export async function openLexicalCell(
@@ -96,7 +64,7 @@ export async function openLexicalCell(
 		previous = blob;
 		snapshot = await use(false, async dir => {
 			const key = await loadKey(dir, false);
-			const serialized = await readOperatorFile(dir, blob + ".snap", LIMIT, false, true);
+			const serialized = await readCheckpointFile(dir, blob + ".snap", LIMIT, false);
 			if (serialized === undefined || digest(serialized) !== blob) throw new Error("Lexical REPL checkpoint is missing or changed.");
 			const record: unknown = JSON.parse(serialized);
 			if (!Value.Check(Signed, record) ||
@@ -125,7 +93,7 @@ export async function openLexicalCell(
 				}
 				fence();
 				if (!await writeOnce(dir, name, serialized)) {
-					if (await readOperatorFile(dir, name, LIMIT, false, true) !== serialized) {
+					if (await readCheckpointFile(dir, name, LIMIT, false) !== serialized) {
 						throw new Error("Existing lexical REPL checkpoint does not match.");
 					}
 				}
