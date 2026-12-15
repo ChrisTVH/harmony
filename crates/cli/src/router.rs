@@ -35,7 +35,7 @@ impl<P: Provider> Router<P> {
             handler: |_, _| {
                 let operations = Self::OPERATIONS.map(|operation| operation.capability);
                 Ok(
-                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations.as_slice(), "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "permission_enforcement": "backend-v1"}),
+                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations.as_slice(), "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "terminal_wait_without_output": true, "permission_enforcement": "backend-v1"}),
                 )
             },
         },

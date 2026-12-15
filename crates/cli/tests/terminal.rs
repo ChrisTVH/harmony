@@ -420,3 +420,50 @@ fn named_profile_can_review_isolated_commands_but_not_trusted_shells() {
     let stale = isolated.call("terminal.check_prepared", ticket);
     assert_eq!(stale["error"]["code"], "terminal_stale_review");
 }
+
+#[test]
+fn unobserved_foreground_wait_returns_only_after_isolated_command_finishes() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    let rules = r#"{"profile":"primary","profiles":{"primary":[
+        {"action":"terminal.exec","resource":"*","effect":"allow"},
+        {"action":"terminal.observe","resource":"*","effect":"deny"}
+    ]}}"#;
+    let mut fixture = Fixture::with_profile(true, Some(rules), Some(("isolated", "[]")));
+    let review = fixture.call(
+        "terminal.prepare",
+        json!({
+            "command":"sleep 0.3; printf local-fixture", "wait_ms":0, "timeout_ms":1_500
+        }),
+    );
+    let done = fixture.call(
+        "terminal.exec_prepared",
+        json!({
+            "ticket": review["ticket"], "wait_without_output": true
+        }),
+    );
+    assert_eq!(done["state"], "exited", "{done}");
+    assert_eq!(done["output_redacted"], true);
+    assert!(done.get("output").is_none());
+    assert!(done.get("exit_code").is_none());
+}
+
+#[test]
+fn unobserved_foreground_wait_rejects_trusted_commands_before_start() {
+    let mut fixture = Fixture::new(true);
+    let review = fixture.call(
+        "terminal.prepare",
+        json!({
+            "command":"printf local-fixture > should-not-exist", "wait_ms":0, "timeout_ms":1_500
+        }),
+    );
+    let result = fixture.call(
+        "terminal.exec_prepared",
+        json!({
+            "ticket": review["ticket"], "wait_without_output": true
+        }),
+    );
+    assert_eq!(result["error"]["code"], "invalid_request", "{result}");
+    assert!(!fixture.root.join("should-not-exist").exists());
+}

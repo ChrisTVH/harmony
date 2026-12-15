@@ -24,6 +24,8 @@ const MAX_PROCESSES: usize = 8;
 const MAX_RETAINED: usize = 32;
 const MAX_PREPARED: usize = 8;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_UNOBSERVED_FOREGROUND: Duration = Duration::from_secs(5);
+const FOREGROUND_REAP_GRACE: Duration = Duration::from_millis(250);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +72,14 @@ struct Ticket {
     ticket: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecuteTicket {
+    ticket: String,
+    #[serde(default)]
+    wait_without_output: bool,
+}
+
 struct Prepared {
     command: String,
     shell: Shell,
@@ -84,7 +94,7 @@ enum Call {
     Exec(Exec),
     Prepare(Exec),
     CheckPrepared(Ticket),
-    ExecPrepared(Ticket),
+    ExecPrepared(ExecuteTicket),
     Discard(Ticket),
     Input(Input),
     Status(Status),
@@ -204,6 +214,7 @@ impl State {
     }
 
     fn handle(&mut self, call: Call) -> Result {
+        let mut wait_without_output = false;
         let (id, wait, accepted, before, input_status) = match call {
             Call::Prepare(request) => return self.prepare(request),
             Call::Discard(ticket) => {
@@ -223,6 +234,16 @@ impl State {
             }
             Call::ExecPrepared(ticket) => {
                 let review = self.prepared.remove(&ticket.ticket).ok_or_else(stale)?;
+                if ticket.wait_without_output
+                    && (review.snapshot.is_none()
+                        || review.tty
+                        || review.timeout > MAX_UNOBSERVED_FOREGROUND)
+                {
+                    return Err(invalid(
+                        "Waiting without output requires an isolated pipe command limited to five seconds.",
+                    ));
+                }
+                wait_without_output = ticket.wait_without_output;
                 let (id, wait) = self.start(review)?;
                 (id, wait, 0, 0, "none")
             }
@@ -252,7 +273,11 @@ impl State {
         let can_observe = harmony_core::permissions::LocalPolicy::load()?
             .unprompted("terminal.observe", &[id.as_str()])
             .is_ok();
-        let until = Instant::now() + wait;
+        let until = if wait_without_output && !can_observe {
+            self.sessions.get(&id).ok_or_else(unknown)?.deadline + FOREGROUND_REAP_GRACE
+        } else {
+            Instant::now() + wait
+        };
         loop {
             self.tick();
             let session = self.sessions.get_mut(&id).ok_or_else(unknown)?;
