@@ -150,7 +150,10 @@ Use `ssh-exec` for other tasks; a local `allow` rule can cover a new command,
 `HARMONY_SECRET_SSH_COMMANDS` ceiling restricts the session to that list
 and disables the additional session operations. The initial session
 permissions use `operation:session-commands` and
-`operation:list-directories`; per-path denials still apply.
+`operation:list-directories`. Ordinary listings covered by session approval
+do not prompt again. Explicit managed `force_ask` rules for the path or
+command category still require a fresh review. The native session keeps
+listing and flexible command grants separate.
 Each remote channel has closed stdin, bounded output, and a deadline.
 For already configured sudo privileges, use noninteractive `sudo -n`;
 no SSH password is cached or reused for sudo authentication.
@@ -231,8 +234,21 @@ An HTTP success with no usable projected output reports the status code
 and stops a batch without retrying. A request that did not receive a
 verified status is reported separately.
 
-Keys may be remembered for ten minutes, separately per profile and
-session. Changes to the registry or broker identity invalidate reuse.
+The installer or operator may use `auth: {"kind":"basic","username":"service-user"}`
+in an HTTP profile instead of a header mapping. Pi asks for the password
+in its private dialog; the username and destination remain operator-set.
+Set `credentialLifetime: "one-shot"` for a one-time password or token.
+The Rust process accepts exactly one operation for such a profile, and
+Pi does not offer to remember the credential.
+
+Other HTTP credentials may be remembered with explicit consent, at most
+ten minutes from entry. A verified Rust process holds the credential for
+one profile and destination; Pi retains only the private channel.
+Closing Pi, forgetting the key, changing model or branch, or changing the
+registry or broker identity invalidates reuse. Rust stops accepting calls
+at its own deadline even if Pi has not closed the channel. Neither
+credentials nor their handles are exposed as model tools, configuration,
+or Storage records.
 To change the launch registry or the pinned binary hash, start a new Pi
 process rather than reloading the extension.
 When using the Bun launcher, a fresh process can also be needed for
@@ -247,6 +263,9 @@ local::process-list. Pi reviews the operation on this computer, then asks
 for the local password in its private field. The verified broker runs
 only the system process-list command. It supplies the password only when
 sudo asks, does not remember it, and does not return command arguments.
+Cancellation closes the private control pipe. Rust supervises the diagnostic
+with a deadline, terminates the child on cancellation or timeout, and
+reports if the child's exit cannot be verified.
 
 ### Temporary approvals
 
