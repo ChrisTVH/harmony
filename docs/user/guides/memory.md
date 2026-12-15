@@ -26,9 +26,18 @@ same preference, inspect it again before retrying.
 | `writing-format` | `prose`, `bullets` | Writing topic |
 | `writing-examples` | `none`, `one`, `several` | Writing topic |
 | `coding-explanation` | `summary`, `step-by-step` | Coding topic |
+| `test-scope` | `targeted-tests`, `full-suite` | Workflow topic |
+| `review-order` | `blocking-first`, `file-by-file` | Workflow topic |
+| `reference-order` | `local-first`, `official-first` | Workflow topic |
 
 Memory does not accept free text, biographical details, transcript imports,
 or model-generated entries. The model cannot write or delete preferences.
+The primary does not bring up sensitive or difficult details from past
+conversations or Memory unless you bring up that same topic first. This
+rule does not make sensitive details eligible for storage.
+
+If a known field fails its integrity check, run `/harmony memory forget <field>`.
+Pi asks before removing that invalid record and never displays its contents.
 Records use the `[stated]` label and record whether they came from a
 Pi command or a Pi conversation. Pi displays the last change day in UTC,
 not a time of day.
@@ -41,6 +50,8 @@ line, such as:
 ```text
 Remember: writing-format=bullets
 Recuerda que prefiero respuestas breves.
+Recuerda que prefiero pruebas dirigidas.
+Remember that I prefer blocking findings first.
 ```
 
 After a successful answer, Pi offers a local review of the recognized
@@ -48,18 +59,37 @@ preferences. It skips unsupported requests, quoted or fenced examples,
 conflicting values, and unchanged preferences. Approving the review saves
 only the listed values, as one batch. Declining stores nothing, and a
 concurrent edit causes the whole batch to fail. An aborted turn does not
-offer a review.
+offer a review. Use one complete declaration per line. A temporary or
+conditional statement is not a durable preference. Workflow preferences
+guide where to start; they do not skip required tests, suppress findings,
+or override permissions.
 
 The request is still an ordinary turn sent to the selected provider.
 Memory stores neither the original message nor the assistant reply. Use
 `/harmony memory set` if you want an operator-only command rather than
 a model request.
 
+## Review a mixed draft without calling a model
+
+Run `/harmony memory draft` in an idle Pi session. Paste up to 16 KiB of
+your own statements. In addition to explicit remember requests, this editor
+accepts complete first-person statements such as `I prefer targeted tests.`
+on separate lines. The draft is parsed in memory. Pi shows only the
+supported changes, collapses duplicates, and leaves conflicting fields out.
+Approve the exact list to save it atomically, or cancel to save nothing.
+
+Harmony does not send the draft to a model, pass it to an external editor,
+or persist it in Memory or the Pi journal. The admitted fields record
+`pi-draft` as their source. Approve only your own stated preferences, not
+claims copied from another person, model output, or a tool result. On a trusted RPC
+client, its own retention settings are separate from Harmony's.
+
 ## Open or compact a topic
 
 ```text
 /harmony memory topic writing
 /harmony memory topic prose
+/harmony memory topic workflow
 /harmony memory compact
 ```
 
@@ -91,8 +121,10 @@ If a request already has Memory prepared, Pi cancels that turn rather than
 sending the old context. Pi does not warm its provider cache by replaying
 requests that contained Memory. Changing model or branch, closing, or
 reopening the session requires
-enabling it again. Harmony does not attach Memory to secondary agents,
-child primary assignments, or Code Mode. The Memory context and topic
+enabling it again. Only the primary that interacts directly with the operator
+can receive Memory. In pyramid mode that is the root orchestrator: child
+primaries and their secondaries never inherit Memory or its tool. Ordinary
+secondaries and Code Mode do not receive it either. The Memory context and topic
 contents are not copied into the Pi journal by the extension. A recipient
 that has already seen a preference may repeat it, and disabling Memory
 does not retract earlier model requests or replies.

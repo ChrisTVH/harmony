@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { extractMemoryRequest } from "../../../src/memory/capture.ts";
+import { extractMemoryDraft, extractMemoryRequest } from "../../../src/memory/capture.ts";
 
 test("Memory accepts only known states explicitly requested by the operator", () => {
 	assert.deepEqual(extractMemoryRequest([
@@ -29,4 +29,46 @@ test("Memory ignores quoted or fenced examples and conflicting declarations", ()
 		"Remember: writing-format=bullets",
 	].join("\n")), { preferences: [{ slot: "writing-format", value: "bullets" }], omitted: true });
 	assert.deepEqual(extractMemoryRequest("x".repeat(16_385)), { preferences: [], omitted: false });
+});
+
+test("Memory captures workflow preferences but rejects qualifiers and requests to hide risks", () => {
+	assert.deepEqual(extractMemoryRequest([
+		"Recuerda que prefiero pruebas dirigidas.",
+		"Remember: I prefer file-by-file reviews.",
+		"Remember: reference-order=official-first",
+		"Remember that I prefer responses in English just for today.",
+		"Remember: test-policy=skip-checks",
+		"Remember: risk-reporting=hide",
+		"Remember: health=SYNTHETIC-PRIVATE",
+	].join("\n")), {
+		preferences: [{ slot: "test-scope", value: "targeted-tests" },
+			{ slot: "review-order", value: "file-by-file" }, { slot: "reference-order", value: "official-first" }],
+		omitted: true,
+	});
+});
+
+test("The local draft picks only operator-reviewable facts, never surrounding text", () => {
+	const text = [
+		"    I prefer responses in English.",
+		"I prefer official documentation first.",
+		"Recuerda: review-order=file-by-file",
+		"> Recuerda que prefiero pruebas dirigidas.",
+		"[inferred] I prefer brief responses.",
+		"Remember: health=DRAFT-SYNTHETIC-PRIVATE",
+	].join("\n");
+	assert.deepEqual(extractMemoryDraft(text), {
+		preferences: [{ slot: "reference-order", value: "official-first" }, { slot: "review-order", value: "file-by-file" }],
+		omitted: true,
+	});
+	assert.deepEqual(extractMemoryRequest("I prefer official documentation first."), { preferences: [], omitted: false });
+});
+
+test("the draft editor rejects a whole paste before insertion when its UTF-8 budget is exhausted", async () => {
+	const { boundedDraftPaste } = await import("../../../src/memory/draft.ts");
+	assert.equal(boundedDraftPaste("é", 16_382), "é");
+	assert.equal(boundedDraftPaste("é", 16_383), undefined);
+	assert.equal(boundedDraftPaste("ok\t", 16_381), undefined);
+	assert.equal(boundedDraftPaste("new\r\nline", 0), "new\nline");
+	assert.equal(boundedDraftPaste("x".repeat(16_385), 0), undefined);
+	assert.equal(boundedDraftPaste("invalid\x1b", 0), undefined);
 });

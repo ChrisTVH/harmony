@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { MemoryClient } from "../../../src/memory/client.ts";
 import { checked } from "../../fixtures/pi.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
@@ -37,6 +38,8 @@ for (const revoke of [false, true]) {
 			await writeFile(leaf,
 				"---\nrole: secondary\nname: Leaf reader\ndescription: Read a task.\npermission_profile: leaf\n---\nAnswer briefly.");
 			await writeFile(join(project, "note.txt"), "PRIVATE-CHILD-SNAPSHOT");
+			await new MemoryClient(harmonyBin, home).change({ action: "set", slot: "detail", value: "balanced", expected: null });
+			const rootMemory = /\[stated\] detail = balanced/u;
 			let rootTurns = 0;
 			let childCalls = 0;
 			let workerCalls = 0;
@@ -54,6 +57,8 @@ for (const revoke of [false, true]) {
 					};
 					if (req.url === "/child/chat/completions") {
 						assert.equal(req.headers.authorization, undefined);
+						assert.doesNotMatch(raw, rootMemory);
+						assert.doesNotMatch(raw, /harmony_memory|harmony_operator_memory/u);
 						assert.doesNotMatch(raw, /ROOT-PRIVATE-HISTORY|root-fixture-credential/u);
 						childCalls++;
 						if (childCalls === 1) {
@@ -77,6 +82,8 @@ for (const revoke of [false, true]) {
 						assert.equal(body.tools, undefined);
 						assert.equal(req.headers.authorization, undefined);
 						assert.equal(body.messages.length, 2);
+						assert.doesNotMatch(raw, rootMemory);
+						assert.doesNotMatch(raw, /harmony_memory|harmony_operator_memory/u);
 						assert.doesNotMatch(raw, /PRIVATE-CHILD-SNAPSHOT|ROOT-PRIVATE-HISTORY|root-fixture-credential/u);
 						assert.match(raw, new RegExp(leafTask, "u"));
 						if (revoke) {
@@ -86,6 +93,7 @@ for (const revoke of [false, true]) {
 						return;
 					}
 					assert.equal(req.url, "/root/chat/completions");
+					assert.match(raw, rootMemory);
 					assert.doesNotMatch(raw, /PRIVATE-CHILD-SNAPSHOT|INERT-LEAF-REPORT/u);
 					const turn = rootTurns++;
 					let command: object | undefined;
@@ -128,6 +136,7 @@ for (const revoke of [false, true]) {
 						HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
 						HARMONY_READ_ROOT: project, HARMONY_PRIMARY_AGENT: "harmony", HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/root",
 						HARMONY_ORCHESTRATOR_PILOT: "1",
+						HARMONY_FIXTURE_ROOT_MEMORY: "1",
 						HARMONY_ORCHESTRATOR_CHILD: JSON.stringify({
 							id: "reviewer", profile: "child", model: "child", url: origin + "/child/chat/completions", files: ["note.txt"],
 							secondary: { id: "reader", profile: "leaf", model: "worker", url: origin + "/leaf/chat/completions" },
@@ -147,9 +156,20 @@ for (const revoke of [false, true]) {
 				let seenLeafTask = false;
 				let seenLeafReport = false;
 				try {
-					send({ type: "prompt", id: "run", message: "ROOT-PRIVATE-HISTORY" });
+					send({ type: "prompt", id: "memory-enable", message: "/harmony memory enable" });
 					for await (const line of lines) {
 						const event = parseRpcEvent(line);
+						if (event?.type === "response" && event.id === "memory-enable") {
+							assert.ok(event.success, event.error);
+							send({ type: "prompt", id: "run", message: "ROOT-PRIVATE-HISTORY" });
+							continue;
+						}
+						if (event?.type === "extension_ui_request" && event.method === "select" && line.includes("Enable Memory for this primary?")) {
+							const selected = event.options?.at(-1);
+							assert.ok(selected === "Enable for this session" || selected === "Next page");
+							send({ type: "extension_ui_response", id: event.id, value: selected });
+							continue;
+						}
 						if (event?.type === "agent_settled") { settled = true; break; }
 						if (event?.type !== "extension_ui_request" || event.method !== "select") continue;
 						if (line.includes(leafTask)) seenLeafTask = true;

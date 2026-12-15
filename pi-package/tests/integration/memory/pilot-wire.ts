@@ -25,9 +25,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 	const provider = createServer(async (request, response) => {
 		try {
 			const body = Buffer.concat(await Array.fromAsync(request)).toString("utf8");
+			assert.doesNotMatch(body, /DRAFT-SYNTHETIC-PRIVATE|I prefer official documentation first/);
 			const current = phase++;
 			if (current === 0) {
 				assert.match(body, /\[stated\] language = es/);
+				assert.match(body, /Do not bring up sensitive or difficult details/);
 				assert.match(body, /memory\/writing: Writing format and examples/);
 				assert.doesNotMatch(body, /\[stated\] writing-examples = several/);
 			} else if (current === 1) assert.match(body, /\[stated\] writing-examples = several/);
@@ -70,15 +72,31 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		let reviewed = 0;
 		let sawTopic = false;
 		let sawCompaction = false;
+		let sawOmission = false;
 		let done = false;
 		try {
 			ask("set-language", "/harmony memory set language=es");
 			for await (const line of lines) {
 				if (failure) throw failure;
 				const event = parseRpcEvent(line);
+				if (event?.type === "extension_ui_request" && event.method === "input" && event.id) {
+					assert.match(line, /Memory draft/);
+					assert.equal(phase, 0, "the local draft must not start a model turn");
+					send({ type: "extension_ui_response", id: event.id, value: [
+						"I prefer official documentation first.",
+						"Recuerda: review-order=file-by-file",
+						"Remember: health=DRAFT-SYNTHETIC-PRIVATE",
+						"    Remember: test-scope=full-suite",
+					].join("\n") });
+				}
 				if (event?.type === "extension_ui_request" && event.method === "select" && event.id) {
 					const selected = event.options?.at(-1);
-					assert.ok(selected && ["Next page", "Save preference", "Enable for this session", "Save stated preferences"].includes(selected));
+					assert.ok(selected && ["Next page", "Save preference", "Enable for this session", "Save stated preferences", "Save my stated preferences"].includes(selected));
+					if (selected === "Save my stated preferences") {
+						assert.equal(phase, 0);
+						assert.equal(await memory.inspect("reference-order"), null);
+						assert.doesNotMatch(line, /DRAFT-SYNTHETIC-PRIVATE/);
+					}
 					if (selected === "Save stated preferences") {
 						reviewed++;
 						if (reviewed === 1) {
@@ -98,17 +116,28 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 				if (event?.type === "extension_ui_request" && event.method === "notify" && line.includes("Memory topic indexes rebuilt")) {
 					sawCompaction = true;
 				}
+				if (event?.type === "extension_ui_request" && event.method === "notify" && line.includes("not sensitive details or requests to hide risks")) {
+					assert.doesNotMatch(line, /SYNTHETIC-PRIVATE/);
+					sawOmission = true;
+				}
 				if (event?.type === "response") {
 					assert.ok(event.success, event.error);
 					if (event.id === "set-language") ask("set-writing", "/harmony memory set writing-examples=several");
 					if (event.id === "set-writing") ask("topic", "/harmony memory topic prose");
 					if (event.id === "topic") ask("compact", "/harmony memory compact");
-					if (event.id === "compact") ask("enable", "/harmony memory enable");
+					if (event.id === "compact") ask("draft", "/harmony memory draft");
+					if (event.id === "draft") {
+						assert.equal((await memory.inspect("reference-order"))?.source, "pi-draft");
+						assert.equal(await memory.inspect("test-scope"), null);
+						ask("enable", "/harmony memory enable");
+					}
 					if (event.id === "enable") ask("model", "What writing guidance applies?");
 					if (event.id === "disable") ask("after-disable", [
 						"Reply without optional memory.",
 						"Recuerda que prefiero respuestas breves.",
 						"Remember: writing-format=bullets",
+						"Recuerda que prefiero pruebas dirigidas.",
+						"Remember that I prefer blocking findings first.",
 						"Remember: health=SYNTHETIC-PRIVATE",
 					].join("\n"));
 				}
@@ -123,10 +152,21 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 			assert.equal(phase, 5);
 			assert.equal(reviewed, 2);
 			assert.ok(sawTopic && sawCompaction, "Pi displayed the local topic and completed index compaction");
+			assert.ok(sawOmission, "Pi explained that unsupported content was not saved without echoing it");
 			assert.equal((await memory.inspect("detail"))?.value, "brief");
 			assert.equal((await memory.inspect("detail"))?.source, "pi-conversation");
 			assert.equal((await memory.inspect("writing-format"))?.value, "bullets");
 			assert.equal(await memory.inspect("coding-explanation"), null, "declined request never becomes Memory");
+			const workflow = await memory.topic("workflow");
+			assert.equal(workflow.document?.name, "Workflow");
+			assert.deepEqual(workflow.entries.map(row => [row.slot, row.value]), [
+				["test-scope", "targeted-tests"], ["review-order", "blocking-first"], ["reference-order", "official-first"],
+			]);
+			assert.ok(workflow.entries.slice(0, 2).every(row => row.source === "pi-conversation"));
+			assert.deepEqual(workflow.document?.sources, ["pi-conversation", "pi-draft"]);
+			const indexed = (await memory.snapshot()).index.find(row => row.topic === "workflow");
+			assert.equal(indexed?.description, "Testing, review, and reference preferences");
+			assert.doesNotMatch(JSON.stringify(indexed), /targeted-tests|blocking-first/);
 			const writing = await memory.topic("writing");
 			assert.equal(writing.document?.name, "Writing");
 			assert.deepEqual(writing.document?.sources, ["pi-operator", "pi-conversation"]);
@@ -144,7 +184,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		const journal = await Promise.all((await readdir(sessions)).filter(name => name.endsWith(".jsonl"))
 			.map(name => readFile(join(sessions, name), "utf8")));
 		assert.ok(journal.length > 0);
-		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several/);
+		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several|DRAFT-SYNTHETIC-PRIVATE|I prefer official documentation first/);
 		assert.match(journal.join("\n"), /Memory topic content was not retained/);
 	} finally {
 		provider.closeAllConnections();

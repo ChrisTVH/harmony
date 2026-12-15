@@ -28,7 +28,9 @@ inputs, then root-led decisions within that grant. Scope expansion, a new
 recipient, or a mandatory review still goes to the operator. The broker
 enforces the authorized scope and all live policies; the root cannot grant
 authority it does not have or pass standing approvals, credentials or
-private history to children.
+private history to children. [Memory](../../user/guides/memory.md) is only
+available to the user-facing root primary; child primaries and secondaries
+receive neither its tool, index, nor statements through delegation.
 
 The current read-only pilot still has separate review gates for assignment,
 secondary dispatch and report release. The general permissive preference

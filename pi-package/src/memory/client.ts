@@ -10,38 +10,50 @@ export const choices = {
 	"writing-format": ["prose", "bullets"],
 	"writing-examples": ["none", "one", "several"],
 	"coding-explanation": ["summary", "step-by-step"],
+	"test-scope": ["targeted-tests", "full-suite"],
+	"review-order": ["blocking-first", "file-by-file"],
+	"reference-order": ["local-first", "official-first"],
 } as const;
 export type Slot = keyof typeof choices;
 export type Topic = Static<typeof TopicSchema>;
-export const TopicSchema = Type.Union([Type.Literal("writing"), Type.Literal("coding")]);
+export const TopicSchema = Type.Union([Type.Literal("writing"), Type.Literal("coding"), Type.Literal("workflow")]);
 export const topicMetadata = {
 	writing: { name: "Writing", description: "Writing format and examples", aliases: ["prose", "redaccion"] },
 	coding: { name: "Coding", description: "Code explanation style", aliases: ["code", "programacion"] },
+	workflow: { name: "Workflow", description: "Testing, review, and reference preferences", aliases: ["work", "flujo"] },
+} as const;
+export const topics = ["writing", "coding", "workflow"] as const;
+const topicSlots = {
+	writing: ["writing-format", "writing-examples"],
+	coding: ["coding-explanation"],
+	workflow: ["test-scope", "review-order", "reference-order"],
 } as const;
 export function resolveTopic(value: string): Topic | undefined {
-	if (value === "writing" || value === "coding") return value;
-	return (["writing", "coding"] as const).find(topic => (topicMetadata[topic].aliases as readonly string[]).includes(value));
+	if (value === "writing" || value === "coding" || value === "workflow") return value;
+	return topics.find(topic => (topicMetadata[topic].aliases as readonly string[]).includes(value));
 }
 const SlotSchema = Type.Union([Type.Literal("language"), Type.Literal("detail"), Type.Literal("writing-format"),
-	Type.Literal("writing-examples"), Type.Literal("coding-explanation")]);
+	Type.Literal("writing-examples"), Type.Literal("coding-explanation"), Type.Literal("test-scope"),
+	Type.Literal("review-order"), Type.Literal("reference-order")]);
 const Day = Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
 const closed = { additionalProperties: false } as const;
 const Revision = Type.String({ pattern: "^[a-f0-9]{32}$" });
-const Source = Type.Union([Type.Literal("pi-operator"), Type.Literal("pi-conversation")]);
+const Source = Type.Union([Type.Literal("pi-operator"), Type.Literal("pi-conversation"), Type.Literal("pi-draft")]);
 const EntrySchema = Type.Object({ slot: SlotSchema, value: Type.String({ minLength: 1, maxLength: 16 }),
 	updated_utc: Day, revision: Revision, source: Source, provenance: Type.Literal("stated") }, closed);
 const Document = Type.Object({
 	topic: TopicSchema,
-	name: Type.Union([Type.Literal("Writing"), Type.Literal("Coding")]),
-	description: Type.Union([Type.Literal("Writing format and examples"), Type.Literal("Code explanation style")]),
+	name: Type.Union([Type.Literal("Writing"), Type.Literal("Coding"), Type.Literal("Workflow")]),
+	description: Type.Union([Type.Literal("Writing format and examples"), Type.Literal("Code explanation style"),
+		Type.Literal("Testing, review, and reference preferences")]),
 	aliases: Type.Array(Type.String({ minLength: 1, maxLength: 20 }), { minItems: 2, maxItems: 2 }),
 	updated_utc: Day, size: Type.Integer({ minimum: 2, maximum: 768 }),
-	sources: Type.Array(Source, { minItems: 1, maxItems: 2 }),
+	sources: Type.Array(Source, { minItems: 1, maxItems: 3 }),
 	revision: Type.Union([Revision, Type.Null()]),
 }, closed);
 const Snapshot = Type.Object({ base: Type.Array(EntrySchema, { maxItems: 2 }),
-	index: Type.Array(Document, { maxItems: 2 }) }, closed);
-const TopicResult = Type.Object({ entries: Type.Array(EntrySchema, { maxItems: 2 }),
+	index: Type.Array(Document, { maxItems: topics.length }) }, closed);
+const TopicResult = Type.Object({ entries: Type.Array(EntrySchema, { maxItems: 3 }),
 	document: Type.Union([Document, Type.Null()]) }, closed);
 const Inspect = Type.Object({ entry: Type.Union([EntrySchema, Type.Null()]) }, closed);
 const Updated = Type.Object({ unchanged: Type.Boolean() }, closed);
@@ -119,7 +131,7 @@ export class MemoryClient {
 	async topic(topic: Topic, signal?: AbortSignal) {
 		const result = await this.request({ action: "topic", topic }, signal);
 		if (!Value.Check(TopicResult, result)) throw new Error("Invalid Memory topic.");
-		const entries = verified(result.entries, topic === "writing" ? ["writing-format", "writing-examples"] : ["coding-explanation"]);
+		const entries = verified(result.entries, topicSlots[topic]);
 		const document = result.document;
 		if ((!document && entries.length > 0) || (document && (!entries.length || document.topic !== topic ||
 			!verifiedDocument(document) || JSON.stringify([...new Set(entries.map(entry => entry.source))].sort()) !==
@@ -131,7 +143,7 @@ export class MemoryClient {
 
 	async compact(signal?: AbortSignal): Promise<number> {
 		const result = await this.request({ action: "compact" }, signal);
-		if (!Value.Check(Type.Object({ updated: Type.Integer({ minimum: 0, maximum: 2 }) }, closed), result)) {
+		if (!Value.Check(Type.Object({ updated: Type.Integer({ minimum: 0, maximum: topics.length }) }, closed), result)) {
 			throw new Error("Invalid Memory compaction result.");
 		}
 		return result.updated;
@@ -141,8 +153,21 @@ export class MemoryClient {
 		if (!Value.Check(Inspect, result)) throw new Error("Invalid Memory preference.");
 		return result.entry ? verified([result.entry], [slot])[0] ?? null : null;
 	}
-	async capture(preferences: readonly ReviewedPreference[], signal?: AbortSignal): Promise<number> {
-		const result = await this.request({ action: "capture", preferences }, signal);
+	async inspectDamaged(slot: Slot, signal?: AbortSignal): Promise<string[]> {
+		const result = await this.request({ action: "inspect_damaged", slot }, signal);
+		if (!Value.Check(Type.Object({ revisions: Type.Array(Revision, { maxItems: 2 }) }, closed), result)) {
+			throw new Error("Invalid Memory recovery response.");
+		}
+		return result.revisions;
+	}
+
+	async forgetDamaged(slot: Slot, expected: string[], signal?: AbortSignal): Promise<void> {
+		const result = await this.request({ action: "forget_damaged", slot, expected }, signal);
+		if (!Value.Check(Forgotten, result)) throw new Error("Invalid Memory recovery response.");
+	}
+
+	async capture(preferences: readonly ReviewedPreference[], signal?: AbortSignal, source: "conversation" | "draft" = "conversation"): Promise<number> {
+		const result = await this.request({ action: source === "draft" ? "save_draft" : "capture", preferences }, signal);
 		if (!Value.Check(Type.Object({ saved: Type.Literal(preferences.length) }, closed), result)) {
 			throw new Error("Invalid Memory capture result.");
 		}
