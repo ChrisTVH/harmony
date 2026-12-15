@@ -7,14 +7,16 @@ excluded by the Harmony launcher.
 
 ## Launch Code Mode
 
-The Harmony launcher enables read-only Code Mode by default in an
-authorized Linux project. It requires the existing Harmony profile and a
-read root; the launcher finds the root when started in a Git worktree.
-Use `HARMONY_CODEMODE=0 pi` to disable it for a launch. If loading the
-package without the Harmony launcher, set `HARMONY_CODEMODE=1` explicitly.
+The Harmony launcher enables Code Mode and all its modes by default in an
+authorized Linux project. It finds the read root in a Git worktree. Use
+`HARMONY_CODEMODE=0 pi` to disable Code Mode for a launch, or set an individual
+`HARMONY_CODEMODE_*` setting to `0` to disable that mode. If you load the
+package without the launcher, set the flags shown in this guide explicitly.
 
-This default does not add policy rules, use saved approvals, or enable the
-optional modes below.
+The launcher does not configure Web providers, a trusted Patch root, an isolated
+Terminal profile, or secondary models for you. Each mediated effect still
+requires the existing tool configuration, current policy and operator review.
+Saved approvals do not carry into Code Mode.
 
 `api(name)` and `describeTool(name)` return signature text, not evidence.
 Once you have the signature, call the tool through `tools` and return its result:

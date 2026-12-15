@@ -98,13 +98,21 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		const bin = join(home, ".bun", "bin");
 		const sessionDir = join(home, ".pi", "harmony", "sessions");
 		await Promise.all([mkdir(bin, { recursive: true }), mkdir(sessionDir, { recursive: true, mode: 0o750 })]);
-		await writeFile(join(bin, "bun"), '#!/bin/sh\nprintf "codemode=%s\\000" "${HARMONY_CODEMODE-unset}"\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
+		const modes = ["WEB", "PATCH", "PATCH_STATUS", "TERMINAL", "DELEGATE", "COMPOSE", "WORKER", "REPL", "CONTINUATION"];
+		const flags = ["HARMONY_CODEMODE", ...modes.map(mode => "HARMONY_CODEMODE_" + mode)];
+		const independent = ["HARMONY_WEBFETCH_ENABLED", "HARMONY_WEBSEARCH_MODE", "HARMONY_APPLY_PATCH_TRUSTED",
+			"HARMONY_TERMINAL_MODE", "HARMONY_SECONDARY_ENABLED"];
+		const report = [...flags, ...independent].map(name => `printf '%s\\000' "\${${name}-unset}"`).join("\n");
+		await writeFile(join(bin, "bun"), '#!/bin/sh\n' + report + '\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
 		const launchWith = (env: NodeJS.ProcessEnv, ...args: string[]) => spawnSync("/bin/sh", [launcher, ...args],
 			{ cwd: home, env: { HOME: home, PATH: process.env.PATH, ...env }, encoding: "utf8" });
 		const launch = (...args: string[]) => launchWith({}, ...args);
-		assert.ok(launch("--no-session").stdout.startsWith("codemode=1\0"));
-		assert.ok(launchWith({ HARMONY_CODEMODE: "0" }, "--no-session").stdout.startsWith("codemode=0\0"));
-		assert.ok(launch("--native").stdout.startsWith("codemode=unset\0"));
+		const reported = (result: ReturnType<typeof launch>): string[] =>
+			result.stdout.split("\0").slice(0, flags.length + independent.length);
+		assert.deepEqual(reported(launch("--no-session")), [...flags.map(() => "1"), ...independent.map(() => "unset")]);
+		assert.deepEqual(reported(launchWith({ HARMONY_CODEMODE: "0", HARMONY_CODEMODE_PATCH: "0" }, "--no-session"))
+			.slice(0, flags.length), flags.map(name => name === "HARMONY_CODEMODE" || name === "HARMONY_CODEMODE_PATCH" ? "0" : "1"));
+		assert.ok(reported(launch("--native")).every(value => value === "unset"));
 		assert.equal(launch("--name", "--no-session").status, 1);
 		assert.equal(launch("--", "--no-session").status, 1);
 		assert.equal(launch("--no-session").status, 0);
