@@ -12,7 +12,10 @@ import { cancelInteraction } from "../src/interaction/lifecycle.ts";
 
 import { registerHarmonyCommands, type CommandRoute } from "../src/commands/router.ts";
 
+import { ORCHESTRATION_TOOL } from "../src/orchestration/contract.ts";
+
 const guarded = new Set([
+	ORCHESTRATION_TOOL,
 	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
 	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);

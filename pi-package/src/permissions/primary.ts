@@ -10,6 +10,8 @@ import { Value } from "typebox/value";
 import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-context.ts";
 import { request } from "../transport/request.ts";
 
+import { ORCHESTRATION_TOOL } from "../orchestration/contract.ts";
+
 const Action = Type.Union([
 	Type.Literal("skill"), Type.Literal("external_directory"),
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
@@ -29,6 +31,7 @@ interface ToolRequirement { all: readonly Action[]; any?: readonly Action[]; iso
 
 const tools = new Map<string, ToolRequirement>([
 	["harmony_delegate", { all: ["delegate"] }],
+	[ORCHESTRATION_TOOL, { all: ["delegate"] }],
 	["harmony_skill", { all: ["skill"] }],
 	["harmony_read_external", { all: ["external_directory", "read"] }],
 	["harmony_status", { all: ["status"] }],

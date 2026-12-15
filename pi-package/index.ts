@@ -4,6 +4,7 @@ import codemode from "./extensions/codemode.ts";
 import discovery from "./extensions/discovery.ts";
 import guidance from "./extensions/guidance.ts";
 import { registerInteraction } from "./extensions/interaction.ts";
+import { registerOrchestration } from "./extensions/orchestration.ts";
 import patch from "./extensions/patch.ts";
 import { planCommands } from "./extensions/plan.ts";
 import question from "./extensions/question.ts";
@@ -33,8 +34,9 @@ export default function (pi: ExtensionAPI): void {
 	secondary(pi);
 	status(broker.host);
 	const terminal = registerTerminal(pi);
+	const orchestration = registerOrchestration(pi);
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal, ...code]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...plan, ...terminal, ...code, ...orchestration]);
 }

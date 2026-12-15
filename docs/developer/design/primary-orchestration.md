@@ -1,8 +1,7 @@
 # Primary orchestration design
 
-**Status:** mode design only (10a). No new mode, permission, tool, or
-background runner is available yet. The current primary and secondary
-workflow is unchanged.
+**Status:** mode and branch policy designed (10a–10b). The 10c pilot is wired to Pi and Rust behind an explicit test gate.
+Normal mode is unchanged, and the pilot remains off by default.
 
 ## Modes
 
@@ -94,16 +93,118 @@ The first prototype can use independent in-memory sessions. Durable
 secondary reuse and the common session layout are separate work; no
 existing transcript is moved for this design.
 
+## Branch policy and disclosure contract
+
+The root's authority is a ceiling, not an approval. Evaluate each operation
+and each resource against the live ancestor policies, the assigned child's
+trusted profile, and the immutable scope of the approved assignment. A
+secondary on that branch adds its own trusted profile and deny rules; it
+cannot widen any of those three inputs. Evaluate the root's ordinary
+secondary jobs as before.
+
+| Input | Rule |
+| --- | --- |
+| Pilot tool projection | Only brokered reads and inert proposals. No live writes, shell, network, MCP, external-directory access, or child-primary dispatch from a child. |
+| Assignment scope | Exact action/resource pairs with canonical project-relative paths where applicable. A directory is not a grant to its descendants. Unknown actions, unlisted resources, or missing bindings deny. |
+| Ancestor and child policies | Rust evaluates each policy independently without standing approvals. Do not concatenate rule lists: a child rule cannot override an ancestor's denial. |
+| Result | For every resource and policy, `deny` wins over `ask`, which wins over `allow`. A fresh decision for that exact operation can resolve `ask` only where the pilot supports an operator review. No review channel means deny. Mandatory review still applies to disclosures even if rules say `allow`. |
+
+Pi owns the in-memory scope and approval records; model arguments do not
+supply profile authority, ownership, or approval IDs. Use the backend's
+verified project root and working-directory identities in addition to the
+Pi branch identity. A Git branch name alone identifies neither the Pi
+branch nor the filesystem. Rust remains responsible for resolving and
+checking actual workspace resources; the Pi check is not confinement.
+
+### Seal the assignment before dispatch
+
+- Bind the approval to the root session and Pi branch, the logical
+  project and verified workspace identity, the specific child, its
+  trusted profile and definition revision, and the exact provider/model
+  destination. Bind the current authority revisions and a reserved
+  assignment ID. Consume the approval for that assignment only.
+- Show the operator the exact task, bounded selected input text, and
+  destination; bind the approved input bytes and resource identities.
+  Send those bytes, not a fresh read by filename. If the evidence or
+  binding changes before dispatch, invalidate approval and show a new
+  preview. On dispatch, start a fresh transcript with only the approved
+  task and inputs plus the child's own trusted instructions. Do not copy
+  parent history, tools, settings, credentials, or saved approvals. Use
+  only the separately configured provider binding for the child.
+- A later file read is not a license to send new bytes to a model. The
+  first pilot may release bytes already sealed for that destination.
+  Additional text or a different recipient needs a separate exact
+  disclosure approval and must still fit the branch scope. Apply the
+  same rule to evidence passed from a child to its secondary; an
+  approval for the child provider does not authorize the secondary
+  provider, even when their model IDs match.
+
+### Revalidate before use and delivery
+
+The broker rechecks ownership, branch activity, policy revisions, resource
+identity, and recipient before dispatch, before each operation, and before
+releasing a result. The backend reauthorizes against the live workspace at
+use; an old check or a reopened session is not a reusable authorization.
+Mismatch, cancellation, missing state, or an invalid response fails closed.
+A changed rule or definition requires a new grant; it cannot expand a
+running assignment. Revalidate scope independently for owners and
+descendants; a denied or cancelled ancestor invalidates the subtree.
+
+Return one bounded report to the exact originating root branch and
+recipient, not raw tool output, transcript, receipts, or credentials. If
+that destination changes or loses authority, withhold the report rather
+than rerouting it. The report is data and cannot visit a URL, authorize a
+write, or start another job. Cancellation cannot retract bytes already
+sent to the previously approved recipient.
+
+### Verification gates for the broker
+
+| Case | Required result |
+| --- | --- |
+| Ancestor denies and child allows; requested scope is broader than assignment | Deny before any resource use or provider request. |
+| One resource denies or asks in an otherwise allowed batch | Denial wins; an ask never authorizes the batch silently. Saved approvals do not count. |
+| Profile, Pi branch, workspace identity, input bytes, or model destination changes after approval | Stale approval is not consumed for a new send; nothing is redirected. |
+| Child tries to share approved bytes with its secondary without a new disclosure approval | No secondary request. |
+| Cancellation or revocation while the child or a descendant is running | No further operations or late report; no automatic replay on reopen. |
+| Valid assignment with two independent child branches | Distinct authority and transcripts; one bounded report per assignment to the originating root branch. |
+
+## Piloted execution
+
+The Pi adapter is off by default. Its test gate requires a new root session,
+an interactive operator, a named policy, a verified project, an explicit
+Harmony binary and one launcher-configured child primary. The child route is
+IPv4 loopback only in this pilot, with no inherited credentials. Pi reviews
+the task, endpoint, child instructions and exact text before dispatch. Rust
+resolves and authorizes snapshots; the adapter verifies the current bytes
+and file identity again before dispatch and before report delivery. A
+replacement with the same bytes is not the same approved file.
+
+The root can open an assignment and continue after approval; it can list,
+follow, or stop assignments. The operator can stop one with
+`/harmony primary stop <job-id>`. Switching the session, Pi branch or model
+closes the coordinator. Only a bounded, transient report reaches the
+originating root, once. No assignment resumes automatically after reopening.
+Without a configured secondary the child is tool-free. A trusted launcher
+can configure one named secondary on a separate loopback route. In this
+pilot each child assignment can request it once with a bounded text task:
+no snapshots, provider credentials, session state, or other context are
+copied. The operator reviews the exact outgoing task and, separately, the
+exact secondary report before it goes back to the child. The root follows
+the job to surface pending reviews; waiting on the operator has no timer.
+The leaf has no tools. The child has only that request tool on its initial
+call, and its final call is tool-free. The nested path uses at most three
+model calls.
+
+Stopping the job, switching the root binding, or revoking the child or leaf
+definition closes the subtree. While the assignment is active, the host
+monitors the bound destination and definitions during approval waits and
+provider calls. Rust verifies the named secondary profile before consent
+and rechecks authority before sends. A report not projected to the pinned
+root destination is discarded and cannot be replayed. Revocation cannot
+retract bytes already sent to their approved recipient.
+
 ## Follow-up gates
 
-- **10b:** specify the branch policy and sealed disclosure contract,
-  including how to revalidate authority, destinations and resource
-  identity before each effect and delivery. An ancestor is a ceiling,
-  never the sole approval, and saved approvals do not transfer.
-- **10c:** build admission, execution and tracking with immutable
-  parent/child ownership, explicit stop state and bounded report delivery.
-  Define how a cancelled branch invalidates its descendants. No automatic
-  restart or hidden retry.
 - **10d:** use synthetic providers in Pi to prove normal-mode rejection,
   independent child progress, exact disclosure, a secondary on each
   permitted branch, and isolation under cancellation, stale receipts,
