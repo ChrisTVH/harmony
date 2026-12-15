@@ -54,3 +54,16 @@ test("mediated Terminal requires a bounded literal command and no other mode", (
 		{ terminal: "  " }, { terminal: "é".repeat(1025) },
 	]) assert.throws(() => boundedScript({ code: code(options) }));
 });
+
+test("Code Mode delegation takes one literal assignment and no other capabilities", () => {
+	const agent = { kind: "agent", agent: "reader", task: "Summarize.", files: ["note.txt"] };
+	const input = (options: object, body = ";"): { code: string } =>
+		({ code: "// @options: " + JSON.stringify(options) + "\n" + body });
+	assert.deepEqual(boundedScript(input({ delegate: agent })).delegate, agent);
+	for (const other of [{ background: true }, { repl: true }, { continuation: "async" }, { patch: "literal" },
+		{ terminal: "literal" }, { web: { kind: "search", query: "test" } }]) {
+		assert.throws(() => boundedScript(input({ delegate: agent, ...other })));
+	}
+	assert.throws(() => boundedScript(input({ delegate: { ...agent, kind: "model" } })));
+	assert.throws(() => boundedScript(input({ delegate: agent }, "return 1;")));
+});

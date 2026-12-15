@@ -1,11 +1,13 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { TERMINAL_COMMAND_BYTES } from "./mediated-terminal.ts";
+import { SecondaryRequest } from "./mediated-secondary.ts";
 import { WebRequest } from "./mediated-web.ts";
 import { JOB_ID_PATTERN } from "./recovery.ts";
 
 const Options = Type.Object({
 	web: Type.Optional(WebRequest),
+	delegate: Type.Optional(SecondaryRequest),
 	terminal: Type.Optional(Type.String({ minLength: 1, maxLength: TERMINAL_COMMAND_BYTES })),
 	patch: Type.Optional(Type.String({ minLength: 1, maxLength: 16_384 })),
 	timeout_ms: Type.Optional(Type.Integer({ minimum: 1, maximum: 300_000 })),
@@ -17,7 +19,7 @@ const Options = Type.Object({
 }, { additionalProperties: false });
 const Input = Type.Object({ code: Type.String({ minLength: 1 }) }, { additionalProperties: false });
 
-export interface ScriptSource { code: string; timeoutMs: number; outputBytes: number; waitMs: number; background: boolean; repl?: true | "lexical"; continuation?: string; web?: WebRequest; patch?: string; terminal?: string }
+export interface ScriptSource { code: string; timeoutMs: number; outputBytes: number; waitMs: number; background: boolean; repl?: true | "lexical"; continuation?: string; web?: WebRequest; patch?: string; terminal?: string; delegate?: SecondaryRequest }
 
 export function boundedScript(input: unknown): ScriptSource {
 	if (!Value.Check(Input, input) || Buffer.byteLength(input.code) > 32_768 || input.code.includes("\0")) {
@@ -33,6 +35,7 @@ export function boundedScript(input: unknown): ScriptSource {
 	let web: WebRequest | undefined;
 	let patch: string | undefined;
 	let terminal: string | undefined;
+	let delegate: SecondaryRequest | undefined;
 	const first = /^\/\/ @options:[ \t]*([^\r\n]*)(?:\r?\n|$)/u.exec(source);
 	if (first) {
 		const options: unknown = JSON.parse(first[1] ?? "");
@@ -46,6 +49,11 @@ export function boundedScript(input: unknown): ScriptSource {
 		web = options.web;
 		patch = options.patch;
 		terminal = options.terminal;
+		delegate = options.delegate;
+		if (delegate && (patch !== undefined || terminal !== undefined || web || continuation || repl || background ||
+			options.timeout !== undefined || options.timeout_ms !== undefined || options.max_output_tokens !== undefined)) {
+			throw new Error("Code Mode delegation is an independent foreground approval with no other mode or budget options.");
+		}
 		if (terminal !== undefined && (!terminal.trim() || Buffer.byteLength(terminal) > TERMINAL_COMMAND_BYTES || terminal.includes("\0") ||
 			patch !== undefined || web || continuation || repl || background || options.timeout !== undefined ||
 			options.timeout_ms !== undefined || options.max_output_tokens !== undefined)) {
@@ -69,7 +77,8 @@ export function boundedScript(input: unknown): ScriptSource {
 	}
 	if (patch !== undefined && source.trim() !== ";") throw new Error("Code Mode Patch takes a lone semicolon, not an executable script.");
 	if (terminal !== undefined && source.trim() !== ";") throw new Error("Code Mode Terminal takes a lone semicolon, not JavaScript.");
+	if (delegate && source.trim() !== ";") throw new Error("Code Mode delegation takes a lone semicolon, not JavaScript.");
 	if (!source.trim()) throw new Error("Code Mode requires a script.");
 	return { code: source, timeoutMs: repl ? Math.min(timeout, 10_000) : timeout, outputBytes: output, waitMs, background,
-		...(terminal === undefined ? {} : { terminal }), ...(patch === undefined ? {} : { patch }), ...(web ? { web } : {}), ...(repl ? { repl } : {}), ...(continuation ? { continuation } : {}) };
+		...(delegate ? { delegate } : {}), ...(terminal === undefined ? {} : { terminal }), ...(patch === undefined ? {} : { patch }), ...(web ? { web } : {}), ...(repl ? { repl } : {}), ...(continuation ? { continuation } : {}) };
 }

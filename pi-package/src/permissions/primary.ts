@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { mediatedSecondaryEnabled } from "../codemode/mediated-secondary.ts";
 import { mediatedPatchEnabled } from "../codemode/mediated-patch.ts";
 import { mediatedTerminalEnabled } from "../codemode/mediated-terminal.ts";
 import { mediatedWebEnabled } from "../codemode/mediated-web.ts";
@@ -58,6 +59,7 @@ export function primaryToolAllowed(catalogue: Catalogue, tool: string, isolated:
 	if (tool === CODE_TOOL || tool === JOB_TOOL) return codeModeEnabled() && catalogue.profile !== null &&
 		catalogue.actions.some(action => action === "read" || action === "status" || action === "patch.syntax" ||
 			(tool === CODE_TOOL && isolated && mediatedTerminalEnabled() && action === "terminal.exec") ||
+			(tool === CODE_TOOL && mediatedSecondaryEnabled() && action === "delegate") ||
 			(tool === CODE_TOOL && mediatedPatchEnabled() && action === "patch.apply") ||
 			(tool === CODE_TOOL && mediatedWebEnabled() && (action === "web.search" ||
 				(action === "web.fetch" && process.env.HARMONY_WEBFETCH_ENABLED === "1"))));

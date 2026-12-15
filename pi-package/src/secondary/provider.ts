@@ -42,7 +42,7 @@ export type Reply =
 export function parseReply(value: unknown, expectedModel?: string): Reply {
 	if (!Value.Check(Response, value)) throw new Error("Invalid secondary model response.");
 	if (expectedModel !== undefined && value.model !== expectedModel) {
-		throw new Error("The secondary endpoint did not confirm the explicitly selected model.");
+		throw new Error("The secondary endpoint did not confirm the requested model.");
 	}
 	const response = value.choices[0];
 	const call = response.message.tool_calls?.[0];
@@ -90,8 +90,18 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 
 export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true }
 
-export async function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
+export function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
+	return requestSecondary(endpoint, messages, signal, available, controls, controls?.explicitModel !== undefined);
+}
+
+export function askVerifiedSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
+	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
+	return requestSecondary(endpoint, messages, signal, available, controls, true);
+}
+
+async function requestSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
+	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean): Promise<Reply> {
 	const tools = Tools.filter(({ function: { name } }) => {
 		switch (name) {
 			case "read_snapshot": return available.read;
@@ -120,5 +130,5 @@ export async function askSecondary(endpoint: Endpoint, messages: Message[], sign
 		void response.body?.cancel().catch(() => {});
 		throw new Error("The secondary endpoint rejected the request.");
 	}
-	return parseReply(await boundedJson(response), controls?.explicitModel === undefined ? undefined : endpoint.model);
+	return parseReply(await boundedJson(response), verifyModel ? endpoint.model : undefined);
 }

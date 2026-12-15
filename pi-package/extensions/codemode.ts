@@ -8,6 +8,7 @@ import { mediatedWebDelivery, mediatedWebEnabled, registerMediatedWebDelivery, r
 import { APPLY_PATCH_TOOL, mediatedPatchEnabled, runMediatedPatch } from "../src/codemode/mediated-patch.ts";
 import { mediatedTerminalEnabled, registerMediatedTerminalDelivery, runMediatedTerminal, TERMINAL_TOOL } from "../src/codemode/mediated-terminal.ts";
 import { openPatchStatusJournal, patchStatusCommand, patchStatusEnabled } from "../src/codemode/patch-status.ts";
+import { DELEGATE_TOOL, mediatedSecondaryEnabled, registerMediatedSecondary, runMediatedSecondary } from "../src/codemode/mediated-secondary.ts";
 import { runContinuation } from "../src/codemode/continuation.ts";
 import { checkpointNotice } from "../src/codemode/checkpoint.ts";
 import { runLexicalCell } from "../src/codemode/lexical-runtime.ts";
@@ -57,6 +58,8 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 	if (continuationEnabled) registerContinuationDiscoveryDelivery(pi);
 	registerMediatedWebDelivery(pi);
 	registerMediatedTerminalDelivery(pi);
+	const delegationEnabled = mediatedSecondaryEnabled();
+	if (delegationEnabled) registerMediatedSecondary(pi);
 	const replEnabled = process.env.HARMONY_CODEMODE_REPL === "1";
 	const scope = primaryScope(pi, launchProfile(rules), rules);
 	const jobs = new CodeModeJobs();
@@ -105,6 +108,7 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			(mediatedWebEnabled() ? ' A separate foreground web script can declare one exact operation: @options {"web":{"kind":"fetch","url":"https://example.org/"}} or {"web":{"kind":"search","query":"public terms"}}. Pi asks the operator before sending; after approval use await webResult() to read the response. For a fixed web array of up to three requests, Pi reviews the items and confirms which to send; use await webResults() for results in declaration order. That VM has no callable tools.' : "") +
 			(mediatedPatchEnabled() ? ' For one opt-in Patch, declare the exact patch text in @options {"patch":"..."} with a lone semicolon body. Pi shows the diff and requires approval. No JavaScript runs.' : "") +
 			(mediatedTerminalEnabled() ? ' For one opt-in isolated Terminal command, declare @options {"terminal":"literal command"} with a lone semicolon body. Pi reviews the command. No JavaScript, stdin, background jobs, or tool chaining.' : "") +
+			(delegationEnabled ? ' For one reviewed foreground delegation, declare // @options: {"delegate":{"kind":"agent","agent":"eligible-id","task":"literal task"}} with a lone semicolon body. Up to four approved text snapshots may be listed in files. Use kind "model" for one text-only call through that configured profile, with no files or tools. No JavaScript runs.' : "") +
 			(continuationEnabled ? ' Experimental continuation: use @options {"continuation":"start"} with a generator body that yields "harmony_status" once, then returns. Use continuation: "async" for a normal async function body with sequential harmony_status, harmony_check_patch_syntax or limited harmony_find, harmony_script_list and harmony_grep calls. A waiting syntax operation can be resumed without redispatch. Resume with the checkpoint ID as the continuation option and a lone semicolon as the body.' : "") +
 			(replEnabled ? " Foreground REPL cells have no tools: repl: true saves JSON via store/load; repl: \"lexical\" saves variables and functions. A lexical cell returns its last expression." : ""),
 		promptSnippet: "Compose Harmony read-only operations in one script.",
@@ -126,6 +130,15 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			};
 			check();
 			const source = boundedScript(input);
+			if (source.delegate) {
+				if (!delegationEnabled || !model) throw new Error("Code Mode delegation is disabled or the recipient cannot be verified.");
+				return runMediatedSecondary(ctx, id, model, source.delegate, turn, () => {
+					check();
+					if (!permits(DELEGATE_TOOL) || !ctx.tools.some(tool => tool.name === DELEGATE_TOOL)) {
+						throw new Error("Delegation is outside the active primary profile.");
+					}
+				});
+			}
 			if (source.terminal !== undefined) {
 				if (!model) throw new Error("Code Mode Terminal requires a verified model recipient.");
 				return runMediatedTerminal(ctx, id, model, source.terminal, turn, () => {

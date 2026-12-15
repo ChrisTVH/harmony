@@ -61,3 +61,4 @@ import "./integration/codemode/continuation-wire.ts";
 import "./integration/codemode/web-wire.ts";
 import "./integration/codemode/patch-wire.ts";
 import "./integration/codemode/terminal-wire.ts";
+import "./integration/codemode/secondary-wire.ts";

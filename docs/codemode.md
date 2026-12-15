@@ -133,6 +133,39 @@ result. The declared command itself remains in the model's saved tool call,
 so do not put secrets in it. Output can be truncated or withheld; an
 unconfirmed shutdown is not a reason to retry automatically.
 
+## Approve one secondary operation
+
+With `HARMONY_CODEMODE_DELEGATE=1`, the existing Code Mode and Secondary
+opt-ins, and an eligible secondary profile, declare one literal task:
+
+```js
+// @options: {"delegate":{"kind":"agent","agent":"reader","task":"Summarize the selected note.","files":["note.txt"]}}
+;
+```
+
+The agent variant uses one read-only secondary run with up to four approved
+text snapshots and the selected profile's model budget. The model variant
+uses `{"kind":"model","agent":"reader","task":"Summarize this supplied text."}`
+inside `delegate`. It sends exactly one prompt to the model configured by that
+eligible profile, with no system guidance, files, tools, or history.
+
+Pi reviews the exact task, recipients, model budget, and any instructions
+and snapshots to be shared. Approval does not override a denial by the
+primary or secondary profile. Saved grants are not inherited. Harmony
+rechecks the workspace, worker definition, recipient, and effective
+permissions before sending and before handing the result to the original
+primary model. The provider response must name the model shown at approval,
+including when the launcher supplied it. A model or branch switch cancels
+a pending request locally and withholds late output; this cannot retract an
+approved request the provider already received. The result is untrusted and
+delivered once; it is not stored
+as a tool result. The literal task remains in the saved Code Mode call.
+
+Neither variant runs JavaScript or supports a model or endpoint override,
+operator questions, nested agents, filesystem writes, background execution,
+reusable worker handles, retries, or replay after reopening. Cancelling
+before approval stops the turn without calling the worker.
+
 ## Run in the foreground or background
 
 The first line may be a Pi `// @options:` JSON directive:
