@@ -8,6 +8,8 @@ import { mediatedWebDelivery, mediatedWebEnabled, registerMediatedWebDelivery, r
 import { APPLY_PATCH_TOOL, mediatedPatchEnabled, runMediatedPatch } from "../src/codemode/mediated-patch.ts";
 import { mediatedTerminalEnabled, registerMediatedTerminalDelivery, runMediatedTerminal, TERMINAL_TOOL } from "../src/codemode/mediated-terminal.ts";
 import { openPatchStatusJournal, patchStatusCommand, patchStatusEnabled } from "../src/codemode/patch-status.ts";
+import { workerEnabled } from "../src/codemode/secondary-worker.ts";
+import { compositionEnabled } from "../src/codemode/secondary-composition.ts";
 import { DELEGATE_TOOL, mediatedSecondaryEnabled, registerMediatedSecondary, runMediatedSecondary } from "../src/codemode/mediated-secondary.ts";
 import { runContinuation } from "../src/codemode/continuation.ts";
 import { checkpointNotice } from "../src/codemode/checkpoint.ts";
@@ -109,6 +111,8 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			(mediatedPatchEnabled() ? ' For one opt-in Patch, declare the exact patch text in @options {"patch":"..."} with a lone semicolon body. Pi shows the diff and requires approval. No JavaScript runs.' : "") +
 			(mediatedTerminalEnabled() ? ' For one opt-in isolated Terminal command, declare @options {"terminal":"literal command"} with a lone semicolon body. Pi reviews the command. No JavaScript, stdin, background jobs, or tool chaining.' : "") +
 			(delegationEnabled ? ' For one reviewed foreground delegation, declare // @options: {"delegate":{"kind":"agent","agent":"eligible-id","task":"literal task"}} with a lone semicolon body. Up to four approved text snapshots may be listed in files. Use kind "model" for one text-only call through that configured profile, with no files or tools. No JavaScript runs.' : "") +
+			(delegationEnabled && compositionEnabled() ? ' A fixed two-stage analysis and synthesis can be requested with delegate kind "compose", plus analysis and synthesis objects with agent and task (only analysis can list files). Pi asks again before sharing the validated analysis. Use a lone semicolon, no JavaScript.' : "") +
+			(delegationEnabled && workerEnabled() ? ' For one bounded ephemeral worker, use delegate kind "worker" with agent, task, followup and optional files. Each task is reviewed separately; the worker closes after this execution. Use a lone semicolon, no JavaScript.' : "") +
 			(continuationEnabled ? ' Experimental continuation: use @options {"continuation":"start"} with a generator body that yields "harmony_status" once, then returns. Use continuation: "async" for a normal async function body with sequential harmony_status, harmony_check_patch_syntax or limited harmony_find, harmony_script_list and harmony_grep calls. A waiting syntax operation can be resumed without redispatch. Resume with the checkpoint ID as the continuation option and a lone semicolon as the body.' : "") +
 			(replEnabled ? " Foreground REPL cells have no tools: repl: true saves JSON via store/load; repl: \"lexical\" saves variables and functions. A lexical cell returns its last expression." : ""),
 		promptSnippet: "Compose Harmony read-only operations in one script.",

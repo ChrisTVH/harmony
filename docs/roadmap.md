@@ -83,6 +83,9 @@ These next steps are not available capabilities until implemented and verified.
   Web and Terminal remain connection-scoped; no effects replay after reopening.
 - The [secondary pilot](codemode.md#approve-one-secondary-operation) supports
   one reviewed analysis or text-only model call through an eligible profile.
-  [Composition and worker reuse](codemode-composition.md) specifies the
-  proposed tests and limits; those features and general agent/model
-  orchestration remain pending.
+  The [fixed two-stage pilot](codemode.md#approve-a-fixed-two-stage-composition)
+  validates reports locally and requires separate approval of the synthesis
+  disclosure. The [temporary worker pilot](codemode.md#approve-two-tasks-for-the-same-temporary-secondary)
+  binds two individually approved tasks to the same verified scope.
+  The [parity review](codemode-parity.md) records the remaining differences;
+  general orchestration and interpreter-facing agent calls remain pending.

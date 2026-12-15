@@ -166,6 +166,55 @@ operator questions, nested agents, filesystem writes, background execution,
 reusable worker handles, retries, or replay after reopening. Cancelling
 before approval stops the turn without calling the worker.
 
+## Approve a fixed two-stage composition
+
+Set `HARMONY_CODEMODE_COMPOSE=1` alongside the Code Mode and Secondary
+delegation opt-ins. The pilot runs one analysis and one text-only synthesis
+in the Pi host, not in JavaScript.
+
+```js
+// @options: {"delegate":{"kind":"compose","analysis":{"agent":"reader","task":"Review the note.","files":["note.txt"]},"synthesis":{"agent":"summarizer","task":"Summarize the approved findings."}}}
+;
+```
+
+Both profiles must be eligible before the first request. The first approval
+covers the analysis and its exact snapshots. Pi validates its JSON report
+and then shows the exact synthesis input and recipient for a second approval.
+The synthesis model has no tools or direct file access. Its input can quote
+approved analysis, so declining that second review sends nothing further.
+
+Both reports must contain just a nonempty `summary` and a `findings` array
+with up to four strings. Reports over 4 KiB are rejected rather than truncated.
+The two stages share a ceiling of six provider requests (including optional
+snapshot-tool rounds) and 48 KiB of outgoing request bodies. The final result
+can reach the original primary once; neither report is stored as tool
+output. Cancelled, revoked or invalid work is not retried or replayed.
+
+## Approve two tasks for the same temporary secondary
+
+Set `HARMONY_CODEMODE_WORKER=1` alongside the Code Mode and Secondary
+delegation opt-ins. The handle is private to one foreground call:
+
+```js
+// @options: {"delegate":{"kind":"worker","agent":"reader","task":"Analyze the selected note.","followup":"Check the conclusion.","files":["note.txt"]}}
+;
+```
+
+Pi reviews each task separately. The second review shows the exact
+validated prior report it would share. The same approved profile, model
+route and snapshot paths are used, and Harmony verifies that the snapshot
+contents are still unchanged. A worker accepts at most two snapshots, and
+only as many as the selected profile can read while reserving one call per
+task for the final answer. It does not forward the first round's
+assistant or tool transcript. Both responses use the same bounded JSON
+report schema as composition.
+
+Only one request can be active per worker. The two turns share six
+provider requests at most and a 48 KiB request-body budget. On cancellation
+or scope change, the host stops local work and withholds late results.
+It always closes the handle when the foreground call ends. Reopening Pi
+cannot recover it, and no report or snapshot text is stored as a tool result.
+
 ## Run in the foreground or background
 
 The first line may be a Pi `// @options:` JSON directive:
@@ -377,6 +426,8 @@ expires becomes `indeterminate`. No terminal, network, writes or ordinary
 background scripts are reconnectable through this path.
 
 ## OpenCode parity
+
+The [parity review](codemode-parity.md) lists verified behavior and gaps.
 
 This implements the portable one-shot path: a confined interpreter, typed
 tool discovery, composition and parallel read-only execution, and a

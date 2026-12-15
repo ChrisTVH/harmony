@@ -67,3 +67,12 @@ test("Code Mode delegation takes one literal assignment and no other capabilitie
 	assert.throws(() => boundedScript(input({ delegate: { ...agent, kind: "model" } })));
 	assert.throws(() => boundedScript(input({ delegate: agent }, "return 1;")));
 });
+
+test("ephemeral workers require a literal follow-up and admit at most two snapshots", () => {
+	const worker = { kind: "worker", agent: "reader", task: "Read the notes.", followup: "Check the report.", files: ["a.txt", "b.txt"] };
+	const parse = (delegate: object): unknown =>
+		boundedScript({ code: "// @options: " + JSON.stringify({ delegate }) + "\n;" }).delegate;
+	assert.deepEqual(parse(worker), worker);
+	assert.throws(() => parse({ ...worker, files: ["a.txt", "b.txt", "c.txt"] }));
+	assert.throws(() => parse({ ...worker, followup: "" }));
+});

@@ -96,12 +96,12 @@ export function askSecondary(endpoint: Endpoint, messages: Message[], signal: Ab
 }
 
 export function askVerifiedSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
-	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
-	return requestSecondary(endpoint, messages, signal, available, controls, true);
+	available: AvailableTools, controls?: SecondaryControls, admit?: (bytes: number) => void): Promise<Reply> {
+	return requestSecondary(endpoint, messages, signal, available, controls, true, admit);
 }
 
 async function requestSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
-	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean): Promise<Reply> {
+	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void): Promise<Reply> {
 	const tools = Tools.filter(({ function: { name } }) => {
 		switch (name) {
 			case "read_snapshot": return available.read;
@@ -117,7 +117,10 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 		...(controls?.topP !== undefined ? { top_p: controls.topP } : {}),
 		...(controls?.reasoningEffort !== undefined ? { reasoning_effort: controls.reasoningEffort } : {}),
 	});
-	if (Buffer.byteLength(body) > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
+	const bytes = Buffer.byteLength(body);
+	if (bytes > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
+	signal.throwIfAborted();
+	admit?.(bytes);
 	const response = await fetch(endpoint.url, {
 		method: "POST", redirect: "error", signal,
 		headers: {

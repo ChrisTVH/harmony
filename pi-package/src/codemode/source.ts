@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { TERMINAL_COMMAND_BYTES } from "./mediated-terminal.ts";
-import { SecondaryRequest } from "./mediated-secondary.ts";
+import { SecondaryRequest } from "./secondary-composition.ts";
 import { WebRequest } from "./mediated-web.ts";
 import { JOB_ID_PATTERN } from "./recovery.ts";
 

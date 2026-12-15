@@ -1,7 +1,8 @@
 # Code Mode composition and worker reuse
 
-**Status:** proposed host contract. No new tool, callable JavaScript
-function, persistent worker, or configuration switch is available.
+**Status:** [fixed composition](codemode.md#approve-a-fixed-two-stage-composition)
+and [temporary worker reuse](codemode.md#approve-two-tasks-for-the-same-temporary-secondary)
+are opt-in Pi pilots. An interpreter-facing API remains a design only.
 
 ## Start with a reviewed two-stage plan
 
@@ -36,9 +37,9 @@ schemas, fetch schema references, or retry malformed replies in this pilot.
 
 ## Reuse the worker, not its authorization
 
-Only after the two-stage pilot is verified, try one host-owned worker
-handle scoped to the same foreground run. Give it an opaque identifier,
-not a transport session ID, permission token, or route. States are
+One private host-owned worker handle is scoped to the same foreground run.
+It has no interpreter-visible identifier, transport session ID, permission
+token, or route. Its states are
 `idle`, `running`, and `closed`. Allow one outstanding request; reject
 concurrent requests rather than queuing them. Cancellation closes the
 handle and discards late output. The host releases resources on normal
@@ -47,7 +48,7 @@ return, error, cancellation, or session shutdown.
 Bind the handle to the original Pi journal and active branch, physical
 workspace, primary policy revision, primary model route, secondary
 definition and guidance, eligible route and credential identity, and
-the original snapshot revisions. Verify those bindings at admission,
+the original snapshot contents. Verify those bindings at admission,
 before disclosing anything, before every request, and before returning a
 result. A changed model, expired scope, or failed check closes the handle.
 Do not recover or reopen handles after Pi exits.
@@ -66,7 +67,9 @@ sessions remain a different workflow.
 Use these as ceilings for the prototype, not configuration defaults:
 two sequential stages or two turns on one worker, one in-flight model
 request, six provider requests total (including snapshot-tool rounds), and
-at most four distinct text snapshots of 4 KiB each. Limit outgoing provider
+at most four distinct text snapshots of 4 KiB each for composition.
+The reusable worker accepts at most two, bounded further by the profile's
+per-task call budget minus the final answer. Limit outgoing provider
 request bodies to 48 KiB total, counting repeated context, and reject
 results above 4 KiB per stage instead of truncating structured data. The
 host spends a slot before sending; cancellation, rate limits and uncertain
@@ -98,8 +101,8 @@ Use a real Pi session with a loopback model and synthetic snapshots:
 First prove checked composition in the host. Then prove the single
 foreground reuse handle using the same tests. An interpreter-facing API,
 model selection beyond the configured catalogue, durable workers, and
-primary orchestration are separate decisions. Passing existing pilot tests
-is not proof of these gates or of complete OpenCode parity.
+primary orchestration are separate decisions. See the [parity review](codemode-parity.md) for what the Pi tests establish;
+they are not proof of complete OpenCode parity.
 
 ## Reference comparison
 
