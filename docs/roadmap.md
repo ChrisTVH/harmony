@@ -78,6 +78,11 @@ These next steps are not available capabilities until implemented and verified.
 - The [isolated Terminal pilot](codemode.md#review-one-isolated-terminal-command)
   reviews one foreground command. The private terminal is not reusable and
   its output is not persisted as a tool result.
-- Remaining OpenCode parity: broader tool coverage and job reconnection,
-  other effects, and agent/model orchestration. Preserve operation-level
-  approvals and verify each boundary before enabling it.
+- [Effect recovery](codemode.md#recovery-after-an-interrupted-effect) includes
+  an opt-in operator command for status-only Patch receipts after reopening.
+  Web and Terminal remain connection-scoped; no effects replay after reopening.
+- The [secondary pilot](codemode.md#approve-one-secondary-operation) supports
+  one reviewed analysis or text-only model call through an eligible profile.
+  [Composition and worker reuse](codemode-composition.md) specifies the
+  proposed tests and limits; those features and general agent/model
+  orchestration remain pending.
