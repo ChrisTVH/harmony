@@ -8,7 +8,10 @@ use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-use crate::{broker::Source, catalog::Slot};
+use crate::{
+    broker::Source,
+    catalog::{Admitted, Slot},
+};
 
 const DOMAIN: &[u8] = b"harmony-memory-stated-v1\0";
 const MAX_RECORD_BYTES: usize = 256;
@@ -40,7 +43,7 @@ fn sealed_key(slot: Slot) -> Key {
 }
 
 fn validate(fact: &Fact, slot: Slot) -> Result<()> {
-    if !slot.accepts(&fact.value)
+    if slot.admit(&fact.value).is_none()
         || fact.updated_utc.len() != 10
         || Date::parse(
             &fact.updated_utc,
@@ -109,10 +112,17 @@ pub(crate) fn load(records: &Records<'_>, slot: Slot) -> Result<Option<Located>>
 /// Caller holds a write transaction for the statement and any affected index.
 pub(crate) fn put(
     records: &Records<'_>,
-    slot: Slot,
-    fact: &Fact,
+    admission: &Admitted,
+    day: Date,
+    source: Source,
     expected: Option<&Revision>,
 ) -> Result<()> {
+    let slot = admission.slot();
+    let fact = &Fact {
+        value: admission.value().into(),
+        updated_utc: day.to_string(),
+        source,
+    };
     validate(fact, slot)?;
     let current = load(records, slot)?;
     if current.as_ref().map(|row| &row.revision) != expected {

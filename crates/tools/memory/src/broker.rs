@@ -146,13 +146,28 @@ pub(crate) fn entries(
 fn snapshot(records: Option<&Records<'_>>) -> harmony_storage::Result<Value> {
     let mut base = Vec::new();
     let mut index = Vec::new();
+    let mut degraded = false;
     if let Some(records) = records {
-        base = entries(records, &Slot::BASE)?;
+        for slot in Slot::BASE {
+            match entry(records, slot) {
+                Ok(value) => base.extend(value),
+                Err(Error::InvalidDatabase | Error::InvalidRevision) => degraded = true,
+                Err(error) => return Err(error),
+            }
+        }
         for topic in Topic::ALL {
-            index.extend(documents::index(records, topic)?);
+            match documents::index(records, topic) {
+                Ok(value) => index.extend(value),
+                Err(Error::InvalidDatabase | Error::InvalidRevision) => degraded = true,
+                Err(error) => return Err(error),
+            }
         }
     }
-    Ok(json!({ "base": base, "index": index }))
+    if degraded {
+        Ok(json!({ "base": base, "index": index, "degraded": true }))
+    } else {
+        Ok(json!({ "base": base, "index": index }))
+    }
 }
 
 fn capture(
@@ -166,29 +181,24 @@ fn capture(
     let mut changes = Vec::with_capacity(preferences.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut topics = std::collections::BTreeSet::new();
-    let today = OffsetDateTime::now_utc().date().to_string();
+    let today = OffsetDateTime::now_utc().date();
     for Captured {
         slot,
         value,
         expected,
     } in preferences
     {
-        let key = slot.key();
-        if !slot.accepts(&value) || !seen.insert(key.as_str().to_owned()) {
+        let admission = slot.admit(&value).ok_or(Error::Limit)?;
+        if !seen.insert(slot) {
             return Err(Error::Limit);
         }
         let revision = expected.as_deref().map(Revision::parse).transpose()?;
-        let fact = provenance::Fact {
-            value,
-            updated_utc: today.clone(),
-            source,
-        };
         topics.extend(slot.topic());
-        changes.push((slot, fact, revision));
+        changes.push((admission, revision));
     }
     let db = db(
         home,
-        if changes.iter().all(|(_, _, revision)| revision.is_none()) {
+        if changes.iter().all(|(_, revision)| revision.is_none()) {
             Open::Create
         } else {
             Open::Existing
@@ -197,11 +207,12 @@ fn capture(
     .ok_or(Error::Conflict)?;
     let records = db.memory();
     records.atomic(|| {
-        for (slot, fact, expected) in &changes {
-            provenance::put(&records, *slot, fact, expected.as_ref())?;
+        for (admission, expected) in &changes {
+            provenance::put(&records, admission, today, source, expected.as_ref())?;
         }
+        let updated_utc = today.to_string();
         for topic in topics {
-            documents::refresh(&records, topic, Some(&today))?;
+            documents::refresh(&records, topic, Some(&updated_utc))?;
         }
         Ok(json!({ "saved": changes.len() }))
     })
@@ -214,9 +225,7 @@ fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
             value,
             expected,
         } => {
-            if !slot.accepts(&value) {
-                return Err(Error::Limit);
-            }
+            let admission = slot.admit(&value).ok_or(Error::Limit)?;
             let expected = expected.as_deref().map(Revision::parse).transpose()?;
             let storage = db(
                 home,
@@ -233,19 +242,20 @@ fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
                     && expected
                         .as_ref()
                         .is_some_and(|expected| expected.as_str() == prior.revision)
-                    && value == prior.value
+                    && admission.value() == prior.value
                 {
                     return Ok(json!({ "unchanged": true }));
                 }
-                let updated_utc = OffsetDateTime::now_utc().date().to_string();
-                let fact = provenance::Fact {
-                    value,
-                    updated_utc: updated_utc.clone(),
-                    source: Source::Operator,
-                };
-                provenance::put(&records, slot, &fact, expected.as_ref())?;
+                let today = OffsetDateTime::now_utc().date();
+                provenance::put(
+                    &records,
+                    &admission,
+                    today,
+                    Source::Operator,
+                    expected.as_ref(),
+                )?;
                 if let Some(topic) = slot.topic() {
-                    documents::refresh(&records, topic, Some(&updated_utc))?;
+                    documents::refresh(&records, topic, Some(&today.to_string()))?;
                 }
                 Ok(json!({ "unchanged": false }))
             })

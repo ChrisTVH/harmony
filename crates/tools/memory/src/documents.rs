@@ -28,6 +28,7 @@ struct State {
 #[derive(Serialize)]
 pub(crate) struct Document {
     topic: Topic,
+    path: &'static str,
     name: &'static str,
     description: &'static str,
     aliases: &'static [&'static str],
@@ -42,6 +43,7 @@ impl Document {
         let (name, description, aliases) = topic.metadata();
         Self {
             topic,
+            path: topic.path(),
             name,
             description,
             aliases,
@@ -99,7 +101,14 @@ fn check_state(topic: Topic, value: &str) -> Result<Option<State>> {
                 .iter()
                 .any(|revision| Revision::parse(revision).is_err())
             || state.sources.is_empty()
+            || state.sources.len() > state.line_revisions.len()
             || state.sources.len() > 3
+            || state
+                .line_revisions
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != state.line_revisions.len()
             || state.sources.windows(2).any(|pair| pair[0] >= pair[1])
             || !valid_day(&state.latest_line_utc)
             || state
@@ -117,10 +126,9 @@ pub(crate) fn index(records: &Records<'_>, topic: Topic) -> Result<Option<Docume
         return Ok(check_state(topic, &row.value)?
             .map(|state| Document::from_state(topic, state, Some(&row.revision))));
     }
-    // Pre-index Memory records stay readable. The next actual topic update
-    // compacts them in place and writes its index in the same transaction.
-    Ok(summarize(&entries(records, topic.slots())?)?
-        .map(|state| Document::from_state(topic, state, None)))
+    // An index lookup never falls back to reading topic rows. Pre-index
+    // documents remain locally readable and can be indexed with compact.
+    Ok(None)
 }
 
 pub(crate) fn open(records: &Records<'_>, topic: Topic) -> Result<(Vec<Entry>, Option<Document>)> {
@@ -151,17 +159,27 @@ pub(crate) fn refresh(records: &Records<'_>, topic: Topic, edit_day: Option<&str
     let rows = entries(records, topic.slots())?;
     let key = topic.index_key();
     let previous = records.get(&key)?;
-    let mut state = summarize(&rows)?;
-    if let Some(state) = &mut state {
-        state.edited_utc = edit_day.map(str::to_owned).or_else(|| {
-            previous
-                .as_ref()
-                .and_then(|row| check_state(topic, &row.value).ok().flatten())
-                .and_then(|stored| stored.edited_utc)
-        });
-    }
-    // An empty marker keeps an emptied topic out of the index without probing its rows.
+    let Some(mut state) = summarize(&rows)? else {
+        // Index reads never fall back to topic rows. An empty topic needs no
+        // marker, and compaction can remove legacy markers without touching facts.
+        return match previous {
+            Some(row) => {
+                records.remove(&key, &row.revision)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        };
+    };
+    state.edited_utc = edit_day.map(str::to_owned).or_else(|| {
+        previous
+            .as_ref()
+            .and_then(|row| check_state(topic, &row.value).ok().flatten())
+            .and_then(|stored| stored.edited_utc)
+    });
     let value = serde_json::to_string(&state).map_err(|_| Error::InvalidDatabase)?;
+    if value.len() > MAX_INDEX_BYTES {
+        return Err(Error::Limit);
+    }
     if previous.as_ref().is_some_and(|row| row.value == value) {
         return Ok(false);
     }

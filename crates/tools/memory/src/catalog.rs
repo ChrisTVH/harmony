@@ -34,6 +34,14 @@ impl Topic {
         .expect("static Memory index key")
     }
 
+    pub(crate) fn path(self) -> &'static str {
+        match self {
+            Self::Writing => "memory/writing",
+            Self::Coding => "memory/coding",
+            Self::Workflow => "memory/workflow",
+        }
+    }
+
     pub(crate) fn metadata(self) -> (&'static str, &'static str, &'static [&'static str]) {
         match self {
             Self::Writing => (
@@ -89,16 +97,41 @@ impl Slot {
         .expect("static Memory key")
     }
 
-    pub(crate) fn accepts(self, value: &str) -> bool {
+    fn values(self) -> &'static [&'static str] {
         match self {
-            Self::Language => matches!(value, "en" | "es" | "de" | "fr" | "it" | "ja" | "pt"),
-            Self::Detail => matches!(value, "brief" | "balanced" | "detailed"),
-            Self::WritingFormat => matches!(value, "prose" | "bullets"),
-            Self::WritingExamples => matches!(value, "none" | "one" | "several"),
-            Self::CodingExplanation => matches!(value, "summary" | "step-by-step"),
-            Self::TestScope => matches!(value, "targeted-tests" | "full-suite"),
-            Self::ReviewOrder => matches!(value, "blocking-first" | "file-by-file"),
-            Self::ReferenceOrder => matches!(value, "local-first" | "official-first"),
+            Self::Language => &["en", "es", "de", "fr", "it", "ja", "pt"],
+            Self::Detail => &["brief", "balanced", "detailed"],
+            Self::WritingFormat => &["prose", "bullets"],
+            Self::WritingExamples => &["none", "one", "several"],
+            Self::CodingExplanation => &["summary", "step-by-step"],
+            Self::TestScope => &["targeted-tests", "full-suite"],
+            Self::ReviewOrder => &["blocking-first", "file-by-file"],
+            Self::ReferenceOrder => &["local-first", "official-first"],
         }
+    }
+
+    pub(crate) fn admit(self, input: &str) -> Option<Admitted> {
+        self.values()
+            .iter()
+            .copied()
+            .find(|&value| value == input)
+            .map(|value| Admitted { slot: self, value })
+    }
+}
+
+/// A persistable preference is an exact token from the static catalogue,
+/// never a borrowed substring or a copy of the operator's request.
+pub(crate) struct Admitted {
+    slot: Slot,
+    value: &'static str,
+}
+
+impl Admitted {
+    pub(crate) fn slot(&self) -> Slot {
+        self.slot
+    }
+
+    pub(crate) fn value(&self) -> &'static str {
+        self.value
     }
 }

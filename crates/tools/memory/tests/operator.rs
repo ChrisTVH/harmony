@@ -108,6 +108,55 @@ fn rejects_free_text_extra_fields_and_non_user_provenance_before_writing() {
 }
 
 #[test]
+fn excluded_details_cannot_enter_any_memory_write_path() {
+    let home = Home::new();
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"writing-format","value":"prose"}))["ok"]["unchanged"],
+        false
+    );
+    home.request(json!({"action":"compact"}));
+    let state = home.0.join(".pi/harmony/storage/state.sqlite3");
+    let before = fs::read(&state).unwrap();
+    let baseline = home.request(json!({"action":"snapshot"}));
+    for category in [
+        "identity-number",
+        "bank-account-number",
+        "immigration-status",
+        "caste",
+        "abuse-history",
+        "suicide",
+        "self-harm",
+        "eating-disorder",
+        "criminal-record",
+        "minor-status",
+        "psychological-inference",
+    ] {
+        let synthetic = format!("{category}: SYNTHETIC-EXCLUDED");
+        let field = json!({"slot":"detail","value":synthetic,"expected":null});
+        for input in [
+            json!({"action":"set","slot":category,"value":"brief"}),
+            json!({"action":"set","slot":"detail","value":synthetic}),
+            json!({"action":"capture","preferences":[{"slot":"language","value":"es"},field]}),
+            json!({"action":"save_draft","preferences":[{"slot":"language","value":"es"},field]}),
+        ] {
+            let result = home.request(input);
+            assert!(result["error"].is_string(), "{category}");
+            assert!(!result.to_string().contains("SYNTHETIC-EXCLUDED"));
+        }
+    }
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(home.request(json!({"action":"snapshot"})), baseline);
+    assert_eq!(
+        home.request(json!({"action":"compact"}))["ok"]["updated"],
+        0
+    );
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"writing"}))["ok"]["entries"][0]["value"],
+        "prose"
+    );
+}
+
+#[test]
 fn replacement_and_removal_are_versioned_and_do_not_accumulate() {
     let home = Home::new();
     let store = |value, rev| {
@@ -178,7 +227,10 @@ fn does_not_follow_operator_app_symlinks_or_expose_unknown_record_contents() {
         )
         .unwrap();
     let response = outside.request(json!({"action":"snapshot"}));
-    assert_eq!(response["error"], "unavailable");
+    assert_eq!(
+        response["ok"],
+        json!({"base":[],"index":[],"degraded":true})
+    );
     assert!(!response.to_string().contains("PRIVATE-UNKNOWN-RECORD"));
 }
 
@@ -243,6 +295,8 @@ fn topic_metadata_is_separate_and_corrupt_body_is_not_opened_for_the_index() {
     let indexed = home.request(json!({"action":"snapshot"}));
     let document = &indexed["ok"]["index"][0];
     assert_eq!(document["name"], "Writing");
+    assert_eq!(document["path"], "memory/writing");
+    assert!(document.get("created_utc").is_none());
     assert_eq!(document["description"], "Writing format and examples");
     assert_eq!(document["aliases"], json!(["prose", "redaccion"]));
     assert_eq!(document["sources"], json!(["pi-operator"]));
@@ -251,6 +305,10 @@ fn topic_metadata_is_separate_and_corrupt_body_is_not_opened_for_the_index() {
     assert_eq!(opened["ok"]["document"], *document);
     assert_eq!(opened["ok"]["entries"][0]["value"], "prose");
     assert!(document["size"].as_u64().unwrap() <= 768);
+    assert_eq!(
+        document["size"].as_u64().unwrap() as usize,
+        opened["ok"]["entries"].to_string().len()
+    );
     assert!(document.get("entries").is_none());
     assert!(document.get("line_revisions").is_none());
 
@@ -290,14 +348,22 @@ fn compact_builds_missing_indexes_without_rewriting_facts_and_is_idempotent() {
             None,
         )
         .unwrap();
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["index"],
+        json!([])
+    );
     let before = home.request(json!({"action":"topic","topic":"writing"}));
     assert!(before["ok"]["document"]["revision"].is_null());
     assert_eq!(
         home.request(json!({"action":"compact"}))["ok"]["updated"],
-        3
+        1
     );
     let after = home.request(json!({"action":"topic","topic":"writing"}));
     assert_eq!(before["ok"]["entries"], after["ok"]["entries"]);
+    assert_eq!(
+        home.request(json!({"action":"snapshot"}))["ok"]["index"],
+        json!([after["ok"]["document"]])
+    );
     assert_eq!(
         home.request(json!({"action":"compact"}))["ok"]["updated"],
         0
@@ -363,7 +429,7 @@ fn forgetting_a_newer_statement_updates_the_topic_day_without_redating_older_fac
     );
     assert_eq!(
         home.request(json!({"action":"compact"}))["ok"]["updated"],
-        2
+        0
     );
     assert_eq!(
         home.request(json!({"action":"topic","topic":"writing"})),
@@ -547,8 +613,8 @@ fn unlabelled_and_inferred_legacy_rows_are_not_promoted() {
         )
         .unwrap();
     assert_eq!(
-        home.request(json!({"action":"snapshot"}))["error"],
-        "unavailable"
+        home.request(json!({"action":"snapshot"}))["ok"],
+        json!({"base":[],"index":[],"degraded":true})
     );
     assert_eq!(
         records.get(&key).unwrap().unwrap().revision.as_str(),
@@ -666,5 +732,79 @@ fn operator_can_remove_invalid_rows_without_disclosing_values_or_overwriting_a_c
     assert_eq!(
         home.request(json!({"action":"snapshot"}))["ok"]["base"][0]["value"],
         "brief"
+    );
+}
+
+#[test]
+fn compaction_removes_legacy_empty_markers_without_changing_current_statements() {
+    let home = Home::new();
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"test-scope","value":"targeted-tests"}))["ok"]["unchanged"],
+        false
+    );
+    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    let empty = Key::parse("index-writing").unwrap();
+    records.put(&empty, "null", None).unwrap();
+    let document = home.request(json!({"action":"topic","topic":"workflow"}));
+    let index = home.request(json!({"action":"snapshot"}));
+    assert_eq!(index["ok"]["index"][0]["path"], "memory/workflow");
+    assert_eq!(
+        home.request(json!({"action":"compact"}))["ok"]["updated"],
+        1
+    );
+    assert!(records.get(&empty).unwrap().is_none());
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"workflow"})),
+        document
+    );
+    assert_eq!(home.request(json!({"action":"snapshot"})), index);
+    assert_eq!(
+        home.request(json!({"action":"compact"}))["ok"]["updated"],
+        0
+    );
+}
+
+#[test]
+fn a_damaged_slot_and_index_do_not_hide_other_verified_memory() {
+    let home = Home::new();
+    for (slot, value) in [
+        ("language", "es"),
+        ("detail", "brief"),
+        ("writing-format", "prose"),
+        ("test-scope", "targeted-tests"),
+    ] {
+        assert_eq!(
+            home.request(json!({"action":"set","slot":slot,"value":value}))["ok"]["unchanged"],
+            false
+        );
+    }
+    let previous = home.request(json!({"action":"snapshot"}));
+    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    for name in ["sealed-language", "index-writing"] {
+        let key = Key::parse(name).unwrap();
+        let revision = records.get(&key).unwrap().unwrap().revision;
+        records
+            .put(&key, "SYNTHETIC-DAMAGED", Some(&revision))
+            .unwrap();
+    }
+    let snapshot = home.request(json!({"action":"snapshot"}));
+    assert_eq!(
+        snapshot["ok"],
+        json!({
+            "base": [previous["ok"]["base"][1]],
+            "index": [previous["ok"]["index"][1]],
+            "degraded": true
+        })
+    );
+    assert!(!snapshot.to_string().contains("SYNTHETIC-DAMAGED"));
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"writing"}))["error"],
+        "unavailable"
+    );
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"workflow"}))["ok"]["entries"][0]["value"],
+        "targeted-tests"
     );
 }
