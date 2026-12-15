@@ -2,7 +2,9 @@
 # Run the installed Pi runtime without relying on the caller’s shell.
 bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
+mcp=no
 case ${1-} in
+    --with-mcp) mcp=yes; shift ;;
     --native) shift; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
     install|remove|update|list|config|mcp) exec "$bun" run --bun "$entry" "$@" ;;
 esac
@@ -98,4 +100,5 @@ if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SE
     export PI_CODING_AGENT_SESSION_DIR
 fi
 
-exec "$bun" run --bun "$entry" --no-builtin-tools --no-mcp --exclude-tools "$excluded" "$@"
+[ "$mcp" = yes ] || set -- --no-mcp "$@"
+exec "$bun" run --bun "$entry" --no-builtin-tools --exclude-tools "$excluded" "$@"

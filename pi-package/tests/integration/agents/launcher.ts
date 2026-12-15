@@ -29,7 +29,7 @@ test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separa
 	const agent = join(home, ".pi", "agent");
 	const cwd = join(sandbox, "project");
 	const sessionDir = join(home, ".pi", "harmony", "sessions");
-	async function inspect(command: string, ...args: string[]): Promise<{ path?: string; harmony: boolean }> {
+	async function inspect(command: string, ...args: string[]): Promise<{ path?: string; harmony: boolean; mcp: boolean }> {
 		const child = spawn(command, [...args, "--mode", "rpc"], {
 			cwd, env: { HOME: home, PATH: localBin + ":" + process.env.PATH, PI_OFFLINE: "1", TERM: "dumb", HARMONY_BIN: harmonyBin },
 			stdio: ["pipe", "pipe", "pipe"],
@@ -50,6 +50,7 @@ test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separa
 				if (state && commands) return {
 					path: state.data.sessionFile,
 					harmony: commands.data.commands.some(command => command.name === "harmony"),
+					mcp: commands.data.commands.some(command => command.name === "mcp"),
 				};
 			}
 			throw new Error("The Pi launcher did not answer RPC: " + diagnostics);
@@ -70,17 +71,20 @@ test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separa
 			writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [pkg] })),
 		]);
 		const standard = await inspect("/bin/sh", "-c", 'exec pi "$@"', "sh");
-		assert.ok(standard.harmony && standard.path);
+		assert.ok(standard.harmony && !standard.mcp && standard.path);
 		assert.equal(dirname(standard.path), sessionDir);
 		assert.equal((await stat(sessionDir)).mode & 0o777, 0o700);
 		const native = await inspect(installed, "--native");
-		assert.ok(native.harmony && native.path);
+		assert.ok(native.harmony && native.mcp && native.path);
 		assert.equal(dirname(dirname(native.path)), join(agent, "sessions"));
 		await chmod(sessionDir, 0o750);
 		const ephemeral = fish ?
 			await inspect(fish, "--no-config", "-c", 'source "$argv[1]"; pi $argv[2..-1]', fishShim, "--no-session") :
 			await inspect(installed, "--no-session");
-		assert.ok(ephemeral.harmony && !ephemeral.path);
+		assert.ok(ephemeral.harmony && !ephemeral.mcp && !ephemeral.path);
+		const optedIn = await inspect(installed, "--with-mcp", "--no-session");
+		assert.ok(optedIn.harmony && optedIn.mcp && !optedIn.path);
+		assert.equal((await inspect(installed, "--with-mcp", "--no-session", "--no-mcp")).mcp, false);
 		const explicit = join(sandbox, "override");
 		assert.equal(dirname((await inspect(installed, "--session-dir", explicit)).path ?? ""), explicit);
 	} finally {
@@ -100,6 +104,10 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		assert.equal(launch("--name", "--no-session").status, 1);
 		assert.equal(launch("--", "--no-session").status, 1);
 		assert.equal(launch("--no-session").status, 0);
+		assert.ok(launch("--no-session").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(!launch("--with-mcp", "--no-session").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(launch("--no-session", "--name", "--with-mcp").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(launch("--no-session", "--", "--with-mcp").stdout.split("\0").includes("--no-mcp"));
 		const named = launch("--name", "--exclude-tools", "--session-dir", join(home, "elsewhere"));
 		assert.equal(named.status, 0, named.stderr);
 		assert.deepEqual(named.stdout.split("\0").slice(-5),

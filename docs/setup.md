@@ -108,6 +108,25 @@ stand in for the operator. See [permissions](permissions.md).
 
 Enable [Harmony Code Mode](codemode.md) for one launch with `HARMONY_CODEMODE=1 pi`.
 
+## Manage Pi MCP servers
+
+Harmony does not load MCP by default. Launch `pi --with-mcp` to enable
+Pi's native MCP for that Harmony session and manage servers with `/mcp`.
+Pi starts enabled servers when the session opens, before any model tool
+call. Review user-level servers in `~/.pi/agent/mcp.json` and project servers
+in a trusted project's `.pi/mcp.json` first. Set `enabled: false` on each
+server you do not want to start; hiding its tools does not prevent startup.
+Pass `--with-mcp` as the first argument. An explicit `--no-mcp` passed
+after it still takes precedence.
+
+The named Harmony primary policy still denies MCP tool calls. Harmony
+Code Mode and secondaries do not expose MCP tools. To call selected MCP
+tools using Pi's own policy, launch `pi --native`. If Pi's native Code Mode
+and Tool Search are disabled, give the server `"exposure": "hidden"` and
+select individual tools with `"toolExposure": {"tool_name": "direct"}`.
+The default `codemode` exposure does not make a tool callable in that setup.
+No server or tool is added automatically by the launcher.
+
 ## Launch without native tools
 
 After verifying your workflow, append these flags to a Harmony launch:
