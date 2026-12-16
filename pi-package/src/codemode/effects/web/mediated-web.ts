@@ -55,8 +55,12 @@ function activeCall(ctx: ExtensionToolContext, name: WebName): Call | undefined 
 	return call;
 }
 
+export function isMediatedWeb(ctx: ExtensionToolContext, name: WebName): boolean {
+	return activeCall(ctx, name) !== undefined;
+}
+
 export function webBackendDirectory(ctx: ExtensionToolContext, name: WebName): string {
-	return activeCall(ctx, name) ? "/" : ctx.cwd;
+	return isMediatedWeb(ctx, name) ? "/" : ctx.cwd;
 }
 
 export function webReviewPolicy(ctx: ExtensionToolContext, name: WebName, action: Action, resource: string): ReviewAuthority {

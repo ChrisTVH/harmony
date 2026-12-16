@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { readableText } from "../../../src/web/fetch/text.ts";
+import { formatFetched, readableText } from "../../../src/web/fetch/text.ts";
 
 test("HTML reading keeps text without executable or hidden content", () => {
 	const result = readableText("text/html", '<head><title>hidden title</title></head><article><h1>Guide &amp; reference</h1><p>First <a href="https://example.org/">link</a>.</p><script>hidden script</script><div hidden>hidden div</div></article>');
@@ -23,4 +23,17 @@ test("HTML strips simple inline hidden nodes and never substitutes source for te
 	} finally {
 		Object.defineProperty(globalThis, "HTMLRewriter", previous);
 	}
+});
+
+test("Webfetch negotiates presentation without activating links or HTML", () => {
+	const url = "https://example.org/docs/guide";
+	const html = '<article><h2>Guide</h2><p><a href="../intro?x=1&amp;y=2">Start here</a></p><script>hidden script</script></article>';
+	assert.deepEqual(formatFetched("text/html", html, "markdown", url), {
+		mode: "markdown", text: "## Guide\nStart here <https://example.org/intro?x=1&y=2>",
+	});
+	assert.deepEqual(formatFetched("text/html", html, "text", url), {
+		mode: "text", text: "Guide\nStart here",
+	});
+	assert.deepEqual(formatFetched("text/html", html, "html", url), { mode: "html", text: html });
+	assert.deepEqual(formatFetched("text/plain", "plain", "html", url), { mode: "text", text: "plain" });
 });

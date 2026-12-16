@@ -13,6 +13,8 @@ const MediaType = Type.Union([
 const Preview = Type.Object({ url: URLText }, closed);
 const Content = { url: URLText, content_type: MediaType, text: Type.String() };
 const Document = Type.Object(Content, closed);
+const Redirect = Type.Object({ url: URLText, redirect_url: URLText }, closed);
+export type FetchReply = Fetched | Static<typeof Redirect>;
 const Page = Type.Object({
 	...Content, trust: Type.Literal(UNTRUSTED_WEB),
 	offset: Offset, next_offset: Type.Union([Offset, Type.Null()]), total_bytes: Offset,
@@ -49,5 +51,12 @@ export function parseFetched(value: unknown, url: string): Fetched {
 	if (!Value.Check(Document, value) || value.url !== url || Buffer.byteLength(value.text, "utf8") > MAX_DOCUMENT_BYTES) {
 		throw new Error("The fetched document did not match the approval or exceeded its size limit.");
 	}
+	return value;
+}
+
+export function parseRedirect(value: unknown, from: string): Static<typeof Redirect> | undefined {
+	if (!value || typeof value !== "object" || !("redirect_url" in value)) return;
+	if (!Value.Check(Redirect, value) || value.url !== from) throw new Error("Invalid Harmony web redirect.");
+	parseFetchPreview({ url: value.redirect_url }, value.redirect_url);
 	return value;
 }

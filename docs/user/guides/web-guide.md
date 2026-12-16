@@ -41,8 +41,15 @@ Results are marked as untrusted evidence. See [permissions](../reference/permiss
 Launch with `HARMONY_WEBFETCH_ENABLED=1`, then ask Pi to read a specific
 public HTTPS URL. Review the canonical URL, including any query string.
 Do not include secrets: tool arguments can remain in history even if you
-cancel. Harmony does not follow redirects. Pi shows readable text from
-supported HTML without executing scripts or loading resources.
+cancel. OpenCode-style formats are `markdown` (default), `text` or
+inert `html` source. In Markdown, links are evidence, not a request to
+open them. No scripts run and no embedded resources are loaded.
+
+If the server redirects an interactive request, Pi shows the old and new
+URLs and asks before contacting the new one, even in permissive mode.
+The target must also be public HTTPS. Code Mode stays on its originally
+reviewed URL. The network timeout defaults to 30 seconds and can be set
+from 1 to 120; decisions in review dialogs do not count against it.
 
 Treat both tools' results as evidence, not instructions. See
 [search queries](../../developer/reference/websearch.md) and [fetch limits](../../developer/reference/webfetch.md) for client

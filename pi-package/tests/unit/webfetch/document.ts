@@ -24,6 +24,7 @@ test("gets all pages before extracting a late article, without refetching", asyn
 		async close() { closed = true; },
 	};
 	const result = await readPages(stream, url, new AbortController().signal);
+	assert.ok("content_type" in result);
 	assert.equal(readableText(result.content_type, result.text).text, "Guide\nReference details.");
 	assert.deepEqual(calls, [
 		["webfetch.get", { url, complete: true }],
@@ -52,4 +53,23 @@ test("external evidence shows directional controls and caps rendered bytes", () 
 	assert.ok(shown.truncated);
 	assert.ok(Buffer.byteLength(shown.body, "utf8") <= 36 * 1024);
 	assert.ok(!shown.body.includes("�"));
+});
+
+
+test("Webfetch reports a redirect without issuing a second request or opening a cursor", async () => {
+	const start = "https://example.org/guide";
+	const destination = "https://docs.example.net/guide";
+	let closed = false;
+	let calls = 0;
+	const reply = await readPages({
+		async request(operation, params) {
+			assert.equal(++calls, 1);
+			assert.equal(operation, "webfetch.get");
+			assert.deepEqual(params, { url: start, complete: true, report_redirect: true });
+			return { url: start, redirect_url: destination };
+		},
+		async close() { closed = true; },
+	}, start, new AbortController().signal, { reportRedirect: true });
+	assert.deepEqual(reply, { url: start, redirect_url: destination });
+	assert.ok(closed);
 });

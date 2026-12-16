@@ -21,7 +21,7 @@ const query = "public fixture docs";
 const marker = "MEDIATED_RESPONSE_FIXTURE";
 const otherUrl = "https://example.org/other";
 
-for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "search", "batch", "batch-cancel", "batch-skipped", "batch-revoked", "batch-duplicate", "invalid-script"] as const) {
+for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "redirect", "search", "batch", "batch-cancel", "batch-skipped", "batch-revoked", "batch-duplicate", "invalid-script"] as const) {
 	test.skipIf(!piCli || process.platform !== "linux")(`Pi mediates Code Mode web requests: ${variant}`, async () => {
 		assert.ok(piCli);
 		const box = await mkdtemp(join(tmpdir(), "harmony-web-code-"));
@@ -32,7 +32,7 @@ for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "sear
 		const batch = variant.startsWith("batch");
 		const blocked = variant === "disabled" || variant === "denied" || variant === "batch-duplicate" || variant === "invalid-script";
 		const approved = !blocked && variant !== "cancel" && variant !== "batch-cancel" && variant !== "batch-skipped";
-		const delivered = (approved && variant !== "revoked" && variant !== "batch-revoked") || variant === "batch-skipped";
+		const delivered = (approved && variant !== "revoked" && variant !== "batch-revoked" && variant !== "redirect") || variant === "batch-skipped";
 		const fetch = { kind: "fetch", url: url + "#part" };
 		const lookup = { kind: "search", query };
 		const web = batch ? [fetch, lookup, { kind: "fetch", url: variant === "batch-duplicate" ? url : otherUrl }] : search ? lookup : fetch;
@@ -120,9 +120,10 @@ switch (operation) {
 		result = {providers:[{id,name:"Fixture",state:"available"}]}; break;
 	}
 	case "webfetch.get":
-		assert.deepEqual(params, {url,complete:true});
+		assert.deepEqual(params, {url,complete:true,format:"markdown",timeout:30});
 		appendFileSync(${JSON.stringify(outbound)}, "fetch\\n");
-		result = {url, text:marker, content_type:"text/plain", trust:"untrusted_external", offset:0, next_offset:null, total_bytes:marker.length};
+		result = ${variant === "redirect"} ? {url, redirect_url:${JSON.stringify(otherUrl)}} :
+			{url, text:marker, content_type:"text/plain", trust:"untrusted_external", offset:0, next_offset:null, total_bytes:marker.length};
 		break;
 	case "websearch.query":
 		assert.deepEqual(params, {query:${JSON.stringify(query)},reviewed_providers:["fixture"]});
