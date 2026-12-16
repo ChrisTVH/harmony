@@ -7,7 +7,7 @@ import { quotedField } from "../interaction/quote.ts";
 import { reviewChoice } from "../interaction/review.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../transport/request.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
-import { projectRequest, type Launch } from "./client.ts";
+import { projectRequest, reviewedPurgeRequest, type Launch } from "./client.ts";
 
 const Preview = Type.Object({
 	token: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
@@ -22,6 +22,30 @@ const Preview = Type.Object({
 	}),
 });
 const Receipt = Type.Object({ archived: Type.Integer({ minimum: 0, maximum: 1000 }) });
+
+const NoteArchiveArgument = /^archive:(note:[a-z0-9][a-z0-9-]{0,39})(?![\s\S])/u;
+const NoteResource = Type.String({ pattern: "^note:[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
+const NoteRevision = Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" });
+const NoteArchiveReview = Type.Object({
+	preview: Type.Object({ resource: NoteResource, revision: NoteRevision, title: Type.String({ minLength: 1, maxLength: 160 }) }),
+	token: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
+});
+const NoteArchiveReceipt = Type.Object({ archived: NoteResource, revision: NoteRevision });
+
+const PurgeArgument = /^(purge-preview|purge-early|purge-group|purge)(?::(p[1-9][0-9]{0,18}|(?:note|task|plan):[a-z0-9][a-z0-9-]{0,39}))?(?![\s\S])/u;
+const PurgeResource = Type.String({ pattern: "^(?:note|task|plan):[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
+const PurgeCursor = Type.String({ pattern: "^p[1-9][0-9]{0,18}(?![\\s\\S])" });
+const PurgePage = Type.Object({
+	items: Type.Array(Type.Object({
+		resource: PurgeResource, baseline_revision: Type.Union([NoteRevision, Type.Null()]), revision: Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" }),
+		archived_utc: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?![\\s\\S])" }),
+	}), { maxItems: 501 }),
+	next_after: Type.Union([PurgeCursor, Type.Null()]),
+	scan_limited: Type.Boolean(),
+});
+
+const ReadOnlyPurge = Type.Object({ preview: PurgePage }, { additionalProperties: false });
+const PurgeReceipt = Type.Object({ purged: Type.Integer({ minimum: 1, maximum: 501 }), compacted: Type.Boolean() });
 
 const StartupReceipt = Type.Object({
 	archived: Receipt.properties.archived,
@@ -58,8 +82,23 @@ export type BindKnowledgeOperator = (ctx: ExtensionCommandContext) => {
 
 export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): CommandRoute {
 	return {
-		group: "knowledge", action: "cleanup", description: "Preview and confirm reversible project Knowledge archives.",
-		async run(ctx) {
+		group: "knowledge", action: "cleanup", description: "Review reversible archives or preview aged records for permanent purge.",
+		argument: {
+			usage: "[archive:note:id | purge-preview[:cursor] | purge[:cursor] | purge-early:kind:id | purge-group:plan:id]",
+			valid: value => {
+				if (NoteArchiveArgument.test(value)) return true;
+				const match = PurgeArgument.exec(value);
+				if (!match) return false;
+				if (match[1] === "purge-early") return !!match[2] && Value.Check(PurgeResource, match[2]);
+				if (match[1] === "purge-group") return match[2]?.startsWith("plan:") === true;
+				return match[2] === undefined || Value.Check(PurgeCursor, match[2]);
+			},
+			choices: () => [
+				{ value: "purge-preview", label: "purge-preview", description: "Preview only. Does not delete records." },
+				{ value: "purge", label: "purge", description: "Review one page and confirm permanent deletion." },
+			],
+		},
+		async run(ctx, argument) {
 			const binding = bind(ctx);
 			if (!binding?.current()) {
 				notifyOperator(ctx.ui, "Open the verified project and wait for Pi to be idle before cleaning up Knowledge.", "warning");
@@ -74,6 +113,98 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 			};
 			try {
 				await check(ctx.signal);
+				const noteId = argument ? NoteArchiveArgument.exec(argument)?.[1] : undefined;
+				if (noteId) {
+					const result = await projectRequest(launch, scope, "cleanup", { action: "preview_archive_note", resource: noteId }, ctx.signal);
+					await check(ctx.signal);
+					if (!Value.Check(NoteArchiveReview, result) || result.preview.resource !== noteId) {
+						throw new Error("Invalid note archive preview.");
+					}
+					const review = [
+						"Project: " + quotedField(scope.root),
+						`Note: ${noteId} · ${quotedField(result.preview.title)}`,
+						"This note will leave active lists and search. You can restore it later.",
+						"Nothing will be deleted.",
+					].join("\n");
+					if (await reviewChoice(ctx, "Archive this Knowledge note?", review,
+						"Archive the reviewed note", ctx.signal, check) !== "once") return;
+					await check(ctx.signal);
+					const saved = await projectRequest(launch, scope, "cleanup",
+						{ action: "apply_archive_note", resource: noteId }, ctx.signal, result.token);
+					if (!Value.Check(NoteArchiveReceipt, saved) || saved.archived !== noteId || !current()) {
+						throw new MutationOutcomeUnknown("Inspect the original project's archives before retrying.");
+					}
+					notifyOperator(ctx.ui, `Archived ${noteId}. The note can be restored.`, "info");
+					return;
+				}
+				if (argument) {
+					const selected = PurgeArgument.exec(argument);
+					if (!selected) return;
+					const [, mode, target] = selected;
+					const readOnly = mode === "purge-preview";
+					const early = mode === "purge-early";
+					const group = mode === "purge-group";
+					if ((early || group) && !target) return;
+					const request = group ? { action: "preview_group_purge", resource: target } :
+						early ? { action: "preview_early_purge", resource: target } : { action: "preview_purge", after: target };
+					let reviewedCount = 0;
+					const inspect = async (page: unknown): Promise<boolean> => {
+						await check(ctx.signal);
+						if (!Value.Check(PurgePage, page)) throw new Error("Invalid purge preview.");
+						if (early && (page.next_after !== null || page.scan_limited || page.items.length > 1 ||
+							(page.items.length === 1 && page.items[0]?.resource !== target))) throw new Error("Invalid early purge target.");
+						if (group && (page.next_after !== null || page.scan_limited || (page.items.length > 0 &&
+							(page.items.length < 2 || page.items[0]?.resource !== target ||
+								page.items.slice(1).some(item => !item.resource.startsWith("task:")) ||
+								new Set(page.items.map(item => item.resource)).size !== page.items.length)))) {
+							throw new Error("Invalid purge group.");
+						}
+						if (!early && !group && page.items.length > 16) throw new Error("Invalid purge page size.");
+						const lines = [
+							"Project: " + quotedField(scope.root),
+							...(page.items.length ? page.items.flatMap(item => [
+								`${item.resource} · archived ${item.archived_utc} UTC`,
+								...(item.baseline_revision !== null ? ["  Its approved version will also be deleted."] : []),
+							]) : [page.scan_limited ? "No visible candidates in the scanned range." : "No eligible records on this page."]),
+							...(page.scan_limited ? ["The scan reached its limit; this is not a complete inventory."] : []),
+							...(page.next_after ? [`Next page: /harmony knowledge cleanup ${mode}:${page.next_after}`] : []),
+						];
+						if ((early || group) && page.items.length === 0) {
+							notifyOperator(ctx.ui, group ? "The whole plan group is not eligible. Nothing was deleted." :
+								"This archive is not eligible for early purge. Nothing was deleted.", "info");
+							return false;
+						}
+						if (readOnly || !page.items.length) {
+							notifyOperator(ctx.ui, ["Purge preview · Read only", "Nothing was deleted. This preview does not authorize deletion.", ...lines].join("\n"), "info");
+							return false;
+						}
+						const warning = early ? ["Early purge skips the 30-day recovery window.", "This cannot be undone."] :
+							group ? ["This cannot be undone. The archived plan and tasks are one group."] :
+								["This cannot be undone. Only the records below will be deleted."];
+						const title = group ? "Confirm permanent plan group purge" :
+							early ? "Confirm early Knowledge purge" : "Confirm permanent Knowledge purge";
+						const label = group ? "Permanently delete reviewed plan group" :
+							early ? "Permanently delete selected record early" : "Permanently delete reviewed records";
+						if (await reviewChoice(ctx, title, [...warning, ...lines].join("\n"), label, ctx.signal, check) !== "once") return false;
+						await check(ctx.signal);
+						reviewedCount = page.items.length;
+						return true;
+					};
+					if (readOnly) {
+						const result = await projectRequest(launch, scope, "cleanup", request, ctx.signal);
+						if (!Value.Check(ReadOnlyPurge, result)) throw new Error("Invalid purge preview.");
+						await inspect(result.preview);
+						return;
+					}
+					const receipt = await reviewedPurgeRequest(launch, scope, request, ctx.signal, inspect);
+					if (receipt === undefined) return;
+					if (!Value.Check(PurgeReceipt, receipt) || receipt.purged !== reviewedCount || !current()) {
+						throw new MutationOutcomeUnknown("Inspect the original project's archives before retrying.");
+					}
+					notifyOperator(ctx.ui, `Permanently deleted ${receipt.purged} archived Knowledge records. ` +
+						(receipt.compacted ? "SQLite compacted." : "SQLite compaction deferred."), "info");
+					return;
+				}
 				const result = await projectRequest(launch, scope, "cleanup", { action: "preview" }, ctx.signal);
 				await check(ctx.signal);
 				if (!Value.Check(Preview, result)) throw new Error("Invalid cleanup preview.");
@@ -102,6 +233,24 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 				}
 				notifyOperator(ctx.ui, `Archived ${applied.archived} Knowledge records. Nothing was deleted.`, "info");
 			} catch (error) {
+				if (argument && NoteArchiveArgument.test(argument)) {
+					const code = error instanceof HarmonyError ? error.code : undefined;
+					notifyOperator(ctx.ui, error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?
+						"Note archive outcome is uncertain. Inspect the original project's archives before retrying." :
+						code === "knowledge_stale" || code === "knowledge_missing" ?
+							"The active note changed or is missing. Nothing was archived." :
+							"Note archive unavailable. Check the project, backend and archive permission.", "warning");
+					return;
+				}
+				if (argument) {
+					const code = error instanceof HarmonyError ? error.code : undefined;
+					const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?
+						"Purge outcome is uncertain. Inspect the original project's archives before retrying." :
+						code === "knowledge_stale" ? "The purge batch changed. Run the command again; nothing was deleted." :
+						"Knowledge purge unavailable. Check the project, backend and purge permission. Nothing was deleted.";
+					notifyOperator(ctx.ui, message, "warning");
+					return;
+				}
 				const message = error instanceof MutationOutcomeUnknown ||
 					(error instanceof HarmonyError && error.code === "knowledge_outcome_unknown") ?
 					"Cleanup outcome is uncertain. Inspect the original project before retrying." :

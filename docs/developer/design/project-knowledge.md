@@ -345,7 +345,43 @@ A named policy must allow read and write for all affected records and
 permit review via `knowledge.cleanup` on `archive`. Secondary agents
 cannot close, reject, or supersede a plan. For supersession the named
 policy also needs read access to the replacement, not write access.
-Manual archival of individual records and purge are not exposed yet.
+`/harmony knowledge cleanup archive:note:id` reviews one active note by
+title without reading its body into Pi. The operator confirms its exact
+revision before it leaves active lists and search. This releases a note
+slot without deleting the note, and the normal restore flow can recover
+it. The route requires `knowledge.cleanup` on `archive` plus read and
+write access to that note. There is no automatic note archival.
+`/harmony knowledge cleanup purge-preview` shows up to 16 candidates
+in the operator UI, without bodies or any write action. It requires
+`knowledge.cleanup` on `purge` and read/write access to each displayed
+record. A bounded scan can return a continuation even when every scanned
+record is hidden; its position does not reveal an archive ID. It excludes undated archives, records less than 30 days from
+archival, and plans or tasks referenced by any active or restorable
+record. `/harmony knowledge cleanup purge` reviews the same bounded page and
+requires explicit confirmation before deleting exactly that page. A
+read-only preview returns no mutation credential. Pi opens a private
+one-shot pipe to a trusted local child for destructive review; it sends
+consent only after the operator chooses the final confirmation. The child
+holds the original batch in memory, checks the challenge on that same pipe,
+and exits after one decision. It binds the verified project, cursor, live
+policy and exact record revisions. This is not a security boundary against
+another process with unrestricted access to the same OS account. A changed candidate or reference cancels the batch. A purged
+plan's private approved baseline is removed in the same transaction.
+SQLite compaction runs only after commit and can be deferred without
+retrying deletion. `/harmony knowledge cleanup purge-early:kind:id` is a distinct
+operator action for exactly one archive with a known date less than
+30 days old. It also needs `knowledge.cleanup` on `purge_early`.
+Pi warns that it skips the recovery window and requires separate
+confirmation bound to that exact ID and revision. It does not bypass
+the reference guard or allow deleting unknown-date archives. Use `/harmony knowledge cleanup purge-group:plan:id` for an
+archived plan with linked tasks. It previews the complete group (up to
+500 linked tasks) and requires `knowledge.cleanup` on both `purge`
+and `purge_group`. All members must be readable, writable, archived for
+at least 30 days, and free of references from tasks outside the group.
+Unknown dates, active tasks, revoked permissions, and oversized groups
+block the entire operation. The operator confirms the whole group;
+any changed member or reference invalidates the confirmation. This
+does not enable early group purges or expand into other plans.
 
 Cleanup is driven by whether work is still useful and by its state, not by
 oldest-first eviction. Every record has a durable archive marker and the
@@ -384,12 +420,10 @@ change the archive set. `ask` never permits an automatic
 archive; use the manual cleanup command to review it. Reloading,
 switching sessions in the same process, and noninteractive runs do not
 trigger this pass. It creates no store for a new project, and does not
-optimize search or purge records. Reporting purge eligibility is still
-separate work.
+optimize search, report purge candidates, or purge records.
 
 The approved retention window is 30 days **from archival**, not creation.
-Permanent purge is eligible after that window, or earlier when explicitly
-requested by the operator. Default to requiring operator confirmation
+Permanent purge normally becomes eligible after that window. The single-record operator override above is the only exception. Default to requiring operator confirmation
 of the purge preview; opening a project must not perform an unreviewed
 hard deletion. Purge deletes archived rows transactionally and attempts
 SQLite compaction separately, outside the delete transaction. If the

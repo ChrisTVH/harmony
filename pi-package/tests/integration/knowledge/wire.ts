@@ -386,6 +386,342 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 	}
 }, 30_000);
 
+test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancels, and only purges an exactly confirmed batch", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-purge-preview-"));
+	const home = join(dir, "home"), cwd = join(dir, "project");
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const environment = env(home, cwd);
+		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		rules.profiles.test.push(
+			{ action: "knowledge.cleanup", resource: "archive", effect: "ask" },
+			{ action: "knowledge.cleanup", resource: "purge", effect: "ask" },
+			{ action: "knowledge.cleanup", resource: "purge_early", effect: "ask" },
+			{ action: "knowledge.read", resource: "task:hidden", effect: "deny" },
+		);
+		environment.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		for (const id of ["old", "young", "unknown", "hidden"]) {
+			assert.ok((await privateCall(bound, cwd, "todo", { action: "create", id,
+				draft: { title: "Private fixture title", body: "Private fixture body", state: "completed" } })).ok);
+		}
+		const clock = new Database(join(cwd, ".harmony", "knowledge.sqlite3"));
+		try { clock.run("UPDATE records SET value=json_set(value,'$.terminal_since_unix',100) WHERE key GLOB 'task-*'"); }
+		finally { clock.close(); }
+		const original = await privateCall(bound, cwd, "cleanup", { action: "preview" });
+		const editorRules = structuredClone(rules);
+		editorRules.profiles.test.pop();
+		const editor = { ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(editorRules) };
+		assert.equal(original.error.code, "knowledge_denied");
+		const review = await privateCall(editor, cwd, "cleanup", { action: "preview" });
+		assert.equal((await privateCall({ ...editor, HARMONY_KNOWLEDGE_APPROVAL: review.ok.token },
+			cwd, "cleanup", { action: "apply" })).ok.archived, 4);
+		const store = new Database(join(cwd, ".harmony", "knowledge.sqlite3"));
+		try {
+			store.run("UPDATE records SET archived_at_unix=100 WHERE key IN ('task-old','task-hidden')");
+			store.run("UPDATE records SET archived_at_unix=NULL WHERE key='task-unknown'");
+		} finally { store.close(); }
+		const initial = await privateCall(bound, cwd, "cleanup", { action: "preview_purge" });
+		assert.deepEqual(initial.ok.preview.items.map((row: { resource: string }) => row.resource), ["task:old"]);
+		assert.deepEqual(Object.keys(initial.ok), ["preview"]);
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "apply_purge" })).error.code, "knowledge_confirmation_required");
+		assert.equal((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: "0".repeat(64) },
+			cwd, "cleanup", { action: "apply_purge", after: "p1" })).error.code, "knowledge_confirmation_required");
+		const withoutPurge = structuredClone(rules);
+		withoutPurge.profiles.test.push({ action: "knowledge.cleanup", resource: "purge", effect: "deny" });
+		assert.equal((await privateCall({ ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(withoutPurge) },
+			cwd, "cleanup", { action: "preview_purge" })).error.code, "knowledge_denied");
+		const early = await privateCall(bound, cwd, "cleanup", { action: "preview_early_purge", resource: "task:young" });
+		assert.deepEqual(early.ok.preview.items.map((row: { resource: string }) => row.resource), ["task:young"]);
+		for (const resource of ["task:old", "task:unknown", "task:missing"]) {
+			const outside = await privateCall(bound, cwd, "cleanup", { action: "preview_early_purge", resource });
+			assert.deepEqual(outside.ok.preview.items, []);
+		}
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "preview_early_purge", resource: "task:hidden" })).error.code, "knowledge_denied");
+		assert.deepEqual(Object.keys(early.ok), ["preview"]);
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "apply_early_purge", resource: "task:young" })).error.code,
+			"knowledge_confirmation_required");
+		const noEarly = structuredClone(rules);
+		noEarly.profiles.test.push({ action: "knowledge.cleanup", resource: "purge_early", effect: "deny" });
+		assert.equal((await privateCall({ ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(noEarly) },
+			cwd, "cleanup", { action: "preview_early_purge", resource: "task:young" })).error.code, "knowledge_denied");
+		const child = spawn(process.execPath, [piCli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"],
+			env: { ...environment, HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:1/v1" },
+		});
+		const closed = once(child, "close");
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 23000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
+		const prompt = (id: string, action: string) => send({
+			type: "prompt", id, message: "/harmony knowledge cleanup " + action,
+		});
+		let previewed = false, stale = false, purged = false, earlyPurged = false, confirms = 0;
+		try {
+			prompt("preview", "purge-preview");
+			for await (const line of lines) {
+				const event = JSON.parse(line);
+				if (event.type !== "extension_ui_request") continue;
+				if (event.method === "select") {
+					const option = event.options?.at(-1);
+					if (option === "Next page") {
+						send({ type: "extension_ui_response", id: event.id, value: option });
+						continue;
+					}
+					if (option === "Permanently delete selected record early") {
+						assert.ok(purged);
+						assert.match(line, /skips the 30-day recovery window/);
+						assert.match(line, /task:young/);
+						assert.doesNotMatch(line, /task:(old|unknown|hidden)/);
+						send({ type: "extension_ui_response", id: event.id, value: option });
+						continue;
+					}
+					assert.equal(option, "Permanently delete reviewed records");
+					assert.match(line, /cannot be undone/);
+					assert.match(line, /task:old/);
+					confirms++;
+					if (confirms === 1) {
+						send({ type: "extension_ui_response", id: event.id, value: "Cancel" });
+						prompt("stale", "purge");
+					} else if (confirms === 2) {
+						assert.equal((await privateCall(editor, cwd, "cleanup", { action: "list_archived" })).ok.items.length, 4);
+						const edit = new Database(join(cwd, ".harmony", "knowledge.sqlite3"));
+						try { edit.run("UPDATE records SET revision=lower(hex(randomblob(16))) WHERE key='task-old'"); }
+						finally { edit.close(); }
+						send({ type: "extension_ui_response", id: event.id, value: option });
+					} else {
+						assert.equal((await privateCall(editor, cwd, "cleanup", { action: "list_archived" })).ok.items.length, 4);
+						send({ type: "extension_ui_response", id: event.id, value: option });
+					}
+					continue;
+				}
+				if (event.method !== "notify") continue;
+				if (line.includes("Purge preview · Read only")) {
+					assert.match(line, /task:old/);
+					assert.match(line, /Nothing was deleted/);
+					assert.doesNotMatch(line, /task:(hidden|young|unknown)|Private fixture/);
+					previewed = true;
+					prompt("cancel", "purge");
+				}
+				if (line.includes("The purge batch changed")) {
+					stale = true;
+					prompt("confirmed", "purge");
+				}
+				if (line.includes("Permanently deleted 1 archived Knowledge records")) {
+					assert.match(line, /SQLite (compacted|compaction deferred)/);
+					if (purged) {
+						earlyPurged = true;
+						break;
+					}
+					purged = true;
+					prompt("early", "purge-early:task:young");
+				}
+			}
+		} finally {
+			lines.close();
+			child.stdin.end();
+			await closed;
+			clearTimeout(timeout);
+		}
+		assert.ok(previewed && stale && purged && earlyPurged);
+		assert.equal(confirms, 3);
+		assert.deepEqual((await privateCall(bound, cwd, "cleanup", { action: "preview_purge" })).ok.preview.items, []);
+		const survivors = await privateCall(editor, cwd, "cleanup", { action: "list_archived" });
+		assert.deepEqual(survivors.ok.items.map((item: { resource: string }) => item.resource), ["task:hidden", "task:unknown"]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+}, 35_000);
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed note and restores its body and search entry", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-note-archive-"));
+	const home = join(dir, "home"), cwd = join(dir, "project");
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const environment = env(home, cwd);
+		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		for (const resource of ["archive", "restore"]) {
+			rules.profiles.test.push({ action: "knowledge.cleanup", resource, effect: "ask" });
+		}
+		environment.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		const resource = "note:decision";
+		const body = "wintercypress should never be shown during review";
+		const created = await privateCall(bound, cwd, "notepad", { action: "create", id: "decision",
+			draft: { title: "Project decision", body } });
+		const revision = created.ok.revision;
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "apply_archive_note", resource })).error.code, "knowledge_stale");
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "preview_archive_note", resource: "task:decision" })).error.code,
+			"knowledge_invalid");
+		const denied = structuredClone(rules);
+		denied.profiles.test.push({ action: "knowledge.write", resource, effect: "deny" });
+		assert.equal((await privateCall({ ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(denied) },
+			cwd, "cleanup", { action: "preview_archive_note", resource })).error.code, "knowledge_denied");
+
+		const child = spawn(process.execPath, [piCli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"],
+			env: { ...environment, HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:1/v1" },
+		});
+		const closed = once(child, "close");
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 20000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
+		const archive = (id: string) => send({ type: "prompt", id,
+			message: "/harmony knowledge cleanup archive:" + resource });
+		let confirms = 0, stale = false, archived = false;
+		try {
+			archive("cancel");
+			for await (const line of lines) {
+				assert.doesNotMatch(line, /wintercypress/);
+				const event = JSON.parse(line);
+				if (event.type !== "extension_ui_request") continue;
+				if (event.method === "select") {
+					const option = event.options?.at(-1);
+					if (option === "Next page") {
+						send({ type: "extension_ui_response", id: event.id, value: option });
+						continue;
+					}
+					assert.equal(option, "Archive the reviewed note");
+					assert.match(line, confirms === 2 ? /Project decision updated/ : /Project decision/);
+					confirms++;
+					if (confirms === 1) {
+						send({ type: "extension_ui_response", id: event.id, value: "Cancel" });
+						archive("stale");
+						continue;
+					}
+					if (confirms === 2) {
+						assert.ok((await privateCall(bound, cwd, "notepad", { action: "edit", id: "decision", expected: revision,
+							draft: { title: "Project decision updated", body } })).ok);
+					}
+					send({ type: "extension_ui_response", id: event.id, value: option });
+					continue;
+				}
+				if (event.method !== "notify") continue;
+				if (line.includes("The active note changed or is missing")) {
+					stale = true;
+					archive("confirm");
+				}
+				if (line.includes("Archived note:decision")) {
+					archived = true;
+					break;
+				}
+			}
+		} finally {
+			lines.close();
+			child.stdin.end();
+			await closed;
+			clearTimeout(timeout);
+		}
+		assert.ok(stale && archived);
+		assert.equal(confirms, 3);
+		const listed = await privateCall(bound, cwd, "notepad", { action: "list" });
+		assert.deepEqual(listed.ok.items, []);
+		const query = { action: "search", query: "wintercypress" };
+		assert.deepEqual((await privateCall(bound, cwd, "search", query)).ok.items, []);
+		const review = await privateCall(bound, cwd, "cleanup", { action: "preview_restore", resource });
+		assert.ok((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: review.ok.token }, cwd, "cleanup",
+			{ action: "restore", resource })).ok);
+		const restored = await privateCall(bound, cwd, "notepad", { action: "show", id: "decision" });
+		assert.equal(restored.ok.summary.title, "Project decision updated");
+		assert.equal(restored.ok.body, body);
+		assert.deepEqual((await privateCall(bound, cwd, "search", query)).ok.items.map((item: { id: string }) => item.id), ["decision"]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi purges an aged archived plan and linked tasks only as a complete group", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-group-purge-"));
+	const home = join(dir, "home"), cwd = join(dir, "project");
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const environment = env(home, cwd);
+		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		for (const resource of ["archive", "purge", "purge_group"]) {
+			rules.profiles.test.push({ action: "knowledge.cleanup", resource, effect: "ask" });
+		}
+		environment.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		const draft = await privateCall(bound, cwd, "plan", {
+			action: "create", id: "closing", draft: { title: "Group fixture", body: "Plan body stays private." },
+		});
+		const { revision } = draft.ok;
+		const approved = await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: "closing:" + revision },
+			cwd, "plan", { action: "approve", id: "closing", expected: revision });
+		for (const id of ["prerequisite", "followup"]) {
+			assert.ok((await privateCall(bound, cwd, "todo", { action: "create", id, draft: {
+				title: id, body: "Task body stays private.", state: "pending", plan: "closing",
+				dependencies: id === "followup" ? ["prerequisite"] : [],
+			} })).ok);
+		}
+		const plan = { id: "closing", expected: approved.ok.revision };
+		const closure = await privateCall(bound, cwd, "plan", { ...plan, action: "close_preview" });
+		assert.ok((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: closure.ok.token }, cwd, "plan",
+			{ ...plan, action: "close" })).ok);
+		const target = { resource: "plan:closing" };
+		const previewGroup = { ...target, action: "preview_group_purge" };
+		const age = (query: string) => {
+			const db = new Database(join(cwd, ".harmony", "knowledge.sqlite3"));
+			try { db.run(query); } finally { db.close(); }
+		};
+		age("UPDATE records SET archived_at_unix=100 WHERE key IN ('plan-closing','task-prerequisite')");
+		assert.deepEqual((await privateCall(bound, cwd, "cleanup", previewGroup)).ok.preview.items, []);
+		age("UPDATE records SET archived_at_unix=100 WHERE key='task-followup'");
+		const reviewed = await privateCall(bound, cwd, "cleanup", previewGroup);
+		assert.deepEqual(reviewed.ok.preview.items.map((item: { resource: string }) => item.resource),
+			["plan:closing", "task:followup", "task:prerequisite"]);
+		const denied = structuredClone(rules);
+		denied.profiles.test.push({ action: "knowledge.write", resource: "task:followup", effect: "deny" });
+		assert.deepEqual((await privateCall({ ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(denied) },
+			cwd, "cleanup", previewGroup)).ok.preview.items, []);
+		assert.deepEqual(Object.keys(reviewed.ok), ["preview"]);
+		assert.equal((await privateCall(bound, cwd, "cleanup", { ...target, action: "apply_group_purge" })).error.code, "knowledge_confirmation_required");
+		age("UPDATE records SET archived_at_unix=unixepoch() WHERE key='task-followup'");
+		assert.deepEqual((await privateCall(bound, cwd, "cleanup", previewGroup)).ok.preview.items, []);
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "list_archived" })).ok.items.length, 3);
+		age("UPDATE records SET archived_at_unix=100 WHERE key='task-followup'");
+
+		const child = spawn(process.execPath, [piCli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"],
+			env: { ...environment, HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:1/v1" },
+		});
+		const closed = once(child, "close");
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 18000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
+		let seen = false, shown = "";
+		try {
+			send({ type: "prompt", id: "group", message: "/harmony knowledge cleanup purge-group:plan:closing" });
+			for await (const line of lines) {
+				const event = JSON.parse(line);
+				if (event.type !== "extension_ui_request") continue;
+				if (event.method === "select") {
+					shown += line;
+					const option = event.options?.at(-1);
+					assert.ok(option === "Next page" || option === "Permanently delete reviewed plan group");
+					send({ type: "extension_ui_response", id: event.id, value: option });
+				}
+				if (event.method === "notify" && line.includes("Permanently deleted 3 archived Knowledge records")) {
+					seen = true;
+					break;
+				}
+			}
+		} finally {
+			lines.close();
+			child.stdin.end();
+			await closed;
+			clearTimeout(timeout);
+		}
+		assert.ok(seen);
+		for (const id of ["plan:closing", "task:followup", "task:prerequisite"]) assert.ok(shown.includes(id));
+		assert.match(shown, /Its approved version will also be deleted/);
+		assert.doesNotMatch(shown, /Plan body stays private|Task body stays private/);
+		assert.deepEqual((await privateCall(bound, cwd, "cleanup", { action: "list_archived" })).ok.items, []);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+}, 35_000);
+
 test.skipIf(!piCli || process.platform !== "linux")("Pi startup archives only under an explicit cleanup policy", async () => {
 	assert.ok(piCli);
 	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-startup-"));
