@@ -142,8 +142,8 @@ Secondaries cannot access live files, run Terminal, use Web tools, or
 delegate again. A proposal or textual review does not authorize a later
 write. The opt-in Project Knowledge pilot is separate: an operator can
 approve exact records for reading and authorize a subset for writing.
-Secondaries may create records or edit their own, but cannot approve plans
-or use personal Memory. See [Project Knowledge](../../developer/design/project-knowledge.md)
+Secondaries may create records or edit their own, but cannot approve,
+close, reject, or replace plans, and cannot use personal Memory. See [Project Knowledge](../../developer/design/project-knowledge.md)
 for the assignment format.
 
 ### Restrict a secondary with a permission profile

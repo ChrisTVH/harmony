@@ -14,14 +14,14 @@ export interface DelegatedKnowledge {
 	read: readonly string[];
 	write: readonly string[];
 }
-export interface Launch { binary: string; home: string; root: string; rules: string; actor?: string; delegation?: DelegatedKnowledge }
+export interface Launch { binary: string; home: string; root: string; rules: string; actor?: string; startupArchive?: boolean; delegation?: DelegatedKnowledge }
 const LIMIT = 1_250_000;
 const Failure = Type.Object({ code: Type.String(), message: Type.String(), data: Type.Optional(Type.Unknown()) });
 
 export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool: PrivateTool,
 	params: Call, signal?: AbortSignal, approval?: string): Promise<unknown> {
 	signal?.throwIfAborted();
-	const mutation = ["create", "edit", "revise", "approve", "apply", "restore"].includes(params.action);
+	const mutation = ["create", "edit", "revise", "approve", "apply", "startup_archive", "restore", "close", "reject", "supersede"].includes(params.action);
 	const payload = JSON.stringify({ tool, params });
 	if (Buffer.byteLength(payload) > LIMIT) throw new Error("Project Knowledge request exceeds its local size limit.");
 	const active = mutation ? undefined : AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
@@ -33,6 +33,7 @@ export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool:
 				HARMONY_PERMISSION_RULES: launch.rules,
 				HARMONY_PRIMARY_AGENT: launch.actor,
 				HARMONY_KNOWLEDGE_APPROVAL: approval,
+				HARMONY_KNOWLEDGE_STARTUP_ARCHIVE: launch.startupArchive ? "1" : undefined,
 				HARMONY_KNOWLEDGE_DELEGATION: launch.delegation ? JSON.stringify(launch.delegation) : undefined,
 			},
 			stdio: ["pipe", "pipe", "ignore"],

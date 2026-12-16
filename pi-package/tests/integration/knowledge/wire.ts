@@ -386,6 +386,128 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 	}
 }, 30_000);
 
+test.skipIf(!piCli || process.platform !== "linux")("Pi startup archives only under an explicit cleanup policy", async () => {
+	assert.ok(piCli);
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-startup-"));
+	const home = join(dir, "home"), cwd = join(dir, "project"), fresh = join(dir, "fresh");
+	const launch = (root: string, archive: "allow" | "ask", startup: "allow" | "ask", deniesRecord = false, optIn = true) => {
+		const environment = env(home, root);
+		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		rules.profiles.test.push(
+			{ action: "knowledge.cleanup", resource: "archive", effect: archive },
+			{ action: "knowledge.cleanup", resource: "startup_archive", effect: startup },
+		);
+		if (deniesRecord) rules.profiles.test.push({ action: "knowledge.write", resource: "task:zz-finished-127", effect: "deny" });
+		rules.profiles.test.push({ action: "knowledge.read", resource: "list:note", effect: "deny" });
+		return { ...environment, HARMONY_PERMISSION_RULES: JSON.stringify(rules),
+			HARMONY_KNOWLEDGE_STARTUP_ARCHIVE: optIn ? "1" : undefined };
+	};
+	async function open(cwd: string, environment: NodeJS.ProcessEnv): Promise<string[]> {
+		const child = spawn(process.execPath, [piCli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"],
+			env: { ...environment, HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:1/v1" },
+		});
+		const closed = once(child, "close");
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 20000);
+		const lines = createInterface({ input: child.stdout });
+		const notifications: string[] = [];
+		try {
+			child.stdin.write(JSON.stringify({ type: "get_state", id: "startup-state" }) + "\n");
+			for await (const line of lines) {
+				const event = JSON.parse(line);
+				assert.notEqual(event.type === "extension_ui_request" && event.method === "select", true);
+				if (event.type === "extension_ui_request" && event.method === "notify") notifications.push(JSON.stringify(event));
+				if (event.type === "response" && event.id === "startup-state") {
+					assert.equal(event.success, true);
+					return notifications;
+				}
+			}
+			throw new Error("Pi did not open the project.");
+		} finally {
+			lines.close();
+			child.stdin.end();
+			await closed;
+			clearTimeout(timeout);
+		}
+	}
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd), mkdir(fresh)]);
+		const environment = launch(cwd, "allow", "allow");
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		await open(fresh, launch(fresh, "allow", "allow"));
+		assert.ok(!(await readdir(fresh)).includes(".harmony"));
+		const bulk = await privateCall(bound, cwd, "plan", { action: "create", id: "bulk",
+			draft: { title: "Bulk plan", body: "Independent fixture" } });
+		const approved = await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: "bulk:" + bulk.ok.revision },
+			cwd, "plan", { action: "approve", id: "bulk", expected: bulk.ok.revision });
+		const close = { action: "close_preview", id: "bulk", expected: approved.ok.revision };
+		for (const [tool, id, state] of [
+			["todo", "finished", "completed"], ["todo", "recent", "completed"], ["todo", "current", "pending"],
+			["plan", "older", undefined], ["notepad", "kept", undefined],
+		] as const) {
+			assert.ok((await privateCall(bound, cwd, tool, { action: "create", id,
+				draft: { title: id, body: "synthetic-startup-body", ...(state && { state }), ...(id === "finished" && { plan: "bulk" }) },
+			})).ok);
+		}
+		const db = new Database(join(cwd, ".harmony", "knowledge.sqlite3"));
+		try {
+			db.run("UPDATE records SET value=json_set(value,'$.native.changed_unix',100) WHERE key='plan-older'");
+			db.run("UPDATE records SET value=json_set(value,'$.terminal_since_unix',100) WHERE key='task-finished'");
+			db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<127)
+				INSERT INTO records(domain,project,key,value,revision)
+				SELECT domain,project,printf('task-zz-finished-%03d',i),value,lower(hex(randomblob(16)))
+				FROM records,n WHERE key='task-finished'`);
+			db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<159)
+				INSERT INTO records(domain,project,key,value,revision)
+				SELECT domain,project,printf('note-fixture-%03d',i),
+					json_set(value,'$.content.body','Unrelated note'),lower(hex(randomblob(16)))
+				FROM records,n WHERE key='note-kept'`);
+			// Harmony installs FTS triggers on its own connections only. Seed
+			// index entries for the rows inserted through this fixture connection.
+			db.run(`INSERT INTO knowledge_fts(rowid,title,body)
+				SELECT id,title,body FROM knowledge_search_content
+				WHERE key GLOB 'task-zz-finished-*' OR key GLOB 'note-fixture-*'`);
+		} finally { db.close(); }
+		const archiveCount = () => {
+			const snapshot = new Database(join(cwd, ".harmony", "knowledge.sqlite3"), { readonly: true });
+			try { return (snapshot.query("SELECT count(*) AS count FROM records WHERE archived=1").get() as { count: number }).count; }
+			finally { snapshot.close(); }
+		};
+		const wildcard = { ...launch(cwd, "allow", "allow", false, false) };
+		const fallback = JSON.parse(wildcard.HARMONY_PERMISSION_RULES!);
+		fallback.profiles.test.push({ action: "knowledge.cleanup", resource: "*", effect: "allow" });
+		wildcard.HARMONY_PERMISSION_RULES = JSON.stringify(fallback);
+		assert.equal((await privateCall({ ...bound, ...wildcard }, cwd, "cleanup", { action: "startup_archive" })).error.code, "knowledge_denied");
+		for (const limited of [wildcard, launch(cwd, "ask", "allow"), launch(cwd, "allow", "ask"), launch(cwd, "allow", "allow", true)]) {
+			await open(cwd, limited);
+			assert.equal(archiveCount(), 0);
+		}
+		const bulkPreview = await privateCall(bound, cwd, "plan", close);
+		assert.equal(bulkPreview.ok.preview.tasks.length, 128);
+		const bulkDenied = await privateCall({ ...bound, ...launch(cwd, "allow", "allow", true),
+			HARMONY_KNOWLEDGE_APPROVAL: bulkPreview.ok.token }, cwd, "plan", { ...close, action: "close" });
+		assert.equal(bulkDenied.error.code, "knowledge_denied");
+		assert.equal(archiveCount(), 0);
+		const manual = await privateCall(bound, cwd, "cleanup", { action: "preview" });
+		assert.equal(manual.ok.preview.archives.length, 129);
+		assert.equal(manual.ok.preview.note_capacity_warning, undefined);
+		const notices = await open(cwd, environment);
+		assert.equal(archiveCount(), 129, JSON.stringify(notices));
+		assert.ok(notices.some(line => line.includes("Archived 129 Knowledge records on startup")), JSON.stringify(notices));
+		assert.ok(!notices.some(line => line.includes("Notepad:")));
+		assert.equal(archiveCount(), 129);
+		const repeat = await open(cwd, environment);
+		assert.ok(!repeat.some(line => line.includes("records on startup")));
+		assert.equal(archiveCount(), 129);
+		const hits = await privateCall(bound, cwd, "search", { action: "search", query: "synthetic" });
+		assert.deepEqual(hits.ok.items.map((row: { id: string }) => row.id).sort(), ["current", "kept", "recent"]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 90_000);
+
 test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup cancels, refuses a stale review, then restores a confirmed archive", async () => {
 	assert.ok(piCli);
 	const dir = await mkdtemp(join(tmpdir(), "harmony-cleanup-rpc-"));
@@ -499,3 +621,192 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup cancels, refuses
 		} finally { reader.close(); }
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+for (const action of ["close", "reject", "supersede"] as const) {
+test.skipIf(!piCli || process.platform !== "linux")(`Pi can ${action} a plan only after reviewing its exact linked tasks`, async () => {
+	assert.ok(piCli);
+	const cancellation = { close: "closure", reject: "rejection", supersede: "replacement" }[action];
+	let replacement: { id: string; expected: string } | undefined;
+	const archiveRequest = () => ({ action, id: "deliver", ...(replacement && { replacement }) });
+	const dir = await mkdtemp(join(tmpdir(), "harmony-plan-close-rpc-"));
+	const home = join(dir, "home"), cwd = join(dir, "project");
+	let phase = 0;
+	let failure: unknown;
+	const provider = createServer(async (request, response) => {
+		try {
+			const raw = Buffer.concat(await Array.fromAsync(request)).toString("utf8");
+			const body = JSON.parse(raw);
+			const previous = JSON.stringify(body.messages.at(-1)?.content);
+			const current = phase++;
+			assert.doesNotMatch(raw, /unfinished plan revision fixture|unfinished task fixture|replacement private body fixture|Approved successor/);
+			if (current === 1) assert.match(previous, new RegExp(`Plan ${cancellation} cancelled`));
+			if (current === 2) assert.match(previous, /knowledge_stale|changed/);
+			if (current === 3) {
+				assert.match(previous, /archived_tasks/);
+				assert.match(previous, /unfinished_tasks/);
+				assert.ok(previous.includes(action));
+			}
+			const frame = (delta: object, finish_reason: string | null) => "data: " + JSON.stringify({
+				id: "close-fixture", object: "chat.completion.chunk", model: "fixture",
+				choices: [{ index: 0, delta, finish_reason }],
+			}) + "\n\n";
+			const delta = current < 3 ? { role: "assistant", tool_calls: [{
+				index: 0, id: "close-" + current, type: "function",
+				function: { name: "harmony_plan", arguments: JSON.stringify({ ...archiveRequest(), expected }) },
+			}] } : { role: "assistant", content: "Fixture finished." };
+			response.writeHead(200, { "Content-Type": "text/event-stream" });
+			response.end(frame(delta, null) + frame({}, current < 3 ? "tool_calls" : "stop") + "data: [DONE]\n\n");
+		} catch (error) { failure ??= error; response.writeHead(500).end(); }
+	});
+	let expected = "";
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const environment = env(home, cwd);
+		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		for (const resource of ["archive", "restore"]) {
+			rules.profiles.test.push({ action: "knowledge.cleanup", resource, effect: "ask" });
+		}
+		environment.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		const created = await privateCall(bound, cwd, "plan", { action: "create", id: "deliver",
+			draft: { title: "Delivery", body: "approved baseline fixture" } });
+		const createRevision = created.ok.revision;
+		expected = createRevision;
+		if (action !== "reject") {
+			const draftDenied = await privateCall(bound, cwd, "plan", { ...archiveRequest(), action: "close_preview", expected });
+			assert.equal(draftDenied.error.code, "knowledge_plan_not_approved");
+			const approved = await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: "deliver:" + createRevision }, cwd, "plan",
+				{ action: "approve", id: "deliver", expected: createRevision });
+			const current = await privateCall(bound, cwd, "plan", {
+				action: "revise", id: "deliver", expected: approved.ok.revision,
+				draft: { title: "Delivery revised", body: "unfinished plan revision fixture" },
+			});
+			expected = current.ok.revision;
+			const rejectDenied = await privateCall(bound, cwd, "plan", { ...archiveRequest(), action: "reject_preview", expected });
+			assert.equal(rejectDenied.error.code, "knowledge_plan_already_approved");
+		}
+		const successorDraft = { title: "Approved successor", body: "replacement private body fixture" };
+		const approveSuccessor = async (revision: string) => {
+			const approved = await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: "successor:" + revision }, cwd, "plan",
+				{ action: "approve", id: "successor", expected: revision });
+			assert.ok(approved.ok);
+			return { id: "successor", expected: approved.ok.revision };
+		};
+		if (action === "supersede") {
+			const successor = await privateCall(bound, cwd, "plan", { action: "create", id: "successor", draft: successorDraft });
+			replacement = { id: "successor", expected: successor.ok.revision };
+			const preview = () => ({ ...archiveRequest(), expected, action: "supersede_preview" });
+			assert.equal((await privateCall(bound, cwd, "plan", preview())).error.code, "knowledge_replacement_not_approved");
+			assert.ok((await privateCall(bound, cwd, "plan", {
+				...preview(), replacement: { id: "deliver", expected },
+			})).error);
+			replacement = await approveSuccessor(replacement.expected);
+			const unreadable = structuredClone(rules);
+			unreadable.profiles.test.push({ action: "knowledge.read", resource: "plan:successor", effect: "deny" });
+			assert.equal((await privateCall({ ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(unreadable) }, cwd,
+				"plan", preview())).error.code, "knowledge_denied");
+		}
+
+		const pending = { title: "Follow-up", body: "unfinished task fixture", state: "pending", plan: "deliver" };
+		assert.ok((await privateCall(bound, cwd, "todo", { action: "create", id: "follow-up", draft: pending })).ok);
+		assert.ok((await privateCall(bound, cwd, "todo", { action: "create", id: "done",
+			draft: { ...pending, title: "Already checked", state: "completed" } })).ok);
+		assert.ok((await privateCall(bound, cwd, "todo", { action: "create", id: "unrelated",
+			draft: { ...pending, title: "Another task", plan: null } })).ok);
+		assert.equal((await privateCall(bound, cwd, "plan", { ...archiveRequest(), expected })).error.code, "knowledge_stale");
+		const denied = structuredClone(rules);
+		denied.profiles.test.push({ action: "knowledge.read", resource: "task:follow-up", effect: "deny" });
+		assert.equal((await privateCall({ ...bound, HARMONY_PERMISSION_RULES: JSON.stringify(denied) }, cwd, "plan",
+			{ ...archiveRequest(), expected, action: `${action}_preview` })).error.code, "knowledge_denied");
+		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+		const address = provider.address();
+		assert.ok(address && typeof address === "object");
+		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"],
+			env: { ...environment, HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1` },
+		});
+		const closed = once(child, "close");
+		const timer = setTimeout(() => child.kill("SIGKILL"), 22000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (msg: object) => child.stdin.write(JSON.stringify(msg) + "\n");
+		const confirmOption = { close: "Close", reject: "Reject", supersede: "Replace" }[action] + " and archive reviewed records";
+		let finalChoices = 0, sawPending = false, sawUnapproved = false, sawReplacement = false, settled = false;
+		try {
+			send({ type: "prompt", id: "close", message: "Exercise the operator review of the selected project plan." });
+			for await (const line of lines) {
+				if (failure) throw failure;
+				const event = parseRpcEvent(line);
+				if (event?.type === "agent_settled") { settled = true; break; }
+				if (event?.type !== "extension_ui_request" || event.method !== "select" || !event.id) continue;
+				sawPending ||= line.includes("task:follow-up") && line.includes("pending");
+				sawUnapproved ||= line.includes(action === "reject" ? "no approved baseline" : "archived, not approved");
+				sawReplacement ||= line.includes("plan:successor") && line.includes("Approved successor");;
+				const option = event.options?.at(-1);
+				assert.ok(option === "Next page" || option === confirmOption);
+				if (option === "Next page") {
+					send({ type: "extension_ui_response", id: event.id, value: option });
+					continue;
+				}
+				finalChoices++;
+				assert.ok((await privateCall(bound, cwd, "plan", { action: "show", id: "deliver" })).ok);
+				assert.ok((await privateCall(bound, cwd, "todo", { action: "show", id: "follow-up" })).ok);
+				if (finalChoices === 2) {
+					if (replacement) {
+						const revised = await privateCall(bound, cwd, "plan", {
+							action: "revise", id: replacement.id, expected: replacement.expected,
+							draft: { ...successorDraft, body: successorDraft.body + " updated" },
+						});
+						replacement = await approveSuccessor(revised.ok.revision);
+					} else {
+						assert.ok((await privateCall(bound, cwd, "todo", { action: "create", id: "late",
+							draft: { ...pending, title: "Added during review" } })).ok);
+					}
+				}
+				send({ type: "extension_ui_response", id: event.id, value: finalChoices === 1 ? "Cancel" : option });
+			}
+			if (failure) throw failure;
+			assert.ok(settled && sawPending && sawUnapproved);
+			if (action === "supersede") assert.ok(sawReplacement);
+			assert.equal(finalChoices, 3);
+			assert.equal(phase, 4);
+		} finally {
+			clearTimeout(timer);
+			lines.close();
+			child.stdin.end();
+			const stop = setTimeout(() => child.kill("SIGKILL"), 1000);
+			await closed;
+			clearTimeout(stop);
+		}
+		assert.ok((await privateCall(bound, cwd, "todo", { action: "show", id: "unrelated" })).ok);
+		const archives = await privateCall(bound, cwd, "cleanup", { action: "list_archived" });
+		assert.deepEqual(archives.ok.items.map((row: { resource: string }) => row.resource),
+			["plan:deliver", "task:done", "task:follow-up", ...(replacement ? [] : ["task:late"])]);
+		if (replacement) {
+			const active = await privateCall(bound, cwd, "plan", { action: "show", id: replacement.id });
+			assert.equal(active.ok.summary.revision, replacement.expected);
+			const progress = await privateCall(bound, cwd, "plan", { action: "progress", id: replacement.id });
+			assert.ok(progress.ok);
+		}
+		const restore = await privateCall(bound, cwd, "cleanup", { action: "preview_restore", resource: "plan:deliver" });
+		assert.ok((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: restore.ok.token }, cwd, "cleanup",
+			{ action: "restore", resource: "plan:deliver" })).ok);
+		const restored = await privateCall(bound, cwd, "plan", { action: "show", id: "deliver",
+			version: action === "reject" ? "latest" : "approved" });
+		assert.equal(restored.ok.draft.body, "approved baseline fixture");
+		if (action === "reject") {
+			assert.equal(restored.ok.summary.state, "draft");
+			assert.equal(restored.ok.summary.approved_revision, null);
+		}
+		const task = await privateCall(bound, cwd, "cleanup", { action: "preview_restore", resource: "task:follow-up" });
+		assert.ok((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: task.ok.token }, cwd, "cleanup",
+			{ action: "restore", resource: "task:follow-up" })).ok);
+		assert.equal((await privateCall(bound, cwd, "todo", { action: "show", id: "follow-up" })).ok.summary.state, "pending");
+	} finally {
+		provider.close();
+		provider.closeAllConnections();
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 30_000);
+}

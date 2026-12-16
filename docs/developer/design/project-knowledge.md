@@ -136,7 +136,7 @@ binding in K3.
    counts against the 500-plan quota or enters ordinary lists and FTS.
    Archiving a head hides both versions from native reads. The lifecycle
    slice must treat the baseline as part of its plan when purging;
-   Plan does not yet expose close, reject, supersede, or cleanup.
+   Plan closure is reviewed; rejection and supersession are not exposed yet.
 3. **K3 · Native Pi integration.** Keep the branch-journal Plan as the
    default until the project path passes integration, including delegated
    access. No migration of old session plans.
@@ -322,8 +322,30 @@ revision. The transaction checks capacity, requires a linked task's plan
 to be active, and rejects missing or cross-plan prerequisites. A
 same-plan archived prerequisite still blocks readiness. Restored content and state are unchanged; a
 restored old draft or terminal task can still qualify for a later
-cleanup. Manual archival, closed-plan transitions, lazy cleanup and
-purge are not exposed yet.
+cleanup. The primary can request `harmony_plan` with `action: "close"`
+for the latest revision of a plan that has an approved baseline, or
+`action: "reject"` for a native draft that has never been approved. Reject
+will not archive an approved plan with a pending revision; restore returns
+a rejected draft to its unapproved state. To replace an approved plan,
+request `action: "supersede"` with `id`, `expected`, and
+`replacement: { "id": "...", "expected": "..." }`. The replacement must
+be a distinct active plan in the same project with an approved baseline
+and no pending revision. Pi shows that plan and its approved revision
+before confirmation. The approval binds both current plan revisions;
+the transaction leaves the replacement and its tasks unchanged. It does
+not move the original tasks or create a persistent successor link.
+For each archival operation, Pi shows
+the number of linked tasks and lists every pending or in-progress task
+before asking once. The review binds the plan and every active linked
+task revision; a new, changed or removed link invalidates the whole
+review. The transaction archives the plan and its active linked tasks
+without completing or cancelling anything. It preserves the approved
+baseline, any pending draft, and existing archived task dates.
+A named policy must allow read and write for all affected records and
+permit review via `knowledge.cleanup` on `archive`. Secondary agents
+cannot close, reject, or supersede a plan. For supersession the named
+policy also needs read access to the replacement, not write access.
+Manual archival of individual records and purge are not exposed yet.
 
 Cleanup is driven by whether work is still useful and by its state, not by
 oldest-first eviction. Every record has a durable archive marker and the
@@ -350,10 +372,20 @@ revisions. If anything relevant changed, invalidate the whole preview and
 show a new one; do not apply only part of the old plan. Apply the approved
 database changes in one transaction.
 
-Harmony has no background process. On opening a verified project, a
-bounded lazy pass reuses that same policy and evaluation logic. It only
-applies reversible archives and reports purge eligibility; it does not
-grant consent or call a separate per-tool cleanup.
+Harmony has no background process. At interactive Pi startup the pilot
+checks the verified project once with the same bounded retention scanner.
+Set `HARMONY_KNOWLEDGE_STARTUP_ARCHIVE=1` at launch to opt in; an existing
+wildcard permission does not opt in. It applies reversible archival only
+if the launch policy allows
+`knowledge.cleanup` on both `archive` and `startup_archive` and allows
+reading and writing every candidate. Notepad capacity warnings are shown
+only if the policy allows `knowledge.read` on `list:note`; they do not
+change the archive set. `ask` never permits an automatic
+archive; use the manual cleanup command to review it. Reloading,
+switching sessions in the same process, and noninteractive runs do not
+trigger this pass. It creates no store for a new project, and does not
+optimize search or purge records. Reporting purge eligibility is still
+separate work.
 
 The approved retention window is 30 days **from archival**, not creation.
 Permanent purge is eligible after that window, or earlier when explicitly

@@ -1,4 +1,4 @@
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "../agents/delegation/workspace.ts";
@@ -22,6 +22,34 @@ const Preview = Type.Object({
 	}),
 });
 const Receipt = Type.Object({ archived: Type.Integer({ minimum: 0, maximum: 1000 }) });
+
+const StartupReceipt = Type.Object({
+	archived: Receipt.properties.archived,
+	note_capacity_warning: Type.Union([Type.Null(), Type.Integer({ minimum: 160, maximum: 200 })]),
+});
+
+export async function runStartupArchive(ctx: ExtensionContext, launch: Launch, scope: DelegationWorkspace,
+	current: () => boolean): Promise<void> {
+	try {
+		const result = await projectRequest(launch, scope, "cleanup", { action: "startup_archive" }, ctx.signal);
+		if (!current()) return;
+		if (!Value.Check(StartupReceipt, result)) throw new MutationOutcomeUnknown("Invalid startup archive receipt.");
+		if (result.archived) {
+			notifyOperator(ctx.ui, `Archived ${result.archived} Knowledge records on startup. Nothing was deleted.`, "info");
+		}
+		if (result.note_capacity_warning !== null) {
+			notifyOperator(ctx.ui, `Notepad: ${result.note_capacity_warning}/200 active; no notes were archived.`, "info");
+		}
+	} catch (error) {
+		if (!current()) return;
+		if (error instanceof HarmonyError && ["knowledge_denied", "knowledge_disabled", "permission_denied"].includes(error.code)) return;
+		const unknown = error instanceof MutationOutcomeUnknown ||
+			(error instanceof HarmonyError && error.code === "knowledge_outcome_unknown");
+		notifyOperator(ctx.ui, unknown ?
+			"Startup archive outcome is uncertain. Inspect the original project's archives before retrying." :
+			"Startup archival was not applied. Use /harmony knowledge cleanup to review current records.", "warning");
+	}
+}
 
 export type BindKnowledgeOperator = (ctx: ExtensionCommandContext) => {
 	scope: DelegationWorkspace;
