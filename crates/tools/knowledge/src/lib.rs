@@ -5,7 +5,9 @@ pub mod cleanup;
 mod dispatch;
 mod export;
 mod model;
+pub mod note_archive;
 pub mod plan_archive;
+pub mod purge_preview;
 pub mod restore;
 mod search;
 

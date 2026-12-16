@@ -76,3 +76,12 @@ pub fn serve_operator_goals(input: impl BufRead, output: impl Write) -> io::Resu
 pub fn serve_operator_knowledge(input: impl io::Read, output: impl Write) -> io::Result<()> {
     knowledge::serve(input, output)
 }
+
+/// One-shot private operator conversation for an irreversible Knowledge purge.
+#[cfg(target_os = "linux")]
+pub fn serve_operator_knowledge_purge(
+    input: impl io::BufRead,
+    output: impl io::Write,
+) -> io::Result<()> {
+    knowledge::serve_purge(input, output)
+}

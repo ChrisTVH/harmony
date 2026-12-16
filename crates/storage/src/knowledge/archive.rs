@@ -38,6 +38,18 @@ pub struct LifecycleFact {
 }
 
 impl ProjectKnowledge {
+    /// Review a note by title and revision without fetching its body.
+    pub fn active_note_header(&self, key: &Key) -> Result<Option<Record>> {
+        if !key.as_str().starts_with("note-") {
+            return Err(Error::InvalidKey);
+        }
+        self.records().get_with(
+            key,
+            c"SELECT json_extract(value,'$.content.title'),revision FROM records
+              WHERE domain=?1 AND project=?2 AND key=?3 AND archived=0 AND json_valid(value)",
+        )
+    }
+
     pub fn archive(&self, key: &Key, expected: &Revision) -> Result<Revision> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -56,6 +68,46 @@ impl ProjectKnowledge {
             WHERE key=?1 AND revision=?2 AND archived=0 RETURNING revision",
             &[Param::Text(key.as_str()), Param::Text(expected.as_str()), Param::Number(now)],
         )
+    }
+
+    /// Metadata for the private approved baseline accompanying a plan.
+    pub fn plan_baseline_storage_revision(&self, slug: &str) -> Result<Option<Revision>> {
+        let key = Key::parse(&format!("planbase-{slug}"))?;
+        let params = [Param::Text(key.as_str())];
+        let mut statement = self
+            .0
+            .statement(c"SELECT revision FROM records WHERE key=?1", &params)?;
+        statement
+            .step()?
+            .map(|row| Revision::parse(&row.text(0, 32)?))
+            .transpose()
+    }
+
+    /// Join the caller's reviewed writer transaction. Never delete an active
+    /// head or an archive outside the reviewed date window.
+    pub fn purge_archived_at(
+        &self,
+        key: &Key,
+        expected: &Revision,
+        from: i64,
+        cutoff: i64,
+    ) -> Result<()> {
+        self.records().write(
+            c"DELETE FROM records WHERE key=?1 AND revision=?2 AND archived=1
+              AND archived_at_unix BETWEEN ?3 AND ?4 RETURNING revision",
+            &[
+                Param::Text(key.as_str()),
+                Param::Text(expected.as_str()),
+                Param::Number(from),
+                Param::Number(cutoff),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Run only after committing an explicit operator purge.
+    pub fn compact_after_purge(&self) -> Result<()> {
+        self.0.execute(c"VACUUM")
     }
 
     pub fn restore(
@@ -206,6 +258,121 @@ impl ProjectKnowledge {
             });
         }
         Ok(page)
+    }
+
+    /// Read the exact archived revision and timestamp without opening its body.
+    pub fn dated_archive(&self, key: &Key) -> Result<Option<ArchivedEntry>> {
+        if self.0.number(c"PRAGMA user_version")? == 1 {
+            return Ok(None);
+        }
+        let params = [Param::Text(key.as_str())];
+        let mut statement = self.0.statement(
+            c"SELECT revision,archived_at_unix FROM records
+              WHERE key=?1 AND archived=1 AND archived_at_unix>=0",
+            &params,
+        )?;
+        statement
+            .step()?
+            .map(|row| {
+                Ok(ArchivedEntry {
+                    key: key.clone(),
+                    revision: Revision::parse(&row.text(0, 32)?)?,
+                    archived_at_unix: Some(row.number(1)),
+                })
+            })
+            .transpose()
+    }
+
+    /// Select archived records with a verified timestamp at or before the
+    /// caller's cutoff. Legacy archives without a date are ineligible.
+    pub fn dated_archives_page(
+        &self,
+        after: Option<i64>,
+        cutoff: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, ArchivedEntry)>> {
+        if !(1..=64).contains(&limit) {
+            return Err(Error::Limit);
+        }
+        if cutoff < 0 || self.0.number(c"PRAGMA user_version")? == 1 {
+            return Ok(Vec::new());
+        }
+        let params = [
+            Param::Number(after.unwrap_or(0)),
+            Param::Number(cutoff),
+            Param::Number(limit as i64),
+        ];
+        let mut statement = self.0.statement(
+            c"SELECT id,key,revision,archived_at_unix FROM records
+              WHERE archived=1 AND archived_at_unix BETWEEN 0 AND ?2 AND id>?1
+              ORDER BY id LIMIT ?3",
+            &params,
+        )?;
+        let mut page = Vec::with_capacity(limit);
+        while let Some(row) = statement.step()? {
+            page.push((
+                row.number(0),
+                ArchivedEntry {
+                    key: Key::parse(&row.text(1, 64)?)?,
+                    revision: Revision::parse(&row.text(2, 32)?)?,
+                    archived_at_unix: Some(row.number(3)),
+                },
+            ));
+        }
+        Ok(page)
+    }
+
+    /// Read all task links, not just active ones, for an explicitly selected plan.
+    /// Oversized groups fail closed rather than returning a partial set.
+    pub fn plan_task_group(&self, slug: &str) -> Result<Vec<Key>> {
+        let params = [Param::Text(slug)];
+        let mut statement = self.0.statement(
+            c"SELECT key FROM records WHERE key GLOB 'task-*'
+              AND CASE WHEN json_valid(value) THEN json_extract(value,'$.content.plan')=?1 ELSE 0 END
+              ORDER BY key LIMIT 501",
+            &params,
+        )?;
+        let mut keys = Vec::new();
+        while let Some(row) = statement.step()? {
+            if keys.len() == 500 {
+                return Err(Error::Limit);
+            }
+            keys.push(Key::parse(&row.text(0, 64)?)?);
+        }
+        Ok(keys)
+    }
+
+    /// Do not delete a task that is still a prerequisite outside the plan group.
+    /// This includes links from restorable archived tasks.
+    pub fn has_external_plan_dependencies(&self, slug: &str) -> Result<bool> {
+        let params = [Param::Text(slug)];
+        let mut statement = self.0.statement(
+            c"SELECT 1 FROM records AS dependent
+              JOIN json_each(CASE WHEN json_valid(dependent.value)
+                  THEN dependent.value ELSE '{}' END, '$.content.dependencies') AS dependency
+              JOIN records AS prerequisite ON prerequisite.key='task-' || dependency.value
+              WHERE dependent.key GLOB 'task-*' AND dependency.type='text'
+              AND CASE WHEN json_valid(dependent.value)
+                  THEN json_extract(dependent.value,'$.content.plan') IS NOT ?1 ELSE 0 END
+              AND CASE WHEN json_valid(prerequisite.value)
+                  THEN json_extract(prerequisite.value,'$.content.plan')=?1 ELSE 0 END
+              LIMIT 1",
+            &params,
+        )?;
+        Ok(statement.step()?.is_some())
+    }
+
+    /// Both active and restorable tasks retain their prerequisites.
+    pub fn has_task_dependents(&self, slug: &str) -> Result<bool> {
+        let params = [Param::Text(slug)];
+        let mut statement = self.0.statement(
+            c"SELECT 1 FROM records AS task,
+              json_each(CASE WHEN json_valid(task.value) THEN task.value ELSE '{}' END,
+                        '$.content.dependencies') AS dependency
+              WHERE task.key GLOB 'task-*' AND dependency.type='text' AND dependency.value=?1 LIMIT 1",
+            &params,
+        )?;
+        Ok(statement.step()?.is_some())
     }
 
     /// Domain-neutral projection: no Markdown bodies and no archived rows.

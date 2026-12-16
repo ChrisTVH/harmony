@@ -2,6 +2,8 @@
 mod cleanup;
 mod records;
 
+pub(crate) use cleanup::serve_purge;
+
 use harmony_core::{
     Error,
     knowledge::{ProjectActor, record_visible},

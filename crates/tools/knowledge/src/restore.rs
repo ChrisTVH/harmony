@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 const PAGE: usize = 16;
 const SCAN_LIMIT: usize = 1024;
 
-fn id(resource: &str) -> Result<Id, Error> {
+pub(super) fn id(resource: &str) -> Result<Id, Error> {
     let (family, slug) = resource.split_once(':').ok_or_else(invalid)?;
     let kind = match family {
         "note" => Kind::Note,
@@ -31,7 +31,7 @@ fn id(resource: &str) -> Result<Id, Error> {
     Ok(id)
 }
 
-fn resource(key: &Key) -> Option<String> {
+pub(super) fn resource(key: &Key) -> Option<String> {
     let (kind, slug) = key.as_str().split_once('-')?;
     let resource = format!("{kind}:{slug}");
     id(&resource).ok().map(|_| resource)
@@ -133,7 +133,7 @@ impl RestorePreview {
     }
 }
 
-fn unchanged(root: &Path, project: &Project) -> harmony_storage::Result<()> {
+pub(super) fn unchanged(root: &Path, project: &Project) -> harmony_storage::Result<()> {
     if &project_at(root)? == project {
         Ok(())
     } else {

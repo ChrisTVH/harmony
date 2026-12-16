@@ -6,10 +6,14 @@ use harmony_core::{
 };
 use harmony_knowledge::{
     cleanup::{apply_at_startup, apply_reviewed, preview},
-    plan_archive, restore,
+    note_archive, plan_archive, purge_preview, restore,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -17,9 +21,42 @@ enum Input {
     Preview,
     Apply,
     StartupArchive,
-    ListArchived { after: Option<String> },
-    PreviewRestore { resource: String },
-    Restore { resource: String },
+    ListArchived {
+        after: Option<String>,
+    },
+    PreviewArchiveNote {
+        resource: String,
+    },
+    ApplyArchiveNote {
+        resource: String,
+    },
+    PreviewPurge {
+        after: Option<String>,
+    },
+    ApplyPurge {
+        #[serde(rename = "after")]
+        _after: Option<String>,
+    },
+    PreviewEarlyPurge {
+        resource: String,
+    },
+    ApplyEarlyPurge {
+        #[serde(rename = "resource")]
+        _resource: String,
+    },
+    PreviewGroupPurge {
+        resource: String,
+    },
+    ApplyGroupPurge {
+        #[serde(rename = "resource")]
+        _resource: String,
+    },
+    PreviewRestore {
+        resource: String,
+    },
+    Restore {
+        resource: String,
+    },
 }
 
 pub(super) fn run(host: &Host, params: Value) -> Result<Value, Error> {
@@ -28,6 +65,25 @@ pub(super) fn run(host: &Host, params: Value) -> Result<Value, Error> {
     }
     let input: Input = serde_json::from_value(params).map_err(|_| invalid())?;
     match input {
+        Input::PreviewPurge { after } => {
+            return preview_purge(host, PurgeSelection::Page(after.as_deref()));
+        }
+        Input::PreviewEarlyPurge { resource } => {
+            return preview_purge(host, PurgeSelection::Early(&resource));
+        }
+        Input::PreviewGroupPurge { resource } => {
+            return preview_purge(host, PurgeSelection::Group(&resource));
+        }
+        Input::ApplyPurge { .. }
+        | Input::ApplyEarlyPurge { .. }
+        | Input::ApplyGroupPurge { .. } => {
+            return Err(Error::new(
+                "knowledge_confirmation_required",
+                "Permanent purge requires a live operator review.",
+            ));
+        }
+        Input::PreviewArchiveNote { resource } => return archive_note(host, &resource, false),
+        Input::ApplyArchiveNote { resource } => return archive_note(host, &resource, true),
         Input::ListArchived { after } => return list_archived(host, after.as_deref()),
         Input::PreviewRestore { resource } => return restore_record(host, &resource, false),
         Input::Restore { resource } => return restore_record(host, &resource, true),
@@ -143,6 +199,167 @@ fn expect_review(token: &str) -> Result<(), Error> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PurgeSelection<'a> {
+    Page(Option<&'a str>),
+    Early(&'a str),
+    Group(&'a str),
+}
+
+fn verify_purge(host: &Host, selection: PurgeSelection<'_>) -> Result<(), Error> {
+    if host.delegated.is_some() {
+        return Err(denied());
+    }
+    host.check("knowledge.cleanup", "purge")?;
+    match selection {
+        PurgeSelection::Early(_) => host.check("knowledge.cleanup", "purge_early")?,
+        PurgeSelection::Group(_) => host.check("knowledge.cleanup", "purge_group")?,
+        PurgeSelection::Page(_) => {}
+    }
+    Ok(())
+}
+
+fn purge_visible(policy: &LocalPolicy, resource: &str) -> bool {
+    policy.effect("knowledge.read", &[resource]) == Effect::Allow
+        && policy.effect("knowledge.write", &[resource]) == Effect::Allow
+}
+
+fn prepare_purge(
+    host: &Host,
+    selection: PurgeSelection<'_>,
+) -> Result<purge_preview::Review, Error> {
+    let verify = || verify_purge(host, selection);
+    verify()?;
+    let policy = LocalPolicy::load()?.without_saved();
+    let visible = |resource: &str| purge_visible(&policy, resource);
+    match selection {
+        PurgeSelection::Page(after) => {
+            purge_preview::preview(&host.home, &host.root, after, verify, visible)
+        }
+        PurgeSelection::Early(target) => {
+            if !visible(target) {
+                return Err(denied());
+            }
+            purge_preview::preview_early(&host.home, &host.root, target, verify, visible)
+        }
+        PurgeSelection::Group(target) => {
+            if !visible(target) {
+                return Err(denied());
+            }
+            purge_preview::preview_group(&host.home, &host.root, target, verify, visible)
+        }
+    }
+}
+
+fn preview_purge(host: &Host, selection: PurgeSelection<'_>) -> Result<Value, Error> {
+    Ok(json!({"preview": prepare_purge(host, selection)?.page()}))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum PurgeRequest {
+    #[serde(rename = "preview_purge")]
+    Page { after: Option<String> },
+    #[serde(rename = "preview_early_purge")]
+    Early { resource: String },
+    #[serde(rename = "preview_group_purge")]
+    Group { resource: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Consent {
+    confirm: String,
+}
+
+fn purge_frame(input: &mut impl io::BufRead, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    use io::{BufRead, Read};
+    let mut frame = Vec::new();
+    input.take(limit + 1).read_until(b'\n', &mut frame)?;
+    if frame.len() as u64 > limit || frame.pop() != Some(b'\n') {
+        return Ok(None);
+    }
+    Ok(Some(frame))
+}
+
+fn purge_reply(output: &mut impl io::Write, reply: super::Reply) -> io::Result<()> {
+    serde_json::to_writer(&mut *output, &reply).map_err(io::Error::other)?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
+
+/// An operator host holds both ends of this one-shot private exchange. The
+/// ordinary preview RPC never returns a value that can be used to commit.
+pub(crate) fn serve_purge(
+    mut input: impl io::BufRead,
+    mut output: impl io::Write,
+) -> io::Result<()> {
+    let Some(frame) = purge_frame(&mut input, 4096)? else {
+        return Ok(());
+    };
+    let request = match serde_json::from_slice::<PurgeRequest>(&frame) {
+        Ok(value) => value,
+        Err(_) => return purge_reply(&mut output, super::Reply::Err { error: invalid() }),
+    };
+    let selection = match &request {
+        PurgeRequest::Page { after } => PurgeSelection::Page(after.as_deref()),
+        PurgeRequest::Early { resource } => PurgeSelection::Early(resource),
+        PurgeRequest::Group { resource } => PurgeSelection::Group(resource),
+    };
+    let (host, review) = match Host::from_launch().and_then(|host| {
+        let review = prepare_purge(&host, selection)?;
+        Ok((host, review))
+    }) {
+        Ok(value) => value,
+        Err(error) => return purge_reply(&mut output, super::Reply::Err { error }),
+    };
+    let mut random = [0u8; 32];
+    use ring::rand::SecureRandom;
+    if ring::rand::SystemRandom::new().fill(&mut random).is_err() {
+        return purge_reply(&mut output, super::Reply::Err { error: denied() });
+    }
+    let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let issued = Instant::now();
+    purge_reply(
+        &mut output,
+        super::Reply::Ok {
+            ok: json!({"preview": review.page(), "challenge": nonce}),
+        },
+    )?;
+    let Some(frame) = purge_frame(&mut input, 256)? else {
+        return Ok(());
+    };
+    let valid = serde_json::from_slice::<Consent>(&frame).is_ok_and(|value| value.confirm == nonce)
+        && issued.elapsed() < Duration::from_secs(600);
+    if !valid {
+        return purge_reply(
+            &mut output,
+            super::Reply::Err {
+                error: Error::new(
+                    "knowledge_confirmation_required",
+                    "This purge confirmation is missing or expired.",
+                ),
+            },
+        );
+    }
+    let verify = || verify_purge(&host, selection);
+    let result = LocalPolicy::load().and_then(|policy| {
+        let policy = policy.without_saved();
+        let receipt =
+            purge_preview::apply_reviewed(&host.home, &host.root, &review, verify, |resource| {
+                purge_visible(&policy, resource)
+            })?;
+        serde_json::to_value(receipt).map_err(|_| invalid())
+    });
+    purge_reply(
+        &mut output,
+        match result {
+            Ok(ok) => super::Reply::Ok { ok },
+            Err(error) => super::Reply::Err { error },
+        },
+    )
+}
+
 fn list_archived(host: &Host, after: Option<&str>) -> Result<Value, Error> {
     host.check("knowledge.cleanup", "archive")?;
     let policy = LocalPolicy::load()?.without_saved();
@@ -154,6 +371,21 @@ fn list_archived(host: &Host, after: Option<&str>) -> Result<Value, Error> {
         |resource| Ok(policy.effect("knowledge.read", &[resource]) == Effect::Allow),
     )?;
     serde_json::to_value(page).map_err(|_| invalid())
+}
+
+fn archive_note(host: &Host, resource: &str, apply: bool) -> Result<Value, Error> {
+    let verify = || {
+        host.check("knowledge.cleanup", "archive")?;
+        authorize_archives(&[resource.to_owned()])
+    };
+    let review = note_archive::preview(&host.home, &host.root, resource, verify)?;
+    let token = review_token(host, "knowledge-archive-note", review.details())?;
+    if !apply {
+        return Ok(json!({"preview": review.details(), "token": token}));
+    }
+    expect_review(&token)?;
+    let revision = note_archive::apply_reviewed(&host.home, &host.root, &review, verify)?;
+    Ok(json!({"archived": resource, "revision": revision}))
 }
 
 fn restore_record(host: &Host, resource: &str, apply: bool) -> Result<Value, Error> {
