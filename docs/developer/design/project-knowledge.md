@@ -186,6 +186,14 @@ an empty set. Use one direct Knowledge call per model turn step.
 Read results are validated again before dispatch, kept out of Pi's tool
 journal, and never used for background prompt-cache warming. An assistant
 reply can still quote what it read.
+
+The isolation regression uses two verified projects in the same operator
+home, with identical note IDs and distinct synthetic content. Search,
+archive approval, restore and purge previews, and search repair must not
+accept the other project's scope. The worker regression explicitly enables
+personal Memory for the primary and checks the worker's provider requests
+and tool declarations. It also checks that the Memory operator interface
+rejects export and that Knowledge search does not return Memory entries.
 Only a primary can request approval; Pi displays the exact latest draft
 and sends approval bound to its revision only after the operator accepts.
 A Plan read labels the requested version and its `document_revision`

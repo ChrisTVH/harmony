@@ -3,12 +3,18 @@ import { writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
-import interaction from "../../../extensions/host/interaction.ts";
+import interaction, { registerInteraction } from "../../../extensions/host/interaction.ts";
+import { registerMemory } from "../../../extensions/tools/memory.ts";
+import { registerHarmonyCommands } from "../../../src/commands/router.ts";
 import secondary from "../../../extensions/agents/secondary.ts";
 
 export default function (pi: ExtensionAPI): void {
 	if (process.env.HARMONY_PROJECT_KNOWLEDGE === "1") registerPreferences(pi);
-	interaction(pi);
+	if (process.env.HARMONY_MEMORY_ISOLATION_FIXTURE === "1") {
+		registerHarmonyCommands(pi, [...registerInteraction(pi), ...registerMemory(pi)]);
+	} else {
+		interaction(pi);
+	}
 	secondary(pi);
 
 	const Start = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Revoke before wait") });

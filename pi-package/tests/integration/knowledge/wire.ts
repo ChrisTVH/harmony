@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
+import { MemoryClient } from "../../../src/memory/client.ts";
 import { decodeResponse, encodeRequest } from "../../../src/transport/frame.ts";
 
 const fixture = fileURLToPath(new URL("./wire-pi.ts", import.meta.url));
@@ -118,6 +119,51 @@ test("Knowledge is private, denies substituted projects and unreviewed approval"
 		await rename(cwd, join(dir, "original"));
 		await mkdir(cwd);
 		assert.equal((await privateCall(environment, cwd, "plan", { action: "show", id: "first" })).error.code, "knowledge_denied");
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("Knowledge maintenance cannot act across two verified projects in the same home", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-project-isolation-"));
+	const home = join(dir, "home"), left = join(dir, "left"), right = join(dir, "right");
+	try {
+		await Promise.all([mkdir(home), mkdir(left), mkdir(right)]);
+		const bind = async (cwd: string) => {
+			const environment = env(home, cwd);
+			const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+			for (const resource of ["archive", "restore", "purge", "purge_early", "purge_group", "rebuild_search"]) {
+				rules.profiles.test.push({ action: "knowledge.cleanup", resource, effect: "ask" });
+			}
+			environment.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+			return { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		};
+		const a = await bind(left), b = await bind(right);
+		const resource = "note:shared-id";
+		for (const [environment, cwd, canary] of [[a, left, "copperbirch"], [b, right, "silverwillow"]] as const) {
+			assert.ok((await privateCall(environment, cwd, "notepad", { action: "create", id: "shared-id",
+				draft: { title: "Same slug in both projects", body: canary } })).ok);
+		}
+		const reviewA = await privateCall(a, left, "cleanup", { action: "preview_archive_note", resource });
+		const crossGrant = await privateCall({ ...b, HARMONY_KNOWLEDGE_APPROVAL: reviewA.ok.token },
+			right, "cleanup", { action: "apply_archive_note", resource });
+		assert.equal(crossGrant.error.code, "knowledge_stale");
+		const file = join(right, ".harmony", "knowledge.sqlite3");
+		const before = await readFile(file);
+		for (const request of [
+			{ action: "preview_archive_note", resource }, { action: "preview_restore", resource },
+			{ action: "preview_purge" }, { action: "preview_early_purge", resource },
+			{ action: "preview_group_purge", resource: "plan:shared-id" }, { action: "rebuild_search" },
+		]) {
+			const crossScope = { ...b, HARMONY_KNOWLEDGE_SCOPE: a.HARMONY_KNOWLEDGE_SCOPE };
+			assert.equal((await privateCall(crossScope, right, "cleanup", request)).error.code, "knowledge_denied");
+		}
+		assert.deepEqual(await readFile(file), before);
+		assert.ok((await privateCall({ ...a, HARMONY_KNOWLEDGE_APPROVAL: reviewA.ok.token },
+			left, "cleanup", { action: "apply_archive_note", resource })).ok);
+		assert.equal((await privateCall(a, left, "cleanup", { action: "list_archived" })).ok.items.length, 1);
+		assert.deepEqual((await privateCall(b, right, "cleanup", { action: "list_archived" })).ok.items, []);
+		assert.deepEqual((await privateCall(b, right, "search", { action: "search", query: "copperbirch" })).ok.items, []);
+		const positive = await privateCall(b, right, "search", { action: "search", query: "silverwillow" });
+		assert.deepEqual(positive.ok.items.map((item: { id: string }) => item.id), ["shared-id"]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -233,7 +279,7 @@ test.skipIf(!piCli)("Pi primary tools share only the verified project, and requi
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }, 95000);
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledge records and sees the worker's persistent result", async () => {
+test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledge records but does not inherit the primary’s Memory", async () => {
 	assert.ok(piCli);
 	const cli = piCli;
 	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-handoff-"));
@@ -244,6 +290,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 	const workerReport = "Verification handed back.";
 	const visible = "handoff-body-marker";
 	const privateText = "not-assigned-body-marker";
+	const memoryValue = "[stated] language = ja";
+	const memoryTopic = "memory/writing: Writing format and examples";
 	const rules = (action: string, resource: string, effect = "allow") => ({ action, resource, effect });
 	const policy = {
 		profile: "test", profiles: {
@@ -253,7 +301,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 				rules("knowledge.read", "task:verification"), rules("knowledge.write", "task:verification")],
 		},
 	};
-	const base = { ...env(home, cwd), HARMONY_PERMISSION_RULES: JSON.stringify(policy) };
+	const base = { ...env(home, cwd), HARMONY_PRIMARY_AGENT: "harmony", HARMONY_PERMISSION_RULES: JSON.stringify(policy) };
 	const provider = createServer(async (req, res) => {
 		try {
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
@@ -265,6 +313,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 			if (req.url === "/worker/chat/completions") {
 				assert.ok(approved);
 				assert.doesNotMatch(raw, /primary-only-chat-text/);
+				assert.ok(!raw.includes(memoryValue) && !raw.includes(memoryTopic));
+				assert.doesNotMatch(raw, /harmony_memory|\[stated\] language|\[stated\] writing-examples/);
 				const turn = workerTurn++;
 				const tools = body.tools?.map((item: { function: { name: string } }) => item.function.name);
 				assert.deepEqual(tools, turn < 5 ? ["read_project_knowledge", "write_project_knowledge"] : undefined);
@@ -291,6 +341,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
+			assert.ok(raw.includes(memoryValue), "positive control: Memory was enabled for the primary");
+			assert.ok(raw.includes(memoryTopic), "positive control: the primary received the topic index");
 			assert.doesNotMatch(raw, new RegExp(visible));
 			const turn = primaryTurn++;
 			let next: object | undefined;
@@ -315,6 +367,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 	});
 	try {
 		await Promise.all([mkdir(cwd), mkdir(agentDir, { recursive: true })]);
+		const memory = new MemoryClient(harmonyBin, home);
+		await memory.change({ action: "set", slot: "language", value: "ja", expected: null });
+		await memory.change({ action: "set", slot: "writing-examples", value: "several", expected: null });
+		const memoryBefore = await memory.snapshot();
+		const deniedExport = await backend(base, cwd, ["--operator-memory"], JSON.stringify({ action: "export" }));
+		assert.deepEqual(JSON.parse(deniedExport), { error: "invalid_request" });
 		await writeFile(join(agentDir, "worker.md"), "---\nrole: secondary\nname: Fixture worker\ndescription: Verify the assigned task.\npermission_profile: worker\nmax_steps: 6\n---\nReport project verification.");
 		const bound = { ...base, HARMONY_KNOWLEDGE_SCOPE: await scope(base, cwd) };
 		assert.ok((await privateCall(bound, cwd, "plan", { action: "create", id: "delivery",
@@ -333,6 +391,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 			"--provider", "primary-fixture", "--model", "primary"], {
 			cwd, stdio: ["pipe", "pipe", "inherit"], env: {
 				...base, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
+				HARMONY_MEMORY_ISOLATION_FIXTURE: "1",
 				HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: "secondary",
 				HARMONY_SECONDARY_PROFILES: JSON.stringify([{ id: "worker", files: [], question: false, permission_profile: "worker" }]),
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions",
@@ -344,15 +403,20 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 		const timer = setTimeout(() => child.kill("SIGKILL"), 20000);
 		const send = (msg: object) => child.stdin.write(JSON.stringify(msg) + "\n");
 		try {
-			send({ type: "prompt", id: "test", message: "primary-only-chat-text" });
+			send({ type: "prompt", id: "enable-memory", message: "/harmony memory enable" });
 			for await (const line of lines) {
 				if (failure) throw failure;
 				const event = parseRpcEvent(line);
 				if (!event) continue;
 				if (event.type === "agent_settled") break;
-				if (event.type !== "extension_ui_request" || !event.id || event.method !== "select") continue;
+				if (event.type !== "extension_ui_request" || !event.id) continue;
+				if (event.method === "notify" && line.includes("Harmony Memory enabled for this primary session.")) {
+					send({ type: "prompt", id: "test", message: "primary-only-chat-text" });
+					continue;
+				}
+				if (event.method !== "select") continue;
 				const option = event.options?.at(-1);
-				assert.ok(option === "Next page" || option === "Approve this delegation");
+				assert.ok(option === "Next page" || option === "Approve this delegation" || option === "Enable for this session");
 				assert.equal(workerTurn, 0);
 				if (line.includes("Project Knowledge write: task:verification")) sawGrant = true;
 				if (option === "Approve this delegation") approved = true;
@@ -375,9 +439,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 		assert.equal(visibleToPrimary.ok.body, "Worker verified the result.");
 		assert.equal(visibleToPrimary.ok.summary.plan, "delivery");
 		assert.deepEqual(visibleToPrimary.ok.summary.origin, { type: "secondary", id: "worker" });
+		assert.deepEqual(await memory.snapshot(), memoryBefore);
+		const search = await privateCall(bound, cwd, "search", { action: "search", query: "writing examples several" });
+		assert.deepEqual(search.ok.items, []);
 		for (const file of await readdir(sessionDir)) {
 			const content = await readFile(join(sessionDir, file), "utf8");
-			for (const marker of [visible, privateText, workerReport]) assert.ok(!content.includes(marker));
+			for (const marker of [visible, privateText, workerReport, memoryValue, memoryTopic]) assert.ok(!content.includes(marker));
 		}
 	} finally {
 		provider.close();
