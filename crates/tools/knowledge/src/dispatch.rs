@@ -71,6 +71,24 @@ pub(super) fn storage_error(error: harmony_storage::Error) -> Error {
     }
 }
 
+// The draft dispatcher may list/search alongside dedicated tools, but
+// cannot overwrite or remove records it does not understand.
+fn require_draft_record(
+    records: &Records<'_>,
+    key: &harmony_storage::Key,
+) -> harmony_storage::Result<()> {
+    if !["note-", "task-", "plan-"]
+        .iter()
+        .any(|prefix| key.as_str().starts_with(prefix))
+    {
+        return Ok(());
+    }
+    let current = records.get(key)?.ok_or(harmony_storage::Error::Conflict)?;
+    serde_json::from_str::<Stored>(&current.value)
+        .map_err(|_| harmony_storage::Error::InvalidDatabase)?;
+    Ok(())
+}
+
 fn revision(value: &str) -> Result<Revision, Error> {
     Revision::parse(value).map_err(|_| invalid())
 }
@@ -203,6 +221,9 @@ pub fn dispatch(
                         }
                         return Err(harmony_storage::Error::Limit);
                     }
+                    if expected.is_some() {
+                        require_draft_record(&records, &key)?;
+                    }
                     records.put(&key, &serialized, expected.as_ref())
                 })
                 .map_err(|error| {
@@ -221,12 +242,30 @@ pub fn dispatch(
             let (key, Some(expected), _) = keys.ok_or_else(invalid)? else {
                 return Err(invalid());
             };
+            let mut linked = false;
             records
                 .atomic(|| {
                     verify().map_err(|_| harmony_storage::Error::UnsafeLocation)?;
+                    require_draft_record(&records, &key)?;
+                    // Preserve native task links, including archived tasks that can be restored.
+                    if let Some(slug) = key.as_str().strip_prefix("plan-")
+                        && db.has_linked_plan_tasks(slug)?
+                    {
+                        linked = true;
+                        return Err(harmony_storage::Error::Conflict);
+                    }
                     records.remove(&key, &expected)
                 })
-                .map_err(storage_error)?;
+                .map_err(|error| {
+                    if linked {
+                        Error::new(
+                            "knowledge_plan_linked",
+                            "Unlink the plan's tasks before removing it.",
+                        )
+                    } else {
+                        storage_error(error)
+                    }
+                })?;
             json!({ "removed": true })
         }
     };

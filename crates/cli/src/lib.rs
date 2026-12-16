@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 mod goals;
+#[cfg(target_os = "linux")]
+mod knowledge;
 mod project_scope;
 mod protocol;
 mod tools;
@@ -67,4 +69,10 @@ pub fn serve_operator_goals(input: impl BufRead, output: impl Write) -> io::Resu
             ))
         }
     })
+}
+
+/// Private project process; never registered in the public JSONL tool router.
+#[cfg(target_os = "linux")]
+pub fn serve_operator_knowledge(input: impl io::Read, output: impl Write) -> io::Result<()> {
+    knowledge::serve(input, output)
 }

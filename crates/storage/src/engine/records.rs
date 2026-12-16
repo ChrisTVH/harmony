@@ -68,16 +68,20 @@ pub struct Records<'a> {
 
 impl Records<'_> {
     pub fn get(&self, key: &Key) -> Result<Option<Record>> {
+        self.get_with(
+            key,
+            c"SELECT value, revision FROM records
+            WHERE domain=?1 AND project=?2 AND key=?3",
+        )
+    }
+
+    pub(crate) fn get_with(&self, key: &Key, sql: &std::ffi::CStr) -> Result<Option<Record>> {
         let params = [
             Param::Text(self.domain),
             Param::Text(self.project),
             Param::Text(key.as_str()),
         ];
-        let mut statement = self.connection.statement(
-            c"SELECT value, revision FROM records
-            WHERE domain=?1 AND project=?2 AND key=?3",
-            &params,
-        )?;
+        let mut statement = self.connection.statement(sql, &params)?;
         statement
             .step()?
             .map(|row| {
@@ -105,6 +109,16 @@ impl Records<'_> {
         limit: usize,
         sql: &std::ffi::CStr,
     ) -> Result<Vec<IndexEntry>> {
+        self.list_filtered_with(after, limit, None, sql)
+    }
+
+    pub(crate) fn list_filtered_with(
+        &self,
+        after: Option<&Key>,
+        limit: usize,
+        family: Option<&Key>,
+        sql: &std::ffi::CStr,
+    ) -> Result<Vec<IndexEntry>> {
         if !(1..=MAX_PAGE_SIZE).contains(&limit) {
             return Err(Error::Limit);
         }
@@ -113,8 +127,16 @@ impl Records<'_> {
             Param::Text(self.project),
             Param::Text(after.map_or("", Key::as_str)),
             Param::Number(i64::try_from(limit).map_err(|_| Error::Limit)?),
+            Param::Text(family.map_or("", Key::as_str)),
         ];
-        let mut statement = self.connection.statement(sql, &params)?;
+        let mut statement = self.connection.statement(
+            sql,
+            if family.is_some() {
+                &params
+            } else {
+                &params[..4]
+            },
+        )?;
         let mut page = Vec::with_capacity(limit);
         while let Some(row) = statement.step()? {
             page.push(IndexEntry {

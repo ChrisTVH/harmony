@@ -7,3 +7,5 @@ mod model;
 mod search;
 
 pub use dispatch::dispatch;
+
+pub use search::search_scoped;

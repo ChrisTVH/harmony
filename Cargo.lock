@@ -398,13 +398,17 @@ dependencies = [
  "harmony-core",
  "harmony-discovery",
  "harmony-generic",
+ "harmony-knowledge",
  "harmony-memory",
+ "harmony-notepad",
  "harmony-patch",
+ "harmony-plan",
  "harmony-read",
  "harmony-secret",
  "harmony-status",
  "harmony-storage",
  "harmony-terminal",
+ "harmony-todo",
  "harmony-webfetch",
  "harmony-websearch",
  "ring",
@@ -476,6 +480,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "harmony-notepad"
+version = "0.0.0"
+dependencies = [
+ "harmony-core",
+ "harmony-storage",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "harmony-patch"
 version = "0.0.0"
 dependencies = [
@@ -486,6 +501,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "harmony-plan"
+version = "0.0.0"
+dependencies = [
+ "harmony-core",
+ "harmony-storage",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -545,6 +571,17 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "harmony-todo"
+version = "0.0.0"
+dependencies = [
+ "harmony-core",
+ "harmony-storage",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

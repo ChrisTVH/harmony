@@ -182,3 +182,123 @@ fn search_excerpt_preserves_a_match_after_a_long_token() {
     assert!(excerpt.chars().count() <= 240);
     assert!(!excerpt.chars().any(char::is_control));
 }
+
+#[test]
+fn draft_dispatcher_cannot_replace_or_remove_native_records() {
+    use harmony_storage::{Key, ProjectKnowledge};
+    let fixture = Fixture::new();
+    let project = fixture.0.join("a");
+    fs::create_dir(&project).unwrap();
+    let db = ProjectKnowledge::open(&project).unwrap();
+    let records = db.records();
+    for (kind, content, legacy_content) in [
+        (
+            "note",
+            json!({"title":"Native","body":"Keep it"}),
+            json!({"title":"Wrong path","body":"Must not replace"}),
+        ),
+        (
+            "task",
+            json!({"title":"Native","body":"Keep it","state":"pending"}),
+            json!({"title":"Wrong path","body":"Must not replace","state":"todo"}),
+        ),
+        (
+            "plan",
+            json!({"title":"Native","body":"Keep it"}),
+            json!({"title":"Wrong path","body":"Must not replace"}),
+        ),
+    ] {
+        let key = Key::parse(&format!("{kind}-native")).unwrap();
+        let mut value = json!({"content":content,"updated_utc":"2026-12-01"});
+        if kind == "plan" {
+            value["native"] = json!({"origin":{"type":"operator"},"changed_unix":0,
+                "approved_revision":null,"pending_review":true});
+        } else {
+            value["origin"] = json!({"type":"operator"});
+        }
+        let value = value.to_string();
+        let revision = records.put(&key, &value, None).unwrap();
+        let id = json!({"kind":kind,"slug":"native"});
+        for request in [
+            json!({"action":"set","id":id,"expected":revision.as_str(),"content":legacy_content}),
+            json!({"action":"remove","id":id,"expected":revision.as_str()}),
+        ] {
+            assert!(dispatch(&fixture.0, &project, request, || Ok(())).is_err());
+            assert_eq!(records.get(&key).unwrap().unwrap().value, value);
+        }
+    }
+}
+
+#[test]
+fn scoped_search_keeps_visible_hits_and_propagates_authority_failure() {
+    use harmony_core::Error;
+    use harmony_storage::{Key, ProjectKnowledge};
+    let fixture = Fixture::new();
+    let project = fixture.0.join("a");
+    fs::create_dir(&project).unwrap();
+    let db = ProjectKnowledge::open(&project).unwrap();
+    for id in (0..12)
+        .map(|n| format!("note-hidden-{n:02}"))
+        .chain(["note-visible".into()])
+    {
+        db.records()
+            .put(
+                &Key::parse(&id).unwrap(),
+                r#"{"content":{"title":"Review","body":"orchard marker"}}"#,
+                None,
+            )
+            .unwrap();
+    }
+    let found = harmony_knowledge::search_scoped(&project, "orchard", |_, id| Ok(id == "visible"))
+        .ok()
+        .unwrap();
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
+    assert_eq!(found["items"][0]["id"], "visible");
+    let empty = harmony_knowledge::search_scoped(&project, "orchard", |_, _| Ok(false))
+        .ok()
+        .unwrap();
+    assert_eq!(empty["items"], json!([]));
+    let error = harmony_knowledge::search_scoped(&project, "orchard", |_, _| {
+        Err(Error::new("fixture_revoked", "revoked"))
+    });
+    assert_eq!(error.err().unwrap().code, "fixture_revoked");
+}
+
+#[test]
+fn legacy_plan_removal_preserves_links_even_to_archived_tasks() {
+    use harmony_storage::{Key, ProjectKnowledge};
+    let fixture = Fixture::new();
+    let project = fixture.0.join("a");
+    fs::create_dir(&project).unwrap();
+    let id = json!({"kind":"plan","slug":"release"});
+    let plan = dispatch(
+        &fixture.0,
+        &project,
+        json!({"action":"set","id":id,
+        "content":{"title":"Release","body":"Check everything"}}),
+        || Ok(()),
+    )
+    .ok()
+    .unwrap();
+    let db = ProjectKnowledge::open(&project).unwrap();
+    let key = Key::parse("task-native").unwrap();
+    let revision = db.records().put(&key,
+        r#"{"content":{"title":"Verify","body":"Check changes","plan":"release","state":"pending"}}"#, None).unwrap();
+    let remove = || {
+        dispatch(
+            &fixture.0,
+            &project,
+            json!({"action":"remove","id":id,"expected":plan["revision"]}),
+            || Ok(()),
+        )
+    };
+    assert_eq!(remove().err().unwrap().code, "knowledge_plan_linked");
+    db.archive(&key, &revision).unwrap();
+    assert_eq!(remove().err().unwrap().code, "knowledge_plan_linked");
+    assert!(
+        db.records()
+            .get(&Key::parse("plan-release").unwrap())
+            .unwrap()
+            .is_some()
+    );
+}

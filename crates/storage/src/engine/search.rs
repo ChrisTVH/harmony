@@ -55,8 +55,27 @@ pub fn verify_fts5() -> Result<()> {
 }
 
 pub(crate) fn query(db: &Connection, sql: &CStr, search: &SearchQuery) -> Result<Vec<SearchHit>> {
-    let params = [Param::Text(&search.0)];
-    let mut stmt = db.statement(sql, &params)?;
+    query_scoped(db, sql, search, None)
+}
+
+pub(crate) fn query_scoped(
+    db: &Connection,
+    sql: &CStr,
+    search: &SearchQuery,
+    scope: Option<&str>,
+) -> Result<Vec<SearchHit>> {
+    let params = [
+        Param::Text(&search.0),
+        Param::Text(scope.unwrap_or_default()),
+    ];
+    let mut stmt = db.statement(
+        sql,
+        if scope.is_some() {
+            &params
+        } else {
+            &params[..1]
+        },
+    )?;
     let mut results = Vec::new();
     while let Some(row) = stmt.step()? {
         results.push(SearchHit {

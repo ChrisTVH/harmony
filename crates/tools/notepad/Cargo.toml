@@ -1,0 +1,12 @@
+[package]
+name = "harmony-notepad"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+harmony-core.workspace = true
+harmony-storage = { path = "../../storage", default-features = false, features = ["sqlite", "preferences"] }
+serde.workspace = true
+serde_json.workspace = true
+time = { version = "0.3.55", default-features = false, features = ["std", "macros", "parsing"] }

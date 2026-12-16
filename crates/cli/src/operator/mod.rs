@@ -19,6 +19,17 @@ pub(super) fn dispatch(
         #[cfg(target_os = "linux")]
         "--operator-memory" => memory::run(args),
         #[cfg(target_os = "linux")]
+        "--operator-knowledge" => {
+            if args.into_iter().next().is_some() {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Knowledge accepts no arguments.",
+                ))
+            } else {
+                harmony::serve_operator_knowledge(io::stdin().lock(), io::stdout().lock())
+            }
+        }
+        #[cfg(target_os = "linux")]
         "--operator-preferences" => preferences::run(args, false),
         #[cfg(target_os = "linux")]
         "--operator-init-preferences" => preferences::run(args, true),

@@ -20,6 +20,10 @@ harmony-secret.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 harmony-generic.workspace = true
 harmony-memory = { path = "../tools/memory" }
+harmony-knowledge = { path = "../tools/knowledge" }
+harmony-notepad = { path = "../tools/notepad" }
+harmony-todo = { path = "../tools/todo" }
+harmony-plan = { path = "../tools/plan" }
 harmony-storage = { path = "../storage", default-features = false, features = ["preferences"] }
 serde.workspace = true
 ring = "0.17"

@@ -4,8 +4,8 @@
 use std::{ffi::CStr, sync::OnceLock};
 
 use crate::{
-    Error, Result, SearchHit, SearchQuery,
-    engine::{search::query, sqlite::Connection},
+    Error, Key, Result, SearchHit, SearchQuery,
+    engine::{search::query_scoped, sqlite::Connection},
 };
 
 const VIEW: &CStr = c"CREATE VIEW knowledge_search_content AS
@@ -119,15 +119,30 @@ pub(super) fn attach_writer(db: &Connection) -> Result<()> {
     END")
 }
 
-pub(super) fn find(db: &Connection, search: &SearchQuery) -> Result<Vec<SearchHit>> {
+pub(super) fn find(
+    db: &Connection,
+    search: &SearchQuery,
+    allowed: Option<&[Key]>,
+) -> Result<Vec<SearchHit>> {
+    // Key's closed ASCII grammar cannot contain JSON string delimiters.
+    // Binding a single list also avoids SQLite's host-parameter limit.
+    let scope = allowed.map_or_else(String::new, |keys| {
+        let items: Vec<_> = keys
+            .iter()
+            .map(|key| format!("\"{}\"", key.as_str()))
+            .collect();
+        format!("[{}]", items.join(","))
+    });
     // Mark matches with reserved control bytes, then clip around the first
     // match before passing text across FFI. Neither marker leaves SQLite.
-    query(
+    query_scoped(
         db,
         c"WITH hits AS MATERIALIZED (
             SELECT c.key,c.title,rank AS score,snippet(knowledge_fts,-1,char(1),char(2),'…',12) AS excerpt
             FROM knowledge_fts JOIN knowledge_search_content AS c ON c.id=knowledge_fts.rowid
-            WHERE knowledge_fts MATCH ?1 ORDER BY score,c.key LIMIT 10
+            WHERE knowledge_fts MATCH ?1
+              AND (?2='' OR c.key IN (SELECT value FROM json_each(nullif(?2,''))))
+            ORDER BY score,c.key LIMIT 10
         ), windows AS (
             SELECT *,max(1,instr(excerpt,char(1))-60) AS start FROM hits
         )
@@ -137,6 +152,7 @@ pub(super) fn find(db: &Connection, search: &SearchQuery) -> Result<Vec<SearchHi
             CASE WHEN length(excerpt)>=start+238 THEN '…' ELSE '' END
         FROM windows ORDER BY score,key",
         search,
+        Some(&scope),
     )
 }
 
@@ -156,15 +172,15 @@ mod tests {
         let integrity =
             c"INSERT INTO knowledge_fts(knowledge_fts,rank) VALUES('integrity-check',1)";
         assert!(db.execute(integrity).is_err());
-        assert!(find(&db, &search).unwrap().is_empty());
+        assert!(find(&db, &search, None).unwrap().is_empty());
         db.execute(c"INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
             .unwrap();
         db.execute(integrity).unwrap();
-        assert_eq!(find(&db, &search).unwrap().len(), 1);
+        assert_eq!(find(&db, &search, None).unwrap().len(), 1);
         attach_writer(&db).unwrap();
         db.execute(c"UPDATE records SET archived=1").unwrap();
         db.execute(integrity).unwrap();
-        assert!(find(&db, &search).unwrap().is_empty());
+        assert!(find(&db, &search, None).unwrap().is_empty());
         db.execute(c"DELETE FROM records").unwrap();
         db.execute(integrity).unwrap();
         assert_eq!(db.number(c"PRAGMA trusted_schema").unwrap(), 0);
