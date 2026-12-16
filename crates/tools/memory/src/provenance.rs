@@ -1,8 +1,6 @@
 //! Internal integrity for approved, canonical facts. An unkeyed, revision-bound
 //! checksum detects corruption and mismatched rows; it is not authentication
 //! against the operator account that owns the database.
-use std::fmt::Write;
-
 use harmony_storage::{Error, Key, Records, Result, Revision};
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
@@ -64,11 +62,7 @@ fn seal(slot: Slot, fact: &Fact, revision: &Revision) -> Result<String> {
             .map_err(|_| Error::InvalidDatabase)?,
     );
     let digest = hash.finish();
-    let mut output = String::with_capacity(64);
-    for byte in digest.as_ref() {
-        write!(output, "{byte:02x}").map_err(|_| Error::InvalidDatabase)?;
-    }
-    Ok(output)
+    Ok(harmony_generic::encoding::hex_lower(digest.as_ref()))
 }
 
 pub(crate) fn load(records: &Records<'_>, slot: Slot) -> Result<Option<Located>> {

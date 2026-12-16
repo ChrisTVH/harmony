@@ -397,6 +397,7 @@ dependencies = [
  "harmony-checks",
  "harmony-core",
  "harmony-discovery",
+ "harmony-generic",
  "harmony-memory",
  "harmony-patch",
  "harmony-read",
@@ -466,6 +467,7 @@ dependencies = [
 name = "harmony-memory"
 version = "0.0.0"
 dependencies = [
+ "harmony-generic",
  "harmony-storage",
  "ring",
  "serde",
@@ -538,6 +540,7 @@ name = "harmony-terminal"
 version = "0.0.0"
 dependencies = [
  "harmony-core",
+ "harmony-generic",
  "libc",
  "rustix",
  "serde",

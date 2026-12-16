@@ -213,3 +213,52 @@ fn accepts_the_byte_limit_and_recovers_after_an_oversized_request() {
     assert_eq!(items[1]["error"]["code"], "invalid_request");
     assert_eq!(items[2], items[0]);
 }
+
+#[test]
+fn private_operator_modes_are_not_tool_operations() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .env_remove("HARMONY_PERMISSION_RULES")
+        .env_remove("HARMONY_DISCOVERY_SCOPE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let private_modes = [
+        "goal",
+        "goal.scope",
+        "--operator-goals",
+        "--operator-memory",
+        "--operator-preferences",
+        "--operator-init-preferences",
+        "--operator-secret-probe",
+        "--operator-secret-ssh",
+        "--operator-secret-ssh-scoped-session",
+        "--operator-secret-api-session",
+        "--operator-secret-sudo-diagnostic",
+    ];
+    {
+        let mut input = child.stdin.take().unwrap();
+        for operation in std::iter::once("capabilities").chain(private_modes) {
+            writeln!(
+                input,
+                "{}",
+                serde_json::json!({"id":operation,"version":1,"operation":operation})
+            )
+            .unwrap();
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let frames = responses(&output.stdout);
+    let capabilities = frames[0]["result"]["operations"].as_array().unwrap();
+    assert_eq!(frames.len(), private_modes.len() + 1);
+    for (operation, response) in private_modes.into_iter().zip(&frames[1..]) {
+        assert!(
+            !capabilities
+                .iter()
+                .any(|entry| entry["operation"] == operation)
+        );
+        assert_eq!(response["id"], operation);
+        assert_eq!(response["error"]["code"], "unknown_operation");
+    }
+}

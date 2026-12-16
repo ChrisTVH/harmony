@@ -3,6 +3,7 @@ name = "harmony-websearch"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+autoexamples = false
 
 [dependencies]
 harmony-core.workspace = true

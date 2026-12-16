@@ -1,10 +1,10 @@
-use std::{io::Read, os::unix::fs::MetadataExt};
+use std::os::unix::fs::MetadataExt;
 
 use harmony_core::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const LIMIT: u64 = 4096;
+const LIMIT: usize = 4096;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,24 +43,21 @@ pub(super) fn read(input: Option<Value>) -> Result<Value, Error> {
     } else {
         None
     };
-    let mut data = Vec::new();
-    source
-        .take(LIMIT + 1)
-        .read_to_end(&mut data)
+    let input = harmony_generic::io::read_bounded(source, LIMIT)
         .map_err(|_| super::filesystem::open_file_error())?;
-    if data.len() as u64 > LIMIT {
+    if input.exceeded {
         return Err(Error::new(
             "limit_exceeded",
             "A delegated text snapshot is limited to 4096 bytes.",
         ));
     }
-    if data.contains(&0) || data.starts_with(b"%PDF-") {
+    if input.bytes.contains(&0) || input.bytes.starts_with(b"%PDF-") {
         return Err(Error::new(
             "unsupported_type",
             "Only plain UTF-8 text can be delegated.",
         ));
     }
-    let text = String::from_utf8(data).map_err(|_| {
+    let text = String::from_utf8(input.bytes).map_err(|_| {
         Error::new(
             "unsupported_type",
             "Only plain UTF-8 text can be delegated.",

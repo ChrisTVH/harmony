@@ -2,9 +2,9 @@
 
 #[cfg(target_os = "linux")]
 mod goals;
-mod jsonl;
 mod project_scope;
-mod router;
+mod protocol;
+mod tools;
 
 use std::io::{self, BufRead, Write};
 
@@ -44,16 +44,16 @@ pub fn serve_with_tools(
     workspace: Option<TrustedWorkspace>,
     terminal: harmony_terminal::Terminal,
 ) -> io::Result<()> {
-    jsonl::serve(
+    protocol::tools::serve(
         input,
         output,
-        router::Router::new(search, workspace, terminal),
+        tools::Session::new(search, workspace, terminal),
     )
 }
 
 /// One local operator request; these operations are absent from the tool router.
 pub fn serve_operator_goals(input: impl BufRead, output: impl Write) -> io::Result<()> {
-    jsonl::serve_operator(input, output, |request| {
+    protocol::operator::serve(input, output, |request| {
         #[cfg(target_os = "linux")]
         {
             goals::dispatch(request)

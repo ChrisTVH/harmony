@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+harmony-generic.workspace = true
 harmony-storage = { path = "../../storage", default-features = false, features = ["sqlite", "preferences"] }
 ring = "0.17"
 serde.workspace = true

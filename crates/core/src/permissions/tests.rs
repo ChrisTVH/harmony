@@ -1,4 +1,4 @@
-use super::*;
+use super::{Effect, Policy, Rule, actions::known_pattern, pattern::glob};
 fn rule(resource: &str, effect: Effect) -> Rule {
     Rule {
         action: "read".into(),

@@ -57,13 +57,8 @@ pub(crate) fn dispatch(request: Request) -> Result<Value, Error> {
 }
 
 fn scope_key(serialized: &str) -> String {
-    use std::fmt::Write;
     let digest = ring::digest::digest(&ring::digest::SHA256, serialized.as_bytes());
-    let mut name = String::with_capacity(64);
-    for byte in digest.as_ref() {
-        let _ = write!(name, "{byte:02x}");
-    }
-    name
+    harmony_generic::encoding::hex_lower(digest.as_ref())
 }
 
 fn run(

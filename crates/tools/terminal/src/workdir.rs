@@ -125,8 +125,9 @@ impl Workspace {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         // Open the same pinned regular inode; never open a workspace device or FIFO.
-        use std::os::fd::AsRawFd;
-        File::open(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+        harmony_generic::linux::descriptor::reopen_readable(&fd, false)
+            .map(File::from)
+            .map_err(io::Error::from)
     }
 
     pub(super) fn still_current(&self, dir: &WorkingDir) -> bool {

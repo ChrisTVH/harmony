@@ -7,11 +7,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fs::File,
-    io::Read,
     path::{Component, Path, PathBuf},
 };
 
-const LIMIT: u64 = 8192;
+const LIMIT: usize = 8192;
 
 #[derive(Default)]
 pub struct ExternalReviews(Option<Review>);
@@ -62,20 +61,17 @@ impl ExternalReviews {
         if descriptor.identity()? != review.identity {
             return Err(stale());
         }
-        let fd = harmony_generic::io::descriptor::reopen_readable(&descriptor.file, false)
+        let fd = harmony_generic::linux::descriptor::reopen_readable(&descriptor.file, false)
             .map_err(|_| denied())?;
-        let mut bytes = Vec::new();
-        File::from(fd)
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| denied())?;
+        let input =
+            harmony_generic::io::read_bounded(File::from(fd), LIMIT).map_err(|_| denied())?;
         if descriptor.identity()? != review.identity {
             return Err(stale());
         }
-        if bytes.len() as u64 > LIMIT || bytes.contains(&0) {
+        if input.exceeded || input.bytes.contains(&0) {
             return Err(text_required());
         }
-        let text = String::from_utf8(bytes).map_err(|_| text_required())?;
+        let text = String::from_utf8(input.bytes).map_err(|_| text_required())?;
         Ok(json!({ "path": file, "text": text }))
     }
 }
@@ -222,7 +218,7 @@ fn resolve(
     if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
         || info.st_nlink != 1
         || info.st_size < 0
-        || info.st_size as u64 > LIMIT
+        || info.st_size as u64 > LIMIT as u64
     {
         return Err(denied());
     }

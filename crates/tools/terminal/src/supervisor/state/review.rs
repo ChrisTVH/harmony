@@ -1,0 +1,217 @@
+//! Prepare, verify and start reviewed commands without changing their authority.
+use super::super::{Result, TICK, request::Exec};
+use super::{State, invalid, stale, wait};
+use crate::{
+    isolation::{Selection, Snapshot},
+    process::{Process, Shell},
+    workdir::{WorkingDir, Workspace},
+};
+use harmony_core::Error;
+use serde_json::json;
+use std::{io, path::PathBuf, sync::Arc, time::Duration};
+
+const MAX_PROCESSES: usize = 8;
+const MAX_RETAINED: usize = 32;
+const MAX_PREPARED: usize = 8;
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(super) struct Prepared {
+    pub(super) command: String,
+    pub(super) shell: Shell,
+    pub(super) cwd: WorkingDir,
+    pub(super) snapshot: Option<Snapshot>,
+    pub(super) wait: Duration,
+    pub(super) timeout: Duration,
+    pub(super) tty: bool,
+}
+
+impl State {
+    pub(super) fn validated(&mut self, request: Exec) -> std::result::Result<Prepared, Error> {
+        let wait = wait(request.wait_ms)?;
+        let timeout = request.timeout_ms.unwrap_or(120_000);
+        if !(1..=600_000).contains(&timeout)
+            || request.command.trim().is_empty()
+            || request.command.len() > 8192
+            || request.command.contains('\0')
+        {
+            return Err(invalid(
+                "Command must contain 1–8192 UTF-8 bytes without NUL; timeout_ms must be 1–600000.",
+            ));
+        }
+        let workdir = request.workdir.unwrap_or_else(|| PathBuf::from("."));
+        let (cwd, snapshot) = if let Some(selection) = self.selection.clone() {
+            let root = Arc::clone(&self.root);
+            let command = request.command.clone();
+            let shell = request.shell;
+            self.with_isolation_deadline(move || {
+                harmony_core::permissions::LocalPolicy::load()?.reviewed_terminal_command(&command, true)?;
+                let cwd = Self::resolve_workdir(&root, &workdir, shell)?;
+                Self::validate_isolated_reads(&root, &selection)?;
+                let snapshot = selection.snapshot(&root).map_err(|_| Error::new(
+                    "terminal_isolation_unavailable",
+                    "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
+                ))?;
+                Ok((cwd, Some(snapshot)))
+            })?
+        } else {
+            harmony_core::permissions::LocalPolicy::load()?
+                .reviewed_terminal_command(&request.command, false)?;
+            (
+                Self::resolve_workdir(&self.root, &workdir, request.shell)?,
+                None,
+            )
+        };
+        Ok(Prepared {
+            command: request.command,
+            shell: request.shell,
+            cwd,
+            snapshot,
+            wait,
+            timeout: Duration::from_millis(timeout),
+            tty: request.tty,
+        })
+    }
+
+    fn resolve_workdir(
+        root: &Workspace,
+        workdir: &std::path::Path,
+        shell: Shell,
+    ) -> std::result::Result<WorkingDir, Error> {
+        if shell == Shell::Bash && !std::path::Path::new(shell.executable()).is_file() {
+            return Err(Error::new(
+                "terminal_shell_unavailable",
+                "Bash is not installed at /bin/bash.",
+            ));
+        }
+        root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))
+    }
+
+    fn with_isolation_deadline<T: Send + 'static>(
+        &mut self,
+        task: impl FnOnce() -> std::result::Result<T, Error> + Send + 'static,
+    ) -> std::result::Result<T, Error> {
+        let mut worker = std::mem::take(&mut self.snapshot_worker);
+        let outcome = worker.run(SNAPSHOT_TIMEOUT, TICK, move || Ok(task()), || self.tick());
+        self.snapshot_worker = worker;
+        outcome.map_err(|error| match error.kind() {
+            io::ErrorKind::TimedOut => Error::new(
+                "terminal_snapshot_timeout",
+                "Preparing the isolated file snapshot timed out. Terminal did not start.",
+            ),
+            io::ErrorKind::WouldBlock => Error::new(
+                "terminal_snapshot_busy",
+                "The previous file snapshot is still stopping. Terminal did not start.",
+            ),
+            _ => Error::new(
+                "terminal_isolation_unavailable",
+                "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
+            ),
+        })?
+    }
+
+    pub(super) fn prepare(&mut self, request: Exec) -> Result {
+        if self.prepared.len() >= MAX_PREPARED {
+            return Err(Error::new(
+                "terminal_review_limit",
+                "Too many pending command reviews.",
+            ));
+        }
+        let review = self.validated(request)?;
+        self.next += 1;
+        let ticket = format!("{}-review-{}", self.prefix, self.next);
+        let mut response = json!({
+            "ticket": ticket,
+            "cwd": review.cwd.display,
+            "command": review.command,
+            "shell": review.shell,
+            "tty": review.tty,
+            "timeout_ms": review.timeout.as_millis(),
+        });
+        if let Some(snapshot) = &review.snapshot {
+            response["review_required"] = json!(
+                harmony_core::permissions::LocalPolicy::load()?
+                    .protected_review("terminal.exec", &[&review.command])
+            );
+            response["isolation"] =
+                json!({ "mode": "bubblewrap-v1", "files": snapshot.files().collect::<Vec<_>>() });
+        }
+        if response.to_string().len() > 60 * 1024 {
+            return Err(invalid(
+                "The command review exceeds the response size limit.",
+            ));
+        }
+        self.prepared.insert(ticket, review);
+        Ok(response)
+    }
+
+    pub(super) fn validate_isolated_reads(
+        root: &Workspace,
+        selection: &Selection,
+    ) -> std::result::Result<(), Error> {
+        let policy = harmony_core::permissions::LocalPolicy::load_workspace(Some(root.root()))?;
+        for file in selection.files() {
+            policy.workspace_path(
+                "read",
+                file.to_str()
+                    .ok_or_else(|| invalid("Invalid snapshot path."))?,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn start(
+        &mut self,
+        review: Prepared,
+    ) -> std::result::Result<(String, Duration), Error> {
+        let review = if let Some(selection) = self.selection.clone() {
+            let root = Arc::clone(&self.root);
+            self.with_isolation_deadline(move || {
+                harmony_core::permissions::LocalPolicy::load()?
+                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                Self::validate_isolated_reads(&root, &selection)?;
+                if !root.still_current(&review.cwd) {
+                    return Err(stale());
+                }
+                Ok(review)
+            })?
+        } else {
+            harmony_core::permissions::LocalPolicy::load()?
+                .reviewed_terminal_command(&review.command, false)?;
+            if !self.root.still_current(&review.cwd) {
+                return Err(stale());
+            }
+            review
+        };
+        if self
+            .sessions
+            .values()
+            .filter(|p| p.finished.is_none())
+            .count()
+            >= MAX_PROCESSES
+            || self.sessions.len() >= MAX_RETAINED
+        {
+            return Err(Error::new(
+                "terminal_session_limit",
+                "Too many terminal sessions; close a running session or wait for retained results to expire.",
+            ));
+        }
+        let process = Process::spawn(
+            &review.command,
+            review.shell,
+            &review.cwd,
+            review.snapshot.as_ref(),
+            review.timeout,
+            review.tty,
+        )
+        .map_err(|_| {
+            Error::new(
+                "terminal_spawn_failed",
+                "The local shell or PTY could not be started.",
+            )
+        })?;
+        self.next += 1;
+        let id = format!("{}-{}", self.prefix, self.next);
+        self.sessions.insert(id.clone(), process);
+        Ok((id, review.wait))
+    }
+}

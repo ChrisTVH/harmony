@@ -18,13 +18,14 @@ harmony-checks.workspace = true
 harmony-secret.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+harmony-generic.workspace = true
 harmony-memory = { path = "../tools/memory" }
 harmony-storage = { path = "../storage", default-features = false, features = ["preferences"] }
 serde.workspace = true
 ring = "0.17"
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 
-# Offline backend used by the Pi integration suite, not an installed command.
+# The WebSearch fixture lives with its provider, but uses the real CLI transport.
 [[example]]
 name = "websearch_fixture"
-path = "examples/fixtures/websearch.rs"
+path = "../tools/websearch/examples/websearch_fixture.rs"

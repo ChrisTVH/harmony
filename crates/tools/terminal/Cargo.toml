@@ -10,5 +10,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+harmony-generic.workspace = true
 libc = "0.2"
 rustix = { version = "1.1.6", features = ["fs"] }

@@ -160,7 +160,7 @@ impl Workspace {
                 "Discovery does not open hard-linked files.",
             ));
         }
-        harmony_generic::io::descriptor::reopen_readable(&fd, false)
+        harmony_generic::linux::descriptor::reopen_readable(&fd, false)
             .map(std::fs::File::from)
             .map_err(|_| {
                 Error::new(

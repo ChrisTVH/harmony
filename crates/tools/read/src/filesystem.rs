@@ -99,7 +99,7 @@ fn open(
             "Workspace read does not open hard-linked files.",
         ));
     }
-    harmony_generic::io::descriptor::reopen_readable(&inode, false)
+    harmony_generic::linux::descriptor::reopen_readable(&inode, false)
         .map(|fd| (File::from(fd), resource))
         .map_err(|_| open_file_error())
 }

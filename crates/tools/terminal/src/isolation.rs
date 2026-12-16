@@ -1,14 +1,13 @@
 //! An isolated shell sees sealed copies of operator-selected files, never the live project.
 
 use std::{
-    fs::File,
-    io::{self, Read, Write},
+    io::{self, Seek, Write},
     os::fd::{AsRawFd, OwnedFd, RawFd},
     path::{Component, Path, PathBuf},
     process::Command,
 };
 
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+use harmony_generic::{io::read_bounded, linux::memfd};
 
 use crate::workdir::{WorkingDir, Workspace};
 
@@ -74,26 +73,18 @@ impl Selection {
             if source.metadata()?.len() > budget as u64 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            let mut data = Vec::new();
-            source.take(budget as u64 + 1).read_to_end(&mut data)?;
-            budget = budget
-                .checked_sub(data.len())
-                .ok_or(io::ErrorKind::InvalidData)?;
-            if data.contains(&0) || std::str::from_utf8(&data).is_err() {
+            let input = read_bounded(source, budget)?;
+            if input.exceeded {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            let fd = memfd_create(
-                "harmony-terminal-file",
-                MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-            )?;
-            let mut copy = File::from(fd);
-            copy.write_all(&data)?;
-            use std::io::{Seek, SeekFrom};
-            copy.seek(SeekFrom::Start(0))?;
-            fcntl_add_seals(
-                &copy,
-                SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
-            )?;
+            budget -= input.bytes.len();
+            if input.bytes.contains(&0) || std::str::from_utf8(&input.bytes).is_err() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let mut copy = memfd::create("harmony-terminal-file")?;
+            copy.write_all(&input.bytes)?;
+            copy.rewind()?;
+            memfd::seal(&copy)?;
             files.push((path.clone(), copy.into()));
         }
         Ok(Snapshot(files))
