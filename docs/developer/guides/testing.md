@@ -79,9 +79,10 @@ declarations once from `suite.test.ts`. Pi-loaded `*-pi.ts` files live beside
 the scenario that loads them; reusable data belongs in `fixtures/`.
 
 Keep Rust unit tests in their owning crate and public CLI contract tests
-under `crates/cli/tests/`. Put standalone Rust test binaries under
-`crates/cli/examples/fixtures/` and register each as a Cargo example, not
-an installed command. Test observable outcomes, not help-text wording.
+under `crates/cli/tests/`. Keep standalone tool fixtures with the owning tool. The offline WebSearch
+fixture lives in `crates/tools/websearch/examples/` and is registered as
+a Cargo example by `crates/cli` because it uses the actual CLI transport.
+It is not an installed command. Test observable outcomes, not help-text wording.
 
 ## TypeScript checks for the Pi package
 

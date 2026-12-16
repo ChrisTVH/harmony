@@ -15,20 +15,25 @@ Other trusted clients ───────────────────�
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/cli/` | Build the service, frame requests and responses, dispatch operations, and publish the same operation table as capabilities. |
+| `crates/cli/src/main.rs` and `operator/` | Select the public tool stream or a launcher-selected private process mode. Keep native Secret and Memory protocols separate from the tool registry. |
+| `crates/cli/src/protocol/` | Frame bounded JSONL and serve either a persistent tool stream or a single private operator request. |
+| `crates/cli/src/tools/` | Own connection state and review lifetimes; use the same ordered registry for dispatch and capability discovery. |
 | `crates/cli/src/project_scope.rs` | Launcher-selected project scope and delegation attestation, shared by tool dispatch and operator goals. |
 | `crates/core/` | Wire types, structured errors, common workspace restrictions, ordered permission decisions, and trusted launch policy. |
 | `crates/storage/src/preferences/` | Operator TOML schema, private file access, diagnostics, and the tracked first-run template. Independent of SQLite. |
-| `crates/storage/src/database/` | Private SQLite location, connection, and scoped Memory and Knowledge record storage. Independent of the TOML parser. |
+| `crates/storage/src/memory/` and `knowledge/` | Separate private SQLite stores for operator Memory and project Knowledge. Share connection and record primitives in `engine/`, independently of TOML. |
 | `crates/tools/memory/` | Closed catalogue of operator-stated preferences, atomic revision-checked capture, bounded current-state documents, and a transactional index read without topic bodies. Not a workspace JSONL operation. |
 | `crates/generic/` | Reusable infrastructure without policy: bounded I/O, encoding, Linux descriptor reopening, and short-lived subprocess capture. |
 | `crates/tools/<name>/` | One tool family per crate; the request contract, data access and tool behavior stay with the owner. |
 | `pi-package/index.ts` | Package entry point. Composes extensions and registers one operator command. |
-| `pi-package/extensions/` | Feature adapters: tool schemas, presentation and host lifecycle hooks. |
+| `pi-package/extensions/` | Pi adapters grouped under `host/`, `agents/` and `tools/`. `status.ts` remains a standalone entry point. |
 | `pi-package/src/commands/` | Operator-only subcommand routing and argument completion. |
 | `pi-package/src/transport/` | One-shot and session-based JSONL clients with their respective process lifetimes. |
 | `pi-package/src/interaction/` | Operator prompts, review pages, cancellation and session ownership. |
-| `pi-package/src/web/` | Shared display and provenance for external evidence. Feature-specific code stays with the adapter, such as `src/webfetch/`. |
+| `pi-package/src/agents/` | Agent definitions and primary lifecycle; `delegation/` owns secondary jobs, and `coordination/` owns pyramidal orchestration. |
+| `pi-package/src/web/` | Search and fetch contracts sit in `search/` and `fetch/`; request planning, evidence and provenance are shared. |
+| `pi-package/src/secret/` | Shared broker and review contracts, with separate `http/`, `ssh/`, `sudo/` and `probe/` flows. |
+| `pi-package/src/tui/` | Pi UI adapter, reusable components, screens, widgets and renderers. Tool policy and lifetimes stay outside presentation. |
 
 Tool crates do not depend on each other, on the CLI, or on Pi. Generic
 infrastructure does not depend on core or decide permissions. Extract a
@@ -59,9 +64,13 @@ topic validates its current statements.
 Keep extension entry points stable. Register tools and lifecycle hooks in
 `extensions/`; keep schemas, state and feature operations in their owner
 under `src/`. Secondary delegation keeps its model-facing contract,
-snapshots and transcript rules in `src/secondary/`. Terminal owns its
+snapshots and transcript rules in `src/agents/delegation/`. Terminal owns its
 transcript rules in `src/terminal/`. Both use the shared restricted delivery
 mechanism without sharing their transcript policies.
+
+Memory, Secondary and Terminal keep session state and handlers in their
+feature `runtime.ts` modules under `src/`. Their adapters wire those handlers
+into Pi in registration order. The runtime modules do not import extensions.
 
 Code Mode has separate owners for its distinct execution and persistence paths:
 
