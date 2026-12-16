@@ -10,7 +10,9 @@ const Diagnostic = Type.Object({
 		Type.Literal("toml"), Type.Literal("version"), Type.Literal("range"), Type.Literal("projects"), Type.Literal("backend")]),
 	field: Type.Optional(Type.Union([Type.Literal("version"), Type.Literal("projects"),
 		Type.Literal("tools.read.default_lines"), Type.Literal("tools.terminal.foreground_wait_ms"),
-		Type.Literal("session_retention.archive_after_days"), Type.Literal("session_retention.startup_check_hours")])),
+		Type.Literal("session_retention.archive_after_days"), Type.Literal("session_retention.startup_check_hours"),
+		Type.Literal("knowledge_retention.task_archive_after_days"), Type.Literal("knowledge_retention.draft_archive_after_days"),
+		Type.Literal("knowledge_retention.purge_after_days")])),
 	line: Type.Optional(Type.Integer({ minimum: 1, maximum: 16_385 })),
 }, closed);
 const Approvals = Type.Object({
@@ -46,6 +48,12 @@ const SessionRetention = Type.Object({
 	archive_after_days: Type.Integer({ minimum: 1, maximum: 3650 }),
 	startup_check_hours: Type.Integer({ minimum: 0, maximum: 720 }),
 }, closed);
+export const RetentionDays = Type.Integer({ minimum: 1, maximum: 3650 });
+const KnowledgeRetention = Type.Object({
+	task_archive_after_days: RetentionDays,
+	draft_archive_after_days: RetentionDays,
+	purge_after_days: RetentionDays,
+}, closed);
 const Preferences = Type.Object({
 	source: Type.Union([Type.Literal("file"), Type.Literal("defaults"), Type.Literal("invalid")]),
 	approvals: Approvals,
@@ -53,6 +61,7 @@ const Preferences = Type.Object({
 	harness: Harness,
 	features: Type.Optional(Features),
 	session_retention: Type.Optional(SessionRetention),
+	knowledge_retention: Type.Optional(KnowledgeRetention),
 	projects: Type.Array(Type.Object({ root: Type.String({ minLength: 1, maxLength: 512 }), mode: Type.Optional(Mode), review: Review }, closed), { maxItems: 16 }),
 	diagnostic: Type.Union([Diagnostic, Type.Null()]),
 }, closed);
@@ -90,8 +99,11 @@ export const strictApprovals: ApprovalPreferences = {
 		remember_http_credentials: false, confirm_ssh_commands: true },
 };
 
+const defaultKnowledgeRetention = { task_archive_after_days: 7, draft_archive_after_days: 30, purge_after_days: 30 };
+
 export const defaultSnapshot: PreferenceSnapshot = {
-	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, features: defaultFeatures, session_retention: defaultRetention, projects: [], diagnostic: null,
+	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, features: defaultFeatures, session_retention: defaultRetention,
+	knowledge_retention: defaultKnowledgeRetention, projects: [], diagnostic: null,
 };
 
 export function parsePreferences(value: unknown): PreferenceSnapshot {

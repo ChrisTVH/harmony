@@ -21,6 +21,8 @@ pub struct Preferences {
     #[serde(default)]
     pub session_retention: SessionRetention,
     #[serde(default)]
+    pub knowledge_retention: KnowledgeRetention,
+    #[serde(default)]
     pub projects: Vec<ProjectPreferences>,
 }
 
@@ -33,6 +35,7 @@ impl Default for Preferences {
             harness: Harness::default(),
             features: Features::default(),
             session_retention: SessionRetention::default(),
+            knowledge_retention: KnowledgeRetention::default(),
             projects: Vec::new(),
         }
     }
@@ -66,6 +69,24 @@ impl Default for SessionRetention {
         Self {
             archive_after_days: 30,
             startup_check_hours: 24,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KnowledgeRetention {
+    pub task_archive_after_days: u16,
+    pub draft_archive_after_days: u16,
+    pub purge_after_days: u16,
+}
+
+impl Default for KnowledgeRetention {
+    fn default() -> Self {
+        Self {
+            task_archive_after_days: 7,
+            draft_archive_after_days: 30,
+            purge_after_days: 30,
         }
     }
 }
@@ -224,6 +245,7 @@ pub(super) fn invalid_preferences() -> (PreferencesSource, Preferences) {
             tools: Tools::default(),
             harness: Harness::default(),
             session_retention: SessionRetention::default(),
+            knowledge_retention: KnowledgeRetention::default(),
             features: Features {
                 memory: false,
                 knowledge: false,
@@ -292,6 +314,25 @@ pub(super) fn parse(text: &str) -> Result<Preferences, PreferenceDiagnostic> {
             "range",
             "session_retention.startup_check_hours",
         ));
+    }
+    let retention = parsed.knowledge_retention;
+    for (field, days) in [
+        (
+            "knowledge_retention.task_archive_after_days",
+            retention.task_archive_after_days,
+        ),
+        (
+            "knowledge_retention.draft_archive_after_days",
+            retention.draft_archive_after_days,
+        ),
+        (
+            "knowledge_retention.purge_after_days",
+            retention.purge_after_days,
+        ),
+    ] {
+        if !(1..=3_650).contains(&days) {
+            return Err(PreferenceDiagnostic::field("range", field));
+        }
     }
     let mut paths = std::collections::BTreeSet::new();
     if parsed.projects.len() > 16

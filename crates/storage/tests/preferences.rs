@@ -348,3 +348,52 @@ fn session_retention_defaults_overrides_and_ranges() {
         );
     }
 }
+
+#[test]
+fn knowledge_retention_keeps_defaults_and_rejects_out_of_range_fields() {
+    use harmony_storage::{PreferencesSource, initialize_preferences, inspect_preferences};
+    let home = Home::new();
+    let (source, prefs) = initialize_preferences(Some(home.path()));
+    assert_eq!(source, PreferencesSource::File);
+    let timing = prefs.knowledge_retention;
+    assert_eq!(
+        (
+            timing.task_archive_after_days,
+            timing.draft_archive_after_days,
+            timing.purge_after_days
+        ),
+        (7, 30, 30)
+    );
+
+    let file = home.path().join(".pi/harmony/preferences.toml");
+    fs::write(&file, "version = 1\n[knowledge_retention]\ntask_archive_after_days = 1\npurge_after_days = 3650\n").unwrap();
+    let (source, prefs, _) = inspect_preferences(Some(home.path()), false);
+    assert_eq!(source, PreferencesSource::File);
+    let timing = prefs.knowledge_retention;
+    assert_eq!(
+        (
+            timing.task_archive_after_days,
+            timing.draft_archive_after_days,
+            timing.purge_after_days
+        ),
+        (1, 30, 3650)
+    );
+    for (key, value) in [
+        ("task_archive_after_days", 0),
+        ("draft_archive_after_days", 3651),
+        ("purge_after_days", 0),
+    ] {
+        fs::write(
+            &file,
+            format!("version = 1\n[knowledge_retention]\n{key} = {value}\n"),
+        )
+        .unwrap();
+        let (source, prefs, diagnostic) = inspect_preferences(Some(home.path()), false);
+        assert_eq!(source, PreferencesSource::Invalid);
+        assert!(!prefs.features.knowledge);
+        assert_eq!(
+            diagnostic.unwrap().field,
+            Some(format!("knowledge_retention.{key}").as_str())
+        );
+    }
+}

@@ -168,6 +168,28 @@ Restrict reuse around credentials or commands.
 | `announce_instruction_reload` | boolean | no | `true` | Add a new informational notice when Harmony instructions change. Does not stop reloads, remove existing notices or suppress validation warnings. |
 | `announce_terminal_job_start` | boolean | no | `true` | Show the informational toast when a Terminal job moves to the background. Completion notices, job tracking and the stop command remain available. |
 
+## `[knowledge_retention]`
+
+```toml
+[knowledge_retention]
+task_archive_after_days = 7
+draft_archive_after_days = 30
+purge_after_days = 30
+```
+
+All three values are whole days (1–3650), global for projects using
+Knowledge. They default independently if omitted. The task clock starts
+when a task is completed or cancelled and resets on reopening. The draft
+clock measures inactivity, not reads. The purge clock starts at archival,
+not creation.
+
+Manual cleanup and opt-in startup archival share the same task and draft
+thresholds. Notes and approved plans in progress are never archived by these
+timers. The recovery window applies to regular and group purge. Early purge
+still needs its separate permission and confirmation; no purge runs
+automatically. Changing a relevant threshold invalidates an outstanding
+review, even if the candidate list is unchanged.
+
 ## `[session_retention]`
 
 ```toml

@@ -5,7 +5,7 @@ use crate::{
     model::{Id, Kind},
 };
 use harmony_core::{Error, knowledge::ProjectActor};
-use harmony_storage::{Error as StorageError, Key, ProjectKnowledge, Revision};
+use harmony_storage::{Error as StorageError, Key, KnowledgeRetention, ProjectKnowledge, Revision};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -15,9 +15,22 @@ use std::{
 };
 use time::OffsetDateTime;
 
-const DAY: i64 = 86_400;
-const TASK_GRACE: i64 = 7 * DAY;
-const DRAFT_GRACE: i64 = 30 * DAY;
+pub(super) const DAY: i64 = 86_400;
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ArchiveTiming {
+    pub task_archive_after_days: u16,
+    pub draft_archive_after_days: u16,
+}
+
+impl From<KnowledgeRetention> for ArchiveTiming {
+    fn from(value: KnowledgeRetention) -> Self {
+        Self {
+            task_archive_after_days: value.task_archive_after_days,
+            draft_archive_after_days: value.draft_archive_after_days,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,9 +80,14 @@ pub(super) struct Project {
 pub struct Preview {
     project: Project,
     changes: ArchiveChanges,
+    timing: ArchiveTiming,
 }
 
 impl Preview {
+    pub fn timing(&self) -> &ArchiveTiming {
+        &self.timing
+    }
+
     pub fn changes(&self) -> &ArchiveChanges {
         &self.changes
     }
@@ -109,18 +127,41 @@ pub(super) fn project_at(root: &Path) -> harmony_storage::Result<Project> {
 }
 
 pub(super) fn allowed(home: &Path, verify: &impl Fn() -> Result<(), Error>) -> Result<(), Error> {
+    retention(home, verify).map(|_| ())
+}
+
+pub(super) fn retention(
+    home: &Path,
+    verify: &impl Fn() -> Result<(), Error>,
+) -> Result<KnowledgeRetention, Error> {
     verify()?;
-    if !harmony_storage::load_preferences(Some(home))
-        .1
-        .features
-        .knowledge
-    {
+    let (_, settings) = harmony_storage::load_preferences(Some(home));
+    if !settings.features.knowledge {
         return Err(Error::new(
             "knowledge_disabled",
             "Knowledge is disabled in Harmony preferences.",
         ));
     }
-    Ok(())
+    Ok(settings.knowledge_retention)
+}
+
+fn archive_timing(
+    home: &Path,
+    verify: &impl Fn() -> Result<(), Error>,
+) -> Result<ArchiveTiming, Error> {
+    retention(home, verify).map(ArchiveTiming::from)
+}
+
+fn checked_timing(
+    home: &Path,
+    verify: &impl Fn() -> Result<(), Error>,
+    expected: &ArchiveTiming,
+) -> Result<(), Error> {
+    if &archive_timing(home, verify)? == expected {
+        Ok(())
+    } else {
+        Err(storage_error(StorageError::Conflict))
+    }
 }
 
 fn due(since: i64, grace: i64, now: i64) -> bool {
@@ -130,7 +171,11 @@ fn due(since: i64, grace: i64, now: i64) -> bool {
             .is_some_and(|elapsed| elapsed >= grace)
 }
 
-fn evaluate(db: &ProjectKnowledge, now: i64) -> harmony_storage::Result<ArchiveChanges> {
+fn evaluate(
+    db: &ProjectKnowledge,
+    now: i64,
+    timing: &ArchiveTiming,
+) -> harmony_storage::Result<ArchiveChanges> {
     let count = db.active_count(&Key::parse("note-")?)?;
     let mut changes = ArchiveChanges {
         note_capacity_warning: (count >= 160).then_some(count),
@@ -154,9 +199,9 @@ fn evaluate(db: &ProjectKnowledge, now: i64) -> harmony_storage::Result<ArchiveC
                 }
                 if meta.origin.is_some_and(|origin| origin.valid())
                     && matches!(meta.state.as_deref(), Some("completed" | "cancelled"))
-                    && meta
-                        .terminal_since_unix
-                        .is_some_and(|since| due(since, TASK_GRACE, now))
+                    && meta.terminal_since_unix.is_some_and(|since| {
+                        due(since, i64::from(timing.task_archive_after_days) * DAY, now)
+                    })
                 {
                     changes.archives.push(Candidate {
                         kind: "task",
@@ -182,7 +227,11 @@ fn evaluate(db: &ProjectKnowledge, now: i64) -> harmony_storage::Result<ArchiveC
             && plan.approved_revision.is_null()
             && plan.pending_review
             && !linked.contains(&id)
-            && due(plan.changed_unix, DRAFT_GRACE, now)
+            && due(
+                plan.changed_unix,
+                i64::from(timing.draft_archive_after_days) * DAY,
+                now,
+            )
         {
             changes.archives.push(Candidate {
                 kind: "plan",
@@ -215,20 +264,24 @@ fn preview_at(
     now: i64,
     verify: impl Fn() -> Result<(), Error>,
 ) -> Result<Preview, Error> {
-    allowed(home, &verify)?;
+    let timing = archive_timing(home, &verify)?;
     let project = project_at(root).map_err(storage_error)?;
     let changes = match ProjectKnowledge::open_existing(root, true).map_err(storage_error)? {
         Some(db) => db
             .records()
-            .snapshot(|| evaluate(&db, now))
+            .snapshot(|| evaluate(&db, now, &timing))
             .map_err(storage_error)?,
         None => ArchiveChanges::default(),
     };
-    allowed(home, &verify)?;
+    checked_timing(home, &verify, &timing)?;
     if project_at(root).map_err(storage_error)? != project {
         return Err(storage_error(StorageError::Conflict));
     }
-    Ok(Preview { project, changes })
+    Ok(Preview {
+        project,
+        changes,
+        timing,
+    })
 }
 
 /// The trusted operator caller supplies the exact preview after consent.
@@ -275,7 +328,7 @@ fn apply_at(
     optimize: bool,
     verify: impl Fn() -> Result<(), Error>,
 ) -> Result<usize, Error> {
-    allowed(home, &verify)?;
+    checked_timing(home, &verify, &reviewed.timing)?;
     let same_project = || -> harmony_storage::Result<()> {
         if project_at(root)? == reviewed.project {
             Ok(())
@@ -296,7 +349,7 @@ fn apply_at(
     let records = db.records();
     let mut refusal = None;
     let mut verify_locked = || {
-        allowed(home, &verify).map_err(|error| {
+        checked_timing(home, &verify, &reviewed.timing).map_err(|error| {
             refusal = Some(error);
             StorageError::UnsafeLocation
         })
@@ -304,7 +357,7 @@ fn apply_at(
     let operation = || {
         verify_locked()?;
         same_project()?;
-        if evaluate(&db, now)?.archives != reviewed.changes.archives {
+        if evaluate(&db, now, &reviewed.timing)?.archives != reviewed.changes.archives {
             return Err(StorageError::Conflict);
         }
         for candidate in &reviewed.changes.archives {
@@ -372,6 +425,9 @@ mod tests {
         let home = root.join("home");
         fs::create_dir(&home).unwrap();
         let now = 50 * DAY;
+        let defaults = KnowledgeRetention::default();
+        let task_grace = i64::from(defaults.task_archive_after_days) * DAY;
+        let draft_grace = i64::from(defaults.draft_archive_after_days) * DAY;
         assert_eq!(
             preview_at(&home, &root, now, || Ok(()))
                 .unwrap_or_else(|error| panic!("{}", error.message))
@@ -386,21 +442,21 @@ mod tests {
         let seed = |key, data: String| records.put(&Key::parse(key).unwrap(), &data, None).unwrap();
         let original = seed(
             "task-reopen",
-            task("completed", Some(now - TASK_GRACE), None),
+            task("completed", Some(now - task_grace), None),
         );
-        seed("task-due", task("cancelled", Some(now - TASK_GRACE), None));
+        seed("task-due", task("cancelled", Some(now - task_grace), None));
         seed(
             "task-new",
-            task("completed", Some(now - TASK_GRACE + 1), None),
+            task("completed", Some(now - task_grace + 1), None),
         );
         seed("task-linked", task("pending", None, Some("linked")));
-        seed("plan-due", plan(now - DRAFT_GRACE, None));
-        seed("plan-new", plan(now - DRAFT_GRACE + 1, None));
+        seed("plan-due", plan(now - draft_grace, None));
+        seed("plan-new", plan(now - draft_grace + 1, None));
         seed(
             "plan-active",
-            plan(now - DRAFT_GRACE, Some("aaaabbbbccccddddaaaabbbbccccdddd")),
+            plan(now - draft_grace, Some("aaaabbbbccccddddaaaabbbbccccdddd")),
         );
-        seed("plan-linked", plan(now - DRAFT_GRACE, None));
+        seed("plan-linked", plan(now - draft_grace, None));
         seed("note-old", json!({"content":{"title":"Old note","body":"releaseproof"},"updated_utc":"2000-01-01"}).to_string());
 
         let reviewed = preview_at(&home, &root, now, || Ok(()))
@@ -463,6 +519,67 @@ mod tests {
         .unwrap();
         assert!(db.get_active(&task.key).unwrap().is_some());
         assert!(db.get_archived(&task.key).unwrap().is_none());
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn configured_archive_thresholds_and_changed_policy_require_a_fresh_review() {
+        let root = temp();
+        let config = root.join(".pi/harmony");
+        fs::create_dir_all(&config).unwrap();
+        let file = config.join("preferences.toml");
+        let configure = |task_days, draft_days| {
+            fs::write(&file, format!(
+                "version = 1\n[knowledge_retention]\ntask_archive_after_days = {task_days}\ndraft_archive_after_days = {draft_days}\n",
+            )).unwrap();
+        };
+        configure(2, 5);
+        let now = 50 * DAY;
+        let db = ProjectKnowledge::open(&root).unwrap();
+        for (key, content) in [
+            ("task-due", task("completed", Some(now - 2 * DAY), None)),
+            ("task-new", task("cancelled", Some(now - 2 * DAY + 1), None)),
+            ("plan-due", plan(now - 5 * DAY, None)),
+            ("plan-new", plan(now - 5 * DAY + 1, None)),
+        ] {
+            db.records()
+                .put(&Key::parse(key).unwrap(), &content, None)
+                .unwrap();
+        }
+
+        let reviewed = preview_at(&root, &root, now, || Ok(()))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(
+            reviewed
+                .changes
+                .archives
+                .iter()
+                .map(Candidate::resource)
+                .collect::<Vec<_>>(),
+            ["task:due", "plan:due"]
+        );
+        configure(3, 5);
+        assert_eq!(
+            apply_at(&root, &root, &reviewed, now, true, || Ok(()))
+                .unwrap_err()
+                .code,
+            "knowledge_stale"
+        );
+        assert!(db.archived_page(None, 64).unwrap().is_empty());
+
+        let latest = preview_at(&root, &root, now, || Ok(()))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(
+            apply_at(&root, &root, &latest, now, false, || Ok(()))
+                .unwrap_or_else(|error| panic!("{}", error.message)),
+            1
+        );
+        assert!(
+            db.get_archived(&Key::parse("plan-due").unwrap())
+                .unwrap()
+                .is_some()
+        );
         drop(db);
         fs::remove_dir_all(root).unwrap();
     }

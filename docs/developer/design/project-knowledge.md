@@ -1,6 +1,8 @@
 # Project Knowledge: OpenChamber reference and Harmony rules
 
-This is the source map and design for Knowledge. Native records, the opt-in Pi pilot and reviewed reversible archival are implemented. Plan closure and destructive retention remain pending. OpenChamber
+This is the source map and design for Knowledge. The opt-in Pi pilot
+supports native records, reviewed archival, plan closure and explicit
+operator-confirmed purge. OpenChamber
 was inspected at commit `85e99ca05249`. Paths in the source map are relative
 to that repository.
 
@@ -379,10 +381,12 @@ write access to that note. There is no automatic note archival.
 in the operator UI, without bodies or any write action. It requires
 `knowledge.cleanup` on `purge` and read/write access to each displayed
 record. A bounded scan can return a continuation even when every scanned
-record is hidden; its position does not reveal an archive ID. It excludes undated archives, records less than 30 days from
-archival, and plans or tasks referenced by any active or restorable
-record. `/harmony knowledge cleanup purge` reviews the same bounded page and
-requires explicit confirmation before deleting exactly that page. A
+record is hidden; its position does not reveal an archive ID. It excludes
+undated archives, records still within the configured recovery window
+(30 days from archival by default), and plans or tasks referenced by any
+active or restorable record. `/harmony knowledge cleanup purge` reviews
+the same bounded page and requires explicit confirmation before deleting
+exactly that page. A
 read-only preview returns no mutation credential. Pi opens a private
 one-shot pipe to a trusted local child for destructive review; it sends
 consent only after the operator chooses the final confirmation. The child
@@ -393,15 +397,16 @@ another process with unrestricted access to the same OS account. A changed candi
 plan's private approved baseline is removed in the same transaction.
 SQLite compaction runs only after commit and can be deferred without
 retrying deletion. `/harmony knowledge cleanup purge-early:kind:id` is a distinct
-operator action for exactly one archive with a known date less than
-30 days old. It also needs `knowledge.cleanup` on `purge_early`.
+operator action for exactly one dated archive still within the configured
+recovery window. It also needs `knowledge.cleanup` on `purge_early`.
 Pi warns that it skips the recovery window and requires separate
 confirmation bound to that exact ID and revision. It does not bypass
 the reference guard or allow deleting unknown-date archives. Use `/harmony knowledge cleanup purge-group:plan:id` for an
 archived plan with linked tasks. It previews the complete group (up to
 500 linked tasks) and requires `knowledge.cleanup` on both `purge`
 and `purge_group`. All members must be readable, writable, archived for
-at least 30 days, and free of references from tasks outside the group.
+at least the configured recovery window, and free of references from
+tasks outside the group.
 Unknown dates, active tasks, revoked permissions, and oversized groups
 block the entire operation. The operator confirms the whole group;
 any changed member or reference invalidates the confirmation. This
@@ -418,8 +423,8 @@ at the active quota fails with a clear error and does not trigger eviction.
 
 | Type | Archive policy |
 | --- | --- |
-| Todo | Archive completed or cancelled tasks 7 days after the terminal transition. Reopening clears the timer. Archive tasks linked to a closed plan together with that plan; surface any unfinished tasks during the close review before changing their state. Archiving or cancelling a prerequisite never marks it complete or silently releases an active dependent task. |
-| Plan | Archive closed, superseded, or rejected plans. Archive an inactive draft after 30 days without a substantive change; simply reading it does not reset the clock. Never automatically archive an approved plan in progress. Keep the approved revision and the latest revision (one if they coincide). Compact intermediate revisions through the archive/purge flow; preserve evidence still needed by active references. |
+| Todo | Archive completed or cancelled tasks after the configured task grace period (7 days by default) from the terminal transition. Reopening clears the timer. Archive tasks linked to a closed plan together with that plan; surface any unfinished tasks during the close review before changing their state. Archiving or cancelling a prerequisite never marks it complete or silently releases an active dependent task. |
+| Plan | Archive closed, superseded, or rejected plans. Archive an inactive draft after the configured draft grace period (30 days by default) without a substantive change; simply reading it does not reset the clock. Never automatically archive an approved plan in progress. Keep the approved revision and the latest revision (one if they coincide). Compact intermediate revisions through the archive/purge flow; preserve evidence still needed by active references. |
 | Notepad | No automatic archival. Warn at 160 of 200 active notes (80%); leave decisions and their context intact until the operator chooses to archive them. |
 
 Knowledge owns a single project-wide `cleanup` tool and one retention
@@ -446,7 +451,10 @@ switching sessions in the same process, and noninteractive runs do not
 trigger this pass. It creates no store for a new project, and does not
 optimize search, report purge candidates, or purge records.
 
-The approved retention window is 30 days **from archival**, not creation.
+The default recovery window is 30 days **from archival**, not creation.
+The operator can set the three thresholds in [preferences](../../user/reference/preferences.md#knowledge_retention).
+Rust loads the operator-owned policy for the preview, binds the relevant
+values to the review, and checks them again inside the write transaction.
 Permanent purge normally becomes eligible after that window. The single-record operator override above is the only exception. Default to requiring operator confirmation
 of the purge preview; opening a project must not perform an unreviewed
 hard deletion. Purge deletes archived rows transactionally and attempts

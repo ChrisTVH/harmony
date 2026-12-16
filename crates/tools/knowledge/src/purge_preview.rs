@@ -1,6 +1,6 @@
 //! Reviewed purge of isolated archives past their recovery window.
 use crate::{
-    cleanup::{Project, allowed, project_at},
+    cleanup::{DAY, Project, allowed, project_at, retention},
     dispatch::storage_error,
     model::{Id, Kind},
     restore::{id, resource, unchanged},
@@ -11,7 +11,6 @@ use serde::Serialize;
 use std::path::Path;
 use time::OffsetDateTime;
 
-const RETENTION: i64 = 30 * 86_400;
 const PAGE: usize = 16;
 const SCAN_PAGE: usize = 64;
 const SCAN_PAGES: usize = 16;
@@ -25,11 +24,23 @@ pub struct Candidate {
     baseline_revision: Option<String>,
 }
 
-#[derive(Default, Eq, PartialEq, Serialize)]
+#[derive(Eq, PartialEq, Serialize)]
 pub struct Page {
     items: Vec<Candidate>,
     next_after: Option<String>,
     scan_limited: bool,
+    purge_after_days: u16,
+}
+
+impl Page {
+    fn empty(purge_after_days: u16) -> Self {
+        Self {
+            items: Vec::new(),
+            next_after: None,
+            scan_limited: false,
+            purge_after_days,
+        }
+    }
 }
 
 enum Selection {
@@ -39,8 +50,8 @@ enum Selection {
 }
 
 impl Selection {
-    fn window(&self, now: i64) -> (i64, i64) {
-        let boundary = now.saturating_sub(RETENTION);
+    fn window(&self, now: i64, purge_after_days: u16) -> (i64, i64) {
+        let boundary = now.saturating_sub(i64::from(purge_after_days) * DAY);
         match self {
             Self::Page { .. } | Self::Group { .. } => (0, boundary),
             Self::Early { .. } => (boundary.saturating_add(1).max(0), now),
@@ -140,6 +151,18 @@ fn preview_at(
     review_at(home, root, Selection::Page { after }, now, verify, visible)
 }
 
+fn check_window(
+    home: &Path,
+    verify: &impl Fn() -> Result<(), Error>,
+    expected: u16,
+) -> Result<(), Error> {
+    if retention(home, verify)?.purge_after_days == expected {
+        Ok(())
+    } else {
+        Err(storage_error(StorageError::Conflict))
+    }
+}
+
 fn review_at(
     home: &Path,
     root: &Path,
@@ -148,16 +171,16 @@ fn review_at(
     verify: impl Fn() -> Result<(), Error>,
     visible: impl Fn(&str) -> bool,
 ) -> Result<Review, Error> {
-    allowed(home, &verify)?;
+    let days = retention(home, &verify)?.purge_after_days;
     let project = project_at(root).map_err(storage_error)?;
     let page = match ProjectKnowledge::open_existing(root, true).map_err(storage_error)? {
         Some(db) => db
             .records()
-            .snapshot(|| evaluate(&db, &selection, now, &visible))
+            .snapshot(|| evaluate(&db, &selection, now, days, &visible))
             .map_err(storage_error)?,
-        None => Page::default(),
+        None => Page::empty(days),
     };
-    allowed(home, &verify)?;
+    check_window(home, &verify, days)?;
     unchanged(root, &project).map_err(storage_error)?;
     Ok(Review {
         project,
@@ -217,9 +240,10 @@ fn evaluate_group(
     db: &ProjectKnowledge,
     plan: &Key,
     cutoff: i64,
+    purge_after_days: u16,
     visible: &impl Fn(&str) -> bool,
 ) -> harmony_storage::Result<Page> {
-    let mut page = Page::default();
+    let mut page = Page::empty(purge_after_days);
     let Some(head) = group_member(db, plan, cutoff, visible)? else {
         return Ok(page);
     };
@@ -232,7 +256,7 @@ fn evaluate_group(
     for key in tasks {
         let Some(task) = group_member(db, &key, cutoff, visible)? else {
             // Do not expose IDs or counts for denied members, nor offer a partial group.
-            return Ok(Page::default());
+            return Ok(Page::empty(purge_after_days));
         };
         page.items.push(task);
     }
@@ -259,10 +283,11 @@ fn evaluate(
     db: &ProjectKnowledge,
     selection: &Selection,
     now: i64,
+    purge_after_days: u16,
     visible: &impl Fn(&str) -> bool,
 ) -> harmony_storage::Result<Page> {
-    let (from, cutoff) = selection.window(now);
-    let mut page = Page::default();
+    let (from, cutoff) = selection.window(now, purge_after_days);
+    let mut page = Page::empty(purge_after_days);
     let mut cursor = match selection {
         Selection::Early { exact } => {
             if let Some(entry) = db.dated_archive(exact)?.filter(|entry| {
@@ -275,7 +300,9 @@ fn evaluate(
             }
             return Ok(page);
         }
-        Selection::Group { plan } => return evaluate_group(db, plan, cutoff, visible),
+        Selection::Group { plan } => {
+            return evaluate_group(db, plan, cutoff, purge_after_days, visible);
+        }
         Selection::Page { after } => *after,
     };
     let mut last_included = None;
@@ -322,16 +349,18 @@ pub fn apply_reviewed(
             "There are no reviewed records to purge.",
         ));
     }
+    let days = review.page.purge_after_days;
+    let check_project = || unchanged(root, &review.project).map_err(storage_error);
     let check = || {
-        allowed(home, &verify)?;
-        unchanged(root, &review.project).map_err(storage_error)
+        check_window(home, &verify, days)?;
+        check_project()
     };
     check()?;
     let db = ProjectKnowledge::open_existing(root, false)
         .map_err(storage_error)?
         .ok_or_else(|| storage_error(StorageError::Conflict))?;
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let (from, cutoff) = review.selection.window(now);
+    let (from, cutoff) = review.selection.window(now, days);
     let mut refused = None;
     db.records()
         .atomic(|| {
@@ -342,7 +371,7 @@ pub fn apply_reviewed(
                 })
             };
             check()?;
-            if evaluate(&db, &review.selection, now, &visible)? != review.page {
+            if evaluate(&db, &review.selection, now, days, &visible)? != review.page {
                 return Err(StorageError::Conflict);
             }
             for candidate in &review.page.items {
@@ -358,7 +387,7 @@ pub fn apply_reviewed(
             Ok(())
         })
         .map_err(|error| refused.unwrap_or_else(|| storage_error(error)))?;
-    if check().is_err() {
+    if allowed(home, &verify).is_err() || check_project().is_err() {
         return Err(Error::new(
             "knowledge_outcome_unknown",
             "Inspect the original project's archives before retrying a purge.",
@@ -374,9 +403,17 @@ pub fn apply_reviewed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harmony_storage::Key;
+    use harmony_storage::{Key, KnowledgeRetention};
     use serde_json::json;
     use std::fs;
+
+    fn default_days() -> u16 {
+        KnowledgeRetention::default().purge_after_days
+    }
+
+    fn default_window() -> i64 {
+        i64::from(default_days()) * DAY
+    }
 
     #[test]
     fn preview_uses_archive_age_and_keeps_referenced_or_hidden_rows_out() {
@@ -420,8 +457,8 @@ mod tests {
             preview_at(&root, &root, None, now, || Ok(()), visible)
                 .unwrap_or_else(|error| panic!("{}", error.message))
         };
-        assert!(show(at + RETENTION - 1).page.items.is_empty());
-        let review = show(at + RETENTION);
+        assert!(show(at + default_window() - 1).page.items.is_empty());
+        let review = show(at + default_window());
         let page = review.page;
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].resource, "note:old");
@@ -434,12 +471,13 @@ mod tests {
                     exact: Key::parse(slug).unwrap(),
                 },
                 now,
+                default_days(),
                 &visible,
             )
             .unwrap()
         };
-        assert_eq!(early("note-old", at + RETENTION - 1).items.len(), 1);
-        assert!(early("note-old", at + RETENTION).items.is_empty());
+        assert_eq!(early("note-old", at + default_window() - 1).items.len(), 1);
+        assert!(early("note-old", at + default_window()).items.is_empty());
         assert!(early("note-recent", at).items.is_empty()); // future timestamp
         assert!(early("note-active", at).items.is_empty());
         assert!(early("task-prerequisite", at).items.is_empty());
@@ -477,7 +515,7 @@ mod tests {
             )
             .unwrap();
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        db.archive_at(&plan, &revision, now - RETENTION - 1)
+        db.archive_at(&plan, &revision, now - default_window() - 1)
             .unwrap();
         let review = preview(&root, &root, None, || Ok(()), |_| true)
             .unwrap_or_else(|error| panic!("{}", error.message));
@@ -524,17 +562,17 @@ mod tests {
         let plan = put(
             "plan-test",
             json!({"content":{"title":"Plan","body":"Fixture"}}),
-            Some(RETENTION),
+            Some(default_window()),
         );
         let a = put(
             "task-a",
             json!({"content":{"title":"A","body":"Fixture","plan":"test"}}),
-            Some(RETENTION),
+            Some(default_window()),
         );
         let b = put(
             "task-b",
             json!({"content":{"title":"B","body":"Fixture","plan":"test","dependencies":["a"]}}),
-            Some(RETENTION),
+            Some(default_window()),
         );
         let baseline = put(
             "planbase-test",
@@ -544,7 +582,7 @@ mod tests {
         let external = put(
             "task-external",
             json!({"content":{"title":"External","body":"Fixture","dependencies":["a"]}}),
-            Some(RETENTION),
+            Some(default_window()),
         );
         let group = || {
             preview_group(&root, &root, "plan:test", || Ok(()), |_| true)
@@ -583,7 +621,7 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         let db = ProjectKnowledge::open(&root).unwrap();
-        let now = 100 + RETENTION;
+        let now = 100 + default_window();
         db.records()
             .atomic(|| {
                 for index in 0..=SCAN_PAGES * SCAN_PAGE {
@@ -599,7 +637,14 @@ mod tests {
             })
             .unwrap();
         let visible = |label: &str| label == "note:fixture-1024";
-        let first = evaluate(&db, &Selection::Page { after: None }, now, &visible).unwrap();
+        let first = evaluate(
+            &db,
+            &Selection::Page { after: None },
+            now,
+            default_days(),
+            &visible,
+        )
+        .unwrap();
         assert!(first.items.is_empty() && first.scan_limited);
         assert_eq!(first.next_after.as_deref(), Some("p1024"));
         let next = preview_at(

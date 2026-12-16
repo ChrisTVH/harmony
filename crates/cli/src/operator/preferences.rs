@@ -16,6 +16,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>, initialize: bool) ->
             "source": source, "approvals": preferences.approvals,
             "tools": preferences.tools, "harness": preferences.harness,
             "features": preferences.features, "session_retention": preferences.session_retention,
+            "knowledge_retention": preferences.knowledge_retention,
             "projects": preferences.projects, "diagnostic": diagnostic,
         }),
     )

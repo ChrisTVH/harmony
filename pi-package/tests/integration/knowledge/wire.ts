@@ -458,6 +458,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 	const home = join(dir, "home"), cwd = join(dir, "project");
 	try {
 		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const config = join(home, ".pi", "harmony");
+		await mkdir(config, { recursive: true, mode: 0o700 });
+		const preferences = join(config, "preferences.toml");
+		const configure = (days: number) => writeFile(preferences,
+			`version = 1\n[knowledge_retention]\npurge_after_days = ${days}\n`, { mode: 0o600 });
+		await configure(45);
 		const environment = env(home, cwd);
 		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
 		rules.profiles.test.push(
@@ -487,10 +493,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 		try {
 			store.run("UPDATE records SET archived_at_unix=100 WHERE key IN ('task-old','task-hidden')");
 			store.run("UPDATE records SET archived_at_unix=NULL WHERE key='task-unknown'");
+			store.run("UPDATE records SET archived_at_unix=unixepoch()-35*86400 WHERE key='task-young'");
 		} finally { store.close(); }
 		const initial = await privateCall(bound, cwd, "cleanup", { action: "preview_purge" });
 		assert.deepEqual(initial.ok.preview.items.map((row: { resource: string }) => row.resource), ["task:old"]);
 		assert.deepEqual(Object.keys(initial.ok), ["preview"]);
+		assert.equal(initial.ok.preview.purge_after_days, 45);
 		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "apply_purge" })).error.code, "knowledge_confirmation_required");
 		assert.equal((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: "0".repeat(64) },
 			cwd, "cleanup", { action: "apply_purge", after: "p1" })).error.code, "knowledge_confirmation_required");
@@ -525,7 +533,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 		const prompt = (id: string, action: string) => send({
 			type: "prompt", id, message: "/harmony knowledge cleanup " + action,
 		});
-		let previewed = false, stale = false, purged = false, earlyPurged = false, confirms = 0;
+		let previewed = false, staleReviews = 0, purged = false, earlyPurged = false, confirms = 0;
 		try {
 			prompt("preview", "purge-preview");
 			for await (const line of lines) {
@@ -539,7 +547,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 					}
 					if (option === "Permanently delete selected record early") {
 						assert.ok(purged);
-						assert.match(line, /skips the 30-day recovery window/);
+						assert.match(line, /skips the 46-day recovery window/);
 						assert.match(line, /task:young/);
 						assert.doesNotMatch(line, /task:(old|unknown|hidden)/);
 						send({ type: "extension_ui_response", id: event.id, value: option });
@@ -554,6 +562,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 						prompt("stale", "purge");
 					} else if (confirms === 2) {
 						assert.equal((await privateCall(editor, cwd, "cleanup", { action: "list_archived" })).ok.items.length, 4);
+						// Same candidates; changing only the reviewed recovery window invalidates consent.
+						await configure(46);
+						send({ type: "extension_ui_response", id: event.id, value: option });
+					} else if (confirms === 3) {
 						const edit = new Database(join(cwd, ".harmony", "knowledge.sqlite3"));
 						try { edit.run("UPDATE records SET revision=lower(hex(randomblob(16))) WHERE key='task-old'"); }
 						finally { edit.close(); }
@@ -568,13 +580,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 				if (line.includes("Purge preview · Read only")) {
 					assert.match(line, /task:old/);
 					assert.match(line, /Nothing was deleted/);
+					assert.match(line, /Recovery window: 45 days from archival/);
 					assert.doesNotMatch(line, /task:(hidden|young|unknown)|Private fixture/);
 					previewed = true;
 					prompt("cancel", "purge");
 				}
 				if (line.includes("The purge batch changed")) {
-					stale = true;
-					prompt("confirmed", "purge");
+					staleReviews++;
+					prompt(staleReviews === 1 ? "revision-stale" : "confirmed", "purge");
 				}
 				if (line.includes("Permanently deleted 1 archived Knowledge records")) {
 					assert.match(line, /SQLite (compacted|compaction deferred)/);
@@ -592,8 +605,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 			await closed;
 			clearTimeout(timeout);
 		}
-		assert.ok(previewed && stale && purged && earlyPurged);
-		assert.equal(confirms, 3);
+		assert.ok(previewed && purged && earlyPurged);
+		assert.equal(staleReviews, 2);
+		assert.equal(confirms, 4);
 		assert.deepEqual((await privateCall(bound, cwd, "cleanup", { action: "preview_purge" })).ok.preview.items, []);
 		const survivors = await privateCall(editor, cwd, "cleanup", { action: "list_archived" });
 		assert.deepEqual(survivors.ok.items.map((item: { resource: string }) => item.resource), ["task:hidden", "task:unknown"]);

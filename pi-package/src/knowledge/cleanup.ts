@@ -5,6 +5,7 @@ import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "..
 import type { CommandRoute } from "../commands/router.ts";
 import { quotedField } from "../interaction/quote.ts";
 import { reviewChoice } from "../interaction/review.ts";
+import { RetentionDays } from "../preferences/schema.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../transport/request.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
 import { projectRequest, reviewedMaintenanceRequest, type Launch } from "./client.ts";
@@ -18,6 +19,7 @@ const Preview = Type.Object({
 			reason: Type.Union([Type.Literal("terminal_task"), Type.Literal("inactive_draft")]),
 			revision: Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" }),
 		}), { maxItems: 1000 }),
+		timing: Type.Object({ task_archive_after_days: RetentionDays, draft_archive_after_days: RetentionDays }),
 		note_capacity_warning: Type.Optional(Type.Integer({ minimum: 160, maximum: 200 })),
 	}),
 });
@@ -42,6 +44,7 @@ const PurgePage = Type.Object({
 	}), { maxItems: 501 }),
 	next_after: Type.Union([PurgeCursor, Type.Null()]),
 	scan_limited: Type.Boolean(),
+	purge_after_days: RetentionDays,
 });
 
 const ReadOnlyPurge = Type.Object({ preview: PurgePage }, { additionalProperties: false });
@@ -186,6 +189,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 						if (!early && !group && page.items.length > 16) throw new Error("Invalid purge page size.");
 						const lines = [
 							"Project: " + quotedField(scope.root),
+							`Recovery window: ${page.purge_after_days} days from archival.`,
 							...(page.items.length ? page.items.flatMap(item => [
 								`${item.resource} · archived ${item.archived_utc} UTC`,
 								...(item.baseline_revision !== null ? ["  Its approved version will also be deleted."] : []),
@@ -202,7 +206,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 							notifyOperator(ctx.ui, ["Purge preview · Read only", "Nothing was deleted. This preview does not authorize deletion.", ...lines].join("\n"), "info");
 							return false;
 						}
-						const warning = early ? ["Early purge skips the 30-day recovery window.", "This cannot be undone."] :
+						const warning = early ? [`Early purge skips the ${page.purge_after_days}-day recovery window.`, "This cannot be undone."] :
 							group ? ["This cannot be undone. The archived plan and tasks are one group."] :
 								["This cannot be undone. Only the records below will be deleted."];
 						const title = group ? "Confirm permanent plan group purge" :
@@ -232,7 +236,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 				const result = await projectRequest(launch, scope, "cleanup", { action: "preview" }, ctx.signal);
 				await check(ctx.signal);
 				if (!Value.Check(Preview, result)) throw new Error("Invalid cleanup preview.");
-				const { archives, note_capacity_warning: count } = result.preview;
+				const { archives, timing, note_capacity_warning: count } = result.preview;
 				const note = count === undefined ? "" : ` Notepad: ${count}/200 active; no notes will be archived.`;
 				if (archives.length === 0) {
 					notifyOperator(ctx.ui, "No Knowledge records are due for archival." + note, "info");
@@ -244,9 +248,9 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 					"Project: " + quotedField(scope.root),
 					"Archive is reversible. No records will be deleted.",
 					...(note ? [note.trim()] : []),
-					...(tasks.length ? [`Tasks (${tasks.length}) · completed or cancelled for at least 7 days`,
+					...(tasks.length ? [`Tasks (${tasks.length}) · completed or cancelled for at least ${timing.task_archive_after_days} days`,
 						...tasks.map(row => `task:${row.id}`)] : []),
-					...(plans.length ? [`Plans (${plans.length}) · inactive, unapproved drafts without active tasks`,
+					...(plans.length ? [`Plans (${plans.length}) · unapproved drafts inactive for at least ${timing.draft_archive_after_days} days, without active tasks`,
 						...plans.map(row => `plan:${row.id}`)] : []),
 				].join("\n");
 				if (await reviewChoice(ctx, "Review Knowledge cleanup", summary, "Archive reviewed records", ctx.signal, check) !== "once") return;

@@ -143,10 +143,14 @@ pub(super) fn run(host: &Host, params: Value) -> Result<Value, Error> {
         };
         return Ok(json!({"archived": archived, "note_capacity_warning": note_capacity_warning}));
     }
-    let token = review_token(host, "knowledge-reversible-archive", changes.archives())?;
+    let token = review_token(
+        host,
+        "knowledge-reversible-archive",
+        (review.timing(), changes.archives()),
+    )?;
     match input {
         Input::Preview => {
-            let mut body = json!({"archives": changes.archives()});
+            let mut body = json!({"archives": changes.archives(), "timing": review.timing()});
             if let Some(count) = note_warning()? {
                 body["note_capacity_warning"] = json!(count);
             }

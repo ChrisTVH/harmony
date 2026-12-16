@@ -119,6 +119,7 @@ function summary(ctx: PreferenceContext): string {
 		...section("harness", snapshot.harness),
 		...section("features", snapshot.features),
 		...(snapshot.source !== "invalid" && snapshot.session_retention ? section("session_retention", snapshot.session_retention) : []),
+		...(snapshot.source !== "invalid" && snapshot.knowledge_retention ? section("knowledge_retention", snapshot.knowledge_retention) : []),
 		"Managed denials, mandatory reviews and credential lifetimes are unchanged."].join("\n");
 }
 

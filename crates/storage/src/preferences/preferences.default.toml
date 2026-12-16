@@ -8,6 +8,13 @@ version = 1
 memory = true
 knowledge = true
 
+[knowledge_retention]
+# Completed or cancelled tasks, and inactive unapproved drafts (1–3650 days).
+task_archive_after_days = 7
+draft_archive_after_days = 30
+# Recovery window from archival (1–3650 days). Purge still requires confirmation.
+purge_after_days = 30
+
 [session_retention]
 # Inactivity threshold in days (1–3650).
 archive_after_days = 30

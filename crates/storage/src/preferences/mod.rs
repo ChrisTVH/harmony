@@ -8,7 +8,7 @@ use std::path::Path;
 pub use diagnostic::PreferenceDiagnostic;
 use file::{create_default, preferences_directory, read_file};
 use schema::invalid_preferences;
-pub use schema::{ApprovalMode, Preferences, PreferencesSource};
+pub use schema::{ApprovalMode, KnowledgeRetention, Preferences, PreferencesSource};
 
 pub fn load_preferences(home: Option<&Path>) -> (PreferencesSource, Preferences) {
     let (source, prefs, _) = inspect_preferences(home, false);
