@@ -36,6 +36,34 @@ struct FetchInput {
     url: String,
     #[serde(default)]
     complete: bool,
+    #[serde(default)]
+    format: Format,
+    timeout: Option<u64>,
+    #[serde(default)]
+    report_redirect: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    Text,
+    #[default]
+    Markdown,
+    Html,
+}
+
+impl Format {
+    fn accept(&self) -> &'static str {
+        match self {
+            Self::Text => {
+                "text/plain, text/markdown;q=0.9, text/html;q=0.8, application/xhtml+xml;q=0.7"
+            }
+            Self::Markdown => {
+                "text/markdown, text/plain;q=0.9, text/html;q=0.8, application/xhtml+xml;q=0.7"
+            }
+            Self::Html => "text/html, application/xhtml+xml, text/plain;q=0.8, text/markdown;q=0.7",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -79,7 +107,25 @@ impl Fetcher {
         let input: FetchInput = params(input)?;
         let url = target::parse(&input.url)?;
         harmony_core::permissions::LocalPolicy::load()?.reviewed("web.fetch", &[url.as_str()])?;
-        let document = transport::fetch(url)?;
+        let timeout = input.timeout.unwrap_or(30);
+        if !(1..=120).contains(&timeout) {
+            return Err(Error::new(
+                "invalid_request",
+                "Use a fetch timeout of 1–120 seconds.",
+            ));
+        }
+        let result = transport::fetch(
+            url,
+            input.format.accept(),
+            std::time::Duration::from_secs(timeout),
+            input.report_redirect,
+        )?;
+        let document = match result {
+            transport::Response::Document(document) => document,
+            transport::Response::Redirect { from, to } => {
+                return Ok(json!({"url":from, "redirect_url":to}));
+            }
+        };
         if input.complete {
             Ok(self.page(document, 0))
         } else {
