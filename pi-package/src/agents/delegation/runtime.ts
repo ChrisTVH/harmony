@@ -26,6 +26,7 @@ import { assertSecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound
 import { parseSecondaryInput, Parameters, SECONDARY_TOOL as NAME } from "./tool-contract.ts";
 import { secondaryDelivery } from "./delivery.ts";
 import { assignedKnowledge, type AssignedKnowledge } from "./knowledge.ts";
+import { requireKnowledgePrimary } from "../../knowledge/authority.ts";
 import { KnowledgeOutbound } from "../../knowledge/outbound.ts";
 import { projectKnowledgeEnabled } from "../../knowledge/contract.ts";
 import { SnapshotFrame } from "./snapshot.ts";
@@ -296,6 +297,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 						"Project Knowledge read: " + knowledge.read.join(", "),
 						"Project Knowledge write: " + (knowledge.write.join(", ") || "none"),
 						...knowledge.pins.map(pin => "Pinned Knowledge: " + pin.resource + " @ " + pin.revision),
+						...(knowledge.pins.length ? ["The first model request also includes short titles for these exact pinned revisions, without bodies."] : []),
 						"The selected model can read current content on those records during this job, and create or update its own records only where write is listed.",
 						"Project changes persist; this assignment does not save the worker conversation. Plan approval and personal Memory are unavailable.",
 					] : []),
@@ -384,7 +386,8 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 					}, savedRound ? async dispatchSignal => {
 						const check = (): void => { dispatchSignal.throwIfAborted(); assertCurrent(); };
 						await claimSecondaryRound(ctx, home, savedRound, check);
-					} : knowledge ? dispatchSignal => knowledge.verifyPins(dispatchSignal) : undefined);
+					} : knowledge ? dispatchSignal => current.hasDispatched()
+						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined);
 				assertCurrent();
 				if (result.kind === "awaiting_operator") {
 					if (!current.mayAsk) {
@@ -429,7 +432,9 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 				const verifyReport = async (signal: AbortSignal) => {
 					await revalidate();
 					await current.verifyKnowledgeDelivery(signal);
+					if (bound.knowledge) await requireKnowledgePrimary(actor, home);
 					assertCurrent();
+					signal.throwIfAborted();
 				};
 				const evidence = current.knowledgeHandoff();
 				const report = evidence ? JSON.stringify({ kind: "untrusted_secondary_knowledge_report", evidence, report: result.text }) : quote(result.text);

@@ -32,12 +32,14 @@ export function archiveRoutes(launch: Launch, bind: BindKnowledgeOperator): Comm
 			notifyOperator(ctx.ui, "Open the verified project and wait for Pi to be idle before reviewing archives.", "warning");
 			return;
 		}
-		const { scope, current } = binding;
+		const { scope, current, verifyRole } = binding;
 		const check = async (signal?: AbortSignal): Promise<void> => {
 			signal?.throwIfAborted();
-			if (!current() || !sameWorkspace(await delegationWorkspace(ctx.cwd, signal ?? AbortSignal.timeout(5000)), scope) || !current()) {
-				throw new Error("Project Knowledge scope changed.");
-			}
+			if (!current()) throw new Error("Project Knowledge scope changed.");
+			const live = await delegationWorkspace(ctx.cwd, signal ?? AbortSignal.timeout(5000));
+			await verifyRole();
+			signal?.throwIfAborted();
+			if (!current() || !sameWorkspace(live, scope)) throw new Error("Project Knowledge scope changed.");
 		};
 		try {
 			await check(ctx.signal);

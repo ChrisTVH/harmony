@@ -7,12 +7,21 @@ import type { SecondaryAuthority } from "./authority.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../../transport/request.ts";
 import { projectRequest, type Call, type Launch } from "../../knowledge/client.ts";
+import { requireKnowledgePrimary } from "../../knowledge/authority.ts";
 import { projectKnowledgeEnabled } from "../../knowledge/contract.ts";
 import { loadPreferences } from "../../preferences/load.ts";
 import { featurePreferences } from "../../preferences/operator.ts";
 import { KnowledgeRevisionId, type KnowledgeAssignment, type KnowledgeCall } from "./knowledge-contract.ts";
 
 export interface KnowledgeRevision { readonly resource: string; readonly revision: string }
+
+export interface KnowledgeHeading extends KnowledgeRevision { readonly title: string }
+
+const HandoffSummary = Type.Object({
+	items: Type.Array(Type.Object({
+		resource: Type.String(), revision: KnowledgeRevisionId, title: Type.String(),
+	}, { additionalProperties: false }), { maxItems: 5 }),
+}, { additionalProperties: false });
 
 export type WriteState = "pending" | "written" | "unknown" | "refused";
 type Transport = typeof projectRequest;
@@ -23,11 +32,13 @@ export interface AssignedKnowledge {
 	write: readonly string[];
 	pins: readonly KnowledgeRevision[];
 	hasUnreadPins(): boolean;
+	prepareHeadings(signal: AbortSignal): Promise<readonly KnowledgeHeading[]>;
 	verifyPins(signal: AbortSignal): Promise<void>;
 	verify(ctx: ExtensionContext, signal: AbortSignal): Promise<void>;
 	execute(call: KnowledgeCall, signal: AbortSignal, onWrite?: (state: WriteState, revision?: string) => void): Promise<Receipt>;
 	stillCurrent(receipt: ReadCheck, signal: AbortSignal): Promise<boolean>;
 	stillWritten(resource: string, revision: string, signal: AbortSignal): Promise<boolean>;
+	verifySnapshot(reads: readonly ReadCheck[], writes: readonly [string, string][], signal: AbortSignal): Promise<void>;
 }
 
 export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, workspace: DelegationWorkspace,
@@ -70,6 +81,19 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 
 	return {
 		read, write, pins, verifyPins,
+		async prepareHeadings(signal) {
+			if (!pins.length) return [];
+			signal.throwIfAborted();
+			const reply = await transport(scoped, workspace, "evidence", { action: "summarize", checks: pins }, signal);
+			signal.throwIfAborted();
+			if (!Value.Check(HandoffSummary, reply) || reply.items.length !== pins.length || reply.items.some((item, i) => {
+				const pin = pins[i];
+				return !pin || item.resource !== pin.resource || item.revision !== pin.revision || Array.from(item.title).length > 96;
+			})) {
+				throw new Error("The Knowledge summary did not match the approved revisions.");
+			}
+			return reply.items;
+		},
 		hasUnreadPins: () => observedBaseline.size < pins.length,
 		async verify(ctx, signal) {
 			signal.throwIfAborted();
@@ -80,6 +104,7 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 				!projectKnowledgeEnabled() || !featurePreferences(ctx).knowledge) {
 				throw new Error("The assigned Knowledge scope is unavailable or no longer allowed.");
 			}
+			await requireKnowledgePrimary(launch.actor, launch.home);
 			signal.throwIfAborted();
 		},
 		async stillCurrent(receipt, signal) {
@@ -90,6 +115,32 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 			} catch { signal.throwIfAborted(); }
 			if (opened.get(receipt.resource)?.revision === receipt.revision) opened.delete(receipt.resource);
 			return false;
+		},
+		async verifySnapshot(reads, writes, signal) {
+			// The digest checks performed before this fence cover the exact disclosed windows.
+			// The backend then checks every referenced revision in one read transaction.
+			const checks = new Map<string, { resource: string; revision: string; approved_revision?: string }>();
+			const add = (resource: string, revision: string, approved?: string) => {
+				const prior = checks.get(resource);
+				if (!read.includes(resource) || (prior && prior.revision !== revision) ||
+					(prior?.approved_revision && approved && prior.approved_revision !== approved)) {
+					throw new Error("The Knowledge report relies on incompatible evidence.");
+				}
+				checks.set(resource, { resource, revision, approved_revision: approved ?? prior?.approved_revision });
+			};
+			for (const [resource, revision] of expectedPins) add(resource, revision);
+			for (const [resource, revision] of writes) add(resource, revision);
+			for (const entry of reads) {
+				if (entry.version === "approved" && !entry.document_revision) throw new Error("An approved Knowledge revision is missing.");
+				add(entry.resource, entry.revision, entry.version === "approved" ? entry.document_revision : undefined);
+			}
+			signal.throwIfAborted();
+			if (!checks.size) return;
+			const reply = await transport(scoped, workspace, "evidence", { action: "verify", checks: [...checks.values()] }, signal);
+			if (!Value.Check(Type.Object({ verified: Type.Literal(true) }, { additionalProperties: false }), reply)) {
+				throw new Error("The Knowledge snapshot could not be verified.");
+			}
+			signal.throwIfAborted();
 		},
 		async stillWritten(resource, revision, signal) {
 			try { return (await open(resource, signal)).summary.revision === revision; }

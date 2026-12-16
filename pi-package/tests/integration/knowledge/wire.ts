@@ -200,6 +200,171 @@ test("delegated Knowledge writes check all bound revisions in the backend transa
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("Knowledge role ceiling preserves ownership and only the primary can govern plans or archives", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-roles-"));
+	try {
+		const home = join(dir, "home"), cwd = join(dir, "project");
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const base = env(home, cwd);
+		const rules = JSON.parse(base.HARMONY_PERMISSION_RULES!);
+		rules.profiles.test.push({ action: "knowledge.cleanup", resource: "*", effect: "allow" });
+		base.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+		base.HARMONY_KNOWLEDGE_SCOPE = await scope(base, cwd);
+		const resources = ["note:owned", "task:owned", "plan:owned"];
+		const secondary = (agent: string, limits = {}) => ({ ...base, HARMONY_KNOWLEDGE_DELEGATION:
+			JSON.stringify({ agent, read: resources, write: resources, limits }) });
+		const owner = secondary("owner"), peer = secondary("peer");
+		let planRevision: string | undefined;
+		for (const [tool, action] of [["notepad", "edit"], ["todo", "edit"], ["plan", "revise"]] as const) {
+			const draft = { title: "Fixture", body: "Original by owner.", ...(tool === "todo" && { state: "pending" }) };
+			const created = await privateCall(owner, cwd, tool, { action: "create", id: "owned", draft });
+			assert.ok(created.ok);
+			const original = await privateCall(peer, cwd, tool, { action: "show", id: "owned" });
+			assert.deepEqual(original.ok.summary.origin, { type: "secondary", id: "owner" });
+			const change = { action, id: "owned", expected: created.ok.revision, draft: { ...draft, body: "Verified update." } };
+			assert.match((await privateCall(peer, cwd, tool, change)).error.code, /_denied$/u);
+			const updated = await privateCall(owner, cwd, tool, change);
+			assert.ok(updated.ok);
+			const audit = await privateCall(base, cwd, tool,
+				{ ...change, expected: updated.ok.revision, draft: { ...draft, body: "Reviewed by primary." } });
+			assert.ok(audit.ok);
+			assert.equal((await privateCall(owner, cwd, tool, { action: "show", id: "owned" })).ok.summary.origin.id, "owner");
+			if (tool === "plan") planRevision = audit.ok.revision;
+		}
+		assert.ok(planRevision);
+		assert.equal((await privateCall({ ...owner, HARMONY_KNOWLEDGE_APPROVAL: "owned:" + planRevision }, cwd,
+			"plan", { action: "approve", id: "owned", expected: planRevision })).error.code, "plan_denied");
+		assert.equal((await privateCall(owner, cwd, "cleanup", { action: "preview_archive_note", resource: "note:owned" })).error.code,
+			"knowledge_denied");
+		assert.ok((await privateCall({ ...base, HARMONY_KNOWLEDGE_APPROVAL: "owned:" + planRevision }, cwd,
+			"plan", { action: "approve", id: "owned", expected: planRevision })).ok);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi rechecks the selected primary role before applying Knowledge maintenance", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-role-revoke-"));
+	const home = join(dir, "home"), cwd = join(dir, "project");
+	try {
+		const agents = join(home, ".pi", "harmony", "agents");
+		await Promise.all([mkdir(agents, { recursive: true, mode: 0o700 }), mkdir(cwd)]);
+		const definition = join(agents, "lead.md");
+		const role = (name: string) => writeFile(definition,
+			`---
+role: ${name}
+name: Fixture agent
+description: Verify the role.
+---
+Synthetic fixture.
+`, { mode: 0o600 });
+		await role("primary");
+		const environment: NodeJS.ProcessEnv = { ...env(home, cwd), HARMONY_PRIMARY_AGENT: "lead" };
+		const policy = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		policy.profiles.test.push({ action: "knowledge.cleanup", resource: "archive", effect: "ask" });
+		environment.HARMONY_PERMISSION_RULES = JSON.stringify(policy);
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		const created = await privateCall(bound, cwd, "notepad", { action: "create", id: "decision",
+			draft: { title: "Private decision", body: "Must remain active." } });
+		assert.ok(created.ok);
+		const child = spawn(process.execPath, [piCli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"], env: { ...environment, HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:1/v1" },
+		});
+		const closed = once(child, "close");
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 15_000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
+		let revoked = false, warned = false;
+		try {
+			send({ type: "prompt", id: "archive", message: "/harmony knowledge cleanup archive:note:decision" });
+			for await (const line of lines) {
+				const event = JSON.parse(line);
+				if (event.type !== "extension_ui_request") continue;
+				if (event.method === "select") {
+					const option = event.options?.at(-1);
+					if (option === "Archive the reviewed note") { await role("secondary"); revoked = true; }
+					send({ type: "extension_ui_response", id: event.id, value: option });
+				}
+				if (event.method === "notify" && /Note archive unavailable/.test(event.message)) { warned = true; break; }
+			}
+			assert.ok(revoked && warned);
+		} finally {
+			lines.close();
+			clearTimeout(timeout);
+			child.stdin.end();
+			child.kill("SIGTERM");
+			await closed;
+		}
+		assert.equal((await privateCall(bound, cwd, "notepad", { action: "show", id: "decision" })).ok.summary.revision,
+			created.ok.revision);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+}, 25_000);
+
+test("Knowledge evidence checks active heads and approved baselines as one restricted snapshot", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-evidence-snapshot-"));
+	try {
+		const home = join(dir, "home"), cwd = join(dir, "project");
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const base = env(home, cwd);
+		const rules = JSON.parse(base.HARMONY_PERMISSION_RULES!);
+		rules.profiles.test.push({ action: "knowledge.cleanup", resource: "archive", effect: "ask" });
+		base.HARMONY_PERMISSION_RULES = JSON.stringify(rules);
+		base.HARMONY_KNOWLEDGE_SCOPE = await scope(base, cwd);
+		const draft = { title: "🪴".repeat(48) + "é".repeat(49), body: "private-evidence-fixture" };
+		const note = await privateCall(base, cwd, "notepad", { action: "create", id: "evidence", draft });
+		const plan = await privateCall(base, cwd, "plan", { action: "create", id: "basis", draft });
+		assert.ok(note.ok && plan.ok);
+		assert.ok((await privateCall({ ...base, HARMONY_KNOWLEDGE_APPROVAL: "basis:" + plan.ok.revision }, cwd,
+			"plan", { action: "approve", id: "basis", expected: plan.ok.revision })).ok);
+		const approved = await privateCall(base, cwd, "plan", { action: "show", id: "basis", version: "approved" });
+		assert.ok(approved.ok);
+		const read = ["note:evidence", "plan:basis"];
+		const delegate = (resources: string[]) => ({ ...base, HARMONY_KNOWLEDGE_DELEGATION:
+			JSON.stringify({ agent: "worker", read: resources, write: [], limits: {} }) });
+		const checks = [{ resource: "note:evidence", revision: note.ok.revision },
+			{ resource: "plan:basis", revision: approved.ok.summary.revision, approved_revision: approved.ok.document_revision }];
+		const request = { action: "verify", checks };
+		assert.deepEqual((await privateCall(delegate(read), cwd, "evidence", request)).ok, { verified: true });
+		assert.equal((await privateCall(base, cwd, "evidence", request)).error.code, "knowledge_denied");
+		assert.equal((await privateCall(delegate(read.slice(0, 1)), cwd, "evidence", request)).error.code, "knowledge_record_hidden");
+		assert.equal((await privateCall(delegate(read), cwd, "evidence", { ...request, checks: [...checks, checks[0]] })).error.code, "knowledge_invalid");
+		const headings = { action: "summarize", checks: checks.map(({ resource, revision }) => ({ resource, revision })) };
+		assert.deepEqual((await privateCall(delegate(read), cwd, "evidence", headings)).ok, {
+			items: headings.checks.map(check => ({ ...check, title: "🪴".repeat(48) + "é".repeat(48) })),
+		});
+		assert.equal((await privateCall(delegate(read.slice(0, 1)), cwd, "evidence", headings)).error.code, "knowledge_record_hidden");
+		assert.equal((await privateCall(base, cwd, "evidence", headings)).error.code, "knowledge_denied");
+		assert.equal((await privateCall(delegate(read), cwd, "evidence", { ...request, action: "summarize" })).error.code, "knowledge_invalid");
+		const task = await privateCall(base, cwd, "todo", { action: "create", id: "linked",
+			draft: { title: "Linked heading", body: draft.body, state: "pending", plan: "basis" } });
+		assert.ok(task.ok);
+		const taskHeading = { action: "summarize", checks: [{ resource: "task:linked", revision: task.ok.revision }] };
+		assert.equal((await privateCall(delegate(["task:linked"]), cwd, "evidence", taskHeading)).error.code, "knowledge_record_hidden");
+		assert.deepEqual((await privateCall(delegate(["task:linked", "plan:basis"]), cwd, "evidence", taskHeading)).ok,
+			{ items: [{ ...taskHeading.checks[0], title: "Linked heading" }] });
+		const wrongBaseline = { ...checks[1], approved_revision: "0".repeat(32) };
+		assert.equal((await privateCall(delegate(read), cwd, "evidence", { ...request, checks: [checks[0], wrongBaseline] })).error.code,
+			"knowledge_evidence_stale");
+		const newNote = await privateCall(base, cwd, "notepad", { action: "edit", id: "evidence", expected: note.ok.revision,
+			draft: { ...draft, body: "New evidence." } });
+		assert.ok(newNote.ok);
+		const stale = await privateCall(delegate(read), cwd, "evidence", request);
+		assert.equal(stale.error.code, "knowledge_evidence_stale");
+		assert.ok(!("ok" in stale) && !JSON.stringify(stale).includes(draft.body));
+		assert.equal((await privateCall(delegate(read), cwd, "evidence", headings)).error.code, "knowledge_evidence_stale");
+		assert.deepEqual((await privateCall(delegate(read), cwd, "evidence",
+			{ ...request, checks: [{ ...checks[0], revision: newNote.ok.revision }, checks[1]] })).ok, { verified: true });
+		const preview = await privateCall(base, cwd, "cleanup", { action: "preview_archive_note", resource: read[0] });
+		assert.ok(preview.ok);
+		const archived = await privateCall({ ...base, HARMONY_KNOWLEDGE_APPROVAL: preview.ok.token }, cwd, "cleanup",
+			{ action: "apply_archive_note", resource: read[0] });
+		assert.ok(archived.ok);
+		assert.equal((await privateCall(delegate(read), cwd, "evidence", {
+			...headings, checks: [{ ...headings.checks[0], revision: newNote.ok.revision }, headings.checks[1]],
+		})).error.code, "knowledge_evidence_stale");
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("Knowledge maintenance cannot act across two verified projects in the same home", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-project-isolation-"));
 	const home = join(dir, "home"), left = join(dir, "left"), right = join(dir, "right");
@@ -396,6 +561,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 				assert.ok(!raw.includes(memoryValue) && !raw.includes(memoryTopic));
 				assert.doesNotMatch(raw, /harmony_memory|\[stated\] language|\[stated\] writing-examples/);
 				const turn = workerTurn++;
+				const assignment = JSON.parse(body.messages[1].content);
+				assert.deepEqual(assignment.untrusted_pinned_knowledge_headings, turn === 0
+					? [{ resource: "plan:delivery", revision: planRevision, title: "Delivery plan" }] : undefined);
 				const tools = body.tools?.map((item: { function: { name: string } }) => item.function.name);
 				assert.deepEqual(tools, turn === 0 ? ["read_project_knowledge"] :
 					turn < 5 ? ["read_project_knowledge", "write_project_knowledge"] : undefined);

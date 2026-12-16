@@ -7,7 +7,7 @@ import type { DelegationWorkspace } from "../agents/delegation/workspace.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../transport/request.ts";
 
 export type Family = "notepad" | "todo" | "plan" | "search";
-type PrivateTool = Family | "cleanup";
+type PrivateTool = Family | "cleanup" | "evidence";
 export interface Call { action: string; [name: string]: unknown }
 export interface DelegatedKnowledge {
 	agent: string;

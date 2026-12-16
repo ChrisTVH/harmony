@@ -291,9 +291,16 @@ and `uncertain_writes` names records to reopen before retrying. The
 secondary's narrative remains untrusted text, separate from the host's
 evidence. The raw record windows and the handoff are not saved to the
 primary transcript. After the worker turn, only the identity and a digest
-of each window are kept for exact revalidation, not the window text. Revalidation is not an atomic snapshot across
-multiple records at report delivery. This is one atomic write and its
-evidence checks, not a transaction spanning a worker's entire conversation.
+of each window are kept for exact revalidation, not the window text.
+
+Before projection and again at provider dispatch, the private
+Knowledge backend checks all active head revisions and any approved
+baseline revisions for the report in one read transaction. The call is
+limited to eight assigned records and returns only an acknowledgement.
+Missing, archived, inaccessible or changed evidence withholds the whole
+report. Exact-window digest and recipient/branch checks still apply.
+This is a consistent check at the delivery boundary, not a writer lock
+held across network dispatch or across the entire worker conversation.
 
 ## Keeping Knowledge current
 
@@ -333,6 +340,20 @@ approve a plan. There are no intermediate primaries or delegation
 branches in this mode. A secondary can work on records it owns within its
 assigned write scope, but cannot make a plan approved.
 
+| Actor | Read | Write | Plan decisions | Archive maintenance |
+| --- | --- | --- | --- | --- |
+| Interactive primary, including the root in the pyramidal pilot | Project policy | Project policy and expected revision; may edit another owner's records without changing provenance | Exact revision and operator review | Separate policy and existing operator review |
+| Direct secondary | Exact assigned IDs and effective policy | Exact assigned scope, own origin and expected revision; can create at an assigned unused ID | None | None |
+| Pyramidal child primary and its nested secondary in the current pilot | No direct Knowledge API; only approved snapshots offered by their existing flow | None | None | None |
+
+A role is a ceiling, never a permission grant. Rust enforces the role
+before the project policy is evaluated. Pi verifies that the selected
+operator-owned agent definition is a primary, including before action
+and before delivery, so selecting or changing it to a secondary does
+not give it the interactive primary's authority. The private Rust
+entry point trusts local launcher attestation; it is not a sandbox
+against another process that controls the same account.
+
 For each mutation, Knowledge must check the caller's current authority
 (record owner or primary, subject to the operation's permissions) and the
 expected revision against live state, and commit the write in the same
@@ -355,15 +376,29 @@ not settle the separate pyramidal ownership proposal below.
 - **Pyramidal atomic validation (operator proposal):** apply the same
   requirement for atomic validation and mutation; the exact pyramidal
   ownership and approval rules remain open.
-- **Bounded read summary by role (operator proposal):** primaries and
-  secondaries should receive a scoped summary before acting. The fields,
-  visibility, and size budgets for each role are still open.
-- **Archive capacity:** the active quotas below do not count archives.
-  The separate cap for records waiting for purge, and what happens when
-  that cap is met, are still open. Do not assume unlimited storage or
-  silently evict an archive to make room.
+Neither of these pyramidal proposals is implemented or treated as an approved contract.
 
-None of these open items is implemented or treated as an approved contract.
+## Bounded summaries by role
+
+- **Interactive primary (including the root of the pilot):** start with
+  active, permission-filtered lists (10 items by default, 32 maximum) or
+  search (up to 10 short matches). Lists include the record ID, title and
+  head revision, plus status and linkage when appropriate and allowed.
+  Search snippets are project data. Open relevant bodies separately.
+  Harmony does not inject an inventory into the model context.
+- **Direct secondary:** the first model request of a reviewed assignment
+  includes only the resource ID, exact revision and up to 96 Unicode code
+  points of title for each pinned record (at most five). No bodies,
+  relationships, provenance, counts of other records, or personal Memory.
+  As in Todo lists, a task linked to a plan is visible only when the plan
+  is also readable in the same assignment.
+  Unpinned records are not prefetched: an assigned ID may be a creation
+  target. Rust checks permissions and reads the active revisions and titles
+  in one SQLite snapshot; if any pin no longer matches, the first request
+  is withheld. Pi does not replay these headings after the first request.
+  They do not satisfy the required explicit pinned reads or grant writes.
+- **Other pyramidal branches:** no direct Knowledge summary or new access.
+  Existing reviewed snapshots are unaffected.
 
 ## Archival, retention, and cleanup
 

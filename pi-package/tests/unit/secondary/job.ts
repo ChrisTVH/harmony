@@ -277,7 +277,8 @@ for (const succeeds of [true, false]) test(`interrupted write retains ${succeeds
 
 test("a completed report is withheld if its Knowledge source is archived before delivery", async () => {
 	let archived = false;
-	const knowledge = assignedKnowledge({ read: [readId] }, launch, workspace, definition, permit, async () => {
+	const knowledge = assignedKnowledge({ read: [readId] }, launch, workspace, definition, permit, async (_launch, _scope, tool) => {
+		if (tool === "evidence") return { verified: true };
 		if (archived) throw new Error("Not active");
 		return { summary: { id: "assigned", revision, title: "Fixture" }, body: "approved source text" };
 	});
@@ -373,4 +374,35 @@ test("a worker cannot receive a mismatched Knowledge record or plan view", async
 	assert.equal("status" in wrongView && wrongView.status, "unavailable");
 	const approved = await knowledge.execute({ kind: "knowledge-read", args: { resource: plan, version: "approved" } }, signal);
 	assert.equal("kind" in approved && approved.version, "approved");
+});
+
+test("a report requires one batch receipt for all reads and the approved baseline", async () => {
+	const plan = "plan:assigned";
+	const baseline = "a".repeat(32);
+	let verified = false;
+	const batches: unknown[] = [];
+	const knowledge = assignedKnowledge({ read: [readId, plan], revisions: [{ resource: readId, revision }] },
+		launch, workspace, definition, permit, async (_launch, _scope, tool, params) => {
+			if (tool === "evidence") { batches.push(params); return { verified }; }
+			return { summary: { id: "assigned", revision, title: "Fixture" },
+				...(tool === "plan" ? { version: "approved", document_revision: baseline, draft: { title: "P", body: "prior baseline" } } : { body: "note body" }) };
+		});
+	const job = new SecondaryJob("snapshot", owner, endpoint, definition, "Read both records", [], false,
+		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+	const signal = new AbortController().signal;
+	const reads = [{ resource: readId }, { resource: plan, version: "approved" as const }];
+	let turn = 0;
+	await job.wait(signal, async () => {
+		const args = reads[turn++];
+		return args ? { kind: "knowledge-read", call: testCall(String(turn), "read_project_knowledge", args), args } :
+			{ kind: "answer", text: "Both checked." };
+	});
+	await assert.rejects(job.verifyKnowledgeDelivery(signal), /snapshot could not be verified/);
+	assert.equal(batches.length, 1);
+	assert.deepEqual(JSON.parse(JSON.stringify(batches[0])), {
+		action: "verify", checks: [{ resource: readId, revision }, { resource: plan, revision, approved_revision: baseline }],
+	});
+	verified = true;
+	await job.verifyKnowledgeDelivery(signal);
+	assert.equal(batches.length, 2);
 });
