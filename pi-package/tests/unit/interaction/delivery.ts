@@ -19,6 +19,20 @@ test("a reviewed result is delivered at most once even with duplicate receipts",
 	assert.equal(delivery.project([message], ctx), undefined);
 });
 
+test("a receipt from an earlier turn cannot consume the current receipt with the same call ID", async () => {
+	const model = fixtureModel("A", ["text"]);
+	const destination = physicalDestination(model);
+	assert.ok(destination);
+	const ctx = { model, sessionManager: { getLeafId: () => "branch" } };
+	const delivery = restrictedDelivery("marker", "withheld", () => true);
+	const message = (text: string) => ({ role: "toolResult", toolName: "read", toolCallId: "reused",
+		...delivery.stageChecked(ctx, "read", "reused", destination, [{ type: "text", text }], async () => {}) });
+	const old = message("old");
+	const live = message("live");
+	assert.deepEqual((await delivery.projectChecked([old, live], ctx))?.map(item => item.content[0]?.text), ["withheld", "live"]);
+	assert.equal(await delivery.projectChecked([live], ctx), undefined);
+});
+
 test("invalid receipts and destination changes do not disclose reviewed content", () => {
 	const model = fixtureModel("A", ["text"]);
 	const destination = physicalDestination(model);

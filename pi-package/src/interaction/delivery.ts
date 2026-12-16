@@ -80,7 +80,9 @@ export interface Transcript { role: string; isError?: boolean; toolName?: string
 
 export function restrictedDelivery(marker: string, withheld: string, isSource: (msg: Transcript) => boolean,
 	redact: (msg: Transcript) => boolean = () => false): RestrictedDelivery {
-	const Marker = Type.Object({ [marker]: Type.String() });
+	const Marker = Type.Object({ [marker]: Type.String({
+		pattern: "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?![\\s\\S])",
+	}) });
 	const pending = new WeakMap<object, Delivery>();
 	const generations = new WeakMap<object, object>();
 	const restrictedHistory = new WeakSet<object>();
@@ -155,6 +157,13 @@ export function restrictedDelivery(marker: string, withheld: string, isSource: (
 		const scoped = messages.map(msg => {
 			if (!isSource(msg)) return msg;
 			if (delivery && msg.toolName === delivery.tool && msg.toolCallId === delivery.callId) {
+				// Model providers may reuse a tool call ID in a resumed conversation.
+				// A prior receipt can neither disclose nor consume the new nonce.
+				if (Value.Check(Marker, msg.details) && Object.hasOwn(msg.details, marker) &&
+					msg.details[marker] !== delivery.token) {
+					changed = true;
+					return { ...msg, details: undefined, content: [{ type: "text", text: withheld }] };
+				}
 				const approved = !consumed && (!delivery.authorize || checked) && receiptMatches(msg, ctx, delivery);
 				if (!consumed && pending.get(ctx.sessionManager) === delivery) {
 					if (approved) pending.delete(ctx.sessionManager);
