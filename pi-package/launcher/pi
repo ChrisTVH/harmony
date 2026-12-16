@@ -107,6 +107,9 @@ case ${1-} in
     install|remove|update|list|config|mcp) exec "$bun" run --bun "$entry" "$@" ;;
 esac
 
+# The old WebSearch environment credential is no longer consumed by Rust
+# and must not be inherited by managed Pi or its subprocesses.
+unset HARMONY_TINYFISH_API_KEY
 excluded=read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search
 # Rotate the original arguments without splitting their values.
 pending=$#

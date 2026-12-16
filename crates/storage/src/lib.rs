@@ -11,6 +11,8 @@ mod location;
 mod memory;
 #[cfg(feature = "preferences")]
 mod preferences;
+#[cfg(feature = "preferences")]
+mod websearch_credentials;
 
 #[cfg(feature = "sqlite")]
 pub use engine::{
@@ -33,3 +35,6 @@ pub use preferences::{
     ApprovalMode, KnowledgeRetention, Preferences, PreferencesSource, initialize_preferences,
     inspect_preferences, load_preferences,
 };
+
+#[cfg(feature = "preferences")]
+pub use websearch_credentials::{WebSearchKeys, initialize_websearch_keys, load_websearch_keys};

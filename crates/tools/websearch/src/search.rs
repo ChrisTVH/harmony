@@ -8,6 +8,7 @@ use crate::{
 };
 
 const TOTAL_BUDGET: Duration = Duration::from_secs(12);
+const CODEX_BUDGET: Duration = Duration::from_secs(45);
 const ATTEMPT_BUDGET: Duration = Duration::from_secs(5);
 const MAX_QUERY_BYTES: usize = 2000;
 
@@ -31,20 +32,21 @@ impl<P: Provider> Search<P> {
         Self { settings, provider }
     }
 
-    pub fn providers(&self) -> [ProviderInfo; 2] {
-        [
-            (ProviderId::Firecrawl, "Firecrawl"),
-            (ProviderId::Tinyfish, "TinyFish"),
-        ]
-        .map(|(id, name)| ProviderInfo {
+    pub fn providers(&self) -> [ProviderInfo; ProviderId::ALL.len()] {
+        ProviderId::ALL.map(|id| ProviderInfo {
             id,
-            name,
+            name: id.name(),
             state: self.settings.state(id),
         })
     }
 
     pub fn query(&mut self, params: Option<Value>) -> Result<SearchResult, SearchError> {
-        self.query_before(params, Instant::now() + TOTAL_BUDGET)
+        let budget = if self.settings.state(ProviderId::Codex) == "available" {
+            TOTAL_BUDGET + CODEX_BUDGET
+        } else {
+            TOTAL_BUDGET
+        };
+        self.query_before(params, Instant::now() + budget)
     }
 
     fn query_before(
@@ -72,19 +74,35 @@ impl<P: Provider> Search<P> {
             .as_deref()
             .map(|id| ProviderId::parse(id).ok_or(ErrorKind::ProviderNotAvailable))
             .transpose()?;
+        if explicit == Some(ProviderId::Codex) && matches!(mode, Mode::Auto(_)) {
+            return Err(ErrorKind::ProviderNotAvailable.into());
+        }
         let (automatic, candidates) = match (explicit, mode) {
             (Some(id), _) => (false, vec![id]),
             (None, Mode::Fixed(id)) => (false, vec![*id]),
             (None, Mode::Auto(order)) => (true, order.clone()),
         };
         if params.reviewed_providers.as_ref().is_some_and(|ids| {
-            ids.is_empty() || ids.len() > 2 || (ids.len() == 2 && ids[0] == ids[1])
+            ids.is_empty()
+                || ids.len() > ProviderId::ALL.len()
+                || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
         }) {
             return Err(ErrorKind::InvalidRequest.into());
         }
         let candidates: Vec<_> = candidates
             .into_iter()
             .filter(|id| self.settings.state(*id) == "available")
+            .collect();
+        // A partial review still permits direct dispatch, but cannot certify
+        // that every eligible direct provider has exhausted its quota.
+        let covers_direct = params.reviewed_providers.as_ref().is_some_and(|reviewed| {
+            candidates
+                .iter()
+                .all(|id| *id == ProviderId::Codex || reviewed.contains(id))
+        });
+        let candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|id| *id != ProviderId::Codex || covers_direct)
             .filter(|id| {
                 params
                     .reviewed_providers
@@ -99,15 +117,28 @@ impl<P: Provider> Search<P> {
         if !automatic && candidates.is_empty() {
             return Err(ErrorKind::ProviderNotAvailable.into());
         }
+        let direct_deadline = deadline.min(Instant::now() + TOTAL_BUDGET);
+        let mut used_direct = false;
+        let mut only_quota = true;
         for id in &candidates {
-            let timeout = deadline
+            let is_codex = *id == ProviderId::Codex;
+            if is_codex && automatic && (!used_direct || !only_quota) {
+                break;
+            }
+            let (attempt_deadline, limit) = if is_codex {
+                (deadline, CODEX_BUDGET)
+            } else {
+                used_direct = true;
+                (direct_deadline, ATTEMPT_BUDGET)
+            };
+            let timeout = attempt_deadline
                 .saturating_duration_since(Instant::now())
-                .min(ATTEMPT_BUDGET);
+                .min(limit);
             if timeout.is_zero() {
                 return Err(ErrorKind::Timeout.into());
             }
             let result = self.provider.search(*id, query, timeout);
-            if Instant::now() >= deadline {
+            if Instant::now() >= attempt_deadline {
                 return Err(ErrorKind::Timeout.into());
             }
             match result {
@@ -119,11 +150,13 @@ impl<P: Provider> Search<P> {
                 }
                 Err(error)
                     if automatic
+                        && !is_codex
                         && matches!(
                             error.kind,
                             ErrorKind::RateLimited | ErrorKind::QuotaExhausted
                         ) =>
                 {
+                    only_quota &= error.kind == ErrorKind::QuotaExhausted;
                     if candidates.len() == 1 {
                         retry_after_seconds = error.retry_after_seconds;
                     }

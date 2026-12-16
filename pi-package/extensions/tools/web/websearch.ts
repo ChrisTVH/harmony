@@ -22,12 +22,14 @@ export default function (pi: ExtensionAPI): void {
 			if (!ctx.hasUI) throw new Error("Web search requires an interactive operator approval.");
 			const cwd = webBackendDirectory(ctx, "harmony_websearch");
 			const approved = approvedBatchPlan(ctx, "harmony_websearch", { kind: "search", query });
-			const plan = approved ?? await prepareSearch(query, id, cwd, signal);
+			const plan = approved ?? await prepareSearch(query, id, cwd, signal, true);
 			if (plan.kind !== "search") throw new Error("Invalid search approval.");
 			const { query: exact, providers: available } = plan;
-			if (!approved && !await automaticReview({ cwd, sessionManager: ctx.sessionManager }, "web.search", [exact], signal) &&
+			const codex = available.includes("codex");
+			if (approved && codex) throw new Error("Codex search needs a direct interactive approval.");
+			if (!approved && (codex || !await automaticReview({ cwd, sessionManager: ctx.sessionManager }, "web.search", [exact], signal)) &&
 				!await reviewPages(ctx, "Send this query outside Pi?",
-				`Possible providers: ${available.join(", ")}\nQuery: ${quotedField(exact)}${webReviewRecipient(ctx, "harmony_websearch")}`,
+				`Possible providers: ${available.join(", ")}\nQuery: ${quotedField(exact)}${codex ? "\nCodex runs an account-backed Luna turn. It may reformulate the query or open results, and counts toward your Codex limits." : ""}${webReviewRecipient(ctx, "harmony_websearch")}`,
 				"Send this query", signal, webReviewPolicy(ctx, "harmony_websearch", "web.search", exact))) {
 				throw new Error("Web search was not approved. No query was sent.");
 			}
@@ -36,7 +38,7 @@ export default function (pi: ExtensionAPI): void {
 			const result = parseSearchResult(await request("websearch.query", cwd, signal, {
 				id,
 				params: { query: exact, reviewed_providers: available },
-				timeoutMs: 14_000,
+				timeoutMs: codex ? 59_000 : 14_000,
 			}), available);
 			const hits = result.results.map(hit => {
 				const cleaned: SearchHit = { url: hit.url };

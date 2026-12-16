@@ -5,14 +5,45 @@ use serde::{Deserialize, Serialize};
 pub enum ProviderId {
     Firecrawl,
     Tinyfish,
+    Exa,
+    Parallel,
+    Tavily,
+    Codex,
 }
 
 impl ProviderId {
+    pub const ALL: [Self; 6] = [
+        Self::Firecrawl,
+        Self::Tinyfish,
+        Self::Exa,
+        Self::Parallel,
+        Self::Tavily,
+        Self::Codex,
+    ];
+
     pub(crate) fn parse(id: &str) -> Option<Self> {
-        match id {
-            "firecrawl" => Some(Self::Firecrawl),
-            "tinyfish" => Some(Self::Tinyfish),
-            _ => None,
+        Self::ALL.into_iter().find(|value| value.key() == id)
+    }
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Firecrawl => "firecrawl",
+            Self::Tinyfish => "tinyfish",
+            Self::Exa => "exa",
+            Self::Parallel => "parallel",
+            Self::Tavily => "tavily",
+            Self::Codex => "codex",
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Firecrawl => "Firecrawl",
+            Self::Tinyfish => "TinyFish",
+            Self::Exa => "Exa",
+            Self::Parallel => "Parallel",
+            Self::Tavily => "Tavily",
+            Self::Codex => "Codex (Luna)",
         }
     }
 }

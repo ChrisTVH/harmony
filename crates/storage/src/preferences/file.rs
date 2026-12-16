@@ -16,7 +16,7 @@ use crate::location::effective_user;
 
 const MAX_BYTES: usize = 16 * 1024;
 const FILE_NAME: &str = "preferences.toml";
-const TEMPLATE: &str = include_str!("preferences.default.toml");
+const TEMPLATE: &str = include_str!("../templates/preferences.default.toml");
 
 fn trusted_directory(directory: &OwnedFd) -> io::Result<()> {
     let stat = fs::fstat(directory)?;
@@ -26,7 +26,7 @@ fn trusted_directory(directory: &OwnedFd) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn preferences_directory(home: &Path, create: bool) -> io::Result<Option<OwnedFd>> {
+pub(crate) fn preferences_directory(home: &Path, create: bool) -> io::Result<Option<OwnedFd>> {
     let flags =
         fs::OFlags::RDONLY | fs::OFlags::DIRECTORY | fs::OFlags::CLOEXEC | fs::OFlags::NOFOLLOW;
     let mut directory = fs::openat2(
@@ -60,11 +60,19 @@ pub(super) fn preferences_directory(home: &Path, create: bool) -> io::Result<Opt
 }
 
 pub(super) fn create_default(directory: &OwnedFd) -> io::Result<()> {
+    publish_private_default(directory, FILE_NAME, TEMPLATE)
+}
+
+pub(crate) fn publish_private_default(
+    directory: &OwnedFd,
+    name: &str,
+    template: &str,
+) -> io::Result<()> {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
-    let temporary = format!(".preferences-{}-{nonce}.tmp", std::process::id());
+    let temporary = format!(".harmony-{}-{nonce}.tmp", std::process::id());
     let file = fs::openat(
         directory,
         temporary.as_str(),
@@ -77,13 +85,13 @@ pub(super) fn create_default(directory: &OwnedFd) -> io::Result<()> {
     )?;
     let publish = (|| -> io::Result<()> {
         let mut file = File::from(file);
-        file.write_all(TEMPLATE.as_bytes())?;
+        file.write_all(template.as_bytes())?;
         file.sync_all()?;
         match fs::renameat_with(
             directory,
             temporary.as_str(),
             directory,
-            FILE_NAME,
+            name,
             fs::RenameFlags::NOREPLACE,
         ) {
             Ok(()) => fs::fsync(directory).map_err(Into::into),

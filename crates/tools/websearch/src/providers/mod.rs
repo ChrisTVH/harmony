@@ -1,4 +1,7 @@
+#[cfg(target_os = "linux")]
+mod codex;
 mod firecrawl;
+mod keyed;
 mod tinyfish;
 
 use std::time::{Duration, Instant};
@@ -10,26 +13,43 @@ use crate::{ErrorKind, Hit, Provider, ProviderId, SearchError, http::Http};
 #[derive(Default)]
 pub struct Rest {
     http: Option<Http>,
-    tinyfish_key: Option<HeaderValue>,
+    keys: [Option<HeaderValue>; ProviderId::ALL.len()],
+    #[cfg(target_os = "linux")]
+    codex: Option<codex::Codex>,
 }
 
 impl Rest {
-    pub(crate) fn with_tinyfish_key(key: Option<&str>) -> Self {
-        let tinyfish_key = key
-            .filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic()))
-            .and_then(|key| HeaderValue::from_str(key).ok())
-            .map(|mut header| {
-                header.set_sensitive(true);
-                header
-            });
-        Self {
-            http: None,
-            tinyfish_key,
-        }
+    fn index(id: ProviderId) -> usize {
+        ProviderId::ALL
+            .iter()
+            .position(|entry| *entry == id)
+            .expect("known provider")
     }
 
-    pub(crate) fn tinyfish_configured(&self) -> bool {
-        self.tinyfish_key.is_some()
+    pub(crate) fn set_key(&mut self, id: ProviderId, key: Option<&str>) {
+        self.keys[Self::index(id)] =
+            key.and_then(|key| HeaderValue::from_str(key).ok())
+                .map(|mut header| {
+                    header.set_sensitive(true);
+                    header
+                });
+    }
+
+    pub(crate) fn configured(&self, id: ProviderId) -> bool {
+        if id == ProviderId::Codex {
+            #[cfg(target_os = "linux")]
+            return self.codex.is_some();
+            #[cfg(not(target_os = "linux"))]
+            return false;
+        }
+        self.keys[Self::index(id)].is_some()
+    }
+
+    pub(crate) fn enable_codex(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.codex = codex::Codex::from_environment();
+        }
     }
 }
 
@@ -40,6 +60,23 @@ impl Provider for Rest {
         query: &str,
         timeout: Duration,
     ) -> Result<Vec<Hit>, SearchError> {
+        let secrets: Vec<_> = self
+            .keys
+            .iter()
+            .flatten()
+            .filter_map(|key| key.to_str().ok())
+            .collect();
+        reject_reflections(&secrets, [Some(query)])?;
+        if id == ProviderId::Codex {
+            #[cfg(target_os = "linux")]
+            return self
+                .codex
+                .as_ref()
+                .ok_or(ErrorKind::ProviderNotAvailable)?
+                .search(query, timeout, &secrets);
+            #[cfg(not(target_os = "linux"))]
+            return Err(ErrorKind::ProviderNotAvailable.into());
+        }
         let started = Instant::now();
         if self.http.is_none() {
             self.http = Some(Http::new()?);
@@ -49,18 +86,59 @@ impl Provider for Rest {
         if timeout.is_zero() {
             return Err(ErrorKind::Timeout.into());
         }
-        match id {
-            ProviderId::Firecrawl => firecrawl::search(http, query, timeout),
+        let key = self.keys[Self::index(id)].as_ref();
+        let hits = match id {
+            ProviderId::Firecrawl => firecrawl::search(http, key, &secrets, query, timeout),
             ProviderId::Tinyfish => tinyfish::search(
                 http,
-                self.tinyfish_key
-                    .as_ref()
-                    .ok_or(ErrorKind::ProviderNotAvailable)?,
+                key.ok_or(ErrorKind::ProviderNotAvailable)?,
                 query,
                 timeout,
             ),
+            _ => keyed::search(
+                http,
+                id,
+                key.ok_or(ErrorKind::ProviderNotAvailable)?,
+                &secrets,
+                query,
+                timeout,
+            ),
+        }?;
+        for hit in &hits {
+            reject_reflections(
+                &secrets,
+                [
+                    Some(&hit.url),
+                    hit.title.as_deref(),
+                    hit.snippet.as_deref(),
+                    hit.published_at.as_deref(),
+                ],
+            )?;
         }
+        Ok(hits)
     }
+}
+
+fn reject_reflections<const N: usize>(
+    secrets: &[&str],
+    values: [Option<&str>; N],
+) -> Result<(), SearchError> {
+    if values
+        .into_iter()
+        .flatten()
+        .any(|value| secrets.iter().any(|key| value.contains(key)))
+    {
+        return Err(ErrorKind::InvalidProviderResponse.into());
+    }
+    Ok(())
+}
+
+fn bearer(key: &HeaderValue) -> Result<HeaderValue, SearchError> {
+    let text = key.to_str().map_err(|_| ErrorKind::AuthenticationFailed)?;
+    let mut header = HeaderValue::from_str(&format!("Bearer {text}"))
+        .map_err(|_| ErrorKind::AuthenticationFailed)?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 fn hit(url: &str, title: Option<String>, snippet: Option<String>) -> Result<Hit, SearchError> {

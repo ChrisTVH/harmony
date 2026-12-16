@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use reqwest::header::{AUTHORIZATION, HeaderValue};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -25,10 +26,26 @@ struct Row {
     description: Option<String>,
 }
 
-pub(super) fn search(http: &Http, query: &str, timeout: Duration) -> Result<Vec<Hit>, SearchError> {
-    search_at(http, ENDPOINT, query, timeout)
+pub(super) fn search(
+    http: &Http,
+    key: Option<&HeaderValue>,
+    secrets: &[&str],
+    query: &str,
+    timeout: Duration,
+) -> Result<Vec<Hit>, SearchError> {
+    let authorization = key.map(super::bearer).transpose()?;
+    let body = http.send(timeout, |client| {
+        let request = request(client, ENDPOINT, query);
+        if let Some(header) = authorization {
+            request.header(AUTHORIZATION, header)
+        } else {
+            request
+        }
+    })?;
+    decode_reviewed(&body, secrets)
 }
 
+#[cfg(test)]
 fn search_at(
     http: &Http,
     endpoint: &str,
@@ -46,7 +63,12 @@ fn request(client: &reqwest::Client, endpoint: &str, query: &str) -> reqwest::Re
         .json(&json!({"query": query, "limit": MAX_RESULTS, "sources": ["web"]}))
 }
 
+#[cfg(test)]
 fn decode(body: &[u8]) -> Result<Vec<Hit>, SearchError> {
+    decode_reviewed(body, &[])
+}
+
+fn decode_reviewed(body: &[u8], secrets: &[&str]) -> Result<Vec<Hit>, SearchError> {
     let response: Response =
         serde_json::from_slice(body).map_err(|_| ErrorKind::InvalidProviderResponse)?;
     if !response.success {
@@ -57,7 +79,17 @@ fn decode(body: &[u8]) -> Result<Vec<Hit>, SearchError> {
         .web
         .into_iter()
         .take(MAX_RESULTS)
-        .map(|row| super::hit(&row.url, row.title, row.description))
+        .map(|row| {
+            super::reject_reflections(
+                secrets,
+                [
+                    Some(&row.url),
+                    row.title.as_deref(),
+                    row.description.as_deref(),
+                ],
+            )?;
+            super::hit(&row.url, row.title, row.description)
+        })
         .collect()
 }
 

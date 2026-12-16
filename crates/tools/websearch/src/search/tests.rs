@@ -158,7 +158,7 @@ fn disabled_unavailable_and_invalid_order_do_not_call_a_provider() {
         ),
     ] {
         let mut search = Search::new(Settings::local(mode, order, cost, key), Fixture::default());
-        assert_eq!(search.providers().len(), 2);
+        assert_eq!(search.providers().len(), 6);
         assert_eq!(search.query(params()).err().unwrap().kind, expected);
         assert!(called(&search).is_empty());
     }
@@ -245,4 +245,81 @@ fn reviewed_providers_bound_dispatch_and_fallback() {
         called(&search),
         [ProviderId::Firecrawl, ProviderId::Tinyfish]
     );
+}
+
+#[test]
+fn codex_is_last_only_after_direct_quota_exhaustion_and_exact_review() {
+    let reviewed =
+        || Some(json!({"query":"rust","reviewed_providers":["firecrawl","tinyfish","codex"]}));
+    let fixture = |results| {
+        let mut search = search_fixture("auto", Some("codex,firecrawl,tinyfish"), results);
+        search.settings.fixture_allow_codex();
+        search
+    };
+    let mut search = fixture(vec![
+        Err(ErrorKind::QuotaExhausted.into()),
+        Err(ErrorKind::QuotaExhausted.into()),
+        Ok(vec![]),
+    ]);
+    assert_eq!(
+        search.query(reviewed()).unwrap().provider,
+        ProviderId::Codex
+    );
+    assert_eq!(
+        called(&search),
+        [
+            ProviderId::Firecrawl,
+            ProviderId::Tinyfish,
+            ProviderId::Codex
+        ]
+    );
+    for kind in [
+        ErrorKind::RateLimited,
+        ErrorKind::AuthenticationFailed,
+        ErrorKind::Timeout,
+    ] {
+        let mut search = fixture(vec![
+            Err(kind.into()),
+            Err(ErrorKind::QuotaExhausted.into()),
+        ]);
+        assert!(search.query(reviewed()).is_err());
+        assert!(!called(&search).contains(&ProviderId::Codex));
+    }
+    let mut direct_empty = fixture(vec![Ok(vec![])]);
+    assert_eq!(
+        direct_empty.query(reviewed()).unwrap().provider,
+        ProviderId::Firecrawl
+    );
+    let mut unreviewed = fixture(vec![
+        Err(ErrorKind::QuotaExhausted.into()),
+        Err(ErrorKind::QuotaExhausted.into()),
+    ]);
+    assert!(unreviewed.query(params()).is_err());
+    assert!(!called(&unreviewed).contains(&ProviderId::Codex));
+    let mut partial = fixture(vec![Err(ErrorKind::QuotaExhausted.into())]);
+    assert_eq!(
+        partial
+            .query(Some(
+                json!({"query":"rust","reviewed_providers":["firecrawl","codex"]})
+            ))
+            .err()
+            .unwrap()
+            .kind,
+        ErrorKind::ProvidersExhausted
+    );
+    assert_eq!(called(&partial), [ProviderId::Firecrawl]);
+
+    let mut unavailable = search_fixture("auto", Some("exa,codex"), vec![]);
+    unavailable.settings.fixture_allow_codex();
+    assert_eq!(unavailable.settings.state(ProviderId::Codex), "disabled");
+    assert!(unavailable.query(reviewed()).is_err());
+    assert!(called(&unavailable).is_empty());
+
+    let mut only_codex = fixture(vec![]);
+    assert!(
+        only_codex
+            .query(Some(json!({"query":"rust","reviewed_providers":["codex"]})))
+            .is_err()
+    );
+    assert!(called(&only_codex).is_empty());
 }

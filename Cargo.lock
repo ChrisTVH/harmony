@@ -601,7 +601,9 @@ name = "harmony-websearch"
 version = "0.0.0"
 dependencies = [
  "harmony-core",
+ "harmony-storage",
  "httpdate",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

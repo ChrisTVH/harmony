@@ -265,3 +265,104 @@ fn private_operator_modes_are_not_tool_operations() {
         assert_eq!(response["error"]["code"], "unknown_operation");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn websearch_uses_separate_operator_keys_without_exposing_them_to_tools() {
+    use std::{fs, time::SystemTime};
+
+    let home = std::env::temp_dir().join(format!(
+        "harmony-cli-web-keys-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&home).unwrap();
+    let initialized = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .env_clear()
+        .env("HOME", &home)
+        .arg("--operator-init-websearch-keys")
+        .output()
+        .unwrap();
+    assert!(initialized.status.success());
+    assert!(initialized.stdout.is_empty());
+    let key_file = home.join(".pi/harmony/websearch-keys.toml");
+    fs::write(
+        &key_file,
+        concat!(
+            "exa = \"fixture-exa-private\"\n",
+            "parallel = \"fixture-parallel-private\"\n",
+            "tavily = \"fixture-tavily-private\"\n",
+            "tinyfish = \"fixture-tinyfish-private\"\n",
+            "firecrawl = \"fixture-firecrawl-private\"\n",
+        ),
+    )
+    .unwrap();
+    let run = |home: &std::path::Path, mode: &str, cost: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .env_clear()
+            .env("HOME", home)
+            .env("HARMONY_WEBSEARCH_MODE", mode)
+            .env(
+                "HARMONY_WEBSEARCH_ORDER",
+                "exa,parallel,tavily,firecrawl,tinyfish",
+            )
+            .env("HARMONY_WEBSEARCH_ALLOW_TINYFISH_COST", cost)
+            .env(
+                "HARMONY_TINYFISH_API_KEY",
+                "old-environment-private-fixture",
+            )
+            .env("HARMONY_TERMINAL_ROOT", home)
+            .env("HARMONY_TERMINAL_TRUSTED", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(concat!(
+            "{\"id\":\"list\",\"version\":1,\"operation\":\"websearch.providers\"}\n",
+            "{\"id\":\"terminal\",\"version\":1,\"operation\":\"terminal.status\",\"params\":{}}\n",
+        ).as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert!(out.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("-private"));
+        responses(&out.stdout)
+    };
+    let found = run(&home, "auto", "0");
+    let providers = found[0]["result"]["providers"].as_array().unwrap();
+    assert_eq!(
+        providers
+            .iter()
+            .filter(|entry| entry["state"] == "available")
+            .count(),
+        4
+    );
+    assert_eq!(
+        providers
+            .iter()
+            .find(|entry| entry["id"] == "tinyfish")
+            .unwrap()["state"],
+        "disabled"
+    );
+    assert_eq!(found[1]["error"]["code"], "terminal_requires_isolation");
+
+    let allowed = run(&home, "auto", "1");
+    assert!(
+        allowed[0]["result"]["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["id"] != "codex")
+            .all(|entry| entry["state"] == "available")
+    );
+    fs::remove_file(key_file).unwrap();
+    let without = run(&home, "tinyfish", "1");
+    assert_eq!(
+        without[0]["result"]["providers"][1]["state"],
+        "not_configured"
+    );
+    fs::remove_dir_all(home).unwrap();
+}

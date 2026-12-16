@@ -12,4 +12,8 @@ serde_json.workspace = true
 httpdate = "1"
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json"] }
 time = { version = "0.3.55", default-features = false, features = ["formatting", "parsing"] }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "time", "process", "io-util"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+harmony-storage = { path = "../../storage", default-features = false, features = ["preferences"] }
+libc = "0.2"

@@ -24,7 +24,7 @@ Send one approved query with the configured provider selection.
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `query` | string | yes | — | Search text trimmed to 1–2,000 UTF-8 bytes. |
-| `provider` | string | no | launch selection | Explicit `firecrawl` or `tinyfish`; must be available and disables fallback. Pi does not expose this parameter. |
+| `provider` | string | no | launch selection | Explicit `exa`, `firecrawl`, `parallel`, `tavily` or `tinyfish`; must be available and disables fallback. Pi does not expose this parameter. |
 | `reviewed_providers` | array of provider IDs | no | no additional restriction | Non-empty allowlist of distinct IDs. No provider outside this list receives the query. |
 
 ```jsonl
@@ -39,3 +39,42 @@ dates are omitted. The backend allows 12 seconds total, up to five seconds
 per attempt, and 256 KiB per HTTP body. Rate-limit errors can include
 `error.data.retry_after_seconds`. No response body or provider key is
 included in provider errors.
+
+## Credentials and adapters
+
+Storage reads an owner-only, single-link regular TOML file beneath the
+operator's Harmony directory. It rejects symlinks, unsafe permissions,
+unknown keys, invalid values and oversized input without echoing parse
+details. The empty initializer is operator-only and never overwrites a
+file. The wire protocol has no credential read, write, or endpoint
+override. HTTP uses only fixed origins and sensitive headers; responses
+that reflect configured literal keys are rejected.
+
+Adapter contracts: [Exa Search](https://exa.ai/docs/reference/search),
+[Firecrawl Search](https://docs.firecrawl.dev/api-reference/endpoint/search),
+[Parallel Search v1](https://docs.parallel.ai/search/search-quickstart),
+and [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search).
+
+## Codex subscription fallback
+
+The optional `codex` provider is not a REST key provider. The backend
+queries `account/read` on the local
+[Codex app server](https://learn.chatgpt.com/docs/app-server#auth-endpoints);
+only supported subscribed ChatGPT plans are admitted. It does not read
+`auth.json`, consume API-key environment variables, or use unpublished HTTP
+routes. It then launches an ephemeral noninteractive Luna turn in a
+private temporary directory with read-only sandboxing, no local command
+tools and a bounded output schema. Failure or missing web-search events
+is not treated as a successful search. Only normalized result links,
+titles and snippets are returned as untrusted web evidence.
+
+The plan must include a reviewed Codex destination. In auto mode the
+plan must also cover every eligible direct provider, all of which must
+report quota exhaustion before Codex is tried. A partial provider review
+still allows direct search. Codex is unavailable if its credential
+directory resolves inside the project, is not operator-owned, or has
+global agent instructions that could be included despite the project
+instruction budget. A model cannot explicitly select Codex to bypass
+the automatic order.
+Direct attempts keep their existing aggregate budget; Codex has up to 45
+seconds including its account check.

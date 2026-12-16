@@ -11,6 +11,7 @@ pub enum ErrorKind {
     RateLimited,
     QuotaExhausted,
     AuthenticationFailed,
+    CodexSubscriptionRequired,
     Timeout,
     TransportError,
     InvalidProviderResponse,
@@ -42,6 +43,10 @@ impl ErrorKind {
             Self::AuthenticationFailed => (
                 "authentication_failed",
                 "The search provider rejected authentication.",
+            ),
+            Self::CodexSubscriptionRequired => (
+                "codex_subscription_required",
+                "Sign in to local Codex using a supported paid ChatGPT plan. API-key and free accounts are not used.",
             ),
             Self::Timeout => ("timeout", "Web search exceeded its time budget."),
             Self::TransportError => ("transport_error", "The search provider request failed."),

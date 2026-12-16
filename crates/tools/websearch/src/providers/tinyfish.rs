@@ -97,7 +97,7 @@ fn decode(body: &[u8], key: &str) -> Result<Vec<Hit>, SearchError> {
         .collect()
 }
 
-fn date(value: &str) -> Option<String> {
+pub(super) fn date(value: &str) -> Option<String> {
     if value.len() == 10 {
         static DATE_FORMAT: OnceLock<Vec<BorrowedFormatItem<'static>>> = OnceLock::new();
         let format = DATE_FORMAT.get_or_init(|| {

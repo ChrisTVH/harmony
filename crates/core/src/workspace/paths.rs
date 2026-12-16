@@ -28,6 +28,7 @@ pub fn sensitive_component(name: &str) -> bool {
             | "secrets.yaml"
             | "secrets.json"
             | "secrets.toml"
+            | "websearch-keys.toml"
             | "id_rsa"
             | "id_ed25519"
             | "id_ecdsa"
@@ -55,6 +56,7 @@ mod tests {
             ".pi/harmony",
             "sample/.Env.local",
             "sftp-config.json",
+            "WEbsearch-keys.TOML",
         ] {
             assert!(sensitive_path(Path::new(path)));
         }

@@ -68,6 +68,8 @@ pub const INPUT: Capability = Capability {
 pub struct Terminal {
     #[cfg(target_os = "linux")]
     inner: Option<supervisor::Supervisor>,
+    #[cfg(target_os = "linux")]
+    trusted: bool,
 }
 
 impl Terminal {
@@ -115,6 +117,7 @@ impl Terminal {
             && root.parent().is_some()
         {
             return Self {
+                trusted: selection.is_none(),
                 inner: supervisor::Supervisor::new(root, selection).ok(),
             };
         }
@@ -160,6 +163,12 @@ impl Terminal {
     fn invoke(&self, operation: &str, params: Option<Value>) -> Result<Value, Error> {
         #[cfg(target_os = "linux")]
         if let Some(inner) = &self.inner {
+            if self.trusted && operation != STOP.operation && operator_credentials_present() {
+                return Err(Error::new(
+                    "terminal_requires_isolation",
+                    "The private WebSearch key file requires isolated Terminal. Trusted commands have normal access to the operator's files.",
+                ));
+            }
             return inner.invoke(operation, params);
         }
         let _ = (operation, params);
@@ -168,4 +177,15 @@ impl Terminal {
             "Terminal requires a valid isolated or trusted Linux workspace configuration.",
         ))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn operator_credentials_present() -> bool {
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    !matches!(
+        std::fs::symlink_metadata(PathBuf::from(home).join(".pi/harmony/websearch-keys.toml")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
 }

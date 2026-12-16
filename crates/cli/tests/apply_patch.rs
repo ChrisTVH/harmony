@@ -128,7 +128,7 @@ fn announces_write_but_requires_operator_root_and_keeps_existing_operations() {
     assert_eq!(result[2]["result"]["ready"], true);
     assert_eq!(
         result[3]["result"]["providers"].as_array().unwrap().len(),
-        2
+        6
     );
     assert_eq!(result[4]["error"]["code"], "search_disabled");
 }

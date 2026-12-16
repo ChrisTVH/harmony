@@ -27,10 +27,11 @@ export async function prepareFetch(url: string, id: string, cwd: string, signal?
 	return { kind: "fetch", url: parseFetchPreview(result, url) };
 }
 
-export async function prepareSearch(query: string, id: string, cwd: string, signal?: AbortSignal): Promise<SearchPlan> {
+export async function prepareSearch(query: string, id: string, cwd: string, signal?: AbortSignal, allowCodex = false,
+	invoke: typeof request = request): Promise<SearchPlan> {
 	const exact = exactSearchQuery(query);
-	const state = parseProviders(await request("websearch.providers", cwd, signal));
-	const providers = state.providers.filter(p => p.state === "available").map(p => p.id);
+	const state = parseProviders(await invoke("websearch.providers", cwd, signal));
+	const providers = state.providers.filter(p => p.state === "available" && (allowCodex || p.id !== "codex")).map(p => p.id);
 	if (!providers.length) {
 		const code = state.providers.some(p => p.state === "not_configured") ? "provider_not_available" : "search_disabled";
 		throw new HarmonyError(id, code, "No Harmony web search provider is available.");

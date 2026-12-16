@@ -55,6 +55,23 @@ pub(super) fn dispatch(
         "--operator-preferences" => preferences::run(args, false),
         #[cfg(target_os = "linux")]
         "--operator-init-preferences" => preferences::run(args, true),
+        #[cfg(target_os = "linux")]
+        "--operator-init-websearch-keys" => {
+            if args.into_iter().next().is_some() {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "WebSearch key setup accepts no arguments.",
+                ))
+            } else {
+                let initialize = || {
+                    let home = std::env::var_os("HOME")?;
+                    harmony_storage::initialize_websearch_keys(std::path::Path::new(&home)).ok()
+                };
+                initialize().ok_or_else(|| {
+                    io::Error::other("Could not initialize the private WebSearch key file.")
+                })
+            }
+        }
         "--operator-goals" => {
             harmony::serve_operator_goals(io::stdin().lock(), io::stdout().lock())
         }

@@ -20,7 +20,8 @@ Other trusted clients ───────────────────�
 | `crates/cli/src/tools/` | Own connection state and review lifetimes; use the same ordered registry for dispatch and capability discovery. |
 | `crates/cli/src/project_scope.rs` | Launcher-selected project scope and delegation attestation, shared by tool dispatch and operator goals. |
 | `crates/core/` | Wire types, structured errors, common workspace restrictions, ordered permission decisions, and trusted launch policy. |
-| `crates/storage/src/preferences/` | Operator TOML schema, private file access, diagnostics, and the tracked first-run template. Independent of SQLite. |
+| `crates/storage/src/preferences/` | Operator TOML schema, private file access, and diagnostics. Independent of SQLite. |
+| `crates/storage/src/templates/` | Bundled TOML templates for first-run preferences and manual WebSearch key setup. Never contains operator values. |
 | `crates/storage/src/memory/` and `knowledge/` | Separate private SQLite stores for operator Memory and project Knowledge. Share connection and record primitives in `engine/`, independently of TOML. |
 | `crates/tools/memory/` | Closed catalogue of operator-stated preferences, atomic revision-checked capture, bounded current-state documents, and a transactional index read without topic bodies. Not a workspace JSONL operation. |
 | `crates/generic/` | Reusable infrastructure without policy: bounded I/O, encoding, Linux descriptor reopening, and short-lived subprocess capture. |

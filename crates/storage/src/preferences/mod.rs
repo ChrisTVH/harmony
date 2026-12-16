@@ -1,6 +1,6 @@
 //! Operator-owned TOML preferences, independent of SQLite.
 mod diagnostic;
-mod file;
+pub(crate) mod file;
 mod schema;
 
 use std::path::Path;
