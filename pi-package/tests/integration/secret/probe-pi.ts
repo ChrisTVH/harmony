@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerInteraction } from "../../../extensions/interaction.ts";
+import { registerInteraction } from "../../../extensions/host/interaction.ts";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
-import { registerSecret } from "../../../extensions/secret.ts";
+import { registerSecret } from "../../../extensions/tools/secret.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerInteraction(pi);

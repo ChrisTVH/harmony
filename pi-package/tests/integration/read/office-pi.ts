@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import read from "../../../extensions/read.ts";
+import read from "../../../extensions/tools/read.ts";
 import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
 import { captureTool, fixtureModel, registeredTool, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
 import { officeFixtures } from "../../fixtures/read/office.ts";

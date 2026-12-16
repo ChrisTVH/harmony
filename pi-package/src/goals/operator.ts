@@ -1,3 +1,4 @@
+import { inputText, notifyOperator, selectOption } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewChoice } from "../interaction/review.ts";
 import { HarmonyError, requestLocalGoal } from "../transport/request.ts";
@@ -101,7 +102,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 			}
 			return requestLocalGoal("goal", { scope, input }, ctx.cwd, signal, mutate);
 		};
-		const notify = (message: string): void => { if (current()) ctx.ui.notify(message, "info"); };
+		const notify = (message: string): void => { if (current()) notifyOperator(ctx.ui, message, "info"); };
 		switch (command) {
 			case "detach":
 				attached = undefined;
@@ -118,11 +119,11 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 				// Prompt through the operator UI, not the model-facing prompt or history.
 				await invoke({ command: "list" });
 				check();
-				const objective = await ctx.ui.input("Goal objective (non-secret, one line)", undefined, { signal });
+				const objective = await inputText(ctx.ui, "Goal objective (non-secret, one line)", undefined, { signal });
 				if (!objective?.trim() || !current()) return;
 				const criteria: string[] = [];
 				for (let i = 1; i <= 8; i++) {
-					const value = await ctx.ui.input(`Criterion ${i}${i === 1 ? " (required)" : " (empty to finish)"}`, undefined, { signal });
+					const value = await inputText(ctx.ui, `Criterion ${i}${i === 1 ? " (required)" : " (empty to finish)"}`, undefined, { signal });
 					if (value === undefined || !current()) return;
 					if (!value.trim()) break;
 					criteria.push(value);
@@ -173,10 +174,10 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 				if (command === "evidence") {
 					if (goal.state !== "open") { notify("Resume the goal before recording evidence."); return; }
 					const labels = goal.criteria.map((row, i) => `${i + 1}. ${row.text}`);
-					const choice = await ctx.ui.select("Add an evidence reference for:", ["Cancel", ...labels], { signal });
+					const choice = await selectOption(ctx.ui, "Add an evidence reference for:", ["Cancel", ...labels], { signal });
 					const criterion = labels.indexOf(choice ?? "") + 1;
 					if (criterion === 0 || !current()) return;
-					const reference = await ctx.ui.input("Short reference (e.g. commit abc123: tests passed)", undefined, { signal });
+					const reference = await inputText(ctx.ui, "Short reference (e.g. commit abc123: tests passed)", undefined, { signal });
 					if (!reference?.trim() || !current()) return;
 					change = { kind: "evidence", criterion, reference };
 				} else if (command === "complete" || command === "abandon") {
@@ -211,7 +212,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 		}),
 		async run(ctx, id) {
 			if (pending || !ctx.isIdle()) {
-				ctx.ui.notify("Finish the current interaction before managing a goal.", "warning");
+				notifyOperator(ctx.ui, "Finish the current interaction before managing a goal.", "warning");
 				return;
 			}
 			const controller = new AbortController();
@@ -219,7 +220,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 			const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
 			try { await run(command, goalId(id), ctx, signal); }
 			catch (error) {
-				if (!signal.aborted) ctx.ui.notify(error instanceof HarmonyError ? error.message :
+				if (!signal.aborted) notifyOperator(ctx.ui, error instanceof HarmonyError ? error.message :
 					"Could not verify the local goal operation. Inspect the goal before retrying any change.", "warning");
 			} finally {
 				controller.abort();

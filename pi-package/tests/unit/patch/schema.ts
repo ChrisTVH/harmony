@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { previewPatchCall } from "../../../src/patch/call-preview.ts";
+import { previewPatchCall } from "../../../src/tui/renderers/patch-call.ts";
 import { parsePartialApply, parsePatchApplied, parsePatchPreview, parsePatchSyntax, syntaxErrorLine } from "../../../src/patch/schema.ts";
 
 test("patch reports bind the workspace and the same changes and diff the operator saw", () => {

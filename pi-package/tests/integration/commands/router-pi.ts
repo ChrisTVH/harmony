@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import harmony from "../../../index.ts";
-import { harmonyAutocomplete } from "../../../src/commands/editor.ts";
+import { harmonyAutocomplete } from "../../../src/tui/editor/autocomplete.ts";
 
 export default function (pi: ExtensionAPI): void {
 	const names: string[] = [];

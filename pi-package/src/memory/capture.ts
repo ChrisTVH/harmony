@@ -1,3 +1,4 @@
+import { notifyOperator } from "../tui/host/operator.ts";
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewChoice } from "../interaction/review.ts";
@@ -167,9 +168,9 @@ export function registerMemoryCapture(
 export async function reviewCapture(ctx: ExtensionContext, client: MemoryClient,
 	extraction: Extraction, current: () => boolean, source: "conversation" | "draft"): Promise<void> {
 	if (!current()) return;
-	if (extraction.sensitiveNotice) ctx.ui.notify(extraction.sensitiveNotice === "es" ?
+	if (extraction.sensitiveNotice) notifyOperator(ctx.ui, extraction.sensitiveNotice === "es" ?
 		"Los datos sensibles no se guardan en Memory." : "Sensitive details are not saved in Memory.", "info");
-	else if (extraction.omitted) ctx.ui.notify("Memory saves only supported, unambiguous preferences, not sensitive details or requests to hide risks.", "info");
+	else if (extraction.omitted) notifyOperator(ctx.ui, "Memory saves only supported, unambiguous preferences, not sensitive details or requests to hide risks.", "info");
 	const proposed: ReviewedPreference[] = [];
 	const lines: string[] = [];
 	for (const preference of extraction.preferences) {
@@ -182,7 +183,7 @@ export async function reviewCapture(ctx: ExtensionContext, client: MemoryClient,
 	}
 	if (!current()) return;
 	if (!proposed.length) {
-		if (source === "draft" && !extraction.sensitiveNotice) ctx.ui.notify("No new supported preferences in this draft.", "info");
+		if (source === "draft" && !extraction.sensitiveNotice) notifyOperator(ctx.ui, "No new supported preferences in this draft.", "info");
 		return;
 	}
 	const local = source === "draft";
@@ -192,5 +193,5 @@ export async function reviewCapture(ctx: ExtensionContext, client: MemoryClient,
 		local ? "Save my stated preferences" : "Save stated preferences", ctx.signal);
 	if (accepted !== "once" || !current()) return;
 	const saved = await client.capture(proposed, ctx.signal, source);
-	if (current()) ctx.ui.notify(`Memory saved ${saved} stated ${saved === 1 ? "preference" : "preferences"}.`, "info");
+	if (current()) notifyOperator(ctx.ui, `Memory saved ${saved} stated ${saved === 1 ? "preference" : "preferences"}.`, "info");
 }

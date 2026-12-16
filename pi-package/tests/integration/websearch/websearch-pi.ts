@@ -3,8 +3,8 @@ import { checked, captureTool, type FixtureTool, registeredTool, toolContext } f
 // Run only as an explicit test extension in a clean base Pi RPC session.
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import websearch from "../../../extensions/websearch.ts";
-import status from "../../../extensions/status.ts";
+import websearch from "../../../extensions/tools/web/websearch.ts";
+import status from "../../../extensions/tools/status.ts";
 import { HarmonyError } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {

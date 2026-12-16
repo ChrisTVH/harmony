@@ -15,7 +15,6 @@ export const StepSchema = Type.Object({
 }, { additionalProperties: false });
 export const StepsSchema = Type.Array(StepSchema, { maxItems: MAX_STEPS });
 const SavedPlan = Type.Object({ steps: StepsSchema }, { additionalProperties: false });
-type Status = Static<typeof StatusSchema>;
 export type Step = Static<typeof StepSchema>;
 export interface Plan { revision: string | null; steps: Step[] }
 
@@ -56,19 +55,4 @@ export function sameSteps(first: readonly Step[], second: readonly Step[]): bool
 		const other = second[i];
 		return other !== undefined && step.id === other.id && step.text === other.text && step.status === other.status;
 	});
-}
-
-const symbols: Record<Status, string> = { pending: "○", in_progress: "▸", completed: "✓", blocked: "!" };
-
-export function planLine(step: Step): string {
-	return `${symbols[step.status]} [${step.id}] ${step.text}`;
-}
-
-export function widgetLines(steps: readonly Step[]): string[] | undefined {
-	if (!steps.length) return undefined;
-	const open = steps.filter(step => step.status !== "completed");
-	const visible = open.slice(0, 4);
-	const lines = [`Plan · ${steps.length - open.length}/${steps.length} completed`, ...visible.map(planLine)];
-	if (open.length > visible.length) lines.push(`+${open.length - visible.length} more · /harmony plan show`);
-	return lines;
 }

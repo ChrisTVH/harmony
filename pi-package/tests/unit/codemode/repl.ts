@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { verifyJournalAsync } from "../../../src/agents/session-journal.ts";
+import { verifyJournalAsync } from "../../../src/agents/primary/session-journal.ts";
 import { publishReplCheckpoint } from "../../../src/codemode/checkpoints/checkpoint.ts";
 import { applyReplWrites, openReplCell } from "../../../src/codemode/repl/repl.ts";
 import { executeScript } from "../../../src/codemode/runtime.ts";

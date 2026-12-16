@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import goals from "../../../extensions/goals.ts";
+import goals from "../../../extensions/tools/goals.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
 	let complete: Parameters<ExtensionAPI["registerCommand"]>[1]["getArgumentCompletions"];

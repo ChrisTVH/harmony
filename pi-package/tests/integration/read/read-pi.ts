@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionToolContext, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
-import read from "../../../extensions/read.ts";
+import read from "../../../extensions/tools/read.ts";
 import { projectReadDelivery } from "../../../src/read/delivery.ts";
 import { testDocx } from "../../fixtures/read/docx.ts";
 import { testPdf } from "../../fixtures/read/pdf.ts";

@@ -1,7 +1,7 @@
 import { registeredTool, captureTool, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import patch from "../../../extensions/patch.ts";
+import patch from "../../../extensions/tools/patch.ts";
 import { HarmonyError } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {

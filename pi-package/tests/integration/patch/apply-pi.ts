@@ -6,9 +6,9 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import patch from "../../../extensions/patch.ts";
-import status from "../../../extensions/status.ts";
-import websearch from "../../../extensions/websearch.ts";
+import patch from "../../../extensions/tools/patch.ts";
+import status from "../../../extensions/tools/status.ts";
+import websearch from "../../../extensions/tools/web/websearch.ts";
 import { registerApplyPatch } from "../../../src/patch/apply.ts";
 import { HarmonyError, MutationOutcomeUnknown, request } from "../../../src/transport/request.ts";
 

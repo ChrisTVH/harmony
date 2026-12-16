@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseAgentDefinition, requireSecondary } from "../../../src/agents/definition.ts";
-import { secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/secondary/config.ts";
-import { SecondaryJob } from "../../../src/secondary/job.ts";
-import { parseReply, type ToolCall } from "../../../src/secondary/provider.ts";
+import { parseAgentDefinition, requireSecondary } from "../../../src/agents/definitions/definition.ts";
+import { secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/agents/delegation/config.ts";
+import { SecondaryJob } from "../../../src/agents/delegation/job.ts";
+import { parseReply, type ToolCall } from "../../../src/agents/delegation/provider.ts";
 
 const definition = requireSecondary(parseAgentDefinition("reader", "---\nrole: secondary\nname: Reviewer\ndescription: Review approved evidence.\n---\nReview evidence."));
 const endpoint = secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "http://127.0.0.1:1234/v1/chat/completions", HARMONY_SECONDARY_MODEL: "fixture" });

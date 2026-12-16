@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
-import { ApiTarget } from "./api-target.ts";
-import { ApiBatch } from "./api-batch-schema.ts";
+import { ApiTarget } from "./http/api-target.ts";
+import { ApiBatch } from "./http/api-batch-schema.ts";
 
 export const SECRET_TOOL = "harmony_secret";
 export const SECRET_SOLITARY_CALL_REQUIRED =

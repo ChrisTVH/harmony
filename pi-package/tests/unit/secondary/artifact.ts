@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { evidenceRevision, reviewRevision, sealCandidate } from "../../../src/secondary/artifact.ts";
-import { secondarySelection, selectSecondary } from "../../../src/secondary/config.ts";
+import { evidenceRevision, reviewRevision, sealCandidate } from "../../../src/agents/delegation/artifact.ts";
+import { secondarySelection, selectSecondary } from "../../../src/agents/delegation/config.ts";
 
 const patch = "*** Begin Patch\n*** Update File: source.txt\n*** Move to: output/dest.txt\n*** End Patch";
 const syntax = { operations: [{ kind: "move", path: "source.txt", to: "output/dest.txt", hunks: 0, line: 2 }] };

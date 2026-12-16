@@ -4,9 +4,9 @@ import { StepsSchema } from "../../../src/plan/state.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerPlan } from "../../../extensions/plan.ts";
-import provenance from "../../../extensions/web-provenance.ts";
-import { SUMMARY_CONTEXT_NOTE } from "../../../src/web/provenance.ts";
+import { registerPlan } from "../../../extensions/tools/plan.ts";
+import provenance from "../../../extensions/tools/web/web-provenance.ts";
+import { SUMMARY_CONTEXT_NOTE } from "../../../src/web/shared/provenance.ts";
 
 const Payload = Type.Object({
 	model: Type.String(), messages: Type.Array(Type.Object({ role: Type.String(), content: Type.Optional(Type.Unknown()) })),

@@ -1,0 +1,23 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerHarmonyCommands, type CommandRoute } from "../../src/commands/router.ts";
+import { registerTerminalHistory, terminalDelivery } from "../../src/terminal/delivery.ts";
+import { registerTerminalNotices } from "../../src/terminal/jobs.ts";
+import { createTerminalRuntime } from "../../src/terminal/runtime.ts";
+
+export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
+	registerTerminalHistory(pi);
+	const terminal = createTerminalRuntime(pi);
+	if (!terminal) return [];
+	registerTerminalNotices(pi);
+	pi.on("session_shutdown", (_event, ctx) => terminal.retire(ctx, true));
+	pi.on("session_tree", (_event, ctx) => terminal.retire(ctx, false));
+	pi.on("model_select", terminal.onModelSelect);
+	pi.on("agent_end", (_event, ctx) => terminalDelivery.clear(ctx));
+	pi.registerTool(terminal.exec);
+	pi.registerTool(terminal.input);
+	return terminal.routes;
+}
+
+export default function (pi: ExtensionAPI): void {
+	registerHarmonyCommands(pi, registerTerminal(pi));
+}

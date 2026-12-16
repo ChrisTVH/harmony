@@ -5,8 +5,8 @@ import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
-import installRead from "../../../extensions/read.ts";
-import { registerQuestion } from "../../../extensions/question.ts";
+import installRead from "../../../extensions/tools/read.ts";
+import { registerQuestion } from "../../../extensions/tools/question.ts";
 
 export default function (pi: ExtensionAPI): void {
 	const tools = new Map<string, FixtureTool>();

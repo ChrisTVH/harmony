@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { checked, captureTool, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerWebfetch } from "../../../extensions/webfetch.ts";
+import { registerWebfetch } from "../../../extensions/tools/web/webfetch.ts";
 import { request } from "../../../src/transport/request.ts";
 
 export default function (pi: ExtensionAPI) {

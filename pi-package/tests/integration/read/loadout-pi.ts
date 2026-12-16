@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { checked } from "../../fixtures/pi.ts";
 import { createServer } from "node:http";
 import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
-import read from "../../../extensions/read.ts";
+import read from "../../../extensions/tools/read.ts";
 
 /** RPC fixture: capture what is sent over HTTP, not the configured tool list. */
 const Payload = Type.Object({

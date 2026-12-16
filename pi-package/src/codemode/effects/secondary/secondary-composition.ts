@@ -1,6 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { AgentId } from "../../../agents/definition.ts";
+import { AgentId } from "../../../agents/definitions/definition.ts";
 import { quotedField } from "../../../interaction/quote.ts";
 import type { PreparedSecondaryStep } from "./secondary-step.ts";
 

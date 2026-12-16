@@ -1,3 +1,4 @@
+import { notifyOperator, selectOption } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -61,7 +62,7 @@ export class TerminalJobs {
 	private timer?: ReturnType<typeof setTimeout>;
 	private polling = false;
 
-	constructor(private readonly client: TerminalClient, private readonly pi: ExtensionAPI,
+	constructor(private readonly client: TerminalClient, private readonly pi: Pick<ExtensionAPI, "appendEntry">,
 		private readonly nextLabel: () => number, private readonly canPublish: () => boolean,
 		private readonly hasCurrentPolicy: () => boolean, private readonly revoke: () => Promise<void>) {}
 
@@ -109,22 +110,22 @@ export class TerminalJobs {
 		if (!ctx.hasUI || !await this.checkPolicy(ctx)) return;
 		const available = this.available();
 		if (this.client.isClosed || available.length === 0) {
-			ctx.ui.notify("No active Harmony terminal jobs in this session.", "info");
+			notifyOperator(ctx.ui, "No active Harmony terminal jobs in this session.", "info");
 			return;
 		}
 		const label = (job: Job): string => `#${job.label}`;
-		const selected = requested ? "#" + requested : await ctx.ui.select(
+		const selected = requested ? "#" + requested : await selectOption(ctx.ui,
 			"Stop a Harmony terminal job", ["Keep running", ...available.map(([, job]) => label(job))],
 		);
 		if (!selected || selected === "Keep running" || !await this.checkPolicy(ctx)) return;
 		const found = available.find(([, job]) => label(job) === selected);
 		if (!found) {
-			ctx.ui.notify("No active Harmony terminal job matches that number.", "warning");
+			notifyOperator(ctx.ui, "No active Harmony terminal job matches that number.", "warning");
 			return;
 		}
 		const [id, job] = found;
 		if (this.pending.get(id) !== job || !job.authorized() || this.lifetime.signal.aborted) {
-			ctx.ui.notify("That Harmony terminal job is no longer active here.", "info");
+			notifyOperator(ctx.ui, "That Harmony terminal job is no longer active here.", "info");
 			return;
 		}
 		try {
@@ -135,7 +136,7 @@ export class TerminalJobs {
 			), id);
 			if (!await this.checkPolicy(ctx) || !job.authorized() || this.lifetime.signal.aborted) return;
 			if (job.state.kind === "unobserved") this.pending.delete(id);
-			ctx.ui.notify(result.state === "stopping" ?
+			notifyOperator(ctx.ui, result.state === "stopping" ?
 				`Stop requested for Harmony Terminal ${selected}.` :
 				`Harmony Terminal ${selected} is no longer running.`, "info");
 		} catch (error) {
@@ -143,13 +144,13 @@ export class TerminalJobs {
 			const code = error instanceof HarmonyError ? error.code : undefined;
 			if (code === "terminal_session_not_found") {
 				this.pending.delete(id);
-				ctx.ui.notify("That Harmony terminal job has expired.", "info");
+				notifyOperator(ctx.ui, "That Harmony terminal job has expired.", "info");
 			} else if (code === "permission_denied") {
-				ctx.ui.notify("The local policy does not permit stopping this job.", "warning");
+				notifyOperator(ctx.ui, "The local policy does not permit stopping this job.", "warning");
 			} else if (code === "permission_required") {
-				ctx.ui.notify("The local policy requires approval, but this stop command has no approval channel. No stop was sent to the job.", "warning");
+				notifyOperator(ctx.ui, "The local policy requires approval, but this stop command has no approval channel. No stop was sent to the job.", "warning");
 			} else {
-				ctx.ui.notify("Harmony could not verify that the job stopped.", "warning");
+				notifyOperator(ctx.ui, "Harmony could not verify that the job stopped.", "warning");
 			}
 		}
 	}
@@ -158,7 +159,7 @@ export class TerminalJobs {
 		if (this.lifetime.signal.aborted) return false;
 		if (this.hasCurrentPolicy()) return true;
 		await this.revoke();
-		ctx?.ui.notify("The terminal policy changed. Harmony closed the previous terminal connection.", "warning");
+		notifyOperator(ctx?.ui, "The terminal policy changed. Harmony closed the previous terminal connection.", "warning");
 		return false;
 	}
 

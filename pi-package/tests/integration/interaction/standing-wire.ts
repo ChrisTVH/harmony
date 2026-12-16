@@ -25,6 +25,13 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 	const cli = piCli;
 	assert.ok(cli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-standing-wire-"));
+	// Keep explicit reviews while enabling only the three grants under test.
+	const settings = join(home, ".pi", "harmony");
+	await mkdir(settings, { recursive: true });
+	await writeFile(join(settings, "preferences.toml"), [
+		"version = 1", "[approvals]", 'mode = "strict"', "[approvals.low_risk]",
+		"remember_text_reads = true", "remember_directory_listings = true", "remember_questions = true",
+	].join("\n"));
 	const root = join(home, "workspace");
 	await mkdir(root);
 	await mkdir(join(root, "pages"));
@@ -93,7 +100,7 @@ test.skipIf(!piCli)("Pi remembers exact reviewed scopes across launches and revo
 			cwd: root, stdio: ["pipe", "pipe", "inherit"], env: {
 				HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
 				HARMONY_BIN: harmonyBin, HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${port}`,
-				HARMONY_FIXTURE_QUESTIONS: "1", HARMONY_ORCHESTRATION_ENABLED: "1",
+				HARMONY_FIXTURE_QUESTIONS: "1", HARMONY_FIXTURE_STANDING_PREFERENCES: "1", HARMONY_ORCHESTRATION_ENABLED: "1",
 				HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "primary", profiles: { primary: rules },
 					...(deny ? { hard_deny: [{ action: "*", resource: "*", effect: "deny" }] } : {}),
 					...(noSave ? { no_save: ["question", "read", "discover"].map(

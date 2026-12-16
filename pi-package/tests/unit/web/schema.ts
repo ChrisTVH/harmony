@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { parseProviders, parseSearchResult } from "../../../src/web/schema.ts";
-import { parseFetched, parseFetchPage, parseFetchPreview } from "../../../src/webfetch/schema.ts";
+import { parseProviders, parseSearchResult } from "../../../src/web/search/schema.ts";
+import { parseFetched, parseFetchPage, parseFetchPreview } from "../../../src/web/fetch/schema.ts";
 
 test("search results use only providers included in the review and validated links", () => {
 	const providers = { providers: [{ id: "fixture", name: "Fixture", state: "available" }] };

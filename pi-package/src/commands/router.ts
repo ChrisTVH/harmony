@@ -1,5 +1,6 @@
+import { addAutocomplete, notifyOperator } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { harmonyAutocomplete } from "./editor.ts";
+import { harmonyAutocomplete } from "../tui/editor/autocomplete.ts";
 
 export interface CommandChoice {
 	value: string;
@@ -83,14 +84,14 @@ export async function completeCommands(routes: readonly CommandRoute[], input: s
 export function registerHarmonyCommands(pi: ExtensionAPI, routes: readonly CommandRoute[]): void {
 	if (routes.length === 0) return;
 	pi.on("session_start", (_event, ctx) => {
-		if (ctx.hasUI) ctx.ui.addAutocompleteProvider(harmonyAutocomplete);
+		if (ctx.hasUI) addAutocomplete(ctx.ui, harmonyAutocomplete);
 	});
 	pi.on("input", ({ text, source }, ctx) => {
 		if (source === "extension") return;
 		const replacement = retiredCommand(text);
 		if (!replacement) return;
 		// Removed operator commands must not fall through as model prompts.
-		if (ctx.hasUI) ctx.ui.notify(`This Harmony command moved. Use ${replacement}.`, "warning");
+		if (ctx.hasUI) notifyOperator(ctx.ui, `This Harmony command moved. Use ${replacement}.`, "warning");
 		return { action: "handled" };
 	});
 	pi.registerCommand(NAME, {
@@ -99,7 +100,7 @@ export function registerHarmonyCommands(pi: ExtensionAPI, routes: readonly Comma
 		async handler(input, ctx) {
 			if (!ctx.hasUI) return;
 			if (input.length > MAX_INPUT || /[\r\n]/u.test(input)) {
-				ctx.ui.notify("Use a single Harmony command, up to 256 characters.", "warning");
+				notifyOperator(ctx.ui, "Use a single Harmony command, up to 256 characters.", "warning");
 				return;
 			}
 			const [group, action, argument, ...extra] = words(input);
@@ -107,11 +108,11 @@ export function registerHarmonyCommands(pi: ExtensionAPI, routes: readonly Comma
 			if (!route) {
 				const matchingGroup = routes.filter(candidate => candidate.group === group);
 				const available = matchingGroup.length > 0 ? matchingGroup : routes;
-				ctx.ui.notify(available.map(usage).join("\n"), action === undefined ? "info" : "warning");
+				notifyOperator(ctx.ui, available.map(usage).join("\n"), action === undefined ? "info" : "warning");
 				return;
 			}
 			if (extra.length || (argument === undefined ? route.argument?.required : !route.argument?.valid(argument))) {
-				ctx.ui.notify(`Usage: ${usage(route)}`, "warning");
+				notifyOperator(ctx.ui, `Usage: ${usage(route)}`, "warning");
 				return;
 			}
 			await route.run(ctx, argument);

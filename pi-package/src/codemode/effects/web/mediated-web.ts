@@ -5,7 +5,7 @@ import { Type, type Static } from "typebox";
 import type { ReviewAuthority } from "../../../interaction/review.ts";
 import { automaticReview, checkPolicy } from "../../../permissions/policy.ts";
 import { recipientLabel, restrictedDelivery, type Destination } from "../../../interaction/delivery.ts";
-import { WEB_CONTEXT_NOTE } from "../../../web/provenance.ts";
+import { WEB_CONTEXT_NOTE } from "../../../web/shared/provenance.ts";
 import { withScriptScope } from "../../authority.ts";
 import { CODE_TOOL } from "../../policy.ts";
 import { pinBackend } from "../../native-backend.ts";

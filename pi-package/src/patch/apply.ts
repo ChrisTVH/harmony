@@ -7,10 +7,9 @@ import { permissiveWorkspace } from "../preferences/operator.ts";
 import { reviewPages } from "../interaction/review.ts";
 
 import { parsePatchApplied, parsePatchPreview, type PatchPreview } from "./schema.ts";
-import { previewPatchCall } from "./call-preview.ts";
+import { patchReviewBody, previewPatchCall } from "../tui/renderers/patch-call.ts";
 import { contextFailure, partialOutcome, unknownOutcome } from "./outcomes.ts";
 import { renderDiffs, summarizeChange } from "./presentation.ts";
-import { quotedField } from "../interaction/quote.ts";
 
 async function reviewPatch(send: typeof request, id: string, patchText: string, ctx: ExtensionContext, root: string, signal?: AbortSignal): Promise<PatchPreview> {
 	const result = await send("patch.preview", ctx.cwd, signal, { id, params: { patchText }, timeoutMs: 16_000 });
@@ -18,8 +17,7 @@ async function reviewPatch(send: typeof request, id: string, patchText: string, 
 }
 
 async function approve(review: PatchPreview, ctx: ExtensionContext, mode: "1" | "tmpfs", signal?: AbortSignal, mediated = false): Promise<boolean> {
-	const scope = mode === "tmpfs" ? "Verified boundary: dedicated temporary filesystem.\n" : "";
-	const body = scope + (mediated ? "One foreground Code Mode patch. No other operations are approved.\n" : "") + `Workspace: ${quotedField(review.workspace)}\n${renderDiffs(review.diffs)}`;
+	const body = patchReviewBody(review, mode === "tmpfs", mediated);
 	return reviewPages(ctx, "Patch preview", body, "Apply exactly this plan", signal);
 }
 

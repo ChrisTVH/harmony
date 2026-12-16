@@ -1,10 +1,11 @@
+import { notifyOperator } from "../../../tui/host/operator.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { verifyJournalAsync } from "../../../agents/session-journal.ts";
+import { verifyJournalAsync } from "../../../agents/primary/session-journal.ts";
 import type { CommandRoute } from "../../../commands/router.ts";
 import { physicalDestination } from "../../../interaction/delivery.ts";
 import { publishReplCheckpoint } from "../../checkpoints/checkpoint.ts";
@@ -141,10 +142,10 @@ export function patchStatusCommand(check: (ctx: ExtensionContext) => void): Comm
 		async run(ctx) {
 			try {
 				const records = await recoverPatchStatus(ctx, () => check(ctx));
-				ctx.ui.notify(records.length ? records.map(record => record.id + " " + labels[record.status]).join("\n") :
+				notifyOperator(ctx.ui, records.length ? records.map(record => record.id + " " + labels[record.status]).join("\n") :
 					"No verified Patch status in this branch.", "info");
 			} catch {
-				ctx.ui.notify("Could not verify Patch status for this session, branch and profile.", "warning");
+				notifyOperator(ctx.ui, "Could not verify Patch status for this session, branch and profile.", "warning");
 			}
 		},
 	};

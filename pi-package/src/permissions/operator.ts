@@ -1,3 +1,4 @@
+import { notifyOperator, selectOption } from "../tui/host/operator.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantEntry } from "./schema.ts";
 import { grantStore } from "./store.ts";
@@ -18,7 +19,7 @@ export function useStanding(ctx: ExtensionContext, category: StandingCategory, g
 	if (!ctx.hasUI || !standingEnabled(ctx, category) || !grant || ctx.signal?.aborted) return false;
 	try { return grantStore().has(grant.key); }
 	catch {
-		ctx.ui.notify("Saved Harmony permissions unavailable. A fresh approval is required.", "warning");
+		notifyOperator(ctx.ui, "Saved Harmony permissions unavailable. A fresh approval is required.", "warning");
 		return false;
 	}
 }
@@ -27,9 +28,9 @@ export function saveStanding(ctx: ExtensionContext, category: StandingCategory, 
 	if (!ctx.hasUI || !standingEnabled(ctx, category) || !grant || ctx.signal?.aborted) return;
 	try {
 		grantStore().save(grant.key, grant.label);
-		ctx.ui.notify("Harmony permission saved. Revoke it with /harmony permissions revoke.", "info");
+		notifyOperator(ctx.ui, "Harmony permission saved. Revoke it with /harmony permissions revoke.", "info");
 	} catch {
-		ctx.ui.notify("Harmony could not save that permission. This approval was used once.", "warning");
+		notifyOperator(ctx.ui, "Harmony could not save that permission. This approval was used once.", "warning");
 	}
 }
 
@@ -54,9 +55,9 @@ export function permissionCommands(): CommandRoute[] {
 		async run(ctx) {
 			try {
 				const labels = permissionLabels(grantStore().list());
-				if (!labels.length) ctx.ui.notify("No saved Harmony permissions.", "info");
+				if (!labels.length) notifyOperator(ctx.ui, "No saved Harmony permissions.", "info");
 				else await reviewChoice(ctx, "Saved Harmony permissions", labels.join("\n"), "Done", ctx.signal);
-			} catch { ctx.ui.notify("Saved Harmony permissions could not be listed safely.", "warning"); }
+			} catch { notifyOperator(ctx.ui, "Saved Harmony permissions could not be listed safely.", "warning"); }
 		},
 	}, {
 		group: "permissions", action: "revoke",
@@ -65,17 +66,17 @@ export function permissionCommands(): CommandRoute[] {
 			try {
 				const store = grantStore();
 				const entries = store.list();
-				if (!entries.length) { ctx.ui.notify("No saved Harmony permissions.", "info"); return; }
+				if (!entries.length) { notifyOperator(ctx.ui, "No saved Harmony permissions.", "info"); return; }
 				const labels = permissionLabels(entries);
-				const chosen = await ctx.ui.select("Saved Harmony permissions: select one to review for revocation", ["Close", ...labels]);
+				const chosen = await selectOption(ctx.ui, "Saved Harmony permissions: select one to review for revocation", ["Close", ...labels]);
 				const entry = entries[labels.indexOf(chosen ?? "")];
 				if (!entry) return;
 				const decision = await reviewChoice(ctx, "Revoke this saved Harmony permission?", entry.label, "Revoke");
 				if (decision === "once" && !ctx.signal?.aborted) {
 					const removed = store.revoke(entry.key);
-					ctx.ui.notify(removed ? "Harmony permission revoked." : "That permission was already removed.", "info");
+					notifyOperator(ctx.ui, removed ? "Harmony permission revoked." : "That permission was already removed.", "info");
 				}
-			} catch { ctx.ui.notify("Saved Harmony permissions could not be managed safely.", "warning"); }
+			} catch { notifyOperator(ctx.ui, "Saved Harmony permissions could not be managed safely.", "warning"); }
 		},
 	}];
 }

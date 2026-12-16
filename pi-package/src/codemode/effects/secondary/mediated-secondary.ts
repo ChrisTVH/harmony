@@ -5,7 +5,7 @@ import { Value } from "typebox/value";
 import { restrictedDelivery, type Destination } from "../../../interaction/delivery.ts";
 import { quotedField } from "../../../interaction/quote.ts";
 import { reviewPages } from "../../../interaction/review.ts";
-import { secondarySelection } from "../../../secondary/config.ts";
+import { secondarySelection } from "../../../agents/delegation/config.ts";
 import { withScriptScope } from "../../authority.ts";
 import { verifyNativeBinary } from "../../native-backend.ts";
 import { CODE_TOOL } from "../../policy.ts";

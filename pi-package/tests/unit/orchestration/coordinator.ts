@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { PrimaryCoordinator, type BranchBinding, type PrimaryChildHost } from "../../../src/orchestration/coordinator.ts";
+import { PrimaryCoordinator, type BranchBinding, type PrimaryChildHost } from "../../../src/agents/coordination/coordinator.ts";
 
 const binding: BranchBinding = {
 	session: "root-session", branch: "approved-branch", workspaceRevision: "workspace:1",

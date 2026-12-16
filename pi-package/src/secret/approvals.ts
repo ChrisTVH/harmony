@@ -5,7 +5,7 @@ import { Value } from "typebox/value";
 import { approvalPreferences } from "../preferences/operator.ts";
 import { modelIdentity } from "../interaction/delivery.ts";
 import { reviewSecretApproval } from "./review.ts";
-import type { FormField } from "./form-frame.ts";
+import type { FormField } from "../tui/components/form-frame.ts";
 
 const RuleBarriers = Type.Object({
 	force_ask: Type.Optional(Type.Array(Type.Unknown())),

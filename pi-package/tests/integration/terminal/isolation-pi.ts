@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
-import terminal from "../../../extensions/terminal.ts";
+import terminal from "../../../extensions/tools/terminal.ts";
 import { terminalDelivery } from "../../../src/terminal/delivery.ts";
 import { captureTool, checked, fixtureModel, terminalFixtureCall, registeredTool, terminalEvents, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
 

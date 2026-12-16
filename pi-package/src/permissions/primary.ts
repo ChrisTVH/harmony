@@ -1,3 +1,4 @@
+import { notifyOperator } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mediatedSecondaryEnabled } from "../codemode/effects/secondary/mediated-secondary.ts";
 import { mediatedPatchEnabled } from "../codemode/effects/patch/mediated-patch.ts";
@@ -11,7 +12,7 @@ import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-conte
 import { request } from "../transport/request.ts";
 
 import { SECRET_TOOL } from "../secret/contract.ts";
-import { ORCHESTRATION_TOOL } from "../orchestration/contract.ts";
+import { ORCHESTRATION_TOOL } from "../agents/coordination/contract.ts";
 
 const Action = Type.Union([
 	Type.Literal("skill"), Type.Literal("external_directory"),
@@ -105,7 +106,7 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 		}
 		// A failed probe blocks the run, not Pi's saved tool selection.
 		if (!contextAllowed || !catalogue) {
-			if (ctx.hasUI) ctx.ui.notify(contextAllowed ?
+			if (ctx.hasUI) notifyOperator(ctx.ui, contextAllowed ?
 				"Harmony could not verify the primary profile. No tools were enabled." :
 				primaryScopeNotice(ctx.cwd, root), "warning");
 			if (running) ctx.abort();

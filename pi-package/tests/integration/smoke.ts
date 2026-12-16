@@ -82,6 +82,10 @@ const fixtures: Fixture[] = [
 		env: () => ({ HARMONY_ORCHESTRATION_ENABLED: "1" }),
 	},
 	{ name: "office documents", extension: "read/office-pi.ts", marker: "sections and restricted embedded assets verified", linux: true },
+	{
+		name: "standalone status", extension: "status/standalone-pi.ts", marker: "standalone Harmony Status registered",
+		args: ["-e", fileURLToPath(new URL("../../extensions/status.ts", import.meta.url))],
+	},
 	{ name: "patch syntax", extension: "patch/syntax-pi.ts", marker: "grammar error and UTF-8 JSONL limits" },
 	{ name: "patch apply", extension: "patch/apply-pi.ts", marker: "authorized change", linux: true },
 	{ name: "plan state", extension: "plan/plan-pi.ts", marker: "branch, revision, clear and disk resume" },

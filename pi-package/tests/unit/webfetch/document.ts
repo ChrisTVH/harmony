@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { readPages, type FetchStream } from "../../../src/webfetch/document.ts";
-import { readableText } from "../../../src/webfetch/text.ts";
-import { literalWeb, visibleWebField } from "../../../src/web/evidence.ts";
+import { readPages, type FetchStream } from "../../../src/web/fetch/document.ts";
+import { readableText } from "../../../src/web/fetch/text.ts";
+import { literalWeb, visibleWebField } from "../../../src/web/shared/evidence.ts";
 
 const url = "https://example.org/";
 const first = "<style>/* " + "stylesheet ".repeat(4000) + "*/";

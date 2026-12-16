@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { verifyJournalAsync } from "../../agents/session-journal.ts";
+import { verifyJournalAsync } from "../../agents/primary/session-journal.ts";
 
 type Manager = ExtensionContext["sessionManager"];
 export type CheckpointStatus = "unchanged" | "saved" | "unconfirmed" | "withheld";

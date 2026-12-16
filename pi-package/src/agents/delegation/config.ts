@@ -1,0 +1,76 @@
+import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
+import { AgentId } from "../definitions/definition.ts";
+import { PermissionProfile } from "../definitions/permission-fields.ts";
+import { exactSecondaryPath } from "./artifact.ts";
+
+const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}(?![\s\S])/u;
+
+export function isSecondaryModelId(model: string): boolean {
+	return MODEL_ID.test(model);
+}
+const PathList = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32, uniqueItems: true });
+const Profile = Type.Object({
+	id: AgentId,
+	files: PathList,
+	question: Type.Boolean(),
+	permission_profile: Type.Optional(PermissionProfile),
+	proposal_targets: Type.Optional(PathList),
+	review: Type.Optional(Type.Boolean()),
+	json_check: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
+const ProfileList = Type.Array(Profile, { minItems: 1, maxItems: 16 });
+type Profile = Static<typeof Profile>;
+export interface Selection { profiles: readonly Profile[] }
+
+export function secondarySelection(raw: string | undefined): Selection | undefined {
+	if (raw === undefined || Buffer.byteLength(raw) > 16 * 1024) return;
+	try {
+		const value: unknown = JSON.parse(raw);
+		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
+			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? [])]
+				.some(path => !exactSecondaryPath(path)))) return;
+		return { profiles: value };
+	} catch { return; }
+}
+
+export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
+	jsonCheck = false): {
+	id: string; question: boolean; permission_profile?: string;
+} {
+	const profile = selection.profiles.find(candidate => candidate.id === id);
+	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
+		(!capability || (capability.kind === "review" ? profile.review === true :
+			capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
+		return { id: profile.id, question: profile.question,
+			...(profile.permission_profile === undefined ? {} : { permission_profile: profile.permission_profile }) };
+	}
+	throw new Error("The secondary profile or requested files are not allowed.");
+}
+
+export interface Endpoint {
+	url: string;
+	model: string;
+	label: string;
+	bearer?: string;
+}
+
+export function secondaryEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoint {
+	const endpoint = env.HARMONY_SECONDARY_ENDPOINT;
+	const model = env.HARMONY_SECONDARY_MODEL;
+	const bearer = env.HARMONY_SECONDARY_TOKEN;
+	if (!endpoint || endpoint.length > 1024 || !model || !isSecondaryModelId(model) ||
+		(bearer !== undefined && !/^[!-~]{1,4096}$/u.test(bearer))) {
+		throw new Error("Configure a dedicated secondary endpoint and model in the launcher.");
+	}
+	const url = new URL(endpoint);
+	if ((url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
+		url.username || url.password || url.search || url.hash || !url.pathname.endsWith("/chat/completions")) {
+		throw new Error("Use an HTTPS chat completions endpoint or an explicit IPv4 loopback endpoint.");
+	}
+	return { url: url.href, model, label: url.origin + url.pathname, ...(bearer ? { bearer } : {}) };
+}
+
+export function sameSecondaryEndpoint(left: Endpoint, right: Endpoint): boolean {
+	return left.url === right.url && left.model === right.model && left.bearer === right.bearer;
+}

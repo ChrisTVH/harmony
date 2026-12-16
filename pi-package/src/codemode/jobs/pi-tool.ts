@@ -1,3 +1,4 @@
+import { notifyOperator } from "../../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { JOB_TOOL, type CodeModeJobs } from "./jobs.ts";
@@ -11,10 +12,10 @@ export function jobCommands(jobs: CodeModeJobs, recover: (ctx: ExtensionContext)
 	return [{ group: "codemode", action: "jobs", description: "Show jobs in this Harmony session.", async run(ctx) {
 		const live = jobs.choices();
 		const snapshot = await recover(ctx);
-		if (snapshot.kind === "unavailable") ctx.ui.notify("The saved Code Mode journal could not be verified.", "warning");
+		if (snapshot.kind === "unavailable") notifyOperator(ctx.ui, "The saved Code Mode journal could not be verified.", "warning");
 		const records = [...live.map(job => job.id + " " + job.state), ...(snapshot.kind === "verified" ? snapshot.jobs : [])
 			.filter(job => !live.some(item => item.id === job.id)).map(job => job.id + " " + job.state + " (journal only)")];
-		ctx.ui.notify(records.length ? records.join("\n") :
+		notifyOperator(ctx.ui, records.length ? records.join("\n") :
 			"No Harmony Code Mode jobs in this session.", "info");
 	} }, {
 		group: "codemode", action: "stop", description: "Cancel an active Code Mode job.",
@@ -22,8 +23,8 @@ export function jobCommands(jobs: CodeModeJobs, recover: (ctx: ExtensionContext)
 			choices: () => jobs.choices().filter(job => job.state === "running").map(job => ({ value: job.id, label: job.id })) },
 		async run(ctx, id) {
 			try {
-				ctx.ui.notify(id && jobs.cancel(id, ctx.sessionManager) ? "Cancellation requested." : "That Code Mode job is no longer running.", "info");
-			} catch { ctx.ui.notify("No active Code Mode job matches that ID in this session.", "warning"); }
+				notifyOperator(ctx.ui, id && jobs.cancel(id, ctx.sessionManager) ? "Cancellation requested." : "That Code Mode job is no longer running.", "info");
+			} catch { notifyOperator(ctx.ui, "No active Code Mode job matches that ID in this session.", "warning"); }
 		},
 	}];
 }

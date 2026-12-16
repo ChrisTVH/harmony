@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { verifyJournalAsync } from "../../agents/session-journal.ts";
+import { verifyJournalAsync } from "../../agents/primary/session-journal.ts";
 import { physicalDestination } from "../../interaction/delivery.ts";
 import { publishReplCheckpoint, type CheckpointStatus } from "../checkpoints/checkpoint.ts";
 

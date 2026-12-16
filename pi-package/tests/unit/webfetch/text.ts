@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { readableText } from "../../../src/webfetch/text.ts";
+import { readableText } from "../../../src/web/fetch/text.ts";
 
 test("HTML reading keeps text without executable or hidden content", () => {
 	const result = readableText("text/html", '<head><title>hidden title</title></head><article><h1>Guide &amp; reference</h1><p>First <a href="https://example.org/">link</a>.</p><script>hidden script</script><div hidden>hidden div</div></article>');

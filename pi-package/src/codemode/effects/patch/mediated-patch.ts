@@ -1,3 +1,4 @@
+import { notifyOperator } from "../../../tui/host/operator.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -119,7 +120,7 @@ export async function runMediatedPatch(ctx: ExtensionToolContext, parent: string
 		catch {
 			try {
 				check();
-				ctx.ui.notify("Patch outcome is confirmed, but the saved receipt could not be verified. Reopening may show outcome unknown.", "warning");
+				notifyOperator(ctx.ui, "Patch outcome is confirmed, but the saved receipt could not be verified. Reopening may show outcome unknown.", "warning");
 			} catch { /* Do not report the previous scope's outcome in a different branch or model. */ }
 		}
 	}

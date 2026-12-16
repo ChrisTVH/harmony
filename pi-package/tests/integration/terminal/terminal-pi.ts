@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import terminal from "../../../extensions/terminal.ts";
+import terminal from "../../../extensions/tools/terminal.ts";
 
 const Output = Type.Object({ output: Type.String() });
 const Session = Type.Object({ state: Type.String(), session_id: Type.String() });

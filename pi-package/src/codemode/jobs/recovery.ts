@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { verifyJournalAsync } from "../../agents/session-journal.ts";
+import { verifyJournalAsync } from "../../agents/primary/session-journal.ts";
 import { physicalDestination } from "../../interaction/delivery.ts";
 import type { JobTicket } from "./jobs.ts";
 

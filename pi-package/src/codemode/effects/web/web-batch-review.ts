@@ -1,3 +1,4 @@
+import { selectOption } from "../../../tui/host/operator.ts";
 import { recipientLabel, type Destination } from "../../../interaction/delivery.ts";
 import { interact, type InteractionContext } from "../../../interaction/lifecycle.ts";
 import { quotedField } from "../../../interaction/quote.ts";
@@ -25,7 +26,7 @@ export async function reviewWebBatch(ctx: InteractionContext, model: Destination
 				check();
 				active.throwIfAborted();
 				const last = page === pages.length - 1;
-				const choice = await ctx.ui.select(
+				const choice = await selectOption(ctx.ui,
 					`Web batch item ${index + 1}/${plans.length} (${page + 1}/${pages.length})\n` + (pages[page] ?? []).join("\n"),
 					["Cancel batch", ...(page ? ["Previous page"] : []), ...(last ? ["Skip item", "Select item"] : ["Next page"])],
 					{ signal: active, blockedKind: "permission" },
@@ -43,7 +44,7 @@ export async function reviewWebBatch(ctx: InteractionContext, model: Destination
 		const selected = choices.flatMap((selected, index) => selected ? [index + 1] : []);
 		if (!selected.length) return choices;
 		const accept = `Send ${selected.length} selected request${selected.length === 1 ? "" : "s"}`;
-		const answer = await ctx.ui.select(
+		const answer = await selectOption(ctx.ui,
 			`Send web batch items ${selected.join(", ")}?\nOne-time result recipient: ${recipientLabel(model)}`,
 			["Cancel batch", accept], { signal: active, blockedKind: "permission" },
 		);

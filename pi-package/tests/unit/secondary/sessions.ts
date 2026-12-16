@@ -4,7 +4,7 @@ import { test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinding } from "../../../src/secondary/sessions.ts";
+import { claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinding } from "../../../src/agents/delegation/sessions.ts";
 
 test.skipIf(process.platform !== "linux")("secondary checkpoints reject sibling branches and admit a round only once", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-secondary-branch-"));

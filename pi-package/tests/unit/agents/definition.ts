@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { secondaryAuthority } from "../../../src/secondary/authority.ts";
+import { secondaryAuthority } from "../../../src/agents/delegation/authority.ts";
 import { Value } from "typebox/value";
 import {
 	AgentId, MAX_AGENT_DEFINITION_BYTES, parseAgentDefinition, requireSecondary,
-} from "../../../src/agents/definition.ts";
+} from "../../../src/agents/definitions/definition.ts";
 
 const header = (role: string, name: string, description = "Summarize the approved evidence."): string =>
 	`---\nrole: ${role}\nname: ${name}\ndescription: ${description}\n---\n`;

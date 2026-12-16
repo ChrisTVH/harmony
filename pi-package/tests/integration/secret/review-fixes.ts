@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { permitsSessionApproval } from "../../../src/secret/approvals.ts";
-import { ApiKeyLease } from "../../../src/secret/api-lease.ts";
+import { ApiKeyLease } from "../../../src/secret/http/api-lease.ts";
 import { brokerMatches, startBroker } from "../../../src/secret/broker.ts";
 import { requestSecretAuthority } from "../../../src/transport/request.ts";
 import { checkPolicy } from "../../../src/permissions/policy.ts";
@@ -16,7 +16,7 @@ import { harmonyBin } from "../../fixtures/paths.ts";
 
 test("Secret leases only native channels and revokes them by scope or authority", () => {
 	const lease = new ApiKeyLease();
-	function channel(): import("../../../src/secret/api-pipe.ts").ApiPipe {
+	function channel(): import("../../../src/secret/http/api-pipe.ts").ApiPipe {
 		let open = true;
 		return { isOpen: () => open, close: () => { open = false; },
 			async request() { return { status: "unavailable" }; } };

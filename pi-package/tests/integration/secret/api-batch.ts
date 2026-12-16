@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { httpRegistry } from "./http-fixtures.ts";
-import { apiBindings } from "../../../src/secret/api-target.ts";
-import { compileApiBatch } from "../../../src/secret/api-batch.ts";
+import { apiBindings } from "../../../src/secret/http/api-target.ts";
+import { compileApiBatch } from "../../../src/secret/http/api-batch.ts";
 
 const bindings = apiBindings(httpRegistry);
 const compile = (input: unknown): ReturnType<typeof compileApiBatch> => compileApiBatch(input, bindings);

@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import interaction from "../../../extensions/interaction.ts";
-import sources from "../../../extensions/authorized-sources.ts";
+import interaction from "../../../extensions/host/interaction.ts";
+import sources from "../../../extensions/host/authorized-sources.ts";
 import { grantStore } from "../../../src/permissions/store.ts";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
 

@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import terminal from "../../../extensions/terminal.ts";
-import { generationRecovery } from "../../../src/agents/generation-recovery.ts";
-import { setTemporaryModel } from "../../../src/agents/model-transition.ts";
+import terminal from "../../../extensions/tools/terminal.ts";
+import { generationRecovery } from "../../../src/agents/primary/generation-recovery.ts";
+import { setTemporaryModel } from "../../../src/agents/primary/model-transition.ts";
 import { captureTool, checked, terminalFixtureCall, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
 
 const Job = Type.Object({ session_id: Type.String(), background_job: Type.Number() });

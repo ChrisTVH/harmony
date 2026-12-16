@@ -23,10 +23,20 @@ test.skipIf(!piCli || process.platform !== "linux")(
 		batchMode ? "Pi runs a model-drafted Secret batch with ordered output references" : "Pi remembers a key privately across turns and asks again after forgetting it", async () => {
 	assert.ok(piCli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-secret-api-"));
-	if (mode === "permissive") {
+	// The safe unloaded state disables reuse; these scenarios must load the
+	// specific preferences they exercise, rather than depend on defaults.
+	const approvalOnly = mode === "one-shot" || mode === "recovery";
+	const loadPreferences = exerciseFixedBody || mode === "single" || batchMode || approvalOnly;
+	if (loadPreferences) {
 		const settings = join(home, ".pi", "harmony");
 		await mkdir(settings, { recursive: true });
-		await writeFile(join(settings, "preferences.toml"), 'version = 1\n[approvals]\nmode = "permissive"\n');
+		await writeFile(join(settings, "preferences.toml"), [
+			"version = 1", "[approvals]",
+			'mode = "' + (exerciseFixedBody ? "permissive" : "strict") + '"',
+			"[approvals.high_risk]",
+			...(approvalOnly ? ["remember_http_approvals = true", "remember_http_credentials = false"] :
+				["remember_http_credentials = true"]), "",
+		].join("\n"));
 	}
 	const sessions = join(home, "sessions");
 	const broker = join(home, "broker.mjs");
@@ -117,7 +127,7 @@ test.skipIf(!piCli || process.platform !== "linux")(
 	const child = Bun.spawn([process.execPath, piCli, "--agent-dir", join(home, "agent"), "--session-dir", sessions,
 		"--no-extensions", "--no-builtin-tools", "--no-skills", "--no-context-files", "--no-prompt-templates",
 		"-e", fileURLToPath(new URL("./probe-pi.ts", import.meta.url)), "--provider", "harmony-secret-fixture", "--model", "fixture"], {
-		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color", HARMONY_FIXTURE_PREFERENCES: mode === "permissive" ? "1" : undefined,
+		cwd: home, terminal, env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "xterm-256color", HARMONY_FIXTURE_PREFERENCES: loadPreferences ? "1" : undefined,
 			HARMONY_BIN: wrapper, HARMONY_SECRET_BROKER_SHA256: createHash("sha256").update(await readFile(wrapper)).digest("hex"), HARMONY_SECRET_API: "1", HARMONY_SECRET_HTTP_PROFILES: httpRegistry, HARMONY_SECRET_LOCAL_SUDO: "1", HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:" + addr.port + "/v1",
 			HARMONY_PERMISSION_RULES: JSON.stringify({ rules: [{ action: "secret.api",
 				resource: "text-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.api", resource: "one-shot-service::POST https://translate.example.invalid/v1/translate", effect: "ask" }, { action: "secret.sudo", resource: "local::process-list", effect: "ask" }] }),

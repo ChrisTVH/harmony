@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
-import { registerMemory } from "../../../extensions/memory.ts";
+import { registerMemory } from "../../../extensions/tools/memory.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerHarmonyCommands(pi, [...registerPreferences(pi), ...registerMemory(pi)]);

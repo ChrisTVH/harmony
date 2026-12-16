@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { childReportRunner } from "../../../src/orchestration/runner.ts";
-import { sealAssignment } from "../../../src/orchestration/assignment.ts";
+import { childReportRunner } from "../../../src/agents/coordination/runner.ts";
+import { sealAssignment } from "../../../src/agents/coordination/assignment.ts";
 
 test("child runner starts a fresh tool-free request to its exact dedicated route", async () => {
 	const profile = { id: "child", revision: "one", instructions: "Extract the key fact.", url: "http://127.0.0.1:1234/v1/chat/completions", model: "child-model", bearer: "synthetic-key" };

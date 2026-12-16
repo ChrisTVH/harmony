@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadAgentDefinition, loadPrimaryDefinition } from "../../../src/agents/store.ts";
+import { loadAgentDefinition, loadPrimaryDefinition } from "../../../src/agents/definitions/store.ts";
 
 test.skipIf(process.platform !== "linux")("agent loader keeps the local file boundary for both roles", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-agent-definitions-"));

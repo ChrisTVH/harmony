@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { authorizeReadDisclosure, type ReadDisclosureAuthority } from "../../../src/orchestration/authority.ts";
-import { sealAssignment } from "../../../src/orchestration/assignment.ts";
+import { authorizeReadDisclosure, type ReadDisclosureAuthority } from "../../../src/agents/coordination/authority.ts";
+import { sealAssignment } from "../../../src/agents/coordination/assignment.ts";
 
 const owner = { session: "root", branch: "branch", recipient: "root-route", workspaceRevision: "root:one", authorityRevision: "policy:one" };
 const preview = { id: "attempt", owner, assignment: sealAssignment({

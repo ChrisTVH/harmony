@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isAgentId } from "../agents/definition.ts";
+import { isAgentId } from "../agents/definitions/definition.ts";
 
 const LIMIT = 8192;
 

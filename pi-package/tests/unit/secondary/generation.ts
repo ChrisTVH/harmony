@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { Model } from "@earendil-works/pi-ai";
-import { secondaryEndpoint } from "../../../src/secondary/config.ts";
-import { sameSecondaryRun, secondaryRun } from "../../../src/secondary/generation.ts";
-import { parseReply } from "../../../src/secondary/provider.ts";
+import { secondaryEndpoint } from "../../../src/agents/delegation/config.ts";
+import { sameSecondaryRun, secondaryRun } from "../../../src/agents/delegation/generation.ts";
+import { parseReply } from "../../../src/agents/delegation/provider.ts";
 
 const endpoint = secondaryEndpoint({
 	HARMONY_SECONDARY_ENDPOINT: "http://127.0.0.1:1234/worker/chat/completions",

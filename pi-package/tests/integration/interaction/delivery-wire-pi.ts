@@ -1,10 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import discovery from "../../../extensions/discovery.ts";
-import interaction from "../../../extensions/interaction.ts";
-import question from "../../../extensions/question.ts";
-import read from "../../../extensions/read.ts";
+import discovery from "../../../extensions/tools/discovery.ts";
+import interaction from "../../../extensions/host/interaction.ts";
+import question from "../../../extensions/tools/question.ts";
+import read from "../../../extensions/tools/read.ts";
+import { registerPreferences } from "../../../src/preferences/operator.ts";
 
 export default function (pi: ExtensionAPI) {
+	if (process.env.HARMONY_FIXTURE_STANDING_PREFERENCES === "1") registerPreferences(pi);
 	interaction(pi);
 	if (process.env.HARMONY_FIXTURE_QUESTIONS === "1") question(pi);
 	read(pi);

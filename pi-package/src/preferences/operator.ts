@@ -1,3 +1,4 @@
+import { notifyOperator } from "../tui/host/operator.ts";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -153,11 +154,11 @@ export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
 		states.set(owner, { snapshot, sessionId: session, project: snapshot.projects.find(p => p.root === root), sessionMode: mode });
 		const effective = approvalPreferences(ctx);
 		if (effective.mode === "permissive" && previous !== "permissive" && ctx.hasUI) {
-			ctx.ui.notify("Harmony permissive mode is active. Workspace and mandatory policy restrictions still apply.", "info");
+			notifyOperator(ctx.ui, "Harmony permissive mode is active. Workspace and mandatory policy restrictions still apply.", "info");
 		}
 		for (const observer of observers.get(pi) ?? []) observer(owner, effective, ctx);
 		if (snapshot.source === "invalid" && ctx.hasUI) {
-			ctx.ui.notify(diagnosis(snapshot) + ". Approval reuse is disabled and extra SSH confirmation is on.", "warning");
+			notifyOperator(ctx.ui, diagnosis(snapshot) + ". Approval reuse is disabled and extra SSH confirmation is on.", "warning");
 		}
 		return snapshot;
 	}
@@ -165,7 +166,7 @@ export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
 	pi.on("session_shutdown", (_event, ctx) => { ++generation; states.delete(ctx.sessionManager); });
 	return [{
 		group: "preferences", action: "show", description: "Show effective approval, tool and harness preferences.",
-		async run(ctx) { ctx.ui.notify(summary(ctx), "info"); },
+		async run(ctx) { notifyOperator(ctx.ui, summary(ctx), "info"); },
 	}, {
 		group: "preferences", action: "mode", description: "Override the approval mode for this open Pi session only.",
 		argument: { usage: "<strict|permissive|inherit>", required: true, valid: value => modeChoices.some(mode => mode === value),
@@ -173,23 +174,23 @@ export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
 		async run(ctx, value) {
 			const record = loadedState(ctx);
 			if (!record || record.snapshot.source === "invalid") {
-				ctx.ui.notify("Fix and reload the preferences before changing the session mode.", "warning");
+				notifyOperator(ctx.ui, "Fix and reload the preferences before changing the session mode.", "warning");
 				return;
 			}
 			record.sessionMode = value === "strict" || value === "permissive" ? value : undefined;
-			ctx.ui.notify("Harmony approval mode: " + approvalPreferences(ctx).mode + (record.sessionMode ? " (this session)" : " (inherited)"), "info");
+			notifyOperator(ctx.ui, "Harmony approval mode: " + approvalPreferences(ctx).mode + (record.sessionMode ? " (this session)" : " (inherited)"), "info");
 		},
 	}, {
 		group: "preferences", action: "validate", description: "Check preferences.toml without applying or changing it.",
 		async run(ctx) {
 			const snapshot = await loadPreferences(ctx.cwd);
-			if (snapshot.source === "invalid") ctx.ui.notify(diagnosis(snapshot), "warning");
+			if (snapshot.source === "invalid") notifyOperator(ctx.ui, diagnosis(snapshot), "warning");
 			else {
 				const root = projectRoot(ctx.cwd);
 				const project = snapshot.projects.find(entry => entry.root === root);
 				const effective = project?.mode ?? snapshot.approvals.mode;
 				const match = project ? " (matched " + JSON.stringify(project.root) + ")" : " (no matching project override)";
-				ctx.ui.notify(snapshot.source === "file" ?
+				notifyOperator(ctx.ui, snapshot.source === "file" ?
 					"Preferences are valid. Configured mode: " + effective + match + ". Not applied." :
 					"No preferences file; defaults are valid.", "info");
 			}
@@ -198,7 +199,7 @@ export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
 		group: "preferences", action: "reload", description: "Reload the operator's preferences.toml without changing permissions.",
 		async run(ctx) {
 			const snapshot = await load(ctx);
-			if (snapshot && snapshot.source !== "invalid") ctx.ui.notify("Harmony preferences reloaded (" + snapshot.source + ").", "info");
+			if (snapshot && snapshot.source !== "invalid") notifyOperator(ctx.ui, "Harmony preferences reloaded (" + snapshot.source + ").", "info");
 		},
 	}];
 }

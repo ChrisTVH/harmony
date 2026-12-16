@@ -1,3 +1,4 @@
+import { pagedChoice } from "../tui/components/paged-choice.ts";
 import { HarmonyError } from "../transport/request.ts";
 import { checkPolicy, interact, stopTurn, type InteractionContext } from "./lifecycle.ts";
 
@@ -25,38 +26,12 @@ export async function reviewChoice(
 	scope?: ReviewAuthority,
 	always?: string,
 ): Promise<"once" | "remember" | undefined> {
-	const rows = body.split("\n").flatMap((line) => {
-		const chars = Array.from(line);
-		const pieces: string[] = [];
-		for (let start = 0; start < chars.length; start += 64) {
-			pieces.push((start > 0 ? "↪ " : "") + chars.slice(start, start + 64).join(""));
-		}
-		return pieces.length ? pieces : [""];
-	});
-	const perPage = 7;
-	const pageCount = Math.max(1, Math.ceil(rows.length / perPage));
 	return await interact(ctx, signal, async review => {
 		await assertReviewPolicy(ctx, review, scope);
-		let page = 0;
-		for (;;) {
-			if (review.aborted) return undefined;
-			const last = page === pageCount - 1;
-			const next = last ? accept : "Next page";
-			const options = ["Cancel", ...(page > 0 ? ["Previous page"] : []), next, ...(last && always ? [always] : [])];
-			const choice = await ctx.ui.select(
-				`${title} (${page + 1}/${pageCount})\n${rows.slice(page * perPage, (page + 1) * perPage).join("\n")}`,
-				options,
-				{ signal: review, blockedKind: "permission" },
-			);
-			if (review.aborted) return undefined;
-			if (choice === "Previous page" && page > 0) page--;
-			else if (choice === next && !last) page++;
-			else {
-				if (!last || (choice !== next && (!always || choice !== always))) return undefined;
-				await assertReviewPolicy(ctx, review, scope);
-				return review.aborted ? undefined : choice === next ? "once" as const : "remember" as const;
-			}
-		}
+		const choice = await pagedChoice(ctx.ui, title, body, accept, review, always);
+		if (!choice || review.aborted) return undefined;
+		await assertReviewPolicy(ctx, review, scope);
+		return review.aborted ? undefined : choice;
 	});
 }
 

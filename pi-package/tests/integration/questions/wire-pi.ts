@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import interaction from "../../../extensions/interaction.ts";
-import { registerQuestion } from "../../../extensions/question.ts";
+import interaction from "../../../extensions/host/interaction.ts";
+import { registerQuestion } from "../../../extensions/tools/question.ts";
 
 export default function (pi: ExtensionAPI): void {
 	interaction(pi);

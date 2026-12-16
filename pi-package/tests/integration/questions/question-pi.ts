@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { captureTool, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
 import { validateQuestions } from "../../../src/questions/form.ts";
-import { registerQuestion } from "../../../extensions/question.ts";
+import { registerQuestion } from "../../../extensions/tools/question.ts";
 
 export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, base) => {

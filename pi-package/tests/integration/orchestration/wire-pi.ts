@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerInteraction } from "../../../extensions/interaction.ts";
+import { registerInteraction } from "../../../extensions/host/interaction.ts";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
-import { registerMemory } from "../../../extensions/memory.ts";
+import { registerMemory } from "../../../extensions/tools/memory.ts";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
-import { registerOrchestration } from "../../../extensions/orchestration.ts";
+import { registerOrchestration } from "../../../extensions/agents/orchestration.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerInteraction(pi);

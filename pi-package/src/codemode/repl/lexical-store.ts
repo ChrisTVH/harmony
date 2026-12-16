@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { withOperatorDirectory } from "../../agents/operator-files.ts";
 import { digest, loadKey, readCheckpointFile, writeOnce } from "../checkpoints/checkpoint-files.ts";
-import { verifyJournalAsync } from "../../agents/session-journal.ts";
+import { verifyJournalAsync } from "../../agents/primary/session-journal.ts";
 import { physicalDestination } from "../../interaction/delivery.ts";
 import { HEX, MAX_CHECKPOINT, Snapshot } from "./lexical-protocol.ts";
 import { publishReplCheckpoint, type CheckpointStatus } from "../checkpoints/checkpoint.ts";

@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { generationRecovery } from "../../../src/agents/generation-recovery.ts";
-import guidance from "../../../extensions/guidance.ts";
-import interaction from "../../../extensions/interaction.ts";
-import status from "../../../extensions/status.ts";
+import { generationRecovery } from "../../../src/agents/primary/generation-recovery.ts";
+import guidance from "../../../extensions/agents/guidance.ts";
+import interaction from "../../../extensions/host/interaction.ts";
+import status from "../../../extensions/tools/status.ts";
 
 export default function (pi: ExtensionAPI): void {
 	guidance(pi);

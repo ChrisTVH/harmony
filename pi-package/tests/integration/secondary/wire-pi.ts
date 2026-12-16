@@ -2,8 +2,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import interaction from "../../../extensions/interaction.ts";
-import secondary from "../../../extensions/secondary.ts";
+import interaction from "../../../extensions/host/interaction.ts";
+import secondary from "../../../extensions/agents/secondary.ts";
 
 export default function (pi: ExtensionAPI): void {
 	interaction(pi);

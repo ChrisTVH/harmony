@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import interaction from "../../../extensions/interaction.ts";
+import interaction from "../../../extensions/host/interaction.ts";
 import { Type } from "typebox";
-import guidance from "../../../extensions/guidance.ts";
+import guidance from "../../../extensions/agents/guidance.ts";
 
 export default function (pi: ExtensionAPI): void {
 	pi.on("before_agent_start", ({ systemPromptOptions: options }) => {

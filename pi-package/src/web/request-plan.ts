@@ -1,6 +1,6 @@
 import { request, HarmonyError } from "../transport/request.ts";
-import { parseFetchPreview } from "../webfetch/schema.ts";
-import { parseProviders } from "./schema.ts";
+import { parseFetchPreview } from "./fetch/schema.ts";
+import { parseProviders } from "./search/schema.ts";
 
 export interface FetchPlan {
 	kind: "fetch";

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
-import { verifyJournalAsync } from "../../agents/session-journal.ts";
+import { verifyJournalAsync } from "../../agents/primary/session-journal.ts";
 import { physicalDestination } from "../../interaction/delivery.ts";
 import { advanceAsync, AsyncProgram, AsyncReceipt, MAX_ASYNC_CALLS, type AsyncJournal, type AsyncToolName } from "./async-continuation.ts";
 import { digest, loadKey } from "../checkpoints/checkpoint-files.ts";

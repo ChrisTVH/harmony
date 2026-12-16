@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerInteraction } from "../../../extensions/interaction.ts";
-import { planCommands } from "../../../extensions/plan.ts";
+import { registerInteraction } from "../../../extensions/host/interaction.ts";
+import { planCommands } from "../../../extensions/tools/plan.ts";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
-import read from "../../../extensions/read.ts";
-import status from "../../../extensions/status.ts";
+import read from "../../../extensions/tools/read.ts";
+import status from "../../../extensions/tools/status.ts";
 
 export default function (pi: ExtensionAPI): void {
 	const permissions = registerInteraction(pi);

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { captureTool, checked, fixtureModel, registeredTool, terminalFixtureCall, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
-import { instructionReloads, skillReloads, type ReloadLayer } from "../../../src/agents/reload-notice.ts";
+import { instructionReloads, skillReloads, type ReloadLayer } from "../../../src/agents/primary/reload-notice.ts";
 import harmony from "../../../index.ts";
 import { decideStanding, standingEnabled } from "../../../src/permissions/operator.ts";
 import { approvalPreferences, harnessPreferences, toolPreferences } from "../../../src/preferences/operator.ts";

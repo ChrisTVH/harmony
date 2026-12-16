@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SessionManager, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { refreshPlan, registerPlan } from "../../../extensions/plan.ts";
+import { refreshPlan, registerPlan } from "../../../extensions/tools/plan.ts";
 import { Type } from "typebox";
 import { captureTool, type FixtureTool, checked, toolContext } from "../../fixtures/pi.ts";
 import { ENTRY, StepsSchema, validateSteps, type Step } from "../../../src/plan/state.ts";

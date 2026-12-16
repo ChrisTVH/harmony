@@ -1,6 +1,6 @@
 import { SSH_DESTINATION } from "./contract.ts";
-import type { SshCommandReport } from "./session.ts";
-import type { SshOutcome } from "./ssh.ts";
+import type { SshCommandReport } from "./ssh/session.ts";
+import type { SshOutcome } from "./ssh/ssh.ts";
 
 export interface SecretResult {
 	content: [{ type: "text"; text: string }];
