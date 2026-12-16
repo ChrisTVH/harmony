@@ -9,7 +9,8 @@ const Diagnostic = Type.Object({
 	code: Type.Union([Type.Literal("unsafe_location"), Type.Literal("io"), Type.Literal("size"), Type.Literal("encoding"),
 		Type.Literal("toml"), Type.Literal("version"), Type.Literal("range"), Type.Literal("projects"), Type.Literal("backend")]),
 	field: Type.Optional(Type.Union([Type.Literal("version"), Type.Literal("projects"),
-		Type.Literal("tools.read.default_lines"), Type.Literal("tools.terminal.foreground_wait_ms")])),
+		Type.Literal("tools.read.default_lines"), Type.Literal("tools.terminal.foreground_wait_ms"),
+		Type.Literal("session_retention.archive_after_days"), Type.Literal("session_retention.startup_check_hours")])),
 	line: Type.Optional(Type.Integer({ minimum: 1, maximum: 16_385 })),
 }, closed);
 const Approvals = Type.Object({
@@ -41,12 +42,17 @@ const Harness = Type.Object({
 }, closed);
 
 const Features = Type.Object({ memory: Type.Boolean(), knowledge: Type.Boolean() }, closed);
+const SessionRetention = Type.Object({
+	archive_after_days: Type.Integer({ minimum: 1, maximum: 3650 }),
+	startup_check_hours: Type.Integer({ minimum: 0, maximum: 720 }),
+}, closed);
 const Preferences = Type.Object({
 	source: Type.Union([Type.Literal("file"), Type.Literal("defaults"), Type.Literal("invalid")]),
 	approvals: Approvals,
 	tools: Tools,
 	harness: Harness,
 	features: Type.Optional(Features),
+	session_retention: Type.Optional(SessionRetention),
 	projects: Type.Array(Type.Object({ root: Type.String({ minLength: 1, maxLength: 512 }), mode: Type.Optional(Mode), review: Review }, closed), { maxItems: 16 }),
 	diagnostic: Type.Union([Diagnostic, Type.Null()]),
 }, closed);
@@ -62,6 +68,8 @@ const defaultHarness: HarnessPreferences = { announce_instruction_reload: true, 
 export type FeaturePreferences = Static<typeof Features>;
 export const disabledFeatures: FeaturePreferences = { memory: false, knowledge: false };
 const defaultFeatures: FeaturePreferences = { memory: true, knowledge: true };
+export type SessionRetentionPreferences = Static<typeof SessionRetention>;
+const defaultRetention: SessionRetentionPreferences = { archive_after_days: 30, startup_check_hours: 24 };
 export type PreferenceSnapshot = Static<typeof Preferences> & { features: FeaturePreferences };
 
 export const defaultApprovals: ApprovalPreferences = {
@@ -83,7 +91,7 @@ export const strictApprovals: ApprovalPreferences = {
 };
 
 export const defaultSnapshot: PreferenceSnapshot = {
-	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, features: defaultFeatures, projects: [], diagnostic: null,
+	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, features: defaultFeatures, session_retention: defaultRetention, projects: [], diagnostic: null,
 };
 
 export function parsePreferences(value: unknown): PreferenceSnapshot {

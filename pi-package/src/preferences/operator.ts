@@ -118,6 +118,7 @@ function summary(ctx: PreferenceContext): string {
 		...Object.entries(snapshot.tools).flatMap(([name, settings]) => section("tools." + name, settings)),
 		...section("harness", snapshot.harness),
 		...section("features", snapshot.features),
+		...(snapshot.source !== "invalid" && snapshot.session_retention ? section("session_retention", snapshot.session_retention) : []),
 		"Managed denials, mandatory reviews and credential lifetimes are unchanged."].join("\n");
 }
 
@@ -136,6 +137,12 @@ function diagnosis(snapshot: PreferenceSnapshot): string {
 	};
 	return "~/.pi/harmony/preferences.toml" + (info?.line ? ":" + info.line : "") +
 		(info?.field ? " (" + info.field + ")" : "") + ": " + help[info?.code ?? "backend"];
+}
+
+/** No startup maintenance for an unverified or older backend. */
+export function sessionRetentionPreferences(ctx: PreferenceContext) {
+	const snapshot = loadedState(ctx)?.snapshot;
+	return snapshot?.source === "invalid" ? undefined : snapshot?.session_retention;
 }
 
 const modeChoices = ["strict", "permissive", "inherit"] as const;

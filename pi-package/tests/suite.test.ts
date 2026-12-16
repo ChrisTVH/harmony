@@ -36,6 +36,7 @@ import "./unit/orchestration/delivery.ts";
 import "./unit/orchestration/runner.ts";
 import "./unit/secondary/generation.ts";
 import "./unit/secondary/sessions.ts";
+import "./unit/sessions/retention.ts";
 import "./unit/secondary/artifact.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";

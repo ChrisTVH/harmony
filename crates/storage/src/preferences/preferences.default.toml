@@ -8,6 +8,12 @@ version = 1
 memory = true
 knowledge = true
 
+[session_retention]
+# Inactivity threshold in days (1–3650).
+archive_after_days = 30
+# Minimum hours between startup previews (0 disables startup previews).
+startup_check_hours = 24
+
 [approvals]
 # "permissive" skips routine reviews in eligible scopes; "strict" keeps them.
 # Neither mode overrides mandatory policy, opens a new scope, or trusts a new SSH host.

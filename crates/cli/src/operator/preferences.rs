@@ -15,7 +15,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>, initialize: bool) ->
         &serde_json::json!({
             "source": source, "approvals": preferences.approvals,
             "tools": preferences.tools, "harness": preferences.harness,
-            "features": preferences.features,
+            "features": preferences.features, "session_retention": preferences.session_retention,
             "projects": preferences.projects, "diagnostic": diagnostic,
         }),
     )

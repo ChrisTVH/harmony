@@ -19,6 +19,8 @@ pub struct Preferences {
     #[serde(default)]
     pub features: Features,
     #[serde(default)]
+    pub session_retention: SessionRetention,
+    #[serde(default)]
     pub projects: Vec<ProjectPreferences>,
 }
 
@@ -30,6 +32,7 @@ impl Default for Preferences {
             tools: Tools::default(),
             harness: Harness::default(),
             features: Features::default(),
+            session_retention: SessionRetention::default(),
             projects: Vec::new(),
         }
     }
@@ -47,6 +50,22 @@ impl Default for Features {
         Self {
             memory: true,
             knowledge: true,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SessionRetention {
+    pub archive_after_days: u16,
+    pub startup_check_hours: u16,
+}
+
+impl Default for SessionRetention {
+    fn default() -> Self {
+        Self {
+            archive_after_days: 30,
+            startup_check_hours: 24,
         }
     }
 }
@@ -204,6 +223,7 @@ pub(super) fn invalid_preferences() -> (PreferencesSource, Preferences) {
             version: VERSION,
             tools: Tools::default(),
             harness: Harness::default(),
+            session_retention: SessionRetention::default(),
             features: Features {
                 memory: false,
                 knowledge: false,
@@ -259,6 +279,18 @@ pub(super) fn parse(text: &str) -> Result<Preferences, PreferenceDiagnostic> {
         return Err(PreferenceDiagnostic::field(
             "range",
             "tools.terminal.foreground_wait_ms",
+        ));
+    }
+    if !(1..=3_650).contains(&parsed.session_retention.archive_after_days) {
+        return Err(PreferenceDiagnostic::field(
+            "range",
+            "session_retention.archive_after_days",
+        ));
+    }
+    if parsed.session_retention.startup_check_hours > 720 {
+        return Err(PreferenceDiagnostic::field(
+            "range",
+            "session_retention.startup_check_hours",
         ));
     }
     let mut paths = std::collections::BTreeSet::new();

@@ -300,3 +300,51 @@ fn memory_and_knowledge_are_independent_and_fail_closed_on_invalid_preferences()
     assert!(!settings.features.memory && !settings.features.knowledge);
     assert!(!root.join("storage").exists());
 }
+
+#[test]
+fn session_retention_defaults_overrides_and_ranges() {
+    use harmony_storage::{PreferencesSource, initialize_preferences, inspect_preferences};
+    let home = Home::new();
+    let (source, prefs) = initialize_preferences(Some(home.path()));
+    assert_eq!(source, PreferencesSource::File);
+    assert_eq!(prefs.session_retention.archive_after_days, 30);
+    assert_eq!(prefs.session_retention.startup_check_hours, 24);
+    let path = home.path().join(".pi/harmony/preferences.toml");
+    for (table, days, hours) in [
+        ("", 30, 24),
+        ("archive_after_days = 60", 60, 24),
+        ("startup_check_hours = 0", 30, 0),
+        (
+            "archive_after_days = 3650\nstartup_check_hours = 720",
+            3650,
+            720,
+        ),
+    ] {
+        fs::write(
+            &path,
+            format!("version = 1\n[session_retention]\n{table}\n"),
+        )
+        .unwrap();
+        let (source, prefs, _) = inspect_preferences(Some(home.path()), false);
+        assert_eq!(source, PreferencesSource::File);
+        assert_eq!(prefs.session_retention.archive_after_days, days);
+        assert_eq!(prefs.session_retention.startup_check_hours, hours);
+    }
+    for (key, value) in [
+        ("archive_after_days", 0),
+        ("archive_after_days", 3651),
+        ("startup_check_hours", 721),
+    ] {
+        fs::write(
+            &path,
+            format!("version = 1\n[session_retention]\n{key} = {value}\n"),
+        )
+        .unwrap();
+        let (source, _, diagnostic) = inspect_preferences(Some(home.path()), false);
+        assert_eq!(source, PreferencesSource::Invalid);
+        assert_eq!(
+            diagnostic.unwrap().field,
+            Some(format!("session_retention.{key}").as_str())
+        );
+    }
+}

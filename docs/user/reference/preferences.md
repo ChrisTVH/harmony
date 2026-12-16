@@ -168,6 +168,28 @@ Restrict reuse around credentials or commands.
 | `announce_instruction_reload` | boolean | no | `true` | Add a new informational notice when Harmony instructions change. Does not stop reloads, remove existing notices or suppress validation warnings. |
 | `announce_terminal_job_start` | boolean | no | `true` | Show the informational toast when a Terminal job moves to the background. Completion notices, job tracking and the stop command remain available. |
 
+## `[session_retention]`
+
+```toml
+[session_retention]
+archive_after_days = 30
+startup_check_hours = 24
+```
+
+`archive_after_days` sets the inactivity threshold (1–3650 days, measured
+from the last file write). `startup_check_hours` sets the minimum interval
+between startup previews (0–720 hours); `0` disables startup previews, not
+the manual `/harmony sessions retention-preview` command. A manual preview
+does not reset the interval. Both settings default when omitted from an
+existing file.
+
+For now, Pi only previews retention in Harmony's default private session
+directory. It skips the current session, secondary sessions and links,
+and reports only an aggregate candidate count. A candidate is not proof
+that another Pi process has closed the session. Nothing is archived or
+deleted; mutation requires verified coordination across Pi processes.
+Invalid preferences disable retention previews.
+
 ## Mandatory protections
 
 The [risk-grouped policy catalogue](permissions.md#action-catalogue)
