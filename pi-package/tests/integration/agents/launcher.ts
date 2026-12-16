@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { once } from "node:events";
 import { chmod, copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -132,5 +132,74 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 			["--name", "--exclude-tools", "--session-dir", join(home, "elsewhere"), ""]);
 	} finally {
 		await rm(home, { recursive: true, force: true });
+	}
+});
+
+test.skipIf(process.platform !== "linux")("opt-in Memory probe verifies the launch project without selecting another checkout or creating state", async () => {
+	const sandbox = await mkdtemp(join(tmpdir(), "harmony-memory-project-launcher-"));
+	const home = join(sandbox, "home");
+	const bin = join(home, ".bun", "bin");
+	const a = join(sandbox, "first", "repo");
+	const b = join(sandbox, "second", "repo");
+	const subdir = join(a, "docs");
+	const alias = join(sandbox, "alias");
+	const env = {
+		HOME: home, PATH: "/usr/bin:/bin", HARMONY_BIN: harmonyBin, HARMONY_MEMORY_PROJECT_PROBE: "1",
+		HARMONY_MEMORY_PROJECT_BINDING: "a".repeat(64),
+	};
+	const denied = { error: "project_unavailable" };
+	const launch = (cwd: string, extras: Record<string, string> = {}, ...args: string[]) => {
+		const child = spawnSync(launcher, [...args, "--no-session"], { cwd, env: { ...env, ...extras }, encoding: "utf8" });
+		assert.equal(child.status, 0, child.stderr);
+		return JSON.parse(child.stdout);
+	};
+	const verify = (cwd: string, root: string, binding: string) => {
+		const child = spawnSync(harmonyBin, ["--operator-memory-project"], { cwd, encoding: "utf8",
+			env: { ...env, HARMONY_MEMORY_PROJECT_BINDING: binding, HARMONY_READ_ROOT: root,
+				HARMONY_MCP_ONLY: "0", HARMONY_REQUIRE_READ_ROOT: "1",
+				HARMONY_PERMISSION_RULES: '{"profile":"harmony","profiles":{"harmony":[]}}' },
+		});
+		assert.equal(child.status, 0, child.stderr);
+		return JSON.parse(child.stdout);
+	};
+	try {
+		await Promise.all([mkdir(bin, { recursive: true }), mkdir(subdir, { recursive: true }), mkdir(b, { recursive: true })]);
+		// Exercise the actual launcher and backend; the Bun entry point is a
+		// local shim so no prompt, profile history, or model is involved.
+		const shim = join(bin, "bun");
+		await writeFile(shim, '#!/bin/sh\nexec "$HARMONY_BIN" --operator-memory-project\n', { mode: 0o700 });
+		const git = Bun.which("git");
+		assert.ok(git, "the launcher requires Git to infer these fixture roots");
+		for (const cwd of [a, b]) {
+			const init: SpawnSyncReturns<string> = spawnSync(git, ["init", "--quiet"], { cwd, env, encoding: "utf8" });
+			assert.equal(init.status, 0, init.stderr);
+		}
+		const first = launch(a);
+		const second = launch(b);
+		assert.match(first.ok.project, /^[0-9a-f]{64}$/);
+		assert.match(second.ok.project, /^[0-9a-f]{64}$/);
+		assert.notEqual(first.ok.project, second.ok.project);
+		assert.notEqual(first.ok.project, env.HARMONY_MEMORY_PROJECT_BINDING);
+		assert.deepEqual(Object.keys(first.ok), ["project"]);
+		assert.deepEqual(launch(subdir), first);
+		assert.deepEqual(verify(b, b, first.ok.project), denied);
+		assert.deepEqual(verify(b, a, first.ok.project), denied);
+		assert.deepEqual(verify(a, a, "a".repeat(64)), denied);
+		assert.deepEqual(launch(a, { HARMONY_MEMORY_PROJECT_PROBE: "0" }), denied);
+		assert.deepEqual(launch(a, {}, "--mcp-only"), denied);
+		await symlink(a, alias);
+		assert.deepEqual(launch(a, { HARMONY_READ_ROOT: alias }), denied);
+
+		// Re-create the same name and path with a different directory.
+		const moved = join(sandbox, "moved");
+		const { rename, readdir } = await import("node:fs/promises");
+		await rename(a, moved);
+		await mkdir(a);
+		assert.deepEqual(verify(a, a, first.ok.project), denied);
+		assert.deepEqual(verify(moved, moved, first.ok.project), denied);
+		assert.notEqual(launch(a, { HARMONY_READ_ROOT: a }).ok.project, first.ok.project);
+		assert.deepEqual(await readdir(home), [".bun"], "the identity probe never initializes Memory or preferences");
+	} finally {
+		await rm(sandbox, { recursive: true, force: true });
 	}
 });

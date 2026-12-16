@@ -12,6 +12,7 @@ import { physicalDestination, recipientLabel, restrictedDelivery, sameDestinatio
 import { reviewChoice } from "../interaction/review.ts";
 import { featurePreferences, type observePreferences } from "../preferences/operator.ts";
 import { launchProfile, primaryScope } from "../permissions/primary-context.ts";
+import { projectMemoryRoutes } from "./project.ts";
 import { reviewLocalMemoryDraft } from "./draft.ts";
 import { MAX_TOPIC_PROMPT_BYTES, relevantMemoryTopics, skipMemoryForPrompt } from "./relevance.ts";
 import { MemoryDisclosure } from "./disclosure.ts";
@@ -393,7 +394,8 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 			} catch (error) { failure(ctx, error); }
 		},
 	}];
-	const guardedRoutes: CommandRoute[] = routes.map(route => route.action === "disable" ? route : {
+	const projectRoutes = projectMemoryRoutes(binary, home, rules, eligible, ctx => epochs.get(ctx.sessionManager), failure);
+	const guardedRoutes: CommandRoute[] = [...routes, ...projectRoutes].map(route => route.action === "disable" ? route : {
 		...route,
 		async run(ctx, argument) {
 			if (!featurePreferences(ctx).memory) {

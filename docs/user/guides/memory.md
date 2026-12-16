@@ -183,3 +183,26 @@ than whole documents. Search never expands its consent, bypasses the
 one-turn opt-out or gives a secondary access. Memory builds the small
 search index in RAM from verified current preferences; it does not
 persist it or index the conversation, credentials or tool output.
+
+## Try a local project preference
+
+On Linux, launch Harmony with `HARMONY_MEMORY_PROJECT_PROBE=1 pi` from a
+project. This opt-in pilot supports one field, `test-scope`:
+
+```text
+/harmony memory project-show
+/harmony memory project-set test-scope=full-suite
+/harmony memory project-forget
+```
+
+Use `targeted-tests` or `full-suite`. Pi shows the exact project and
+value before saving or removing an override. A concurrent edit or
+unverified project stops the operation. Without a project override,
+`project-show` shows the global preference, if one is set. Forgetting
+the override does not change that global value.
+
+This pilot is operator-only. It does not change what the model receives,
+even if you enable Memory. The private `project-memory.sqlite3` file
+lives next to `state.sqlite3` in `~/.pi/harmony/storage/`, outside the
+repo, and is not part of project Knowledge. Normal launches leave these
+commands disabled.

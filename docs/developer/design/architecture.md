@@ -59,6 +59,9 @@ to a user statement. A failed verification does not repair or erase a row.
 The topic index remains a separate metadata view; opening or compacting a
 topic validates its current statements.
 
+Project-scoped preferences and free-form documents are separate decisions. See the
+[Memory expansion gates](memory-expansion.md).
+
 ## Pi feature boundaries
 
 Keep extension entry points stable. Register tools and lifecycle hooks in

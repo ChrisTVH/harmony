@@ -26,7 +26,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 	const provider = createServer(async (request, response) => {
 		try {
 			const body = Buffer.concat(await Array.fromAsync(request)).toString("utf8");
-			assert.doesNotMatch(body, /DRAFT-SYNTHETIC-PRIVATE|I prefer official documentation first/);
+			assert.doesNotMatch(body, /DRAFT-SYNTHETIC-PRIVATE|DRAFT-PROJECT-DOCUMENT-FIXTURE|I prefer official documentation first/);
 			const current = phase++;
 			if (current === 0) {
 				assert.match(body, /\[stated\] language = es/);
@@ -112,6 +112,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 						"I prefer official documentation first.",
 						"Recuerda: review-order=file-by-file",
 						"Remember: health=DRAFT-SYNTHETIC-PRIVATE",
+						"Project note: DRAFT-PROJECT-DOCUMENT-FIXTURE",
+						"> Remember: writing-format=prose",
 						"    Remember: test-scope=full-suite",
 					].join("\n") });
 				}
@@ -121,7 +123,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					if (selected === "Save my stated preferences") {
 						assert.equal(phase, 0);
 						assert.equal(await memory.inspect("reference-order"), null);
-						assert.doesNotMatch(line, /DRAFT-SYNTHETIC-PRIVATE/);
+						assert.doesNotMatch(line, /DRAFT-SYNTHETIC-PRIVATE|DRAFT-PROJECT-DOCUMENT-FIXTURE/);
 					}
 					if (selected === "Save stated preferences") {
 						reviewed++;
@@ -219,7 +221,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 			assert.equal(writing.entries.length, 2);
 			assert.equal(await memory.compact(), 0);
 			assert.deepEqual(await memory.topic("writing"), writing, "repeated compact preserves revisions");
-			assert.doesNotMatch((await readFile(join(home, ".pi/harmony/storage/state.sqlite3"))).toString(), /SYNTHETIC-PRIVATE/);
+			assert.doesNotMatch((await readFile(join(home, ".pi/harmony/storage/state.sqlite3"))).toString(), /SYNTHETIC-PRIVATE|DRAFT-PROJECT-DOCUMENT-FIXTURE/);
 		} finally {
 			clearTimeout(timer);
 			lines.close();
@@ -230,8 +232,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		const journal = await Promise.all((await readdir(sessions)).filter(name => name.endsWith(".jsonl"))
 			.map(name => readFile(join(sessions, name), "utf8")));
 		assert.ok(journal.length > 0);
-		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several|writing-examples several|DRAFT-SYNTHETIC-PRIVATE|I prefer official documentation first/);
+		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several|writing-examples several|DRAFT-SYNTHETIC-PRIVATE|DRAFT-PROJECT-DOCUMENT-FIXTURE|I prefer official documentation first/);
 		assert.match(journal.join("\n"), /Memory topic content was not retained/);
+		// Ordinary user chat is not a Memory draft or the Memory database.
+		const messages = journal.flatMap(file => file.trim().split("\n").map(line => JSON.parse(line)));
+		assert.ok(messages.some(entry => entry.type === "message" && entry.message.role === "user" &&
+			JSON.stringify(entry.message.content).includes("salud=SYNTHETIC-PRIVATE")));
 	} finally {
 		provider.closeAllConnections();
 		provider.close();

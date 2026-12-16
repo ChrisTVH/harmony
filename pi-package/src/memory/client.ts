@@ -98,41 +98,54 @@ function verifiedDocument(document: Static<typeof Document>): boolean {
 
 export class MemoryConflict extends Error {}
 export class MemorySearchError extends Error {}
+export interface ProjectMemoryLaunch { cwd: string; root: string; rules: string; binding: string }
+
+export async function requestMemoryBroker(binary: string, home: string, input: object,
+	signal?: AbortSignal, project?: ProjectMemoryLaunch): Promise<unknown> {
+	if (!isAbsolute(binary) || !isAbsolute(home)) throw new Error("Memory requires the local Harmony binary.");
+	const payload = JSON.stringify(input);
+	if (Buffer.byteLength(payload) > 1024) throw new Error("Memory request is too large.");
+	const timeout = AbortSignal.timeout(5000);
+	return await new Promise((resolve, reject) => {
+		const fail = () => reject(new Error("The local Memory database is unavailable."));
+		const child = spawn(binary, [project ? "--operator-memory-project-preferences" : "--operator-memory"], {
+			cwd: project?.cwd ?? "/",
+			env: { HOME: home, PATH: "/usr/bin:/bin", ...(project && {
+				HARMONY_MEMORY_PROJECT_PROBE: "1", HARMONY_REQUIRE_READ_ROOT: "1", HARMONY_MCP_ONLY: "0",
+				HARMONY_READ_ROOT: project.root, HARMONY_PERMISSION_RULES: project.rules,
+				HARMONY_MEMORY_PROJECT_BINDING: project.binding,
+			}) },
+			stdio: ["pipe", "pipe", "ignore"], killSignal: "SIGKILL",
+			signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
+		const chunks: Buffer[] = [];
+		let size = 0;
+		child.once("error", fail);
+		child.stdin.once("error", fail);
+		child.stdout.on("data", (chunk: Buffer) => {
+			size += chunk.length;
+			if (size > 4096) child.kill("SIGKILL");
+			else chunks.push(chunk);
+		});
+		child.once("close", code => {
+			if (code !== 0 || size > 4096) return fail();
+			try {
+				const response: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+				if (!response || typeof response !== "object" || Array.isArray(response) || Object.keys(response).length !== 1) return fail();
+				if ("ok" in response) return resolve(response.ok);
+				if ("error" in response && response.error === "conflict") return reject(new MemoryConflict());
+				if ("error" in response && response.error === "fts5_unavailable") return reject(new MemorySearchError("Memory search needs SQLite with FTS5 enabled."));
+				if ("error" in response && response.error === "invalid_search") return reject(new MemorySearchError("Enter 1–16 search words, up to 512 UTF-8 bytes."));
+				return fail();
+			} catch { return fail(); }
+		});
+		child.stdin.end(payload);
+	});
+}
+
 export class MemoryClient {
 	constructor(readonly binary: string, readonly home = homedir()) {}
 	async request(input: object, signal?: AbortSignal): Promise<unknown> {
-		if (!isAbsolute(this.binary) || !isAbsolute(this.home)) throw new Error("Memory requires the local Harmony binary.");
-		const payload = JSON.stringify(input);
-		if (Buffer.byteLength(payload) > 1024) throw new Error("Memory request is too large.");
-		const timeout = AbortSignal.timeout(5000);
-		return await new Promise((resolve, reject) => {
-			const fail = () => reject(new Error("The local Memory database is unavailable."));
-			const child = spawn(this.binary, ["--operator-memory"], { cwd: "/", env: { HOME: this.home, PATH: "/usr/bin:/bin" },
-				stdio: ["pipe", "pipe", "ignore"], killSignal: "SIGKILL",
-				signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
-			const chunks: Buffer[] = [];
-			let size = 0;
-			child.once("error", fail);
-			child.stdin.once("error", fail);
-			child.stdout.on("data", (chunk: Buffer) => {
-				size += chunk.length;
-				if (size > 4096) child.kill("SIGKILL");
-				else chunks.push(chunk);
-			});
-			child.once("close", code => {
-				if (code !== 0 || size > 4096) return fail();
-				try {
-					const response: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-					if (!response || typeof response !== "object" || Array.isArray(response) || Object.keys(response).length !== 1) return fail();
-					if ("ok" in response) return resolve(response.ok);
-					if ("error" in response && response.error === "conflict") return reject(new MemoryConflict());
-					if ("error" in response && response.error === "fts5_unavailable") return reject(new MemorySearchError("Memory search needs SQLite with FTS5 enabled."));
-					if ("error" in response && response.error === "invalid_search") return reject(new MemorySearchError("Enter 1–16 search words, up to 512 UTF-8 bytes."));
-					return fail();
-				} catch { return fail(); }
-			});
-			child.stdin.end(payload);
-		});
+		return requestMemoryBroker(this.binary, this.home, input, signal);
 	}
 	async snapshot(signal?: AbortSignal) {
 		const result = await this.request({ action: "snapshot" }, signal);

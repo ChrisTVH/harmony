@@ -90,6 +90,7 @@ import "./integration/secret/api-batch.ts";
 import "./integration/secret/review-fixes.ts";
 
 import "./integration/memory/pilot-wire.ts";
+import "./integration/memory/project-wire.ts";
 import "./unit/memory/capture.ts";
 import "./unit/memory/client.ts";
 import "./unit/memory/disclosure.ts";
