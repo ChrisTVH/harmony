@@ -16,6 +16,7 @@ pub struct Plan<'a, V> {
     project: &'a Path,
     actor: ProjectActor,
     verify: V,
+    write_guards: &'a [(Key, Revision)],
 }
 
 enum Change {
@@ -34,7 +35,14 @@ where
             project,
             actor,
             verify,
+            write_guards: &[],
         }
+    }
+
+    /// Add exact revisions supplied and authorized by the trusted host.
+    pub fn with_write_guards(mut self, guards: &'a [(Key, Revision)]) -> Self {
+        self.write_guards = guards;
+        self
     }
 
     fn authorize(&self, access: Access<'_>) -> Result<(), Error> {
@@ -252,12 +260,18 @@ where
         if matches!(&change, Change::Create(draft) | Change::Revise(draft) if !draft.valid()) {
             return Err(invalid());
         }
-        let db = if expected.is_none() {
+        let db = if expected.is_none() && self.write_guards.is_empty() {
             ProjectKnowledge::open(self.project).map_err(storage_error)?
         } else {
             ProjectKnowledge::open_existing(self.project, false)
                 .map_err(storage_error)?
-                .ok_or_else(|| storage_error(StorageError::Conflict))?
+                .ok_or_else(|| {
+                    storage_error(if self.write_guards.is_empty() {
+                        StorageError::Conflict
+                    } else {
+                        StorageError::EvidenceStale
+                    })
+                })?
         };
         let key = id.key().map_err(storage_error)?;
         let records = db.records();
@@ -265,6 +279,7 @@ where
         let receipt = records.atomic(|| {
             let mut stop = |error| { refusal = Some(error); StorageError::UnsafeLocation };
             self.authorize(access).map_err(&mut stop)?;
+            db.verify_active_revisions(self.write_guards)?;
             let now = OffsetDateTime::now_utc();
             let today = now.date().to_string();
             let before = if let Some(expected) = expected {

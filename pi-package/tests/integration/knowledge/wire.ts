@@ -122,6 +122,84 @@ test("Knowledge is private, denies substituted projects and unreviewed approval"
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("delegated Knowledge writes check all bound revisions in the backend transaction", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-guards-"));
+	try {
+		const home = join(dir, "home"), cwd = join(dir, "project");
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const base = env(home, cwd);
+		const policy = JSON.parse(base.HARMONY_PERMISSION_RULES!);
+		policy.profiles.test.push({ action: "knowledge.cleanup", resource: "archive", effect: "ask" });
+		base.HARMONY_PERMISSION_RULES = JSON.stringify(policy);
+		base.HARMONY_KNOWLEDGE_SCOPE = await scope(base, cwd);
+		const draft = { title: "Verified basis", body: "Synthetic evidence." };
+		const note = await privateCall(base, cwd, "notepad", { action: "create", id: "evidence", draft });
+		const plan = await privateCall(base, cwd, "plan", { action: "create", id: "basis", draft });
+		assert.ok(note.ok && plan.ok);
+		const resources = ["note:evidence", "plan:basis", "note:derived", "task:derived", "plan:derived"];
+		const write = resources.slice(2);
+		const pins = [{ resource: "note:evidence", revision: note.ok.revision }, { resource: "plan:basis", revision: plan.ok.revision }];
+		const grant = (revisions = pins, read = resources, limits = {}) => ({
+			...base, HARMONY_KNOWLEDGE_DELEGATION: JSON.stringify({ agent: "worker", read, write, limits, revisions }),
+		});
+		const tools = [["notepad", "edit"], ["todo", "edit"], ["plan", "revise"]] as const;
+		const destination = (tool: string, body = draft.body) => ({ ...draft, body, ...(tool === "todo" && { state: "pending" }) });
+		for (const environment of [
+			{ ...base, HARMONY_KNOWLEDGE_DELEGATION: JSON.stringify({ agent: "worker", read: resources,
+				write: [...write, write[0]], limits: {}, revisions: pins }) },
+			grant(pins, [...resources, "note:evidence"]),
+			grant([pins[0]!, pins[0]!]),
+			grant(pins, resources.filter(r => r !== "note:evidence")),
+			grant([{ resource: "note:evidence", revision: "invalid" }]),
+			grant(pins, resources, { deny: [{ action: "knowledge.read", resource: "note:evidence" }] }),
+		]) {
+			const denied = await privateCall(environment, cwd, "notepad", { action: "create", id: "derived", draft });
+			assert.ok(["knowledge_denied", "knowledge_record_hidden"].includes(denied.error.code));
+		}
+		const targets = new Map<string, string>();
+		for (const [tool] of tools) {
+			const created = await privateCall(grant(), cwd, tool, { action: "create", id: "derived", draft: destination(tool) });
+			assert.ok(created.ok, JSON.stringify(created));
+			targets.set(tool, created.ok.revision);
+		}
+		const newest = await privateCall(base, cwd, "notepad", { action: "edit", id: "evidence",
+			expected: note.ok.revision, draft: { ...draft, body: "New revision." } });
+		assert.ok(newest.ok);
+		for (const [tool, action] of tools) {
+			const expected = targets.get(tool);
+			const stale = await privateCall(grant(), cwd, tool,
+				{ action, id: "derived", expected, draft: destination(tool, "Must not be written.") });
+			assert.equal(stale.error.code, "knowledge_evidence_stale");
+			const current = await privateCall(base, cwd, tool, { action: "show", id: "derived" });
+			assert.equal(current.ok.summary.revision, expected);
+			assert.equal(current.ok.body ?? current.ok.draft.body, draft.body);
+		}
+		// Both requests start with the same read set and edit different members.
+		// Whichever wins must invalidate the other's evidence before it can commit.
+		const shared = grant([
+			{ resource: "note:derived", revision: targets.get("notepad")! },
+			{ resource: "plan:derived", revision: targets.get("plan")! },
+		]);
+		const race = await Promise.all([
+			privateCall(shared, cwd, "notepad", { action: "edit", id: "derived", expected: targets.get("notepad"),
+				draft: destination("notepad", "Concurrent note result.") }),
+			privateCall(shared, cwd, "plan", { action: "revise", id: "derived", expected: targets.get("plan"),
+				draft: destination("plan", "Concurrent plan result.") }),
+		]);
+		assert.equal(race.filter(result => result.ok).length, 1, JSON.stringify(race));
+		assert.equal(race.find(result => result.error)?.error.code, "knowledge_evidence_stale");
+		const fresh = [{ resource: "note:evidence", revision: newest.ok.revision }, pins[1]!];
+		const review = await privateCall(base, cwd, "cleanup", { action: "preview_archive_note", resource: "note:evidence" });
+		assert.ok(review.ok);
+		assert.ok((await privateCall({ ...base, HARMONY_KNOWLEDGE_APPROVAL: review.ok.token }, cwd, "cleanup",
+			{ action: "apply_archive_note", resource: "note:evidence" })).ok);
+		const archived = await privateCall(grant(fresh), cwd, "todo",
+			{ action: "edit", id: "derived", expected: targets.get("todo"), draft: destination("todo", "Must stay unchanged.") });
+		assert.equal(archived.error.code, "knowledge_evidence_stale");
+		assert.equal((await privateCall(base, cwd, "todo", { action: "show", id: "derived" })).ok.summary.revision, targets.get("todo"));
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("Knowledge maintenance cannot act across two verified projects in the same home", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-project-isolation-"));
 	const home = join(dir, "home"), left = join(dir, "left"), right = join(dir, "right");
@@ -288,6 +366,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 	let approved = false, sawGrant = false, primaryTurn = 0, workerTurn = 0;
 	let failure: unknown;
 	const workerReport = "Verification handed back.";
+	let planRevision: string | undefined;
+	let completedRevision: string | undefined;
 	const visible = "handoff-body-marker";
 	const privateText = "not-assigned-body-marker";
 	const memoryValue = "[stated] language = ja";
@@ -317,20 +397,25 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 				assert.doesNotMatch(raw, /harmony_memory|\[stated\] language|\[stated\] writing-examples/);
 				const turn = workerTurn++;
 				const tools = body.tools?.map((item: { function: { name: string } }) => item.function.name);
-				assert.deepEqual(tools, turn < 5 ? ["read_project_knowledge", "write_project_knowledge"] : undefined);
+				assert.deepEqual(tools, turn === 0 ? ["read_project_knowledge"] :
+					turn < 5 ? ["read_project_knowledge", "write_project_knowledge"] : undefined);
 				const previous = turn ? JSON.parse(body.messages.at(-1).content) : undefined;
 				const read = (resource: string) => call("read_project_knowledge", { resource }, "worker-" + turn);
 				const write = (state: string, expected?: string) => call("write_project_knowledge",
 					{ resource: "task:verification", draft: { title: "Check handoff", body: "Worker verified the result.", state, plan: "delivery" }, expected }, "worker-" + turn);
 				let next: object | undefined;
 				switch (turn) {
-					case 0: assert.doesNotMatch(raw, new RegExp(visible)); next = read("plan:delivery"); break;
+					case 0:
+						assert.doesNotMatch(raw, new RegExp(visible));
+						assert.ok(planRevision && raw.includes(planRevision));
+						next = read("plan:delivery");
+						break;
 					case 1: assert.match(previous.body, new RegExp(visible)); next = read("note:private"); break;
 					case 2: assert.equal(previous.status, "not_assigned"); next = write("pending"); break;
 					case 3: assert.equal(previous.status, "written"); next = read("task:verification"); break;
 					case 4: assert.equal(previous.state, "pending"); next = call("write_project_knowledge",
 						{ resource: "task:verification", expected: previous.revision, changes: { state: "completed" } }, "worker-" + turn); break;
-					case 5: assert.equal(previous.status, "written"); break;
+					case 5: assert.equal(previous.status, "written"); completedRevision = previous.revision; break;
 					default: assert.fail("Unexpected worker call");
 				}
 				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
@@ -348,12 +433,23 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 			let next: object | undefined;
 			const previous = body.messages.at(-1).content;
 			const start = { action: "start", agent: "worker", task: "Read the assigned plan and record completed verification.",
-				knowledge: { read: ["plan:delivery", "task:verification"], write: ["task:verification"] } };
+				knowledge: { read: ["plan:delivery", "task:verification"], write: ["task:verification"],
+					revisions: [{ resource: "plan:delivery", revision: planRevision }] } };
 			switch (turn) {
 				case 0: next = { ...start, knowledge: { read: ["plan:delivery", "note:private"] } }; break;
 				case 1: assert.match(previous, /secondary operation refused/); next = start; break;
 				case 2: assert.equal(workerTurn, 0); next = { action: "wait", job_id: JSON.parse(previous).job_id }; break;
-				case 3: assert.match(previous, /Verification handed back/); break;
+				case 3: {
+					const report = JSON.parse(previous.split("\n").at(-1));
+					assert.equal(report.kind, "untrusted_secondary_knowledge_report");
+					assert.equal(report.report, workerReport);
+					assert.deepEqual(report.evidence, {
+						reads: [{ resource: "plan:delivery", revision: planRevision, version: "latest", document_revision: planRevision }],
+						writes: [{ resource: "task:verification", revision: completedRevision }],
+						uncertain_writes: [],
+					});
+					break;
+				}
 				default: assert.fail("Unexpected primary call");
 			}
 			const frame = (delta: object, finish_reason: string | null) => "data: " + JSON.stringify({
@@ -375,8 +471,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 		assert.deepEqual(JSON.parse(deniedExport), { error: "invalid_request" });
 		await writeFile(join(agentDir, "worker.md"), "---\nrole: secondary\nname: Fixture worker\ndescription: Verify the assigned task.\npermission_profile: worker\nmax_steps: 6\n---\nReport project verification.");
 		const bound = { ...base, HARMONY_KNOWLEDGE_SCOPE: await scope(base, cwd) };
-		assert.ok((await privateCall(bound, cwd, "plan", { action: "create", id: "delivery",
-			draft: { title: "Delivery plan", body: visible } })).ok);
+		const createdPlan = await privateCall(bound, cwd, "plan", { action: "create", id: "delivery",
+			draft: { title: "Delivery plan", body: visible } });
+		assert.ok(createdPlan.ok);
+		planRevision = createdPlan.ok.revision;
+		assert.match(planRevision!, /^[a-f0-9]{32}$/u);
 		assert.ok((await privateCall(bound, cwd, "notepad", { action: "create", id: "private",
 			draft: { title: "Private note", body: privateText } })).ok);
 		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
@@ -444,7 +543,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 		assert.deepEqual(search.ok.items, []);
 		for (const file of await readdir(sessionDir)) {
 			const content = await readFile(join(sessionDir, file), "utf8");
-			for (const marker of [visible, privateText, workerReport, memoryValue, memoryTopic]) assert.ok(!content.includes(marker));
+			for (const marker of [visible, privateText, workerReport, memoryValue, memoryTopic, "untrusted_secondary_knowledge_report"]) assert.ok(!content.includes(marker));
 		}
 	} finally {
 		provider.close();

@@ -55,10 +55,11 @@ pub(super) fn notepad(host: &Host, params: Value) -> Result<Value, Error> {
             Access::List => host.check("knowledge.read", "list:note"),
             Access::Read(id) => host.check("knowledge.read", &format!("note:{}", id.as_str())),
             Access::Create(id) | Access::Edit(id) => {
-                host.check("knowledge.write", &format!("note:{}", id.as_str()))
+                host.check_write(&format!("note:{}", id.as_str()))
             }
         },
-    );
+    )
+    .with_write_guards(&host.write_guards);
     fn summary(row: Summary) -> Value {
         json!({"id": row.id, "title": row.title, "updated_utc": row.updated_utc,
             "origin": row.origin, "revision": row.revision.as_str()})
@@ -101,10 +102,11 @@ pub(super) fn todo(host: &Host, params: Value) -> Result<Value, Error> {
             Access::Read(id) => host.check("knowledge.read", &format!("task:{}", id.as_str())),
             Access::ReadPlan(id) => host.check("knowledge.read", &format!("plan:{}", id.as_str())),
             Access::Create(id) | Access::Edit(id) => {
-                host.check("knowledge.write", &format!("task:{}", id.as_str()))
+                host.check_write(&format!("task:{}", id.as_str()))
             }
         },
-    );
+    )
+    .with_write_guards(&host.write_guards);
     fn summary(row: Summary) -> Value {
         json!({"id": row.id, "title": row.title, "state": row.state, "plan": row.plan,
             "ready": row.ready, "updated_utc": row.updated_utc, "origin": row.origin,
@@ -243,7 +245,7 @@ pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
             Access::Read(id, _) => host.check("knowledge.read", &format!("plan:{}", id.as_str())),
             Access::ReadTask(id) => host.check("knowledge.read", &format!("task:{id}")),
             Access::Create(id) | Access::Revise(id) => {
-                host.check("knowledge.write", &format!("plan:{}", id.as_str()))
+                host.check_write(&format!("plan:{}", id.as_str()))
             }
             Access::Approve(id, expected) => {
                 let live =
@@ -254,7 +256,8 @@ pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
                 host.check("knowledge.approve", &format!("plan:{}", id.as_str()))
             }
         },
-    );
+    )
+    .with_write_guards(&host.write_guards);
     fn summary(row: Summary) -> Value {
         let state = match row.state {
             State::LegacyDraft => "legacy_draft",

@@ -120,6 +120,28 @@ impl ProjectKnowledge {
         )
     }
 
+    /// Check bounded active revisions, without opening any record bodies.
+    /// For a guarded write, call this on the connection inside the same atomic transaction.
+    pub fn verify_active_revisions(&self, guards: &[(Key, Revision)]) -> Result<()> {
+        if guards.len() > 8 {
+            return Err(Error::Limit);
+        }
+        for (key, expected) in guards {
+            let params = [Param::Text(key.as_str())];
+            let mut stmt = self.0.statement(
+                c"SELECT revision FROM records WHERE domain='knowledge' AND project='' AND key=?1 AND archived=0",
+                &params,
+            )?;
+            let Some(row) = stmt.step()? else {
+                return Err(Error::EvidenceStale);
+            };
+            if row.text(0, 32)? != expected.as_str() {
+                return Err(Error::EvidenceStale);
+            }
+        }
+        Ok(())
+    }
+
     /// Scope a bounded page before applying its limit; never scan other families.
     pub fn list_active_family(
         &self,

@@ -9,6 +9,7 @@ use harmony_core::{
     knowledge::{ProjectActor, record_visible},
     permissions::{Effect, LocalPolicy, SecondaryLimits},
 };
+use harmony_storage::{Key, Revision};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -56,6 +57,15 @@ struct Delegated {
     limits: SecondaryLimits,
     read: Vec<String>,
     write: Vec<String>,
+    #[serde(default)]
+    revisions: Vec<Guard>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guard {
+    resource: String,
+    revision: String,
 }
 
 fn exact_resource(resource: &str) -> bool {
@@ -75,11 +85,31 @@ impl Delegated {
         !self.read.is_empty()
             && self.read.len() <= 8
             && self.write.len() <= 8
-            && self.read.iter().all(|resource| exact_resource(resource))
-            && self
-                .write
-                .iter()
-                .all(|resource| self.read.contains(resource))
+            && self.read.iter().enumerate().all(|(index, resource)| {
+                exact_resource(resource) && !self.read[..index].contains(resource)
+            })
+            && self.write.iter().enumerate().all(|(index, resource)| {
+                self.read.contains(resource) && !self.write[..index].contains(resource)
+            })
+    }
+
+    fn write_guards(&self) -> Result<Vec<(Key, Revision)>, Error> {
+        if self.revisions.len() > 8 || (!self.revisions.is_empty() && self.write.is_empty()) {
+            return Err(denied());
+        }
+        let mut guards = Vec::new();
+        for guard in &self.revisions {
+            if !self.read.contains(&guard.resource) || !exact_resource(&guard.resource) {
+                return Err(denied());
+            }
+            let key = Key::parse(&guard.resource.replacen(':', "-", 1)).map_err(|_| denied())?;
+            if guards.iter().any(|(seen, _)| seen == &key) {
+                return Err(denied());
+            }
+            let revision = Revision::parse(&guard.revision).map_err(|_| denied())?;
+            guards.push((key, revision));
+        }
+        Ok(guards)
     }
 
     fn effect(&self, policy: LocalPolicy, action: &str, resource: &str) -> Effect {
@@ -101,6 +131,7 @@ struct Host {
     root: PathBuf,
     actor: ProjectActor,
     delegated: Option<Delegated>,
+    write_guards: Vec<(Key, Revision)>,
 }
 
 impl Host {
@@ -139,13 +170,29 @@ impl Host {
         if !actor.valid() {
             return Err(denied());
         }
+        let write_guards = delegated
+            .as_ref()
+            .map(Delegated::write_guards)
+            .transpose()?
+            .unwrap_or_default();
         Ok(Self {
             scope,
             home,
             root,
             actor,
             delegated,
+            write_guards,
         })
+    }
+
+    fn check_write(&self, resource: &str) -> Result<(), Error> {
+        self.check("knowledge.write", resource)?;
+        if let Some(grant) = &self.delegated {
+            for guard in &grant.revisions {
+                self.check("knowledge.read", &guard.resource)?;
+            }
+        }
+        Ok(())
     }
 
     fn check(&self, action: &str, resource: &str) -> Result<(), Error> {

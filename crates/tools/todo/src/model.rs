@@ -266,6 +266,10 @@ pub(crate) fn denied() -> Error {
 }
 pub(crate) fn storage_error(error: harmony_storage::Error) -> Error {
     match error {
+        harmony_storage::Error::EvidenceStale => Error::new(
+            "knowledge_evidence_stale",
+            "A bound Knowledge record changed or is no longer active. No write was made.",
+        ),
         harmony_storage::Error::Conflict => {
             Error::new("todo_stale", "The task changed or its ID is already used.")
         }

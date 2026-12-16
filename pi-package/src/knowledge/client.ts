@@ -14,6 +14,7 @@ export interface DelegatedKnowledge {
 	limits: { profile?: string; deny: AgentDenials };
 	read: readonly string[];
 	write: readonly string[];
+	revisions?: readonly { resource: string; revision: string }[];
 }
 export interface Launch { binary: string; home: string; root: string; rules: string; actor?: string; startupArchive?: boolean; delegation?: DelegatedKnowledge }
 const LIMIT = 1_250_000;

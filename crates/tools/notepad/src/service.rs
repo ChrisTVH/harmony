@@ -19,6 +19,7 @@ pub struct Notepad<'a, V> {
     project: &'a Path,
     actor: Origin,
     verify: V,
+    write_guards: &'a [(Key, Revision)],
 }
 
 impl<'a, V> Notepad<'a, V>
@@ -31,7 +32,14 @@ where
             project,
             actor,
             verify,
+            write_guards: &[],
         }
+    }
+
+    /// Add exact revisions supplied and authorized by the trusted host.
+    pub fn with_write_guards(mut self, guards: &'a [(Key, Revision)]) -> Self {
+        self.write_guards = guards;
+        self
     }
 
     fn authorize(&self, access: Access<'_>) -> Result<(), Error> {
@@ -143,10 +151,16 @@ where
         draft.validate()?;
         let key = id.key()?;
         let family = family()?;
-        let db = if expected.is_some() {
+        let db = if expected.is_some() || !self.write_guards.is_empty() {
             ProjectKnowledge::open_existing(self.project, false)
                 .map_err(storage_error)?
-                .ok_or_else(|| storage_error(StorageError::Conflict))?
+                .ok_or_else(|| {
+                    storage_error(if self.write_guards.is_empty() {
+                        StorageError::Conflict
+                    } else {
+                        StorageError::EvidenceStale
+                    })
+                })?
         } else {
             ProjectKnowledge::open(self.project).map_err(storage_error)?
         };
@@ -158,6 +172,7 @@ where
                 StorageError::UnsafeLocation
             };
             self.authorize(access).map_err(&mut stop)?;
+            db.verify_active_revisions(self.write_guards)?;
             let origin = if let Some(expected) = expected {
                 let live = load(&db, &key, id.clone())?.ok_or(StorageError::Conflict)?;
                 if &live.summary.revision != expected {

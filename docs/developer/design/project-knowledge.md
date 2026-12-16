@@ -257,6 +257,44 @@ task; a permitted update is available by ID and revision to the primary
 and another authorized session; a concurrent or cross-project access
 cannot replace or receive that state, and no personal Memory is shared.
 
+### Revision-pinned delegation
+
+A primary starting an unsaved analysis assignment can specify
+`knowledge.revisions: [{ "resource": "plan:delivery", "revision": "<32 lowercase hex digits>" }]`
+alongside the existing `knowledge.read` and `knowledge.write` lists. The
+pins are optional and can only select distinct existing records in the
+approved read scope. Pin the current summary revision, not an older
+approved document revision. Pi shows the exact pins in the operator review.
+The model call budget reserves a turn for each pin and a final answer.
+
+A local check is not a worker read: the worker must open the latest view
+from offset zero for every pin before it can write or return a report.
+The host checks the pins before and after review, at dispatch, before a
+write, and before report delivery. A concurrent change blocks stale work.
+An acknowledged edit of a pinned record advances only that record's
+expected revision. A pin never grants a write or allows creating a record
+at the pinned ID. The existing project, recipient, role, ownership and
+per-record atomic revision checks remain in force. Before a delegated
+write, Pi supplies the latest verified revisions of its pins, observed
+records and successful earlier writes over the private backend protocol
+(up to eight assigned IDs). Rust rechecks source read authority and
+checks each source's active revision inside the same SQLite writer
+transaction as the destination update. A changed, missing or archived
+source aborts the write, even if the destination itself is unchanged.
+Guarded writes require the matching backend; an older backend refuses
+the request rather than dropping the guards.
+
+The primary receives a transient report with structured evidence:
+`reads` gives verified IDs and revisions (including the plan document
+revision when available), `writes` lists verified current write revisions,
+and `uncertain_writes` names records to reopen before retrying. The
+secondary's narrative remains untrusted text, separate from the host's
+evidence. The raw record windows and the handoff are not saved to the
+primary transcript. After the worker turn, only the identity and a digest
+of each window are kept for exact revalidation, not the window text. Revalidation is not an atomic snapshot across
+multiple records at report delivery. This is one atomic write and its
+evidence checks, not a transaction spanning a worker's entire conversation.
+
 ## Keeping Knowledge current
 
 Age is a signal to recheck an entry, not proof it is obsolete. Review

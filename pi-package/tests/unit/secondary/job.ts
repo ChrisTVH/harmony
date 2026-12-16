@@ -200,7 +200,7 @@ const testCall = (id: string, name: ToolCall["function"]["name"], args: object):
 test("a changed live record is not sent to the worker after local capture", async () => {
 	let reads = 0, providerCalls = 0;
 	const knowledge = assignedKnowledge({ read: [readId] }, launch, workspace, definition, permit, async () => ({
-		summary: { revision: reads++ === 0 ? revision : nextRevision, title: "Fixture" }, body: "private snapshot marker",
+		summary: { id: "assigned", revision: reads++ === 0 ? revision : nextRevision, title: "Fixture" }, body: "private snapshot marker",
 	}));
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
 		undefined, workspace, [], undefined, undefined, undefined, knowledge);
@@ -219,7 +219,7 @@ test("bounded partial edits preserve the rest of a long document", async () => {
 	let saved: unknown;
 	const knowledge = assignedKnowledge({ read: [readId], write: [readId] }, launch, workspace, definition, permit,
 		async (_launch, _scope, _tool, params) => {
-			if (params.action === "show") return { summary: { revision, title: "Roadmap" }, body };
+			if (params.action === "show") return { summary: { id: "assigned", revision, title: "Roadmap" }, body };
 			saved = params;
 			return { revision: nextRevision };
 		});
@@ -279,7 +279,7 @@ test("a completed report is withheld if its Knowledge source is archived before 
 	let archived = false;
 	const knowledge = assignedKnowledge({ read: [readId] }, launch, workspace, definition, permit, async () => {
 		if (archived) throw new Error("Not active");
-		return { summary: { revision, title: "Fixture" }, body: "approved source text" };
+		return { summary: { id: "assigned", revision, title: "Fixture" }, body: "approved source text" };
 	});
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
 		undefined, workspace, [], undefined, undefined, undefined, knowledge);
@@ -292,4 +292,85 @@ test("a completed report is withheld if its Knowledge source is archived before 
 	await job.verifyKnowledgeDelivery(signal);
 	archived = true;
 	await assert.rejects(job.verifyKnowledgeDelivery(signal), /changed before delivery/);
+});
+
+test("an assignment can pin only distinct records in its approved read set", () => {
+	const fake = async () => ({ summary: { id: "assigned", revision, title: "Fixture" }, body: "fixture body" });
+	assert.throws(() => assignedKnowledge({ read: [readId], revisions: [{ resource: "note:other", revision }] },
+		launch, workspace, definition, permit, fake), /distinct assigned read records/);
+	assert.throws(() => assignedKnowledge({ read: [readId], revisions: [{ resource: readId, revision }, { resource: readId, revision }] },
+		launch, workspace, definition, permit, fake), /distinct assigned read records/);
+});
+
+test("pinned records cannot be reported or modified before an actual latest read", async () => {
+	const knowledge = assignedKnowledge({ read: [readId], write: [readId], revisions: [{ resource: readId, revision }] },
+		launch, workspace, definition, permit, async () => ({ summary: { id: "assigned", revision, title: "Fixture" }, body: "fixture body" }));
+	const signal = new AbortController().signal;
+	await knowledge.verifyPins(signal);
+	assert.equal(knowledge.hasUnreadPins(), true, "host validation is not the worker reading the record");
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
+		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+	await assert.rejects(job.wait(signal, async (_endpoint, _messages, _signal, available) => {
+		assert.equal(available.knowledgeRead, true);
+		assert.equal(available.knowledgeWrite, undefined);
+		return { kind: "answer", text: "I did not read the assigned revision." };
+	}), /without a usable answer/);
+	assert.equal(job.knowledgeHandoff(), undefined);
+	const refused = await knowledge.execute({ kind: "knowledge-write", args: {
+		resource: readId, expected: revision, changes: { title: "New title" },
+	} }, signal);
+	assert.equal("status" in refused && refused.status, "read_required");
+});
+
+test("revision pins reject stale input and track verified changes by the assigned worker", async () => {
+	let live = revision, edits = 0;
+	const body = "private fixture body";
+	const knowledge = assignedKnowledge({ read: [readId], write: [readId], revisions: [{ resource: readId, revision }] },
+		launch, workspace, definition, permit, async (request, _scope, _tool, params) => {
+			if (params.action === "show") {
+				assert.equal(request.delegation?.revisions, undefined);
+				return { summary: { id: "assigned", revision: live, title: "Fixture" }, body };
+			}
+			assert.deepEqual(request.delegation?.revisions, [{ resource: readId, revision: live }]);
+			edits++;
+			live = nextRevision;
+			return { revision: nextRevision };
+		});
+	const signal = new AbortController().signal;
+	live = nextRevision;
+	await assert.rejects(knowledge.verifyPins(signal), /assigned Knowledge revision changed/);
+	assert.deepEqual(await knowledge.execute({ kind: "knowledge-read", args: { resource: readId } }, signal), { status: "stale_read" });
+	assert.equal(knowledge.hasUnreadPins(), true);
+	live = revision;
+	await knowledge.execute({ kind: "knowledge-read", args: { resource: readId } }, signal);
+	const create = await knowledge.execute({ kind: "knowledge-write", args: { resource: readId, draft: { title: "Fixture", body } } }, signal);
+	assert.equal("status" in create && create.status, "read_required");
+	assert.equal(edits, 0);
+	const edit = await knowledge.execute({ kind: "knowledge-write", args: {
+		resource: readId, expected: revision, changes: { append: "verified" },
+	} }, signal);
+	assert.deepEqual(edit, { status: "written", resource: readId, revision: nextRevision });
+	await knowledge.verifyPins(signal);
+	assert.equal(edits, 1);
+	live = revision;
+	await assert.rejects(knowledge.verifyPins(signal), /assigned Knowledge revision changed/);
+});
+
+test("a worker cannot receive a mismatched Knowledge record or plan view", async () => {
+	const plan = "plan:assigned";
+	let valid = false;
+	const knowledge = assignedKnowledge({ read: [readId, plan] }, launch, workspace, definition, permit,
+		async (_launch, _scope, tool) => ({
+			summary: { id: valid ? "assigned" : "another-record", revision, title: "Private marker" },
+			...(tool === "plan" ? { version: "approved", document_revision: revision, draft: { title: "Fixture", body: "Wrong view" } } :
+				{ body: "Wrong record" }),
+		}));
+	const signal = new AbortController().signal;
+	const brief = await knowledge.execute({ kind: "knowledge-read", args: { resource: readId } }, signal);
+	assert.equal("status" in brief && brief.status, "unavailable");
+	valid = true;
+	const wrongView = await knowledge.execute({ kind: "knowledge-read", args: { resource: plan, version: "latest" } }, signal);
+	assert.equal("status" in wrongView && wrongView.status, "unavailable");
+	const approved = await knowledge.execute({ kind: "knowledge-read", args: { resource: plan, version: "approved" } }, signal);
+	assert.equal("kind" in approved && approved.version, "approved");
 });

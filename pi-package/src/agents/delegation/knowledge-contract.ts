@@ -3,10 +3,13 @@ import { Type, type Static } from "typebox";
 const closed = { additionalProperties: false };
 const Resource = Type.String({ pattern: "^(note|task|plan):[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
 const Id = Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
+export const KnowledgeRevisionId = Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" });
 const RecordSet = Type.Array(Resource, { maxItems: 8, uniqueItems: true });
 export const KnowledgeAssignment = Type.Object({
 	read: Type.Array(Resource, { minItems: 1, maxItems: 8, uniqueItems: true }),
 	write: Type.Optional(RecordSet),
+	revisions: Type.Optional(Type.Array(Type.Object({ resource: Resource, revision: KnowledgeRevisionId }, closed),
+		{ minItems: 1, maxItems: 5 })),
 }, closed);
 export type KnowledgeAssignment = Static<typeof KnowledgeAssignment>;
 
@@ -23,7 +26,6 @@ const Draft = Type.Union([Type.Object(text, closed), Type.Object({
 	plan: Type.Optional(Type.Union([Type.Null(), Id])),
 	dependencies: Type.Optional(Type.Array(Id, { maxItems: 7, uniqueItems: true })),
 }, closed)]);
-const Expected = Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" });
 const changes = Type.Object({
 	title: Type.Optional(text.title),
 	state: Type.Optional(Type.Union([Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed"), Type.Literal("cancelled")])),
@@ -34,15 +36,15 @@ const changes = Type.Object({
 	append: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
 }, { ...closed, minProperties: 1 });
 export const WriteKnowledge = Type.Union([
-	Type.Object({ resource: Resource, draft: Draft, expected: Type.Optional(Expected) }, closed),
-	Type.Object({ resource: Resource, expected: Expected, changes }, closed),
+	Type.Object({ resource: Resource, draft: Draft, expected: Type.Optional(KnowledgeRevisionId) }, closed),
+	Type.Object({ resource: Resource, expected: KnowledgeRevisionId, changes }, closed),
 ]);
 
 // Function providers expect an object at the root; the host validates the
 // exact mutually exclusive variants before accepting a response.
 export const WriteKnowledgeParameters = Type.Object({
 	resource: Resource,
-	expected: Type.Optional(Expected),
+	expected: Type.Optional(KnowledgeRevisionId),
 	draft: Type.Optional(Draft),
 	changes: Type.Optional(changes),
 }, closed);

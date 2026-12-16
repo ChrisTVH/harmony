@@ -2,7 +2,7 @@ use harmony_core::knowledge::record_visible;
 use std::path::Path;
 
 use harmony_core::{Error, knowledge::ProjectActor};
-use harmony_storage::{Error as StorageError, ProjectKnowledge, Revision};
+use harmony_storage::{Error as StorageError, Key, ProjectKnowledge, Revision};
 use time::OffsetDateTime;
 
 use crate::{
@@ -20,6 +20,7 @@ pub struct Todo<'a, V> {
     project: &'a Path,
     actor: ProjectActor,
     verify: V,
+    write_guards: &'a [(Key, Revision)],
 }
 
 impl<'a, V> Todo<'a, V>
@@ -32,7 +33,14 @@ where
             project,
             actor,
             verify,
+            write_guards: &[],
         }
+    }
+
+    /// Add exact revisions supplied and authorized by the trusted host.
+    pub fn with_write_guards(mut self, guards: &'a [(Key, Revision)]) -> Self {
+        self.write_guards = guards;
+        self
     }
 
     fn authorize(&self, access: Access<'_>) -> Result<(), Error> {
@@ -160,11 +168,13 @@ where
         }
         let key = id.key().map_err(storage_error)?;
         let family = graph::family().map_err(storage_error)?;
-        let db = if expected.is_some() || draft.plan.is_some() {
+        let db = if expected.is_some() || draft.plan.is_some() || !self.write_guards.is_empty() {
             ProjectKnowledge::open_existing(self.project, false)
                 .map_err(storage_error)?
                 .ok_or_else(|| {
-                    if expected.is_some() {
+                    if !self.write_guards.is_empty() {
+                        storage_error(StorageError::EvidenceStale)
+                    } else if expected.is_some() {
                         storage_error(StorageError::Conflict)
                     } else {
                         Error::new(
@@ -184,6 +194,7 @@ where
                 StorageError::UnsafeLocation
             };
             self.authorize(access).map_err(&mut stop)?;
+            db.verify_active_revisions(self.write_guards)?;
             let before = if let Some(expected) = expected {
                 let current = graph::get(&db, id)?.ok_or(StorageError::Conflict)?;
                 if &current.revision != expected {

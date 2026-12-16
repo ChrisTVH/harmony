@@ -10,6 +10,7 @@ pub enum Error {
     InvalidRevision,
     Limit,
     Conflict,
+    EvidenceStale,
     LinkedPlanInactive,
     TaskDependenciesChanged,
     InvalidDatabase,
@@ -39,6 +40,9 @@ impl fmt::Display for Error {
                 f.write_str("A Knowledge task prerequisite is missing or belongs to another plan.")
             }
             Self::LinkedPlanInactive => f.write_str("The linked Knowledge plan is not active."),
+            Self::EvidenceStale => {
+                f.write_str("A bound Knowledge record changed or is no longer active.")
+            }
             Self::Conflict => f.write_str("Storage record changed; reload it before retrying."),
             Self::InvalidDatabase => f.write_str("Not a supported Harmony storage database."),
             Self::UnsupportedSqlite => {
