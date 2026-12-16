@@ -1,80 +1,32 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, lstatSync, unlinkSync } from "node:fs";
-import { lstat, link, mkdir, open, opendir, unlink, type FileHandle } from "node:fs/promises";
-import type { BigIntStats } from "node:fs";
+import { lstatSync } from "node:fs";
+import { lstat, link, open, unlink, type FileHandle } from "node:fs/promises";
 import { basename } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform, Writable } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
-import { anchored, withOperatorDirectory } from "../agents/operator-files.ts";
+import { anchored } from "../agents/operator-files.ts";
 import type { SessionRetentionPreferences } from "../preferences/schema.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
+import { ARCHIVED, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
+	removeIfUnchanged, sameCopy, statOptional, transcriptChunks, withDirectories, type RetentionFile } from "./retention-files.ts";
 
 const DAY = 86_400_000;
-const MAX_ENTRIES = 2048;
-const MAX_BYTES = 128 * 1024 * 1024;
+
 const MAX_ACTIONS = 16;
 const MAX_LINK_SCAN_BYTES = 256 * 1024 * 1024;
-const NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\.jsonl$/u;
-const ARCHIVED = /^([1-9]\d{12})_(.+\.jsonl)\.gz$/u;
-const SECONDARY = Buffer.from("harmony-secondary-session");
-const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-interface Candidate { name: string; source: string; identity: string }
-export interface RetentionPlan { archive: Candidate[]; purge: Candidate[]; more: boolean; protected: number }
+const SECONDARY = Buffer.from("harmony-secondary-session");
+
+export interface RetentionPlan { archive: RetentionFile[]; purge: RetentionFile[]; more: boolean; protected: number }
 export interface RetentionActive { id: string; filename: string }
 export interface CleanupResult { archived: number; deleted: number; skipped: number; stopped: boolean }
-
-function identity(info: BigIntStats): string {
-	return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs, info.nlink, info.mode, info.uid].join(":");
-}
-
-function privateRegular(info: BigIntStats): boolean {
-	return info.isFile() && Number(info.uid) === process.getuid?.() && info.nlink === 1n &&
-		(info.mode & 0o022n) === 0n && info.size > 0n;
-}
-
-function privateDirectory(info: BigIntStats): void {
-	if (Number(info.uid) !== process.getuid?.() || (info.mode & 0o777n) !== 0o700n) throw new Error("Session retention requires a private directory.");
-}
-
-async function names(dir: FileHandle, suffix: string): Promise<string[]> {
-	const entries = await opendir("/proc/self/fd/" + dir.fd);
-	const result: string[] = [];
-	let count = 0;
-	for await (const entry of entries) {
-		if (++count > MAX_ENTRIES) throw new Error("Session directory exceeds the safe scan limit.");
-		if (entry.name.endsWith(suffix)) result.push(entry.name);
-	}
-	return result.sort();
-}
-
-async function statOptional(path: string): Promise<BigIntStats | undefined> {
-	try { return await lstat(path, { bigint: true }); }
-	catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-}
-
-async function header(dir: FileHandle, name: string, expected: BigIntStats): Promise<{ id: string; parent?: string }> {
-	const file = await open(anchored(dir, name), OPEN_FLAGS);
-	try {
-		if (identity(await file.stat({ bigint: true })) !== identity(expected)) throw new Error("Session changed during scan.");
-		const buf = Buffer.alloc(8192);
-		const { bytesRead } = await file.read(buf, 0, buf.length, 0);
-		const end = buf.subarray(0, bytesRead).indexOf(10);
-		if (end < 0) throw new Error("Unreadable session header.");
-		const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, end)));
-		if (data?.type !== "session" || typeof data.id !== "string" ||
-			(data.parentSession !== undefined && typeof data.parentSession !== "string")) throw new Error("Invalid session header.");
-		return { id: data.id, parent: data.parentSession };
-	} finally { await file.close(); }
-}
 
 async function inspect(root: FileHandle, archived: FileHandle | undefined, active: RetentionActive,
 	policy: SessionRetentionPreferences, now: number): Promise<RetentionPlan> {
 	const files = await names(root, ".jsonl");
 	const present = new Set(files);
 	const linked = new Set<string>();
-	const old: Array<{ item: Candidate; size: number }> = [];
+	const old: Array<{ item: RetentionFile; size: number }> = [];
 	let protectedCount = 0;
 	let incomplete = false;
 	for (const name of files) {
@@ -96,7 +48,7 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 			old.push({ item: { name, source: name, identity: identity(info) }, size: Number(info.size) });
 		} catch { incomplete = true; }
 	}
-	const purge: Candidate[] = [];
+	const purge: RetentionFile[] = [];
 	const copies = new Set<string>();
 	if (archived) {
 		for (const name of await names(archived, ".gz")) {
@@ -113,7 +65,7 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 		}
 	}
 	if (incomplete) throw new Error("Session references could not be verified.");
-	const archive: Candidate[] = [];
+	const archive: RetentionFile[] = [];
 	let more = purge.length > MAX_ACTIONS;
 	let scannedBytes = 0;
 	for (const { item, size } of old) {
@@ -126,54 +78,11 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 	return { archive, purge: purge.slice(0, MAX_ACTIONS), more, protected: protectedCount };
 }
 
-async function withDirectories<T>(home: string, create: boolean,
-	use: (root: FileHandle, archived?: FileHandle) => Promise<T>): Promise<T> {
-	const result = await withOperatorDirectory(home, SESSION_DIRECTORY, false, async root => {
-		privateDirectory(await root.stat({ bigint: true }));
-		const path = anchored(root, "archived");
-		if (create) {
-			try { await mkdir(path, { mode: 0o700 }); await root.sync(); }
-			catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-		}
-		let archive: FileHandle;
-		try { archive = await open(path, OPEN_FLAGS | constants.O_DIRECTORY); }
-		catch (error) {
-			if (!create && (error as NodeJS.ErrnoException).code === "ENOENT") return use(root);
-			throw error;
-		}
-		try {
-			privateDirectory(await archive.stat({ bigint: true }));
-			return await use(root, archive);
-		} finally { await archive.close(); }
-	});
-	if (result === undefined) throw new Error("Session directory unavailable.");
-	return result;
-}
-
 export function planRetention(home: string, active: RetentionActive, policy: SessionRetentionPreferences, now: number): Promise<RetentionPlan> {
 	return withDirectories(home, false, (root, archived) => inspect(root, archived, active, policy, now));
 }
 
-function removeIfUnchanged(dir: FileHandle, item: Candidate, current: () => boolean): boolean {
-	const path = anchored(dir, item.name);
-	const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-	if (!info || identity(info) !== item.identity || !current()) return false;
-	unlinkSync(path);
-	return true;
-}
-
-async function* transcriptChunks(file: FileHandle): AsyncGenerator<Buffer> {
-	let offset = 0;
-	while (true) {
-		const buffer = Buffer.alloc(64 * 1024);
-		const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
-		if (!bytesRead) return;
-		offset += bytesRead;
-		yield buffer.subarray(0, bytesRead);
-	}
-}
-
-async function usesReusableSecondary(root: FileHandle, item: Candidate, size: number): Promise<boolean> {
+async function usesReusableSecondary(root: FileHandle, item: RetentionFile, size: number): Promise<boolean> {
 	const source = await open(anchored(root, item.name), OPEN_FLAGS);
 	try {
 		if (identity(await source.stat({ bigint: true })) !== item.identity) throw new Error("Session changed during scan.");
@@ -190,30 +99,7 @@ async function usesReusableSecondary(root: FileHandle, item: Candidate, size: nu
 	} finally { await source.close(); }
 }
 
-function fileSink(file: FileHandle): Writable {
-	let offset = 0;
-	return new Writable({
-		write(chunk: Buffer, _encoding, cb) {
-			async function writeAll(): Promise<void> {
-				for (let written = 0; written < chunk.length;) {
-					const { bytesWritten } = await file.write(chunk, written, chunk.length - written, offset);
-					if (!bytesWritten) throw new Error("Short archive write.");
-					written += bytesWritten;
-					offset += bytesWritten;
-				}
-			}
-			void writeAll().then(() => cb(), cb);
-		},
-	});
-}
-
-function sameCopy(a: BigIntStats, b: BigIntStats): boolean {
-	// Publication changes ctime and link count, not the inode or compressed bytes.
-	return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs &&
-		a.uid === b.uid && a.mode === b.mode;
-}
-
-async function archiveOne(root: FileHandle, archive: FileHandle, item: Candidate, current: () => boolean): Promise<boolean> {
+async function archiveOne(root: FileHandle, archive: FileHandle, item: RetentionFile, current: () => boolean): Promise<boolean> {
 	const source = await open(anchored(root, item.name), OPEN_FLAGS);
 	try {
 		if (identity(await source.stat({ bigint: true })) !== item.identity || !current()) return false;
