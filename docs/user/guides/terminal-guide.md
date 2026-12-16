@@ -116,17 +116,19 @@ session model, its jobs keep running within their original limits. The
 operator can still stop them. Only the model approved at launch can receive
 terminal output; returning to that model does not renew the process lifetime.
 
-Use `/harmony terminal stop` to select a job, or
+In Pi’s fullscreen TUI, click **Stop #n** above the editor for a running
+job you can observe in this session. The widget shows only job numbers,
+up to three at a time. In regular mode or for any additional jobs, use
+`/harmony terminal stop` to select a job, or
 `/harmony terminal stop 2` to stop job 2 directly. Press Tab after
 `/harmony terminal stop ` to suggest active jobs you can observe in the current session.
-This does not ask the model or
-stop other jobs. The local `terminal.cancel` policy must allow it. A policy
-requiring approval blocks the stop because this command has no approval
-channel. The agent can continue to use `harmony_write_stdin` with the original session ID
-for output, input, or cancellation. Empty polls in Pi can wait up to 15
-seconds; calls that send input, EOF or cancel wait at most 750 ms. Pi collects
-longer waits in short backend requests to keep cancellation and disconnect
-cleanup responsive. Update the backend and Pi extension together.
+Neither control asks the model or stops other jobs. The local
+`terminal.cancel` policy must allow the stop. A policy requiring approval
+blocks it because neither control opens an approval prompt. The agent can
+continue to use `harmony_write_stdin` with the original session ID for output,
+input, or cancellation. Empty polls in Pi can wait up to 15 seconds. Calls
+that send input, EOF or cancel wait at most 750 ms. Pi collects longer waits
+in short backend requests to keep cancellation and disconnect cleanup responsive. Update the backend and Pi extension together.
 
 ## Output and history
 

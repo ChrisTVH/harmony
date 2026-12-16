@@ -1,8 +1,9 @@
 import { notifyOperator, selectOption } from "../tui/host/operator.ts";
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { HarmonyError } from "../transport/frame.ts";
+import { showTerminalJobs, hideTerminalJobs } from "../tui/widgets/terminal-jobs.ts";
 import type { TerminalClient } from "./client.ts";
 import { parseTerminalStatus, parseTerminalStop, type TerminalResult, type TerminalStatus } from "./schema.ts";
 
@@ -19,6 +20,7 @@ const Notice = Type.String({ pattern: "^Harmony Terminal #[0-9]+: (exited( \\(co
 interface Job {
 	label: number;
 	expiresAt: number;
+	stopPending?: boolean;
 	state: { kind: "running" } | { kind: "unobserved" } | { kind: "complete"; notice: string };
 	authorized(): boolean;
 }
@@ -61,6 +63,7 @@ export class TerminalJobs {
 	private readonly lifetime = new AbortController();
 	private timer?: ReturnType<typeof setTimeout>;
 	private polling = false;
+	private widget?: { ui: ExtensionContext["ui"]; labels: number[] };
 
 	constructor(private readonly client: TerminalClient, private readonly pi: Pick<ExtensionAPI, "appendEntry">,
 		private readonly nextLabel: () => number, private readonly canPublish: () => boolean,
@@ -76,6 +79,7 @@ export class TerminalJobs {
 		clearTimeout(this.timer);
 		this.timer = undefined;
 		this.pending.clear();
+		this.clearWidget();
 	}
 
 	public track(result: TerminalResult, ctx: ExtensionContext, timeoutMs: number, authorized: () => boolean): number | undefined {
@@ -91,6 +95,7 @@ export class TerminalJobs {
 		this.pending.set(result.session_id, {
 			label, expiresAt: performance.now() + timeoutMs + RETENTION_MS, state: { kind: "output_redacted" in result ? "unobserved" : "running" }, authorized,
 		});
+		this.refreshWidget(ctx);
 		this.schedule(ctx);
 		return label;
 	}
@@ -101,12 +106,35 @@ export class TerminalJobs {
 		return [...this.pending].filter(([, job]) => job.state.kind !== "complete" && job.authorized());
 	}
 
-	public stopChoices(): CommandChoice[] {
-		return this.available().filter(([, job]) => job.state.kind === "running")
-			.map(([, job]) => ({ value: String(job.label), label: `#${job.label}` }));
+	private observableLabels(): number[] {
+		return this.available().flatMap(([, job]) => job.state.kind === "running" ? [job.label] : []);
 	}
 
-	public async stop(requested: string | undefined, ctx: ExtensionCommandContext): Promise<void> {
+	public stopChoices(): CommandChoice[] {
+		return this.observableLabels().map(label => ({ value: String(label), label: `#${label}` }));
+	}
+
+	private clearWidget(): void {
+		const widget = this.widget;
+		this.widget = undefined;
+		if (widget) try { hideTerminalJobs(widget.ui); } catch {}
+	}
+
+	private refreshWidget(ctx: ExtensionContext): void {
+		const labels = this.observableLabels();
+		if (!labels.length || !ctx.hasUI) {
+			this.clearWidget();
+			return;
+		}
+		if (this.widget?.labels.length === labels.length &&
+			this.widget.labels.every((label, i) => label === labels[i])) return;
+		try {
+			showTerminalJobs(ctx.ui, labels, label => this.stop(String(label), ctx));
+			this.widget = { ui: ctx.ui, labels };
+		} catch {} // Optional operator UI must not change the result of starting a job.
+	}
+
+	public async stop(requested: string | undefined, ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI || !await this.checkPolicy(ctx)) return;
 		const available = this.available();
 		if (this.client.isClosed || available.length === 0) {
@@ -124,14 +152,17 @@ export class TerminalJobs {
 			return;
 		}
 		const [id, job] = found;
-		if (this.pending.get(id) !== job || !job.authorized() || this.lifetime.signal.aborted) {
+		if (this.pending.get(id) !== job || job.state.kind === "complete" || !job.authorized() || this.lifetime.signal.aborted) {
 			notifyOperator(ctx.ui, "That Harmony terminal job is no longer active here.", "info");
 			return;
 		}
+		// One dispatch per job even across widget rebuilds and the slash command.
+		if (job.stopPending) return;
+		job.stopPending = true;
 		try {
 			const result = parseTerminalStop(await this.client.request(
 				"terminal.stop", { session_id: id }, this.lifetime.signal, () => {
-					if (this.pending.get(id) !== job || !job.authorized()) throw new Error("Terminal job no longer available.");
+					if (this.pending.get(id) !== job || job.state.kind === "complete" || !job.authorized()) throw new Error("Terminal job no longer available.");
 				},
 			), id);
 			if (!await this.checkPolicy(ctx) || !job.authorized() || this.lifetime.signal.aborted) return;
@@ -152,6 +183,8 @@ export class TerminalJobs {
 			} else {
 				notifyOperator(ctx.ui, "Harmony could not verify that the job stopped.", "warning");
 			}
+		} finally {
+			job.stopPending = false;
 		}
 	}
 
@@ -214,6 +247,7 @@ export class TerminalJobs {
 			}
 		} finally {
 			this.polling = false;
+			this.refreshWidget(ctx);
 			this.schedule(ctx);
 		}
 	}

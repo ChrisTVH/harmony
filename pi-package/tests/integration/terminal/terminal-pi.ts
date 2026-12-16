@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
 import terminal from "../../../extensions/tools/terminal.ts";
 
 const Output = Type.Object({ output: Type.String() });
@@ -47,12 +48,23 @@ export default function (pi: ExtensionAPI) {
 			}
 			assert.deepEqual([...tools.keys()], ["harmony_exec_command", "harmony_write_stdin"]);
 			let approve = false;
+			let stopWidget: (Component & { dispose?(): void }) | undefined;
+			const stopClick = (widget: Component | undefined, x: number, y: number, type: "press" | "click",
+				button: "left" | "right" = "left") => widget?.handleMouse?.({
+				type, button, x, y, screenX: x, screenY: y, width: 100, height: 3, shift: false, ctrl: false, alt: false,
+			});
 			let beforeAccept: (() => void) | undefined;
 			const reviews: string[] = [];
 			const toasts: string[] = [];
 			const operator = {
 				...ctx, hasUI: true, isIdle: () => idle,
-				ui: { ...ctx.ui, notify(message: string) { toasts.push(message); }, async select(title: string, options: string[]) {
+				ui: { ...ctx.ui, setWidget(_key: string, content: string[] | Parameters<typeof ctx.ui.setWidget>[1]) {
+					stopWidget?.dispose?.();
+					// The non-interactive fixture needs no actual theme or render queue.
+					stopWidget = typeof content === "function" ? content(
+						{} as Parameters<typeof content>[0], { fg: (_color: string, line: string) => line } as Parameters<typeof content>[1],
+					) : undefined;
+				}, notify(message: string) { toasts.push(message); }, async select(title: string, options: string[]) {
 					reviews.push(title);
 					const choice = approve ? options.at(-1) : options[0];
 					if (choice === "Allow exactly this action") beforeAccept?.();
@@ -125,7 +137,7 @@ export default function (pi: ExtensionAPI) {
 				command: "sleep 30; printf NEVER", background: true,
 			})).details);
 			const job = checked(Job, (await exec({
-				command: "sleep 0.2; printf RETAINED; exit 7", background: true, waitMs: 2000,
+				command: "while [ ! -f terminal-other-go ]; do sleep 0.02; done; printf RETAINED; exit 7", background: true, waitMs: 2000,
 			})).details);
 			assert.ok(stop);
 			const commandCtx: ExtensionCommandContext = {
@@ -140,9 +152,22 @@ export default function (pi: ExtensionAPI) {
 			};
 			assert.ok(complete);
 			assert.ok((await complete("terminal stop "))?.some(item => item.value === `terminal stop ${stoppedJob.background_job}`));
+			const clickedWidget = stopWidget;
+			assert.ok(clickedWidget);
+			const widgetLines = clickedWidget.render(100);
+			assert.deepEqual(widgetLines, [
+				`[Stop #${stoppedJob.background_job}]  Harmony Terminal`, `[Stop #${job.background_job}]  Harmony Terminal`,
+			]);
+			assert.equal(stopClick(clickedWidget, 0, 0, "press", "right"), undefined);
+			assert.equal(stopClick(clickedWidget, 16, 0, "press"), undefined, "the label suffix is not a button");
+			assert.equal(stopClick(clickedWidget, 0, 0, "press")?.handled, true);
+			const beforeStop = toasts.length;
+			assert.equal(stopClick(clickedWidget, 0, 0, "click")?.handled, true);
 			await stop(`terminal stop ${stoppedJob.background_job}`, commandCtx);
-			const stopped = checked(Session, (await input({ sessionId: stoppedJob.session_id })).details);
-			assert.equal(stopped.state, "cancelled");
+			await settle(stoppedJob, "cancelled");
+			const label = `Harmony Terminal #${stoppedJob.background_job}`;
+			assert.equal(toasts.slice(beforeStop).filter(toast => toast === `Stop requested for ${label}.` ||
+				toast === `${label} is no longer running.`).length, 1, "the command and mouse share one stop request");
 			for (let i = 0; i < 20 && (await complete("terminal stop "))?.some(item => item.value === `terminal stop ${stoppedJob.background_job}`); i++) {
 				await new Promise(resolve => setTimeout(resolve, 25));
 			}
@@ -150,6 +175,7 @@ export default function (pi: ExtensionAPI) {
 
 			assert.equal(job.state, "running");
 			assert.match(reviews.join("\n"), /Start in background/);
+			writeFileSync(join(ctx.cwd, "terminal-other-go"), "");
 			await new Promise(resolve => setTimeout(resolve, 550));
 			const completion = `Harmony Terminal #${job.background_job}: exited (code 7).`;
 			assert.ok(!notices.includes(completion), "no transcript mutation during the turn");
@@ -191,7 +217,13 @@ export default function (pi: ExtensionAPI) {
 			const modelJob = checked(Job, (await exec({
 				command: "sleep 30", background: true,
 			})).details);
+			const retiredWidget = stopWidget;
+			assert.ok(retiredWidget);
+			retiredWidget.render(100);
+			assert.equal(stopClick(retiredWidget, 0, 0, "press")?.handled, true);
 			await events.changeModel(toolContext(base, { model: fixtureModel("another-model", ["text"]) }));
+			assert.equal(stopWidget, undefined);
+			assert.equal(stopClick(retiredWidget, 0, 0, "click"), undefined, "a stale widget ignores a queued click");
 			idle = true;
 			await new Promise(resolve => setTimeout(resolve, 400));
 			idle = false;
