@@ -17,6 +17,7 @@ type Fixture = {
 };
 
 const fixtures: Fixture[] = [
+	{ name: "virtual scratch", extension: "scratch/scratch-pi.ts", marker: "Pi virtual scratch is bounded, private and cleared on branch changes" },
 	{
 		name: "permissive mode", extension: "preferences/permissive-pi.ts", linux: true,
 		marker: "managed reviews, exact external grants and strict fallback verified",

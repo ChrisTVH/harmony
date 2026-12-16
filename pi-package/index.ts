@@ -12,6 +12,7 @@ import patch from "./extensions/tools/patch.ts";
 import { planCommands } from "./extensions/tools/plan.ts";
 import question from "./extensions/tools/question.ts";
 import read from "./extensions/tools/read.ts";
+import registerScratch from "./extensions/tools/scratch.ts";
 import { registerSecret } from "./extensions/tools/secret.ts";
 import secondary from "./extensions/agents/secondary.ts";
 import status from "./extensions/tools/status.ts";
@@ -41,6 +42,7 @@ export default function (pi: ExtensionAPI): void {
 	question(pi);
 	const ssh = registerSecret(pi);
 	read(broker.host);
+	registerScratch(pi);
 	secondary(pi);
 	status(broker.host);
 	const terminal = registerTerminal(pi);

@@ -18,5 +18,6 @@ the backend or Pi package.
 - [Upcoming work](roadmap.md)
 - [Code Mode composition](design/codemode-composition.md)
 - [Secondary proposals and review](design/secondary-effects.md)
+- [Work outside the active workspace](design/external-work.md)
 - [Primary orchestration](design/primary-orchestration.md) and
   [automation evaluation](design/automation-evaluation.md)

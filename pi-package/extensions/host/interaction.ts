@@ -16,9 +16,11 @@ import { registerHarmonyCommands, type CommandRoute } from "../../src/commands/r
 
 import { ORCHESTRATION_TOOL, SOLITARY_CALL_REQUIRED } from "../../src/agents/coordination/contract.ts";
 
+import { SCRATCH_TOOL } from "../../src/scratch/errors.ts";
 import { SECRET_TOOL, SECRET_SOLITARY_CALL_REQUIRED } from "../../src/secret/contract.ts";
 
 const guarded = new Set([
+	SCRATCH_TOOL,
 	SECRET_TOOL,
 	ORCHESTRATION_TOOL,
 	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",

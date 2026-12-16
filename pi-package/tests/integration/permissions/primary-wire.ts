@@ -47,6 +47,9 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 		{ tool: "harmony_read", args: { path: "public.txt" }, expected: /allowed-fixture-value/ },
 		{ tool: "harmony_plan", args: { action: "replace", revision: null, steps: [] }, expected: /plan operation is denied/ },
 		{ tool: "harmony_plan", args: { action: "list" }, expected: /current/ },
+		{ tool: "harmony_scratch", args: { action: "write", path: "/tmp/harmony/data.txt", text: "fixture-scratch-value" }, expected: /written/ },
+		{ tool: "harmony_scratch", args: { action: "read", path: "/tmp/harmony/data.txt" }, expected: /fixture-scratch-value/ },
+		{ tool: "harmony_scratch", args: { action: "read", path: "/tmp/harmony/missing.txt" }, expected: /Scratch file not found/ },
 	];
 	let index = 0;
 	let failure: unknown;
@@ -59,7 +62,7 @@ test.skipIf(!piCli || process.platform !== "linux")("primary profile projects Pi
 			const data = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			const body = checked(ModelRequest, JSON.parse(data));
 			assert.deepEqual((body.tools ?? []).map(tool => tool.function.name).sort(),
-				invalid ? [] : ["harmony_plan", "harmony_read"]);
+				invalid ? [] : ["harmony_plan", "harmony_read", "harmony_scratch"]);
 			const previous = cases[index - 1];
 			if (previous) {
 				const shown = JSON.stringify(body.messages.at(-1));

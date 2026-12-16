@@ -12,6 +12,7 @@ import { Value } from "typebox/value";
 import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-context.ts";
 import { request } from "../transport/request.ts";
 
+import { SCRATCH_TOOL } from "../scratch/errors.ts";
 import { SECRET_TOOL } from "../secret/contract.ts";
 import { ORCHESTRATION_TOOL } from "../agents/coordination/contract.ts";
 
@@ -34,6 +35,7 @@ type Catalogue = Static<typeof Catalogue>;
 interface ToolRequirement { all: readonly Action[]; any?: readonly Action[]; isolation?: true }
 
 const tools = new Map<string, ToolRequirement>([
+	[SCRATCH_TOOL, { all: [] }],
 	["harmony_delegate", { all: ["delegate"] }],
 	[ORCHESTRATION_TOOL, { all: ["delegate"] }],
 	["harmony_skill", { all: ["skill"] }],
