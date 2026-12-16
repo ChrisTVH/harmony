@@ -37,6 +37,8 @@ import "./unit/orchestration/runner.ts";
 import "./unit/secondary/generation.ts";
 import "./unit/secondary/sessions.ts";
 import "./unit/sessions/retention.ts";
+import "./unit/sessions/retention-archive.ts";
+import "./unit/sessions/retention-restore.ts";
 import "./unit/secondary/artifact.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
@@ -62,6 +64,8 @@ import "./integration/secondary/policy-wire.ts";
 import "./integration/secondary/revocation-wire.ts";
 import "./integration/secondary/sessions-wire.ts";
 import "./integration/smoke.ts";
+import "./integration/sessions/retention.ts";
+import "./integration/sessions/restore.ts";
 
 import "./integration/goals/wire.ts";
 

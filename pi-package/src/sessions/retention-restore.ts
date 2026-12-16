@@ -1,0 +1,146 @@
+import { createHash, randomUUID } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { link, open, unlink, type FileHandle } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
+import { anchored } from "../agents/operator-files.ts";
+import type { RetentionActive } from "./retention-archive.ts";
+import { ARCHIVED, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
+	removeIfUnchanged, sameCopy, SessionFormatError, SessionSizeError, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
+
+const MAX_ARCHIVE_BYTES = MAX_BYTES + 1_048_576;
+const MAX_CHOICES = 16;
+const SUPPORTED_SESSION_VERSION = 3; // Match the supported Pi runtime.
+
+export type RestoreResult = "restored" | "conflict" | "changed" | "invalid" | "restore-unconfirmed" | "archive-unconfirmed";
+
+function archiveSource(name: string): string | undefined {
+	const source = name.length <= 255 ? ARCHIVED.exec(name)?.[2] : undefined;
+	return source && NAME.test(source) ? source : undefined;
+}
+
+export function validArchiveName(name: string): boolean {
+	return archiveSource(name) !== undefined;
+}
+
+async function restoreCandidate(dir: FileHandle, name: string): Promise<RetentionFile | undefined> {
+	const source = archiveSource(name);
+	if (!source) return;
+	const info = await statOptional(anchored(dir, name));
+	if (!info || !privateRegular(info) || (info.mode & 0o777n) !== 0o600n || info.size > BigInt(MAX_ARCHIVE_BYTES)) return;
+	return { name, source, identity: identity(info) };
+}
+
+/** Metadata only. No archives are opened until a specific one is approved. */
+export async function listRestoreCandidates(home: string, exact?: string): Promise<{ entries: RetentionFile[]; more: boolean }> {
+	return withDirectories(home, false, async (_root, archive) => {
+		const entries: RetentionFile[] = [];
+		if (!archive) return { entries, more: false };
+		const possible = exact === undefined ? (await names(archive, ".gz")).reverse() : [exact];
+		for (const name of possible) {
+			const item = await restoreCandidate(archive, name);
+			if (!item) continue;
+			if (entries.length >= MAX_CHOICES) return { entries, more: true };
+			entries.push(item);
+		}
+		return { entries, more: false };
+	});
+}
+
+async function conflicts(root: FileHandle, item: RetentionFile, active: RetentionActive, id: string): Promise<boolean> {
+	if (active.id === id || active.filename === item.source || await statOptional(anchored(root, item.source))) return true;
+	for (const name of await names(root, ".jsonl")) {
+		// A different filename must not make a duplicate ID resumable by Pi.
+		if (NAME.exec(name)?.[1] === id) return true;
+		const info = await statOptional(anchored(root, name));
+		if (!info) continue;
+		if (!privateRegular(info)) {
+			if (info.isFile() || info.isSymbolicLink()) throw new Error("Cannot verify existing session identities.");
+			continue;
+		}
+		if ((await header(root, name, info)).id === id) return true;
+	}
+	return false;
+}
+
+/** Call with the same exclusive launcher guard used for archive/purge. */
+export async function restoreSession(home: string, item: RetentionFile, active: RetentionActive, current: () => boolean): Promise<RestoreResult> {
+	return withDirectories(home, false, async (root, archive) => {
+		if (!archive || !current()) return "changed";
+		const selected = await restoreCandidate(archive, item.name);
+		if (!selected || selected.identity !== item.identity || selected.source !== item.source) return "changed";
+		const id = NAME.exec(selected.source)?.[1];
+		if (!id || await conflicts(root, selected, active, id)) return "conflict";
+		if (!current()) return "changed";
+		const source = await open(anchored(archive, selected.name), OPEN_FLAGS);
+		try {
+			if (identity(await source.stat({ bigint: true })) !== selected.identity) return "changed";
+			const temp = anchored(root, ".restore-" + randomUUID());
+			const dest = await open(temp, "wx+", 0o600);
+			let bytes = 0;
+			const unpacked = createHash("sha256");
+			try {
+				try {
+					await pipeline(Readable.from(transcriptChunks(source, MAX_ARCHIVE_BYTES)), createGunzip(), new Transform({
+						transform(chunk: Buffer, _encoding, callback) {
+							bytes += chunk.length;
+							if (!current()) return callback(new Error("Restore cancelled."));
+							if (bytes > MAX_BYTES) return callback(new SessionSizeError("Restored session exceeds its byte limit."));
+							unpacked.update(chunk);
+							callback(null, chunk);
+						},
+					}), fileSink(dest));
+					const metadata = await transcriptHeader(dest);
+					if (metadata.id !== id || metadata.parent !== undefined || typeof metadata.version !== "number" ||
+						!Number.isInteger(metadata.version) || metadata.version < 1 || metadata.version > SUPPORTED_SESSION_VERSION ||
+						typeof metadata.cwd !== "string" || !isAbsolute(metadata.cwd)) return "invalid";
+				} catch (error) {
+					if (!current()) return "changed";
+					const code = (error as NodeJS.ErrnoException).code;
+					if (error instanceof SessionSizeError || error instanceof SessionFormatError || code?.startsWith("Z_")) return "invalid";
+					throw error; // A disk or file-handle failure is not evidence of corruption.
+				}
+
+				await dest.sync();
+				const ready = await dest.stat({ bigint: true });
+				if (ready.size !== BigInt(bytes)) return "changed";
+				const saved = createHash("sha256");
+				for await (const chunk of transcriptChunks(dest, MAX_BYTES)) {
+					if (!current()) return "changed";
+					saved.update(chunk);
+				}
+				if (!saved.digest().equals(unpacked.digest()) || identity(await dest.stat({ bigint: true })) !== identity(ready)) return "changed";
+				if (await conflicts(root, selected, active, id)) return "conflict";
+				const output = anchored(root, selected.source);
+				const staged = lstatSync(temp, { bigint: true, throwIfNoEntry: false });
+				const original = lstatSync(anchored(archive, selected.name), { bigint: true, throwIfNoEntry: false });
+				if (!current() || !staged || !privateRegular(staged) || identity(staged) !== identity(ready) ||
+					!original || identity(original) !== selected.identity) return "changed";
+				try { await link(temp, output); }
+				catch (error) {
+					if ((error as NodeJS.ErrnoException).code === "EEXIST") return "conflict";
+					throw error;
+				}
+				try {
+					await unlink(temp);
+					await root.sync(); // Keep the gzip until the restored JSONL is durable.
+					const published = lstatSync(output, { bigint: true, throwIfNoEntry: false });
+					if (!published || !privateRegular(published) || !sameCopy(published, ready)) return "restore-unconfirmed";
+				} catch { return "restore-unconfirmed"; }
+				try {
+					if (!removeIfUnchanged(archive, selected, current)) return "archive-unconfirmed";
+					await archive.sync();
+					return "restored";
+				} catch { return "archive-unconfirmed"; }
+			} finally {
+				try {
+					const leftover = await statOptional(temp);
+					const original = await dest.stat({ bigint: true });
+					if (leftover?.ino === original.ino && leftover.dev === original.dev) await unlink(temp);
+				} finally { await dest.close(); }
+			}
+		} finally { await source.close(); }
+	});
+}

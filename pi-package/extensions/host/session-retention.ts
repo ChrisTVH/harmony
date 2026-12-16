@@ -6,7 +6,8 @@ import { readSessionRetentionPreferences } from "../../src/preferences/operator.
 import { previewRetention } from "../../src/sessions/retention.ts";
 import { applyRetention, planRetention } from "../../src/sessions/retention-archive.ts";
 import { SessionWritersBusy, withExclusiveRetention } from "../../src/sessions/retention-lock.ts";
-import { confirmChoice, notifyOperator } from "../../src/tui/host/operator.ts";
+import { listRestoreCandidates, restoreSession, validArchiveName, type RestoreResult } from "../../src/sessions/retention-restore.ts";
+import { confirmChoice, notifyOperator, selectOption } from "../../src/tui/host/operator.ts";
 
 export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 	if (process.platform !== "linux") return [];
@@ -84,6 +85,55 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			}
 		} finally { running = false; }
 	}
+	async function runRestore(ctx: ExtensionContext, exact?: string): Promise<void> {
+		if (!ctx.hasUI) return;
+		if (running) {
+			notifyOperator(ctx.ui, "A session retention operation is already in progress.", "warning");
+			return;
+		}
+		const token = generation;
+		const owner = ctx.sessionManager;
+		const id = owner.getSessionId();
+		const file = owner.getSessionFile();
+		if (owner.getSessionDir() !== root || !file || dirname(file) !== root) {
+			notifyOperator(ctx.ui, "Session restore requires a saved session in Harmony's default directory.", "warning");
+			return;
+		}
+		const current = () => token === generation && owner.getSessionId() === id && owner.getSessionFile() === file;
+		running = true;
+		try {
+			const { entries, more } = await withExclusiveRetention(home, () => listRestoreCandidates(home, exact));
+			if (!current()) return;
+			if (!entries.length) {
+				notifyOperator(ctx.ui, exact ? "That Harmony archive is unavailable." : "No Harmony session archives are available.", "info");
+				return;
+			}
+			const choice = exact ?? await selectOption(ctx.ui, more
+				? "Restore a recent archive (pass the exact filename for an older archive)"
+				: "Restore a Harmony session archive", [...entries.map(item => item.name), "Cancel"]);
+			const item = entries.find(candidate => candidate.name === choice);
+			if (!current() || !item ||
+				!await confirmChoice(ctx.ui, "Restore this Harmony session?",
+					`Restore ${item.source} to Harmony's sessions. The gzip is removed only after the restored copy is safe. No existing session is replaced.`)) return;
+			if (!current()) return;
+			const result = await withExclusiveRetention(home, () => restoreSession(home, item, { id, filename: basename(file) }, current));
+			const messages: Record<RestoreResult, string> = {
+				restored: "Session restored. Open it from Pi's session picker when ready.",
+				conflict: "Restore refused: a session with that name or ID already exists.",
+				changed: "Restore stopped because the reviewed archive or current session changed.",
+				invalid: "Restore refused: the archive is damaged, exceeds the limit, or is not a supported Pi session.",
+				"restore-unconfirmed": "Restore could not be verified. The gzip was kept; check the session directory before retrying.",
+				"archive-unconfirmed": "Session restored, but removal of the gzip copy could not be confirmed.",
+			};
+			if (current()) notifyOperator(ctx.ui, messages[result], result === "restored" ? "info" : "warning");
+		} catch (error) {
+			if (!current()) return;
+			const message = error instanceof SessionWritersBusy ? "Close the other Harmony Pi windows and try again." :
+				"Check the Harmony launcher and the private session directories.";
+			notifyOperator(ctx.ui, `Session restore unavailable. ${message}`, "warning");
+		} finally { running = false; }
+	}
+
 	pi.on("session_start", (event, ctx) => {
 		++generation;
 		if (event.reason === "startup") void run(ctx, "startup");
@@ -94,5 +144,8 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			async run(ctx) { await run(ctx, "preview"); } },
 		{ group: "sessions", action: "cleanup", description: "Review and clean up expired Harmony sessions.",
 			async run(ctx) { await run(ctx, "cleanup"); } },
+		{ group: "sessions", action: "restore", description: "Review and restore one Harmony gzip archive.",
+			argument: { usage: "[archive filename]", valid: validArchiveName },
+			async run(ctx, exact) { await runRestore(ctx, exact); } },
 	];
 }

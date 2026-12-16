@@ -224,9 +224,18 @@ Pi notifies after a successful automatic permanent deletion unless
   streamed to a temporary compressed file, then decompressed and compared
   by SHA-256 and byte count. Harmony publishes the verified copy without
   overwriting an archive, syncs it to disk, and only then removes the
-  unchanged original. Compression is not encryption. Use `gzip -dc` to
-  recover the original JSONL before purge. Pi does not list gzip archives
-  as live sessions. If a failure leaves both files, Harmony keeps both.
+  unchanged original. Compression is not encryption. Pi does not list
+  gzip archives as live sessions. If a failure leaves both files, Harmony
+  keeps both.
+- `/harmony sessions restore` shows up to 16 recent gzip archives for
+  selection. Pass the exact archive filename to restore an older one.
+  Pi asks before restoring, even when automatic cleanup does not ask.
+  Harmony verifies the gzip, the session header and the written bytes. It
+  restores the original filename and ID without replacing an existing session,
+  and only removes
+  the gzip after the JSONL is saved. The inactivity window starts again.
+  Pi does not open the session automatically; choose it in the session
+  picker when ready. You can also inspect an archive with `gzip -dc`.
 - Cleanup requires the updated Harmony launcher and Linux `flock`. Close
   Pi instances started before upgrading. Direct Pi invocations that bypass
   the launcher are not covered by the lock. Native and custom session
