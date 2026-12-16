@@ -1684,3 +1684,79 @@ test("Knowledge retirement pins a replacement, removes pinned context and never 
 			.map((item: { id: string }) => item.id), ["old"]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi saves reviewed free-text observations to Notepad without prompting a model", async () => {
+	assert.ok(piCli);
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-observation-"));
+	const home = join(dir, "home"), cwd = join(dir, "project"), sessions = join(dir, "sessions");
+	let providerCalls = 0;
+	const provider = createServer((_req, res) => { providerCalls++; res.writeHead(500).end(); });
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
+		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+		const address = provider.address();
+		assert.ok(address && typeof address === "object");
+		const base = env(home, cwd);
+		const policy = JSON.parse(base.HARMONY_PERMISSION_RULES!);
+		policy.hard_deny = [{ action: "knowledge.write", resource: "note:denied", effect: "deny" }];
+		base.HARMONY_PERMISSION_RULES = JSON.stringify(policy);
+		const bound = { ...base, HARMONY_KNOWLEDGE_SCOPE: await scope(base, cwd) };
+		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--session-dir", sessions, "--no-extensions",
+			"--no-builtin-tools", "--no-skills", "--no-context-files", "-e", fixture, "--provider", "knowledge-fixture",
+			"--model", "fixture"], { cwd, env: { ...base, HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1` },
+			stdio: ["pipe", "pipe", "inherit"] });
+		const close = once(child, "close");
+		const watchdog = setTimeout(() => child.kill("SIGKILL"), 16_000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (data: object) => child.stdin.write(JSON.stringify(data) + "\n");
+		const stages = ["cancelled", "accepted", "accepted", "denied"];
+		const body = "Cold startup is slower.\n\nThe traced bottleneck was birchcache.";
+		let stage = 0, ready = false, reviewed = false;
+		const notices: string[] = [];
+		try {
+			send({ id: "ready", type: "get_state" });
+			for await (const line of lines) {
+				const event = parseRpcEvent(line);
+				if (event?.type === "response" && (event.id === "ready" || event.id === "observe")) {
+					assert.ok(event.success, event.error);
+					if (ready) stage++;
+					ready = true;
+					const id = stages[stage];
+					if (!id) break;
+					send({ type: "prompt", id: "observe", message: "/harmony knowledge observe " + id });
+				}
+				if (event?.type !== "extension_ui_request") continue;
+				if (event.method === "input" || event.method === "editor") {
+					send({ type: "extension_ui_response", id: event.id, value: event.method === "input" ? "Startup benchmark" :
+						stage === 2 ? "A competing value." : body });
+				} else if (event.method === "select") {
+					reviewed ||= line.includes("birchcache");
+					const selected = stages[stage] === "cancelled" ? "Cancel" : event.options?.at(-1);
+					assert.ok(selected && ["Next page", "Cancel", "Save observation"].includes(selected));
+					send({ type: "extension_ui_response", id: event.id, value: selected });
+				} else if (event.method === "notify") notices.push(line);
+			}
+		} finally { clearTimeout(watchdog); lines.close(); child.stdin.end(); child.kill(); await close; }
+		assert.equal(stage, stages.length);
+		assert.ok(reviewed, "the entered prose was visible in the operator review");
+		assert.equal(providerCalls, 0);
+		assert.match(notices.join("\n"), /Observation saved as note:accepted/);
+		assert.match(notices.join("\n"), /Nothing was overwritten/);
+		assert.match(notices.join("\n"), /Knowledge write permission/);
+		const note = await privateCall(bound, cwd, "notepad", { action: "show", id: "accepted" });
+		assert.equal(note.ok.body, body);
+		for (const id of ["cancelled", "denied"]) {
+			assert.equal((await privateCall(bound, cwd, "notepad", { action: "show", id })).error.code, "notepad_missing");
+		}
+		const hits = await privateCall(bound, cwd, "search", { action: "search", query: "birchcache" });
+		assert.deepEqual(hits.ok.items.map((item: { id: string }) => item.id), ["accepted"]);
+		const journals = await Promise.all((await readdir(sessions)).filter(file => file.endsWith(".jsonl"))
+			.map(file => readFile(join(sessions, file), "utf8")));
+		assert.doesNotMatch(journals.join("\n"), /birchcache|A competing value/);
+		assert.deepEqual((await new MemoryClient(harmonyBin, home).snapshot()).index, []);
+	} finally {
+		provider.closeAllConnections();
+		if (provider.listening) await new Promise<void>(resolve => provider.close(() => resolve()));
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 20_000);

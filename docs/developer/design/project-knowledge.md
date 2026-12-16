@@ -432,6 +432,19 @@ Without the grant, the previous text-only path is unchanged.
   is shortened and marked as truncated; verified receipts are preserved.
   Existing reviewed file snapshots are unaffected.
 
+## Manual technical observations
+
+`/harmony knowledge observe <note-id>` takes a title and multiline body
+in local operator UI, before a paged review of the exact destination and
+text. No model tool or separate record type is used: it creates a native
+Notepad record through the existing private broker. The project, primary
+role and session binding are rechecked at review and before dispatch; the
+broker enforces the ordinary note policy, quota and create-only behavior.
+Cancelled or invalid drafts are not sent; unconfirmed receipts are
+reported as uncertain. The note is intentionally available to the
+project's authorized readers, not to personal Memory or automatically in
+the conversation.
+
 ## Archival, retention, and cleanup
 
 The opt-in Pi pilot provides `/harmony knowledge cleanup`. It previews

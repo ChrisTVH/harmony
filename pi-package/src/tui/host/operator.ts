@@ -11,6 +11,10 @@ export function inputText(ui: Pick<Ui, "input">, ...args: Parameters<Ui["input"]
 	return ui.input(...args);
 }
 
+export function editText(ui: Pick<Ui, "editor">, ...args: Parameters<Ui["editor"]>): ReturnType<Ui["editor"]> {
+	return ui.editor(...args);
+}
+
 export function confirmChoice(ui: Pick<Ui, "confirm">, ...args: Parameters<Ui["confirm"]>): ReturnType<Ui["confirm"]> {
 	return ui.confirm(...args);
 }

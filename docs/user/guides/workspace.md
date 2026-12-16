@@ -28,3 +28,20 @@ unknown outcome, inspect the workspace before requesting another edit.
 Ordinary mode is not a sandbox or a transaction; see
 [dedicated tmpfs confinement](../../developer/reference/patch.md#optional-confinement-on-a-dedicated-tmpfs)
 and the [patch reference](../../developer/reference/patch.md#failure-and-recovery).
+
+
+## Record a project observation
+
+With project Knowledge enabled (`HARMONY_PROJECT_KNOWLEDGE=1`), run
+`/harmony knowledge observe slow-startup` in an idle primary session.
+Enter a title and the observation in the multiline editor, then review
+the project and exact text before saving. For example, describe the
+measurement, its conditions, and any uncertainty.
+
+This creates a standard Notepad note (`note:slow-startup`). It does not
+overwrite an existing ID, start a model request, or create a personal
+Memory entry. Notepad allows titles up to 160 and bodies up to 3,000
+UTF-16 code units, and up to 200 active notes per project. The same
+project permissions, search, revisions, and archive behavior apply.
+Authorized agents can read the note as project data: do not include
+credentials or sensitive personal details.

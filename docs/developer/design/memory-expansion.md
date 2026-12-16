@@ -117,7 +117,7 @@ entry, but cannot be the admission control for arbitrary prose.
 | --- | --- | --- |
 | Remember a personal default or a preference for one project | Memory | A statement expressly made by the operator, with a fixed key and a closed value set. No free-text title, body, labels or source excerpt. |
 | See a document or summary of saved preferences | Derived Memory view | Render verified records through a fixed template in the requested scope. No additional stored copy, history entry, or provider access from viewing it. |
-| Record an architecture decision, technical investigation, or work handoff | Project Knowledge | A project artifact, subject to Knowledge's own rules and access. Never copy it into personal Memory or move it automatically. |
+| Record an architecture decision, technical investigation, or work handoff | Project Knowledge | A project artifact, subject to Knowledge's own rules and access. An operator can use `/harmony knowledge observe <note-id>`. Never copy it into personal Memory or move it automatically. |
 | Keep arbitrary personal prose, or import a conversation or model-written summary into Memory | Not admitted | Reject the entire input before any write; do not retain redaction candidates or the offending payload as diagnostics. |
 
 **Acceptance criteria for a new document type.** First specify what new

@@ -14,6 +14,7 @@ import { reviewPlanArchive } from "./plan-archive.ts";
 import { cleanupRoute, runStartupArchive, type BindKnowledgeOperator } from "./cleanup.ts";
 import { requireKnowledgePrimary } from "./authority.ts";
 import { archiveRoutes } from "./archives.ts";
+import { observationRoute } from "./observations.ts";
 import type { CommandRoute } from "../commands/router.ts";
 import { KnowledgeOutbound } from "./outbound.ts";
 import { PROJECT_TOOLS, projectKnowledgeEnabled } from "./contract.ts";
@@ -249,5 +250,5 @@ export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 				workspaces.get(ctx.sessionManager) === project && ctx.sessionManager.getSessionId() === project.session,
 		};
 	};
-	return [cleanupRoute(launch, bind), ...archiveRoutes(launch, bind)];
+	return [observationRoute(launch, bind), cleanupRoute(launch, bind), ...archiveRoutes(launch, bind)];
 }
