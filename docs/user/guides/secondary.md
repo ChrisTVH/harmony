@@ -158,8 +158,11 @@ Reuse requires the same persistent primary session and an unforked
 descendant of the saved checkpoint, the same project, policies, secondary
 definition, guidance, and both model destinations. Changing any of these
 requires a new session. Use one writer per primary journal. Harmony
-rejects a stale journal before review, dispatch and publication; Pi does
-not lock the journal against a separate writer racing those checks.
+rejects a stale journal before review, dispatch and publication. For a
+launcher-enforced reservation, use `HARMONY_SESSION_SINGLE_WRITER=1 pi`
+with other launcher instances closed. This excludes cooperating Pi
+processes under the same operator home; it is not a per-journal lock and
+does not cover base Pi started directly.
 
 Cancelling before `wait` does not claim a round. A claim is recorded
 immediately before the first worker call. After admission, an

@@ -67,6 +67,24 @@ Harmony Fish function, back it up and install the optional
 install -Dm644 pi-package/launcher/pi.fish "$HOME/.config/fish/functions/pi.fish"
 ```
 
+To reserve the operator's Pi history for one instance, close other Pi
+instances launched through Harmony and run:
+
+```sh
+HARMONY_SESSION_SINGLE_WRITER=1 pi
+```
+
+The launcher takes a shared process-lifetime lock by default and an
+exclusive lock in this mode. The option accepts only `0` or `1` so a
+typo cannot silently select shared mode. While the exclusive lock is held, any other
+updated Harmony launcher using the same `HOME` stops before Pi opens a
+journal. This includes `--native`, custom session directories and
+`--no-session`: an in-memory instance can otherwise switch to a saved
+session later. The kernel releases the lock on exit, including a crash.
+This is a conservative operator-wide reservation, not a per-session
+lock. Direct invocations of base Pi and older launchers do not cooperate,
+and default shared mode does not protect opening the same journal twice.
+
 From a project, run `pi` to use the bundled Harmony primary and keep its
 native Pi transcripts in `~/.pi/harmony/sessions/`. Pi keeps the
 session ID, timestamps, and editable title in its native format. Harmony

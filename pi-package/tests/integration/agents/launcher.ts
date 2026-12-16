@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { once } from "node:events";
-import { chmod, copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -116,6 +116,9 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		assert.equal(launch("--name", "--no-session").status, 1);
 		assert.equal(launch("--", "--no-session").status, 1);
 		assert.equal(launch("--no-session").status, 0);
+		const invalidWriterMode = launchWith({ HARMONY_SESSION_SINGLE_WRITER: "true" }, "--no-session");
+		assert.equal(invalidWriterMode.status, 1);
+		assert.match(invalidWriterMode.stderr, /HARMONY_SESSION_SINGLE_WRITER must be 0 or 1/);
 		assert.ok(!launch("--no-session").stdout.split("\0").includes("--no-mcp"));
 		assert.ok(launch("--no-session", "--no-mcp").stdout.split("\0").includes("--no-mcp"));
 		assert.ok(launch("--mcp-only", "--no-session").stdout.split("\0")
@@ -198,8 +201,91 @@ test.skipIf(process.platform !== "linux")("opt-in Memory probe verifies the laun
 		assert.deepEqual(verify(a, a, first.ok.project), denied);
 		assert.deepEqual(verify(moved, moved, first.ok.project), denied);
 		assert.notEqual(launch(a, { HARMONY_READ_ROOT: a }).ok.project, first.ok.project);
-		assert.deepEqual(await readdir(home), [".bun"], "the identity probe never initializes Memory or preferences");
+		assert.deepEqual(await readdir(join(home, ".pi/harmony")), [".session-writer-guard"],
+			"the writer guard is independent; the identity probe never initializes Memory or preferences");
 	} finally {
 		await rm(sandbox, { recursive: true, force: true });
 	}
 });
+
+test.skipIf(!piCli || process.platform !== "linux")("the session writer guard admits only one process in strict mode and releases on crash", async () => {
+	assert.ok(piCli);
+	const sandbox = await mkdtemp(join(tmpdir(), "harmony-single-writer-"));
+	const home = join(sandbox, "home"), bin = join(home, ".bun/bin"), cwd = join(sandbox, "workspace");
+	const journals = join(sandbox, "journals");
+	const first = join(journals, "first.jsonl"), second = join(journals, "second.jsonl");
+	const env = { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1", TERM: "dumb", HARMONY_BIN: harmonyBin };
+	const args = ["--mode", "rpc", "--no-extensions", "--no-skills", "--no-context-files", "--session-dir", journals];
+	const launch = (file: string, strict = false, native = false) => spawnSync(launcher, [
+		...(native ? ["--native"] : []), ...args, "--session", file,
+	], {
+		cwd, env: { ...env, HARMONY_SESSION_SINGLE_WRITER: strict ? "1" : "0" }, encoding: "utf8", timeout: 8_000,
+	});
+	const active = new Set<ReturnType<typeof spawn>>();
+	async function start(file: string, strict: boolean) {
+		const child = spawn(launcher, [...args, "--session", file], {
+			cwd, env: { ...env, HARMONY_SESSION_SINGLE_WRITER: strict ? "1" : "0" }, stdio: ["pipe", "pipe", "inherit"],
+		});
+		active.add(child);
+		const closed = once(child, "close");
+		const lines = createInterface({ input: child.stdout });
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 12_000);
+		try {
+			child.stdin.write('{"id":"ready","type":"get_state"}\n');
+			for await (const line of lines) {
+				const event = parseRpcEvent(line);
+				if (event?.type === "response" && event.id === "ready") {
+					assert.ok(event.success, event.error);
+					assert.equal(checked(State, JSON.parse(line)).data.sessionFile, file);
+					return async () => {
+						child.kill("SIGKILL");
+						await closed;
+						active.delete(child);
+					};
+				}
+			}
+			assert.fail("Pi failed before opening its fixture journal.");
+		} finally {
+			clearTimeout(timeout);
+			lines.close();
+			child.stdout.resume();
+		}
+	}
+	try {
+		await Promise.all([bin, cwd, journals].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
+		await symlink(process.execPath, join(bin, "bun"));
+		await symlink(piCli, join(bin, "pi"));
+		for (const [file, id] of [[first, "fixture-one"], [second, "fixture-two"]] as const) {
+			await writeFile(file, JSON.stringify({ type: "session", version: 3, id, cwd,
+				timestamp: new Date().toISOString() }) + "\n", { mode: 0o600 });
+		}
+		const normal = await start(first, false);
+		const conflict = launch(first, true);
+		assert.equal(conflict.status, 1, conflict.stderr);
+		assert.match(conflict.stderr, /another instance holds the Harmony session writer guard/);
+		const unrelated = launch(second);
+		assert.equal(unrelated.status, 0, unrelated.stderr);
+		await normal();
+
+		const strict = await start(first, true);
+		const before = await readFile(first);
+		for (const outsider of [launch(first), launch(first, true), launch(first, false, true)]) {
+			assert.equal(outsider.status, 1, outsider.stderr);
+			assert.match(outsider.stderr, /another instance holds the Harmony session writer guard/);
+			assert.doesNotMatch(outsider.stdout, /sessionFile/);
+		}
+		assert.deepEqual(await readFile(first), before);
+		await strict();
+		const afterCrash = launch(first, true);
+		assert.equal(afterCrash.status, 0, afterCrash.stderr);
+	} finally {
+		for (const child of active) {
+			const closed = once(child, "close").catch(() => {});
+			if (child.exitCode === null && child.signalCode === null) {
+				child.kill("SIGKILL");
+				await closed;
+			}
+		}
+		await rm(sandbox, { recursive: true, force: true });
+	}
+}, 45_000);

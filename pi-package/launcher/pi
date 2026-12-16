@@ -4,6 +4,63 @@ bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
 mcp_only=0
 unset HARMONY_RETENTION_LEASE HARMONY_MEMORY_PROJECT_BINDING
+# Cooperating launchers always take a shared guard before native Pi can open
+# or repair a journal. Strict single-writer mode takes that same guard
+# exclusively. This is operator-home-wide, not a lock on an individual journal.
+# Never unlink the guard file: all processes must refer to the same inode.
+session_writer_guard() {
+    case "${HARMONY_SESSION_SINGLE_WRITER-0}" in
+        0) lock=-s ;;
+        1) lock=-x ;;
+        *) printf '%s\n' 'pi: HARMONY_SESSION_SINGLE_WRITER must be 0 or 1' >&2; return 1 ;;
+    esac
+    guard_dir="$HOME/.pi/harmony"
+    guard="$guard_dir/.session-writer-guard"
+    owner=$(command id -u) || return 1
+    [ -x /usr/bin/flock ] || {
+        printf '%s\n' 'pi: session writer coordination requires /usr/bin/flock' >&2
+        return 1
+    }
+    case "$(command stat -Lc '%u:%a' -- "$HOME")" in
+        "$owner":*[0145][0145]) ;;
+        *) printf '%s\n' 'pi: unsafe Harmony session writer home' >&2; return 1 ;;
+    esac
+    for dir in "$HOME/.pi" "$guard_dir"; do
+        [ -d "$dir" ] || command mkdir -m 700 -- "$dir" 2>/dev/null || :
+        if [ -L "$dir" ] || [ ! -d "$dir" ]; then
+            printf '%s\n' 'pi: unsafe Harmony session writer directory' >&2
+            return 1
+        fi
+        case "$(command stat -c '%u:%a' -- "$dir")" in
+            "$owner":*[0145][0145]) ;;
+            *) printf '%s\n' 'pi: unsafe Harmony session writer directory' >&2; return 1 ;;
+        esac
+    done
+    (
+        umask 077
+        set -C
+        : > "$guard"
+    ) 2>/dev/null || :
+    if [ -L "$guard" ] || [ ! -f "$guard" ] ||
+        [ "$(command stat -c '%u:%a:%h' -- "$guard")" != "$owner:600:1" ]; then
+        printf '%s\n' 'pi: unsafe Harmony session writer guard' >&2
+        return 1
+    fi
+    exec 7< "$guard"
+    if [ "$(command stat -Lc '%d:%i' -- "/proc/$$/fd/7")" != "$(command stat -c '%d:%i' -- "$guard")" ]; then
+        printf '%s\n' 'pi: Harmony session writer guard changed' >&2
+        return 1
+    fi
+    /usr/bin/flock -n -E 75 "$lock" 7 && return 0
+    status=$?
+    if [ "$status" -eq 75 ]; then
+        printf '%s\n' 'pi: another instance holds the Harmony session writer guard; close it before retrying' >&2
+    else
+        printf '%s\n' 'pi: could not lock the Harmony session writer guard' >&2
+    fi
+    return 1
+}
+
 # Native and custom session directories can still open a Harmony transcript.
 # Coordinate all persistent starts when a private default session root exists.
 session_writer_lease() {
@@ -46,7 +103,7 @@ session_writer_lease() {
 case ${1-} in
     --with-mcp) shift ;; # Compatibility: MCP is enabled by default.
     --mcp-only) mcp_only=1; shift ;;
-    --native) shift; session_writer_lease || exit 1; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
+    --native) shift; session_writer_guard && session_writer_lease || exit 1; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
     install|remove|update|list|config|mcp) exec "$bun" run --bun "$entry" "$@" ;;
 esac
 
@@ -164,6 +221,8 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
 fi
 export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
 export HARMONY_MCP_ONLY HARMONY_MCP_DEFAULT
+
+session_writer_guard || exit 1
 
 # An opt-in probe only. Global Memory and ordinary startup do not depend on it.
 # Never accept an inherited binding or run the probe in MCP-only mode.
