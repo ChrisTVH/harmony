@@ -5,7 +5,7 @@ import { skillReloads } from "../../src/agents/primary/reload-notice.ts";
 import { AgentId } from "../../src/agents/definitions/definition.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Transcript } from "../../src/interaction/delivery.ts";
 import { quotedField as quote } from "../../src/interaction/quote.ts";
-import { reviewPages } from "../../src/interaction/review.ts";
+import { reviewActions, reviewPages } from "../../src/interaction/review.ts";
 import { decideStanding, saveStanding, standingEnabled, useStanding } from "../../src/permissions/operator.ts";
 import { exactGrant } from "../../src/permissions/store.ts";
 import { StandingScopeSchema, type GrantEntry } from "../../src/permissions/schema.ts";
@@ -13,6 +13,10 @@ import { stopTurn } from "../../src/interaction/lifecycle.ts";
 import { checkPolicy, type Action } from "../../src/permissions/policy.ts";
 import { launchProfile, primaryScope } from "../../src/permissions/primary-context.ts";
 import { loadSkill } from "../../src/skills/store.ts";
+import type { CommandRoute } from "../../src/commands/router.ts";
+import { EXTERNAL_TERMINAL_TOOL, registerExternalEffects } from "../../src/permissions/external-effects.ts";
+import { ExternalDirectoryConsent, directoryKey } from "../../src/permissions/external-directory.ts";
+import { notifyOperator } from "../../src/tui/host/operator.ts";
 import { JsonlSessionClient } from "../../src/transport/session.ts";
 
 const SKILL = "harmony_skill";
@@ -21,31 +25,43 @@ const Marker = "harmony_source_delivery";
 const Withheld = "[Harmony: reviewed source was not retained.]";
 const SkillParams = Type.Object({ id: AgentId }, { additionalProperties: false });
 const ExternalParams = Type.Object({ path: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false });
+const FileIdentity = Type.String({ pattern: "^[0-9]+:[0-9]+$" });
 const Prepared = Type.Object({
 	root: Type.String({ minLength: 1, maxLength: 2048 }), path: Type.String({ minLength: 1, maxLength: 6145 }),
 	approval: Type.String({ pattern: "^[0-9a-f]{32}$" }),
 	standing: Type.Optional(StandingScopeSchema),
-	root_identity: Type.Optional(Type.String({ pattern: "^[0-9]+:[0-9]+$" })),
+	root_identity: Type.Optional(FileIdentity),
+	directory_scope: Type.Optional(Type.Object({
+		project: Type.String({ minLength: 1, maxLength: 4096 }),
+		project_identity: FileIdentity, root_identity: FileIdentity,
+	}, { additionalProperties: false })),
 }, { additionalProperties: false });
 const ExternalText = Type.Object({ path: Type.String(), text: Type.String({ maxLength: 8192 }) }, { additionalProperties: false });
 
-export default function (pi: ExtensionAPI): void {
+export default function (pi: ExtensionAPI): CommandRoute[] {
 	const rules = process.env.HARMONY_PERMISSION_RULES;
 	const skillsEnabled = process.env.HARMONY_SKILLS_ENABLED === "1";
 	const externalRoot = process.env.HARMONY_EXTERNAL_READ_ROOT;
+	const pilot = Boolean(externalRoot) && process.env.HARMONY_EXTERNAL_DIRECTORY_PILOT === "1";
+	const patch = pilot && process.env.HARMONY_EXTERNAL_PATCH_TRUSTED === "1";
+	const terminal = pilot && process.env.HARMONY_EXTERNAL_TERMINAL === "1";
+	const directoryConsent = new ExternalDirectoryConsent();
 	const binary = process.env.HARMONY_BIN;
 	const project = process.env.HARMONY_READ_ROOT;
 	const home = process.env.HOME;
 	const profile = launchProfile(rules);
-	if (process.platform !== "linux" || !profile || (!skillsEnabled && !externalRoot)) return;
+	if (process.platform !== "linux" || !profile || (!skillsEnabled && !externalRoot)) return [];
 	const primary = primaryScope(pi, profile, rules);
 	const recordSkillReload = skillReloads(pi);
 	const sameLaunch = (): boolean => rules === process.env.HARMONY_PERMISSION_RULES &&
 		externalRoot === process.env.HARMONY_EXTERNAL_READ_ROOT && project === process.env.HARMONY_READ_ROOT &&
-		binary === process.env.HARMONY_BIN && home === process.env.HOME && skillsEnabled === (process.env.HARMONY_SKILLS_ENABLED === "1");
+		binary === process.env.HARMONY_BIN && home === process.env.HOME && skillsEnabled === (process.env.HARMONY_SKILLS_ENABLED === "1") &&
+		pilot === (Boolean(externalRoot) && process.env.HARMONY_EXTERNAL_DIRECTORY_PILOT === "1") &&
+		patch === (pilot && process.env.HARMONY_EXTERNAL_PATCH_TRUSTED === "1") &&
+		terminal === (pilot && process.env.HARMONY_EXTERNAL_TERMINAL === "1");
 
 	const isSource = (msg: Transcript): boolean =>
-		msg.role === "toolResult" && (msg.toolName === SKILL || msg.toolName === EXTERNAL);
+		msg.role === "toolResult" && (msg.toolName === SKILL || msg.toolName === EXTERNAL || msg.toolName === EXTERNAL_TERMINAL_TOOL);
 	const delivery = restrictedDelivery(Marker, Withheld, isSource);
 	pi.on("context", async (event, ctx) => {
 		if (!sameLaunch() || !primary.check(ctx)) delivery.clear(ctx);
@@ -56,9 +72,10 @@ export default function (pi: ExtensionAPI): void {
 		if (delivery.used(ctx)) return { action: "stop" };
 	});
 	pi.on("agent_end", (_event, ctx) => { delivery.clear(ctx); });
-	pi.on("model_select", (_event, ctx) => { delivery.clear(ctx); });
-	pi.on("session_tree", (_event, ctx) => { delivery.clear(ctx); });
-	pi.on("session_shutdown", (_event, ctx) => { delivery.clear(ctx); });
+	pi.on("session_start", () => { directoryConsent.clear(); });
+	pi.on("model_select", (_event, ctx) => { delivery.clear(ctx); directoryConsent.clear(); });
+	pi.on("session_tree", (_event, ctx) => { delivery.clear(ctx); directoryConsent.clear(); });
+	pi.on("session_shutdown", (_event, ctx) => { delivery.clear(ctx); directoryConsent.clear(); });
 
 	function scope(ctx: ExtensionContext, signal?: AbortSignal) {
 		const model = physicalDestination(ctx.model);
@@ -126,6 +143,16 @@ export default function (pi: ExtensionAPI): void {
 			let result: string;
 			let remember: GrantEntry | undefined;
 			let saved: GrantEntry | undefined;
+			let directory: string | undefined;
+			let reusedDirectory = false;
+			let rememberDirectory = false;
+			let revision = directoryConsent.revision();
+			const requireDirectory = () => {
+				if ((reusedDirectory || rememberDirectory) && (revision !== directoryConsent.revision() ||
+					(reusedDirectory && !directoryConsent.has(directory)))) {
+					throw new Error("The external directory permission changed. Review the request again.");
+				}
+			};
 			const requireSavedGrant = () => {
 				if (saved && (!sameLaunch() || !primary.check(ctx) || !useStanding(ctx, "external_read", saved))) {
 					throw new Error("The saved external read permission changed; request a fresh review.");
@@ -138,20 +165,43 @@ export default function (pi: ExtensionAPI): void {
 				const grant = preview.root_identity && standingEnabled(ctx, "external_read") ?
 					exactGrant(preview.standing, ctx.cwd, "external.read", [preview.root, preview.root_identity, preview.path, approved.model, rules],
 						JSON.stringify([preview.path, recipientLabel(approved.model)])) : undefined;
-				const choice = await decideStanding(ctx, "Read outside this project?", [
+				directory = pilot && preview.directory_scope ?
+					directoryKey(ctx, preview.root, preview.directory_scope, rules, approved.model) : undefined;
+				const directoryAvailable = directoryConsent.has(directory);
+				revision = directoryConsent.revision();
+				const details = [
 					"Directory: " + quote(preview.root), "File: " + quote(preview.path),
 					"Recipient: " + quote(recipientLabel(approved.model)), "Read only; at most 8192 UTF-8 bytes.",
 					grant ? "Saved permission covers this exact file, including later updates. No other path is covered." : "No permission is saved.",
-				].join("\n"), "Read this file once", "external_read", signal, grant);
+				];
+				let choice: "once" | "remember" | "saved" | "directory" | undefined;
+				if (!pilot) {
+					choice = await decideStanding(ctx, "Read outside this project?", details.join("\n"),
+						"Read this file once", "external_read", signal, grant);
+				} else if (useStanding(ctx, "external_read", grant)) {
+					// A previously saved exact file read never seeds a folder decision.
+					choice = "saved";
+				} else {
+					reusedDirectory = directoryAvailable;
+					details.push(reusedDirectory ? "Directory already approved for this session; this file still requires review." :
+						directory ? "You can remember only this directory for this session. Future files still require review." :
+						"Directory permission cannot be remembered for this request.");
+					const choices: { key: "once" | "remember" | "directory"; label: string }[] = [
+						{ key: "once", label: "Read this file once" },
+					];
+					if (grant) choices.push({ key: "remember", label: "Always allow this exact scope" });
+					if (directory && !reusedDirectory) choices.push({ key: "directory", label: "Read once and remember this directory for this session" });
+					choice = await reviewActions(ctx, "Read outside this project?", details.join("\n"), choices, signal);
+				}
 				if (!choice || (choice === "saved" && !grant)) {
 					stopTurn(ctx);
 					throw new Error("External read declined.");
 				}
 				if (choice === "remember") remember = grant;
 				if (choice === "saved") saved = grant;
-				approved.current();
-				requireSavedGrant();
-				const text = await client.request("external.read", { ...params, approval: preview.approval }, signal);
+				rememberDirectory = choice === "directory";
+				const authorize = () => { approved.current(); requireSavedGrant(); requireDirectory(); };
+				const text = await client.request("external.read", { ...params, approval: preview.approval }, signal, authorize);
 				if (!Value.Check(ExternalText, text) || text.path !== preview.path ||
 					Buffer.byteLength(text.text) > 8192) throw new Error("Invalid external text result.");
 				result = text.text;
@@ -160,12 +210,48 @@ export default function (pi: ExtensionAPI): void {
 			}
 			approved.current();
 			requireSavedGrant();
+			requireDirectory();
 			// Delivery owns the projection fence: appending the receipt advances the original leaf.
 			const content = [{ type: "text" as const, text: result }];
-			const staged = saved ? delivery.stageChecked(ctx, EXTERNAL, id, approved.model, content, async () => requireSavedGrant()) :
-				delivery.stage(ctx, EXTERNAL, id, approved.model, content);
+			const staged = saved || reusedDirectory || rememberDirectory ?
+				delivery.stageChecked(ctx, EXTERNAL, id, approved.model, content, async () => {
+					requireSavedGrant();
+					if (!reusedDirectory && !rememberDirectory) return;
+					requireDirectory();
+					const verify = new JsonlSessionClient(ctx.cwd, {}, "Harmony external directory", true);
+					try {
+						const latest = await verify.request("external.prepare", params, ctx.signal);
+						// A failed lookup withholds this result, but does not prove the
+						// directory changed. Revoke only on a verified scope mismatch.
+						if (!Value.Check(Prepared, latest)) throw new Error("Invalid external directory recheck.");
+						if (latest.root !== externalRoot || !latest.directory_scope ||
+							directoryKey(ctx, latest.root, latest.directory_scope, rules, approved.model) !== directory ||
+							!sameLaunch() || !primary.check(ctx) || !sameDestination(ctx.model, approved.model)) {
+							directoryConsent.clear();
+							throw new Error("The external directory no longer matches the review.");
+						}
+						requireDirectory();
+					} finally {
+						await verify.close();
+					}
+					requireDirectory();
+				}, undefined, () => {
+					if (rememberDirectory && directory && !ctx.signal?.aborted) directoryConsent.remember(directory, revision);
+				}) : delivery.stage(ctx, EXTERNAL, id, approved.model, content);
 			if (remember) saveStanding(ctx, "external_read", remember);
 			return staged;
 		},
 	});
+	if (externalRoot && (patch || terminal)) registerExternalEffects(pi, {
+		patch, terminal, externalRoot, rules, consent: directoryConsent, delivery, scope,
+		deliveryScope: (ctx, model) => sameLaunch() && primary.check(ctx) && sameDestination(ctx.model, model) && !ctx.signal?.aborted,
+	});
+	return pilot ? [{
+		group: "permissions", action: "revoke-directory",
+		description: "Forget the external directory approved for this session.",
+		async run(ctx) {
+			notifyOperator(ctx.ui, directoryConsent.clear() ?
+				"External directory approval revoked." : "No external directory is remembered for this session.", "info");
+		},
+	}] : [];
 }

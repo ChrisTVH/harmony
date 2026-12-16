@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -18,7 +18,9 @@ const ProviderRequest = Type.Object({
 	tools: Type.Optional(Type.Array(Type.Object({ function: Type.Object({ name: Type.String() }) }))),
 });
 
-test.skipIf(!piCli || process.platform !== "linux")("declared skill and external directory policy enforce review, scope and recipient", async () => {
+for (const pilot of [false, true]) test.skipIf(!piCli || process.platform !== "linux")(
+	pilot ? "external directory pilot remembers only the directory and invalidates replaced roots" :
+	"declared skill and external directory policy enforce review, scope and recipient", async () => {
 	assert.ok(piCli);
 	const dir = await mkdtemp(join(tmpdir(), "harmony-authority-"));
 	const home = join(dir, "home");
@@ -44,6 +46,9 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 	await writeFile(join(external, "note.txt"), externalText);
 	await writeFile(join(external, "changed.txt"), "before-review");
 	await writeFile(join(external, "denied.txt"), "DENIED-TEXT-NOT-DISCLOSED");
+	await writeFile(join(external, "first.txt"), "PILOT-FIRST");
+	await writeFile(join(external, "second.txt"), "PILOT-SECOND");
+	await writeFile(join(external, "vanish.txt"), "PILOT-VANISH");
 	await symlink(join(external, "note.txt"), join(external, "linked.txt"));
 	const cases = [
 		{ name: "harmony_skill", args: { id: "denied" }, result: /blocked by the local permission policy/ },
@@ -58,6 +63,13 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /APPROVED-EXTERNAL-FIXTURE/ },
 		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /APPROVED-EXTERNAL-FIXTURE/ },
 		{ name: "harmony_read_external", args: { path: "note.txt" }, result: /reviewed source was not retained/ },
+		...(pilot ? [
+			{ name: "harmony_read_external", args: { path: "first.txt" }, result: /PILOT-FIRST/ },
+			{ name: "harmony_read_external", args: { path: "denied.txt" }, result: /permission_denied/ },
+			{ name: "harmony_read_external", args: { path: "vanish.txt" }, result: /reviewed source was not retained/ },
+			{ name: "harmony_read_external", args: { path: "second.txt" }, result: /PILOT-SECOND/ },
+			{ name: "harmony_read_external", args: { path: "third.txt" }, result: /PILOT-THIRD/ },
+		] : []),
 	];
 	let turn = 0;
 	let failure: unknown;
@@ -77,12 +89,17 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 			if (last) assert.match(JSON.stringify(body.messages.at(-1)), last.result);
 			if (i === 3) await writeFile(join(skillDir, "SKILL.md"), updatedSkill);
 			assert.doesNotMatch(JSON.stringify(body.messages), /EDITED-AFTER-SKILL-APPROVAL|LEGACY-SKILL-NOT-DISCLOSED|harmony-instructions-reloaded/);
-			assert.doesNotMatch(JSON.stringify(body.messages.slice(0, -1)), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
+			assert.doesNotMatch(JSON.stringify(body.messages.slice(0, -1)), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED|PILOT-(FIRST|SECOND|THIRD|VANISH)/);
 			const frame = (delta: object, reason: string | null): string => "data: " + JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model,
 				choices: [{ index: 0, delta, finish_reason: reason }],
 			}) + "\n\n";
 			const next = cases[i];
+			if (next?.args && "path" in next.args && next.args.path === "third.txt") {
+				await rename(external, join(dir, "old-references"));
+				await mkdir(external);
+				await writeFile(join(external, "third.txt"), "PILOT-THIRD");
+			}
 			response.writeHead(200, { "Content-Type": "text/event-stream" });
 			response.end((next ? frame({ role: "assistant", tool_calls: [{ index: 0, id: "call-" + i, type: "function",
 				function: { name: next.name, arguments: JSON.stringify(next.args) } }] }, null) + frame({}, "tool_calls")
@@ -106,6 +123,7 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 			"-e", fileURLToPath(new URL("./sources-pi.ts", import.meta.url)), "--provider", "authority-fixture", "--model", "local"], {
 			cwd, stdio: ["pipe", "pipe", "inherit"], env: { PATH: process.env.PATH, HOME: home, TERM: "dumb", PI_OFFLINE: "1",
 				HARMONY_BIN: harmonyBin, HARMONY_READ_ROOT: cwd, HARMONY_EXTERNAL_READ_ROOT: external, HARMONY_SKILLS_ENABLED: "1",
+				HARMONY_EXTERNAL_DIRECTORY_PILOT: pilot ? "1" : undefined,
 				HARMONY_FIXTURE_ORIGIN: `http://127.0.0.1:${address.port}/v1`,
 				HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "authority", profiles: { authority: rules } }),
 			},
@@ -144,10 +162,18 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 				}
 				if (event?.type !== "extension_ui_request" || event.method !== "select" || !event.id) continue;
 				const choices = event.options ?? [];
+				const remember = "Read once and remember this directory for this session";
 				const choice = choices.includes("Next page") ? "Next page" :
 					approvals === 4 && choices.includes("Always allow this exact scope") ? "Always allow this exact scope" :
+					pilot && approvals === 5 && choices.includes(remember) ? remember :
 					choices.find(label => label === "Read this file once" || label === "Load skill once");
-				assert.ok(choice === "Next page" || choice === "Load skill once" || choice === "Read this file once" || choice === "Always allow this exact scope");
+				assert.ok(choice === "Next page" || choice === "Load skill once" || choice === "Read this file once" ||
+					choice === "Always allow this exact scope" || choice === remember);
+				if (pilot && choice !== "Next page") {
+					if (approvals === 5) assert.equal(choice, remember);
+					if (approvals === 6 || approvals === 7) assert.ok(!choices.includes(remember), "The directory should be remembered, not the next file");
+					if (approvals === 8) assert.ok(choices.includes(remember), "Replacing the root must discard remembered consent");
+				}
 				if (choice !== "Next page") {
 					approvals++;
 					if (approvals === 3) await writeFile(join(skillDir, "SKILL.md"), changedSkill);
@@ -158,7 +184,7 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 			if (failure) throw failure;
 			assert.ok(finished);
 			assert.equal(turn, cases.length + 2);
-			assert.equal(approvals, 5);
+			assert.equal(approvals, pilot ? 9 : 5);
 			assert.equal(reloads, 1);
 		} finally {
 			clearTimeout(timer);
@@ -169,7 +195,7 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		}
 		const journal = (await readdir(sessions)).find(name => name.endsWith(".jsonl"));
 		assert.ok(journal);
-		assert.doesNotMatch(await readFile(join(sessions, journal), "utf8"), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
+		assert.doesNotMatch(await readFile(join(sessions, journal), "utf8"), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED|PILOT-(FIRST|SECOND|THIRD|VANISH)/);
 	} finally {
 		provider.closeAllConnections();
 		provider.close();

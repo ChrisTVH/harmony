@@ -5,6 +5,7 @@ import { isScriptChild } from "../../src/codemode/authority.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { JOB_TOOL } from "../../src/codemode/jobs/jobs.ts";
 import { CODE_TOOL, requiresScriptParent } from "../../src/codemode/policy.ts";
+import { EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL } from "../../src/permissions/external-effects.ts";
 import { checkPolicy } from "../../src/permissions/policy.ts";
 import { registerPrimaryProfile } from "../../src/permissions/primary.ts";
 import { permissionCommands } from "../../src/permissions/operator.ts";
@@ -24,6 +25,7 @@ const guarded = new Set([
 	SCRATCH_TOOL,
 	SECRET_TOOL,
 	ORCHESTRATION_TOOL,
+	EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL,
 	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
 	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);

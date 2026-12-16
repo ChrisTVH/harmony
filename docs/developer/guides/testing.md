@@ -55,6 +55,19 @@ Filter by test name with Bun's `-t`. For example:
 HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts -t "Pi offline smoke: web search"
 ```
 
+## Verify the external access pilot
+
+The tests use a named policy, disposable sibling directories, and a local
+mock model for Pi. The optional Bubblewrap checks require functioning Linux
+user namespaces; the ordinary suite still verifies the operation tickets
+and denial paths if those checks are off.
+
+```sh
+cargo test --locked --offline -p harmony --test external_read --test external_effects -- --include-ignored
+cargo build --locked --offline -p harmony --bin harmony
+HARMONY_EXTERNAL_BWRAP_TEST=1 HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts -t 'Pi external Patch'
+```
+
 ## Verify the dedicated patch filesystem
 
 Use this explicit CI check on a Linux 6.8+ runner with Bubblewrap and

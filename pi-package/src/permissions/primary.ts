@@ -10,6 +10,7 @@ import { CODE_TOOL, SCRIPT_LIST, SCRIPT_READ, codeModeEnabled } from "../codemod
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-context.ts";
+import { EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL } from "./external-effects.ts";
 import { request } from "../transport/request.ts";
 
 import { SCRATCH_TOOL } from "../scratch/errors.ts";
@@ -40,6 +41,8 @@ const tools = new Map<string, ToolRequirement>([
 	[ORCHESTRATION_TOOL, { all: ["delegate"] }],
 	["harmony_skill", { all: ["skill"] }],
 	["harmony_read_external", { all: ["external_directory", "read"] }],
+	[EXTERNAL_PATCH_TOOL, { all: ["external_directory", "read", "patch.apply"] }],
+	[EXTERNAL_TERMINAL_TOOL, { all: ["external_directory", "read", "terminal.exec"] }],
 	["harmony_status", { all: ["status"] }],
 	["harmony_read", { all: ["read"] }],
 	[SCRIPT_READ, { all: ["read"] }],

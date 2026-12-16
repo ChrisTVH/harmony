@@ -226,7 +226,38 @@ The ticket stays valid while that connection waits for the operator
 and is consumed on the first read attempt. Closing the connection, a new
 preview, an unrelated request, or an invalid frame discards it.
 Nothing enables external writes, Terminal, Read, or discovery outside
-their usual scopes.
+their usual scopes unless separately configured through the pilot below.
+
+To try remembering the directory in memory, launch with
+`HARMONY_EXTERNAL_DIRECTORY_PILOT=1` and the same external reader setup.
+Choose **Read once and remember this directory for this session**. Later
+files still need exact review unless they already have their own saved
+approval. Neither action grants another operation or changes the active
+workspace. Directory consent disappears on session restart, branch or
+model change, or directory replacement, and can be cleared explicitly
+with `/harmony permissions revoke-directory`. Managed directory rules
+that require fresh review or forbid saving prevent remembrance.
+
+The same directory decision applies to the two optional pilot tools. A
+remembered directory never skips their exact review:
+
+- With `HARMONY_EXTERNAL_PATCH_TRUSTED=1`, use `harmony_patch_external`
+  to update one existing UTF-8 text file. The named policy must already allow
+  reading its preimage and permit reviewing `patch.apply` on the external
+  path. The dialog shows the exact diff. The pilot cannot create, move,
+  delete or update multiple files, and does not run formatters.
+- With `HARMONY_EXTERNAL_TERMINAL=1`, use `harmony_run_external` for one
+  reviewed command in Bubblewrap, with up to four explicitly selected text
+  files and 8 KiB combined. It also requires the relevant `read` rules
+  and a separate `terminal.exec` decision on the command. The copies
+  appear at `/tmp/harmony/inputs/input-1.txt` through `input-4.txt` in
+  request order. The sandbox starts in an empty `/workspace` with
+  `/bin/sh` and a four-second command deadline. No input, background
+  jobs, network, live project mount, write-back, or fallback to the host
+  shell. Output requires `terminal.observe`.
+
+Both are Linux-only, interactive-primary tools. They cannot be invoked in
+Code Mode or inherited by a delegated agent.
 
 Start a new Pi session if you enable or change either source scope.
 The approval dialog includes a route identifier to distinguish model endpoints

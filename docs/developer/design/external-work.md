@@ -1,8 +1,10 @@
 # Work outside the active workspace
 
-Design only. This does not enable any permission or change the current
-[external reader](../../user/reference/permissions.md#skills-and-external-directories).
-Existing external approvals remain read-only.
+The completed pilot is opt-in and limited to the interactive primary.
+`HARMONY_EXTERNAL_DIRECTORY_PILOT=1` enables session-only directory consent
+for the existing [external reader and pilot operations](../../user/reference/permissions.md#skills-and-external-directories).
+External Patch and isolated Terminal have separate launcher opt-ins. None
+widens existing read approvals or changes the active workspace.
 
 ## Decision: authorize the directory, then the operation
 
@@ -57,9 +59,13 @@ cover eligible targets under that directory only, never its parent,
 repository root, sibling, alias, or newly mounted subtree. A different
 session, reopened Pi instance, changed model or scope, directory replacement,
 or revocation requires a new review. Nothing in the session transcript,
-preferences or SQLite can restore this decision. For the pilot, durable
-policy is a separate operator configuration action; there is no **Always**
-button that writes a new grant to disk.
+preferences or SQLite can restore this decision. Forget it with
+`/harmony permissions revoke-directory`. Existing exact-file approvals
+keep their original behavior and never seed a directory grant. A managed
+no-save or fresh-review requirement on the directory disables remembrance.
+For edit and execution, durable policy is a separate operator
+configuration action; there is no **Always** button that writes a new
+grant to disk.
 
 If a later patch targets the same directory, skip only the directory prompt.
 Show the new diff when the operation requires review, and recheck the
@@ -68,11 +74,11 @@ does not authorize a command, network access, or even the next edit.
 
 ## Read, edit, and execute
 
-| Operation | Proposed behavior |
+| Operation | Pilot behavior |
 | --- | --- |
 | Read | Preserve the current exact-file text reader and its review/recipient guarantees. Existing saved approvals are not migrated into operation-neutral directory grants. |
-| Edit | Apply the exact reviewed text patch **to the original files** in an explicitly trusted, controlled external directory. Start with bounded updates to existing text files; new files, moves, deletes, and multi-file edits are follow-up items. Keep preview as a separate, non-mutating step; staging is optional, not required for direct edit. |
-| Execute | Authorize the external working directory separately from the command. The first execution slice uses isolated Terminal with explicitly selected copies, fixed limits and no automatic write-back. A future explicitly enabled trusted-shell profile may work directly in that directory; see the limitation below. |
+| Edit | Apply the exact reviewed update **to one original, existing text file** in an explicitly trusted external directory. Preview requires already-allowed preimage reads and separate Patch eligibility. The apply ticket and preimage are rechecked; no creates, moves, deletes, multi-file edits or formatter. |
+| Execute | Authorize the external directory and exact invocation separately. Bubblewrap starts one foreground `/bin/sh` command in an empty `/workspace`, with up to four sealed UTF-8 text copies (8 KiB total), a four-second command deadline and no network, TTY, stdin, live mount or write-back. Output is still controlled by `terminal.observe`. |
 
 Patch owns preimage checking, descriptor-relative access, commit receipts and
 safe cancellation. An unsupported filesystem or ambiguous target is
@@ -175,10 +181,13 @@ requires a separately authorized destination.
   with the interactive primary only. Do not inherit authority into Code
   Mode, delegated agents, automations or reusable history.
 
-Suggested implementation order: (1) shared directory gate and in-memory
-session decisions, without changing existing Read grants; (2) exact direct Patch updates in trusted external directories;
-(3) isolated external Terminal, with any trusted execution considered
-separately. New effects stay disabled until their own verification passes.
+Implemented in order: the directory gate without changes to saved Read
+grants, direct single-file Patch, and isolated Terminal copies. Trusted
+external execution remains out of scope. The backend binds the effect and
+review to one connection; unrelated calls, malformed requests and rejection
+discard its pending ticket. Neither a valid ticket nor the directory
+metadata authorizes an operation on its own: a direct protocol client must
+obtain operator consent before submitting the effect.
 
 ## Acceptance
 

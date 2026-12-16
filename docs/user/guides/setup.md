@@ -115,8 +115,10 @@ project file.
 | Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Review a patch](workspace.md#review-and-apply-a-patch) |
 | Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Terminal profiles](terminal-guide.md#choose-a-profile) |
 | Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](../reference/question.md), [Session plan](../reference/plan.md) |
+| External Patch pilot | The external directory pilot plus `HARMONY_EXTERNAL_PATCH_TRUSTED=1`; separate permission for the preimage and the exact patch | [External access](../reference/permissions.md#skills-and-external-directories) |
+| External Terminal pilot | The external directory pilot plus `HARMONY_EXTERNAL_TERMINAL=1` and Bubblewrap; sealed copies only | [External access](../reference/permissions.md#skills-and-external-directories) |
 | Local skills | `HARMONY_SKILLS_ENABLED=1`, a named profile, and a `skill` rule. Store skills in `~/.pi/harmony/agents/skills/<id>/SKILL.md` | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
-| External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
+| External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules. Opt in with `HARMONY_EXTERNAL_DIRECTORY_PILOT=1` for session-only directory consent. | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
 | Private local goals | Explicit project root and named launcher policy on Linux | [Operator commands](persistent-goals.md) |
 | Local Memory | Local binary with SQLite 3.37+; enable disclosure separately in each verified primary session | [Local Memory](memory.md) |
 

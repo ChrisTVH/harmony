@@ -31,7 +31,7 @@ export default function (pi: ExtensionAPI): void {
 	const preferences = registerPreferences(pi);
 	const retention = registerSessionRetention(pi);
 	const broker = scriptBroker(pi);
-	authorizedSources(pi);
+	const sources = authorizedSources(pi);
 	registerSkillCommand(pi);
 	const scratchQuery: ScratchQuery = (...args) => scratch.query(...args);
 	discovery(broker.host, scratchQuery);
@@ -54,5 +54,5 @@ export default function (pi: ExtensionAPI): void {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...preferences, ...retention, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory, ...knowledge]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory, ...knowledge]);
 }

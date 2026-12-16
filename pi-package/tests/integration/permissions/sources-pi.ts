@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import interaction from "../../../extensions/host/interaction.ts";
 import { registerSkillCommand } from "../../../src/skills/command.ts";
@@ -11,8 +13,14 @@ export default function (pi: ExtensionAPI): void {
 	sources(pi);
 	registerSkillCommand(pi);
 	let externalReturns = 0;
-	pi.on("tool_result", event => {
-		if (event.toolName !== "harmony_read_external" || event.input.path !== "note.txt" || event.isError) return;
+	pi.on("tool_result", async event => {
+		if (event.toolName !== "harmony_read_external" || event.isError) return;
+		if (event.input.path === "vanish.txt" && process.env.HARMONY_EXTERNAL_DIRECTORY_PILOT === "1") {
+			const root = process.env.HARMONY_EXTERNAL_READ_ROOT;
+			if (root) await rm(join(root, "vanish.txt"));
+			return;
+		}
+		if (event.input.path !== "note.txt") return;
 		if (++externalReturns !== 3) return;
 		// Synthetic operator revocation before the staged receipt goes to the provider.
 		const store = grantStore();

@@ -10,6 +10,20 @@ export async function pagedChoice(
 	review: AbortSignal,
 	always?: string,
 ): Promise<"once" | "remember" | undefined> {
+	const actions: Choice<"once" | "remember">[] = [{ key: "once", label: accept }];
+	if (always) actions.push({ key: "remember", label: always });
+	return pagedActions(ui, title, body, actions, review);
+}
+
+export interface Choice<Key extends string> { key: Key; label: string }
+
+export async function pagedActions<Key extends string>(
+	ui: Pick<ExtensionContext["ui"], "select">,
+	title: string,
+	body: string,
+	actions: readonly Choice<Key>[],
+	review: AbortSignal,
+): Promise<Key | undefined> {
 	const rows = body.split("\n").flatMap((line) => {
 		const chars = Array.from(line);
 		const pieces: string[] = [];
@@ -24,8 +38,9 @@ export async function pagedChoice(
 	for (;;) {
 		if (review.aborted) return undefined;
 		const last = page === pageCount - 1;
-		const next = last ? accept : "Next page";
-		const options = ["Cancel", ...(page > 0 ? ["Previous page"] : []), next, ...(last && always ? [always] : [])];
+		const next = "Next page";
+		const options = ["Cancel", ...(page > 0 ? ["Previous page"] : []),
+			...(last ? actions.map(action => action.label) : [next])];
 		const choice = await selectOption(ui,
 			`${title} (${page + 1}/${pageCount})\n${rows.slice(page * perPage, (page + 1) * perPage).join("\n")}`,
 			options,
@@ -35,8 +50,7 @@ export async function pagedChoice(
 		if (choice === "Previous page" && page > 0) page--;
 		else if (choice === next && !last) page++;
 		else {
-			if (!last || (choice !== next && (!always || choice !== always))) return undefined;
-			return review.aborted ? undefined : choice === next ? "once" as const : "remember" as const;
+			return last && !review.aborted ? actions.find(action => action.label === choice)?.key : undefined;
 		}
 	}
 }
