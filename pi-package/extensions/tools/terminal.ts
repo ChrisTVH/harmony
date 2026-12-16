@@ -2,11 +2,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyCommands, type CommandRoute } from "../../src/commands/router.ts";
 import { registerTerminalHistory, terminalDelivery } from "../../src/terminal/delivery.ts";
 import { registerTerminalNotices } from "../../src/terminal/jobs.ts";
+import type { ScratchAccess } from "../../src/scratch/runtime.ts";
 import { createTerminalRuntime } from "../../src/terminal/runtime.ts";
 
-export function registerTerminal(pi: ExtensionAPI): CommandRoute[] {
+export function registerTerminal(pi: ExtensionAPI, scratch?: ScratchAccess): CommandRoute[] {
 	registerTerminalHistory(pi);
-	const terminal = createTerminalRuntime(pi);
+	const terminal = createTerminalRuntime(pi, scratch);
 	if (!terminal) return [];
 	registerTerminalNotices(pi);
 	pi.on("session_shutdown", (_event, ctx) => terminal.retire(ctx, true));

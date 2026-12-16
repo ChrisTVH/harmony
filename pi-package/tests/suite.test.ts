@@ -14,6 +14,7 @@ import "./unit/web/provenance.ts";
 import "./unit/web/schema.ts";
 import "./unit/patch/schema.ts";
 import "./unit/terminal/schema.ts";
+import "./unit/terminal/artifact.ts";
 import "./unit/scratch/store.ts";
 import "./unit/agents/definition.ts";
 import "./unit/agents/store.ts";

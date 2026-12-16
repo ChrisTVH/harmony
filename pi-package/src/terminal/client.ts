@@ -1,5 +1,5 @@
 import { JsonlSessionClient } from "../transport/session.ts";
-import { parseTerminalResult, type TerminalResult } from "./schema.ts";
+import { parseTerminalResult, parseTerminalReview, terminalReviewTicket, type ExpectedReview, type TerminalResult } from "./schema.ts";
 
 export const MAX_WAIT_MS = 15_000;
 export const WAIT_SLICE_MS = 750;
@@ -16,6 +16,21 @@ export class TerminalClient extends JsonlSessionClient {
 				HARMONY_TERMINAL_FILES: JSON.stringify(files),
 			}),
 		}, "Terminal", false, timeoutMs);
+	}
+
+	public async prepareReviewed(params: unknown, expected: ExpectedReview, assertCurrent: () => void, signal?: AbortSignal) {
+		const response = await this.request("terminal.prepare", params, signal, assertCurrent);
+		try {
+			const prepared = parseTerminalReview(response, expected);
+			assertCurrent();
+			return prepared;
+		} catch (error) {
+			// Even an unreviewable manifest can have allocated a sealed snapshot.
+			// Discard on the same connection without authorizing any execution.
+			const ticket = terminalReviewTicket(response);
+			if (ticket) await this.request("terminal.discard_prepared", { ticket }).catch(() => {});
+			throw error;
+		}
 	}
 
 	public async collect(start: TerminalResult, until: number, assertCurrent: () => void,

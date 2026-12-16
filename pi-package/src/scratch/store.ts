@@ -7,6 +7,9 @@ import { anchored } from "../agents/operator-files.ts";
 import { ScratchError } from "./errors.ts";
 export const FILE_BYTES = 16 * 1024;
 export const SCRATCH_ROOT = "/tmp/harmony";
+export const IMPORT_BYTES = 8192;
+export const IMPORT_FILES = 4;
+type ScratchFile = { handle: FileHandle; bytes: number };
 const MAX_FILES = 32;
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
@@ -56,7 +59,7 @@ async function openRoot(root: string): Promise<FileHandle> {
 }
 
 export class ScratchStore {
-	private readonly files = new Map<string, { handle: FileHandle; bytes: number }>();
+	private readonly files = new Map<string, ScratchFile>();
 	private root?: FileHandle;
 	private tail = Promise.resolve();
 	private retired = false;
@@ -101,19 +104,57 @@ export class ScratchStore {
 			.map(([path, file]) => ({ path, bytes: file.bytes })));
 	}
 
+	private async readFile(file: ScratchFile): Promise<string> {
+		const bytes = Buffer.alloc(file.bytes);
+		let offset = 0;
+		while (offset < bytes.length) {
+			const { bytesRead } = await file.handle.read(bytes, offset, bytes.length - offset, offset);
+			if (bytesRead === 0) throw new ScratchError("failed");
+			offset += bytesRead;
+		}
+		return bytes.toString("utf8");
+	}
+
 	read(path: string): Promise<string> {
 		return this.run(async () => {
 			const file = this.files.get(filePath(path));
 			if (!file) throw new ScratchError("missing");
-			const bytes = Buffer.alloc(file.bytes);
-			let offset = 0;
-			while (offset < bytes.length) {
-				const { bytesRead } = await file.handle.read(bytes, offset, bytes.length - offset, offset);
-				if (bytesRead === 0) throw new ScratchError("failed");
-				offset += bytesRead;
-			}
-			return bytes.toString("utf8");
+			return this.readFile(file);
 		});
+	}
+
+	snapshot(paths: readonly string[]) {
+		return this.run(async () => {
+			if (paths.length < 1 || paths.length > IMPORT_FILES || new Set(paths).size !== paths.length) {
+				throw new Error("Select 1 to 4 distinct scratch input files.");
+			}
+			const selected = paths.map(path => {
+				const file = this.files.get(filePath(path));
+				if (!file) throw new ScratchError("missing");
+				return { path, file };
+			});
+			if (selected.reduce((sum, entry) => sum + entry.file.bytes, 0) > IMPORT_BYTES) {
+				throw new Error("Terminal scratch inputs exceed 8 KiB total.");
+			}
+			const items = [];
+			for (const { path, file } of selected) {
+				items.push({ path: path.slice(SCRATCH_ROOT.length + 1), text: await this.readFile(file) });
+			}
+			const assertCurrent = () => {
+				if (this.retired || selected.some(({ path, file }) => this.files.get(path) !== file)) {
+					throw new Error("A selected scratch input changed. Review the command again.");
+				}
+			};
+			assertCurrent();
+			return { items, assertCurrent };
+		});
+	}
+
+	assertAvailable(path: string): void {
+		path = filePath(path);
+		if (this.retired || this.files.has(path) || [...this.files.keys()].some(
+			file => file.startsWith(path + "/") || path.startsWith(file + "/"),
+		)) throw new Error("Choose a new, unused scratch destination.");
 	}
 
 	write(path: string, text: string, assertCurrent: () => void = () => {}): Promise<void> {

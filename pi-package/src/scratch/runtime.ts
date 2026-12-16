@@ -15,10 +15,32 @@ const Parameters = Type.Object({
 
 interface Area { id: string; cwd: string; store: ScratchStore }
 
-export function registerScratch(pi: ExtensionAPI, backingRoot?: string): void {
+export type SelectScratch = (ctx: ExtensionContext, paths: readonly string[]) =>
+	Promise<{ items: { path: string; text: string }[]; assertCurrent(): void }>;
+
+export interface ScratchAccess {
+	select: SelectScratch;
+	reserveOutput(ctx: ExtensionContext, path: string): Promise<{
+		assertCurrent(): void;
+		save(text: string, assertTerminal: () => void): Promise<void>;
+	}>;
+}
+
+export function registerScratch(pi: ExtensionAPI, backingRoot?: string): ScratchAccess {
 	type Manager = ExtensionContext["sessionManager"];
 	const areas = new Map<Manager, Area>();
 	const outbound = new WeakMap<Manager, (ctx: ExtensionContext) => boolean>();
+	const areaFor = async (ctx: ExtensionContext): Promise<Area> => {
+		const owner = ctx.sessionManager;
+		const id = owner.getSessionId();
+		const existing = areas.get(owner);
+		if (existing && existing.id === id && existing.cwd === ctx.cwd) return existing;
+		if (!existing && areas.size >= MAX_AREAS) throw new ScratchError("slots");
+		const area = { id, cwd: ctx.cwd, store: new ScratchStore(backingRoot) };
+		areas.set(owner, area);
+		await existing?.store.close();
+		return area;
+	};
 	const delivery = restrictedDelivery("harmonyScratch", "[Harmony: scratch tool output not retained.]",
 		message => message.role === "toolResult" && message.toolName === SCRATCH_TOOL, message => !safeScratchDiagnostic(message));
 	pi.on("tool_result", event => sanitizeScratchError(event));
@@ -68,14 +90,7 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): void {
 			if (!recipient) throw new ScratchError("destination");
 			const owner = ctx.sessionManager;
 			const id = owner.getSessionId();
-			let area = areas.get(owner);
-			if (!area || area.id !== id || area.cwd !== ctx.cwd) {
-				if (!area && areas.size >= MAX_AREAS) throw new ScratchError("slots");
-				const previous = area;
-				area = { id, cwd: ctx.cwd, store: new ScratchStore(backingRoot) };
-				areas.set(owner, area);
-				await previous?.store.close();
-			}
+			const area = await areaFor(ctx);
 			const { store, cwd } = area;
 			const allowed = (current: ExtensionContext): boolean => current.sessionManager === owner &&
 				owner.getSessionId() === id && current.cwd === cwd && areas.get(owner) === area &&
@@ -102,4 +117,51 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): void {
 				});
 		},
 	});
+
+	function bound(ctx: ExtensionContext, area: Area, destination: NonNullable<ReturnType<typeof physicalDestination>>) {
+		const owner = ctx.sessionManager;
+		return () => {
+			if (owner.getSessionId() !== area.id || ctx.cwd !== area.cwd || areas.get(owner) !== area ||
+				ctx.signal?.aborted || !sameDestination(ctx.model, destination)) {
+				throw new Error("The scratch area for this Terminal request changed.");
+			}
+		};
+	}
+
+	return {
+		async select(ctx, paths) {
+			const area = areas.get(ctx.sessionManager);
+			const destination = physicalDestination(ctx.model);
+			if (!area || !destination) throw new Error("No current scratch area for this Terminal request.");
+			const current = bound(ctx, area, destination);
+			current();
+			const captured = await area.store.snapshot(paths);
+			current();
+			return { items: captured.items, assertCurrent: () => {
+				current();
+				captured.assertCurrent();
+			} };
+		},
+		async reserveOutput(ctx, path) {
+			const destination = physicalDestination(ctx.model);
+			if (!destination) throw new ScratchError("destination");
+			const area = await areaFor(ctx);
+			const current = bound(ctx, area, destination);
+			const assertCurrent = () => {
+				current();
+				area.store.assertAvailable(path);
+			};
+			assertCurrent();
+			// Check the backing store before running the command, not only after capture.
+			await area.store.capacity();
+			assertCurrent();
+			return {
+				assertCurrent,
+				save: (text, assertTerminal) => area.store.write(path, text, () => {
+					assertTerminal();
+					assertCurrent();
+				}),
+			};
+		},
+	};
 }

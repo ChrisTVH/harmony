@@ -1,5 +1,7 @@
 import { notifyOperator } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionContext, ModelSelectEvent, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
+import { collectScratchArtifact, CAPTURE_TIMEOUT } from "./artifact.ts";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type, type TSchema } from "typebox";
@@ -12,7 +14,7 @@ import { MAX_WAIT_MS, TerminalClient, WAIT_SLICE_MS } from "./client.ts";
 import { harnessPreferences, permissiveWorkspace, toolPreferences } from "../preferences/operator.ts";
 import { TerminalJobs } from "./jobs.ts";
 
-import { parseTerminalFiles, parseTerminalResult, parseTerminalReview, supportsTerminalJobs, supportsTerminalReview, type TerminalResult } from "./schema.ts";
+import { parseTerminalFiles, parseTerminalResult, supportsStdoutCapture, supportsTerminalJobs, supportsTerminalReview, type TerminalResult } from "./schema.ts";
 import { quotedField as quoted } from "../interaction/quote.ts";
 
 import { physicalDestination, recipientLabel, sameDestination, type Destination } from "../interaction/delivery.ts";
@@ -20,11 +22,16 @@ import { POLICY_CHANGED, RESERVED_OUTPUT, terminalDelivery, transientTerminal } 
 
 import { isTemporaryModelChange } from "../agents/primary/model-transition.ts";
 
+import type { ScratchAccess } from "../scratch/runtime.ts";
 import { positiveId, type CommandRoute } from "../commands/router.ts";
 
 const EXEC = "harmony_exec_command";
 const INPUT = "harmony_write_stdin";
 const TicketChecked = Type.Object({ checked: Type.Literal(true) }, { additionalProperties: false });
+const ScratchPaths = Type.Array(Type.String({ minLength: 1, maxLength: 240 }), {
+	maxItems: 4, uniqueItems: true,
+	description: "Exact /tmp/harmony/ file paths from harmony_scratch to copy read-only under /tmp/harmony/inputs/ (8 KiB total).",
+});
 
 function bytes(value: string, limit: number, field: string): void {
 	if (Buffer.byteLength(value, "utf8") > limit) throw new Error(`${field} exceeds ${limit} UTF-8 bytes.`);
@@ -42,7 +49,7 @@ function contained(root: string, cwd: string): boolean {
 
 const wait = Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_WAIT_MS, description: "Milliseconds to wait for output or exit (default at start comes from operator preferences (baseline 5000); default for input is 100, with at most 750 for input, EOF or cancel)." }));
 
-export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
+export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">, scratch?: ScratchAccess) {
 	const configured = process.env.HARMONY_TERMINAL_ROOT;
 	const mode = process.env.HARMONY_TERMINAL_MODE;
 	if (process.platform !== "linux" || !configured || !isAbsolute(configured)) return;
@@ -59,6 +66,7 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 	let client: TerminalClient | undefined;
 	let jobs: TerminalJobs | undefined;
 	let compatible = false;
+	let captureSupported = false;
 	let clientPolicy: string | undefined;
 	let owner: Destination | undefined;
 	let parked: Destination | undefined;
@@ -143,6 +151,11 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 			shell: Type.Optional(Type.Union([Type.Literal("bash"), Type.Literal("sh")], { description: "Interpreter (default bash in Pi)." })),
 			workdir: Type.Optional(Type.String({ description: "Working directory relative to Pi's current directory, or an absolute path inside the trusted workspace." })),
 			tty: Type.Optional(Type.Boolean({ description: "Allocate a real terminal (PTY) instead of writable pipes." })),
+			...(scratch && files !== undefined && {
+				scratchInputs: Type.Optional(ScratchPaths),
+				scratchOutput: Type.Optional(Type.String({ minLength: 1, maxLength: 240,
+					description: "Save successful foreground stdout (UTF-8, up to 8 KiB) to a new /tmp/harmony/ file in Pi. To retain a test file, emit it on stdout. Requires review." })),
+			}),
 			waitMs: wait,
 			background: Type.Optional(Type.Boolean({ description: "Return the session ID immediately after starting, without waiting for output. The lifetime limit still applies." })),
 			timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 600000, description: "Maximum process lifetime in milliseconds (default: 120000)." })),
@@ -156,7 +169,33 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 			const scopeEpoch = epoch;
 			const destination = physicalDestination(ctx.model);
 			if (!destination) throw new Error("Terminal requires a verified physical model recipient.");
-			const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
+			const checkScope = scoped(ctx, destination, scopeEpoch, signal);
+			const requested = params.scratchInputs;
+			const output = params.scratchOutput;
+			if (output !== undefined && (typeof output !== "string" || !scratch || files === undefined ||
+				params.tty || params.background || (params.timeoutMs ?? CAPTURE_TIMEOUT) > CAPTURE_TIMEOUT)) {
+				throw new Error("Saving stdout requires isolated foreground pipes and a timeout of at most ten seconds.");
+			}
+			const timeout = params.timeoutMs ?? (output === undefined ? 120_000 : CAPTURE_TIMEOUT);
+			if (requested !== undefined && !Value.Check(ScratchPaths, requested)) throw new Error("Invalid scratch input selection.");
+			if (requested?.length && (!scratch || files === undefined)) {
+				throw new Error("Scratch imports require the isolated Terminal in the primary Pi session.");
+			}
+			let captured = requested?.length ? await scratch?.select(ctx, requested) : undefined;
+			const assertImports = captured?.assertCurrent;
+			const sink = typeof output === "string" ? await scratch?.reserveOutput(ctx, output) : undefined;
+			const imports = captured?.items.map(item => ({
+				path: item.path, bytes: Buffer.byteLength(item.text), sha256: createHash("sha256").update(item.text).digest("hex"),
+			}));
+			let dispatched = false;
+			const assertCurrent = () => {
+				checkScope();
+				if (!dispatched) {
+					assertImports?.();
+					sink?.assertCurrent();
+				}
+			};
+			assertCurrent();
 			if (client && !client.isClosed && (!owner || !sameDestination(owner, destination))) {
 				if (parked && jobs?.hasPending() && sameDestination(destination, parked) &&
 					process.env.HARMONY_PERMISSION_RULES === clientPolicy) {
@@ -171,8 +210,10 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 				if (!supportsTerminalReview(caps, files !== undefined) || !supportsTerminalJobs(caps)) {
 					throw new Error("Harmony binary does not support this terminal profile and review protocol. Set HARMONY_BIN to a matching build.");
 				}
+				captureSupported = supportsStdoutCapture(caps);
 				compatible = true;
 			}
+			if (sink && !captureSupported) throw new Error("Terminal stdout capture requires a matching Harmony backend.");
 			const shell = params.shell ?? "bash";
 			const previous = client;
 			if (previous?.isClosed) {
@@ -199,10 +240,19 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 				() => process.env.HARMONY_PERMISSION_RULES === policy,
 				() => client === connection && scopeEpoch === epoch ? retire(ctx, false) : Promise.resolve());
 			const waitMs = params.background ? 0 : params.waitMs ?? toolPreferences(ctx).terminal.foreground_wait_ms;
-			const preview = parseTerminalReview(await connection.request("terminal.prepare", {
-				command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
-				wait_ms: Math.min(waitMs, WAIT_SLICE_MS), timeout_ms: params.timeoutMs,
-			}, signal), { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: params.timeoutMs ?? 120000, isolatedFiles: files });
+			const preview = await (async () => {
+				try {
+					return await connection.prepareReviewed({
+						command: params.command, shell, workdir: relative(root, cwd) || ".", tty: params.tty,
+						wait_ms: Math.min(waitMs, WAIT_SLICE_MS), timeout_ms: timeout,
+						...(sink && { capture_stdout: true }),
+						...(captured && { scratch_inputs: captured.items }),
+					}, { cwd, command: params.command, shell, tty: params.tty ?? false, timeout_ms: timeout,
+						isolatedFiles: files, imports, ...(sink && { capture: true }) }, assertPolicy, signal);
+				} finally {
+					captured = undefined; // Never keep the input bytes across the operator's review.
+				}
+			})();
 			const ticket = { ticket: preview.ticket };
 			const authority: ReviewAuthority = preview.isolation ? async review => {
 				assertPolicy();
@@ -224,18 +274,25 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 							"Scratch: /tmp/harmony (writable, discarded on exit)",
 							"Private /tmp uses memory and can fill up (32 MiB total).",
 						] : []),
+						...(preview.isolation.imports ?? []).map(file =>
+							"Scratch input (read-only): " + quoted("/tmp/harmony/inputs/" + file.path) + " (" + file.bytes + " bytes)"),
 						...preview.isolation.files.map(file => `Exposed file: ${quoted(file)}`),
 						...(preview.isolation.files.length === 0 ? ["No workspace files exposed"] : []),
 					] : ["Trusted mode: command has normal user access."]),
 					`Shell: /bin/${preview.shell}`,
 					`Mode: ${preview.tty ? "PTY" : "pipes"}`,
 					`Maximum lifetime: ${preview.timeout_ms} ms`,
-					waitMs === 0 ? "Start in background" : `Wait up to ${waitMs} ms before continuing in background`,
+					...(sink && typeof output === "string" ? [
+						"Save successful stdout to new scratch file: " + quoted(output),
+						"Capture waits for completion; no stderr, overwrite or project write.",
+					] : []),
+					sink ? "Wait for command completion" : waitMs === 0 ? "Start in background" : `Wait up to ${waitMs} ms before continuing in background`,
 					`Command (quoted): ${quoted(preview.command)}`,
 				].join("\n"), authority, signal);
 				assertPolicy();
 				const until = performance.now() + waitMs;
 				const started = parseTerminalResult(await connection.request("terminal.exec_prepared", ticket, signal, assertPolicy), 0);
+				dispatched = true;
 				const session = ctx.sessionManager;
 				const sessionId = session.getSessionId();
 				const authorized = (): boolean => scopeEpoch === epoch && client === connection && !connection.isClosed &&
@@ -249,6 +306,12 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 				};
 				let result = started;
 				try {
+					if (sink && typeof output === "string") {
+						const artifact = await collectScratchArtifact(connection, started, output, sink.save,
+							preview.timeout_ms, assertPolicy, signal);
+						result = artifact.result;
+						return transientTerminal(ctx, EXEC, id, destination, result, announce(result), artifact.receipt);
+					}
 					result = await connection.collect(started, until, assertPolicy, signal);
 					assertPolicy();
 				} catch (error) {

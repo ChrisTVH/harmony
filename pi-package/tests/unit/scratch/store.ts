@@ -102,3 +102,18 @@ test("scratch diagnostics keep only fixed safe messages and no auxiliary payload
 	assert.doesNotMatch(JSON.stringify(sanitizeScratchError(internal)), /synthetic-private/);
 	assert.match(JSON.stringify(sanitizeScratchError(result)), /Not enough space/);
 });
+
+test("Terminal snapshots preserve exact selected inputs only, subject to size and freshness", async () => {
+	await fixture(async store => {
+		await store.write(root + "selected", "abc");
+		await store.write(root + "ignored", "remaining local");
+		const captured = await store.snapshot([root + "selected"]);
+		assert.deepEqual(captured.items, [{ path: "selected", text: "abc" }]);
+		assert.doesNotThrow(captured.assertCurrent);
+		await store.write(root + "selected", "changed");
+		assert.throws(captured.assertCurrent, /changed/);
+		await store.write(root + "large", "a".repeat(8193));
+		await assert.rejects(store.snapshot([root + "large"]), /8 KiB/);
+		await assert.rejects(store.snapshot([root + "ignored", root + "ignored"]), /distinct/);
+	});
+});

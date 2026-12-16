@@ -4,7 +4,9 @@ import { Type } from "typebox";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
-import terminal from "../../../extensions/tools/terminal.ts";
+import { registerTerminal } from "../../../extensions/tools/terminal.ts";
+import { registerScratch } from "../../../src/scratch/runtime.ts";
+import { SCRATCH_TOOL } from "../../../src/scratch/errors.ts";
 import { terminalDelivery } from "../../../src/terminal/delivery.ts";
 import { captureTool, checked, fixtureModel, terminalFixtureCall, registeredTool, terminalEvents, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
 
@@ -30,13 +32,15 @@ async function until(check: () => boolean): Promise<void> {
 export default function (pi: ExtensionAPI): void {
 	const events = terminalEvents(pi);
 	const tools = new Map<string, FixtureTool>();
-	terminal({
+	const api: ExtensionAPI = {
 		...events.api,
 		registerTool(tool) {
 			tools.set(tool.name, captureTool(tool));
 			pi.registerTool(tool);
 		},
-	});
+	};
+	const selectScratch = registerScratch(api, join(process.env.HOME!, "scratch"));
+	registerTerminal(api, selectScratch);
 	pi.on("session_start", async (_event, base) => {
 		const ctx = toolContext(base, { model: fixtureModel("terminal-fixture", ["text"]) });
 		const server = createServer(socket => socket.destroy());
@@ -49,13 +53,13 @@ export default function (pi: ExtensionAPI): void {
 			writeFileSync(join(ctx.cwd, ".env"), "synthetic secret");
 			writeFileSync(join(ctx.cwd, "not-selected.txt"), "not selected");
 			let approve = false;
-			let beforeAccept: (() => void) | undefined;
+			let beforeAccept: (() => void | Promise<void>) | undefined;
 			const reviews: string[] = [];
 			const operator = { ...ctx, hasUI: true, ui: {
 				...ctx.ui, async select(title: string, options: string[]) {
 					reviews.push(title);
 					const choice = approve ? options.at(-1) : undefined;
-					if (choice === "Allow exactly this action") beforeAccept?.();
+					if (choice === "Allow exactly this action") await beforeAccept?.();
 					return choice;
 				},
 			} };
@@ -93,6 +97,40 @@ export default function (pi: ExtensionAPI): void {
 			assert.equal(checked(Result, full.details).output, "quota");
 			const independent = await exec({ command: 'test ! -e "$TMPDIR/full" && printf private', waitMs: 500 });
 			assert.equal(checked(Result, independent.details).output, "private");
+			const selected = "/tmp/harmony/fixtures/input.txt";
+			const put = (path: string, text: string) => registeredTool(tools, SCRATCH_TOOL).execute(
+				"write-scratch-fixture", { action: "write", path, text }, undefined, undefined, operator,
+			).then(() => {});
+			await put(selected, "initial fixture");
+			await put("/tmp/harmony/not-selected.txt", "other fixture");
+			beforeAccept = () => put(selected, "updated fixture");
+			await assert.rejects(exec({ command: "printf should-not-start", scratchInputs: [selected] }), /scratch input changed/);
+			beforeAccept = undefined;
+			const imported = await exec({ waitMs: 750, scratchInputs: [selected], command:
+				'test ! -e "$TMPDIR/inputs/not-selected.txt" && ' +
+				'! (printf changed > "$TMPDIR/inputs/fixtures/input.txt") 2>/dev/null && ' +
+				'cat "$TMPDIR/inputs/fixtures/input.txt"' });
+			assert.equal(checked(Result, imported.details).output, "updated fixture");
+			assert.match(reviews.join("\n"), /Scratch input \(read-only\)/);
+			const noImports = await exec({ command: 'test ! -e "$TMPDIR/inputs/fixtures/input.txt" && printf cleared', waitMs: 500 });
+			assert.equal(checked(Result, noImports.details).output, "cleared");
+			const outputPath = "/tmp/harmony/reports/result.txt";
+			const exported = await exec({
+				command: 'printf fixture-artifact > "$TMPDIR/report.txt"; printf fixture-diagnostic >&2; cat "$TMPDIR/report.txt"',
+				scratchOutput: outputPath,
+			});
+			assert.doesNotMatch(JSON.stringify(exported.details), /fixture-artifact|fixture-diagnostic/);
+			assert.deepEqual((exported.details as { scratch_artifact?: unknown }).scratch_artifact,
+				{ path: outputPath, status: "saved" });
+			assert.match(reviews.join("\n"), /Save successful stdout to new scratch file/);
+			const returned = await exec({ command: 'cat "$TMPDIR/inputs/reports/result.txt"', scratchInputs: [outputPath], waitMs: 500 });
+			assert.equal(checked(Result, returned.details).output, "fixture-artifact");
+			await assert.rejects(exec({ command: "printf should-not-replace", scratchOutput: outputPath }), /new, unused scratch destination/);
+			const failedPath = "/tmp/harmony/reports/failed.txt";
+			const failed = await exec({ command: "printf partial-fixture; exit 3", scratchOutput: failedPath });
+			assert.deepEqual((failed.details as { scratch_artifact?: unknown }).scratch_artifact,
+				{ path: failedPath, status: "unsuccessful" });
+			await assert.rejects(exec({ command: "printf should-not-import", scratchInputs: [failedPath] }), /Scratch file not found/);
 			const pty = await exec({ command: 'read -r value; printf "isolated:%s" "$value"', tty: true });
 			const reply = await input({ sessionId: checked(Result, pty.details).session_id, chars: "hello\n", waitMs: 500 });
 			assert.match(checked(Result, reply.details).output, /isolated:hello/);

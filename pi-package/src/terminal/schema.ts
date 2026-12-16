@@ -5,8 +5,16 @@ const closed = { additionalProperties: false } as const;
 const Count = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const NullableStatus = Type.Union([Type.Integer({ minimum: -2147483648, maximum: 2147483647 }), Type.Null()]);
 const Shell = Type.Union([Type.Literal("bash"), Type.Literal("sh")]);
+const ImportReceipt = Type.Object({
+	path: Type.String({ minLength: 1, maxLength: 228 }),
+	bytes: Type.Integer({ minimum: 0, maximum: 8192 }),
+	sha256: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
+}, closed);
+export type TerminalImport = Static<typeof ImportReceipt>;
+const ReviewTicket = Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-review-[0-9]+(?![\\s\\S])" });
+const TicketEnvelope = Type.Object({ ticket: ReviewTicket });
 const Review = Type.Object({
-	shell: Shell, ticket: Type.String({ pattern: "^[0-9a-f]+-[0-9a-f]+-review-[0-9]+$" }),
+	shell: Shell, ticket: ReviewTicket,
 	cwd: Type.String(), command: Type.String(), tty: Type.Boolean(),
 	timeout_ms: Type.Integer({ minimum: 1, maximum: 600000 }),
 	review_required: Type.Optional(Type.Boolean()),
@@ -16,6 +24,8 @@ const Review = Type.Object({
 			path: Type.Literal("/tmp/harmony"), tmpfs_bytes: Type.Literal(32 * 1024 * 1024),
 		}, { additionalProperties: false })),
 		files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 16 }),
+		stdout_capture: Type.Optional(Type.Literal(true)),
+		imports: Type.Optional(Type.Array(ImportReceipt, { minItems: 1, maxItems: 4 })),
 	}, closed)),
 }, closed);
 const Capability = Type.Object({
@@ -44,10 +54,30 @@ const Snapshot = Type.Object({
 }, closed);
 export type TerminalStatus = Static<typeof CompletionStatus>;
 export type TerminalResult = Static<typeof Redacted> | Static<typeof Snapshot>;
-interface ExpectedReview { shell: Static<typeof Shell>; command: string; tty: boolean; timeout_ms: number; cwd: string; isolatedFiles?: string[] }
+export interface ExpectedReview { shell: Static<typeof Shell>; command: string; tty: boolean; timeout_ms: number; cwd: string; isolatedFiles?: string[]; imports?: readonly TerminalImport[]; capture?: true }
 
 export function supportsTerminalReview(value: unknown, isolated = false): boolean {
 	return Value.Check(Capability, value) && (!isolated || value.terminal_isolation === "bubblewrap-v1");
+}
+
+export function supportsStdoutCapture(value: unknown): boolean {
+	return Value.Check(TerminalJobsCapability, value) && value.operations.some(item => item.operation === "terminal.take_stdout");
+}
+
+const CapturedStdout = Type.Union([
+	Type.Object({ session_id: Session.session_id, status: Type.Literal("ready"), text: Type.String({ maxLength: 8192 }) }, closed),
+	Type.Object({ session_id: Session.session_id, status: Type.Union([
+		Type.Literal("pending"), Type.Literal("unavailable"), Type.Literal("unsuccessful"),
+		Type.Literal("oversized"), Type.Literal("incomplete"), Type.Literal("invalid_text"),
+	]) }, closed),
+]);
+
+export function parseCapturedStdout(value: unknown, id: string): Static<typeof CapturedStdout> {
+	if (!Value.Check(CapturedStdout, value) || value.session_id !== id ||
+		(value.status === "ready" && (Buffer.byteLength(value.text) > 8192 || value.text.includes("\0")))) {
+		throw new Error("Invalid captured stdout. No scratch artifact was saved.");
+	}
+	return value;
 }
 
 export function supportsTerminalJobs(value: unknown): boolean {
@@ -74,12 +104,24 @@ export function parseTerminalFiles(input: string | undefined): string[] | undefi
 	return undefined;
 }
 
+export function terminalReviewTicket(value: unknown): string | undefined {
+	if (Value.Check(TicketEnvelope, value) && Object.hasOwn(value, "ticket")) return value.ticket;
+}
+
 export function parseTerminalReview(value: unknown, expected: ExpectedReview): Static<typeof Review> {
+	const invalid = () => new Error("Invalid terminal review. No command was started.");
 	if (!Value.Check(Review, value) ||
 		JSON.stringify(value.isolation?.files) !== JSON.stringify(expected.isolatedFiles) || value.cwd !== expected.cwd || value.command !== expected.command ||
-		value.shell !== expected.shell || value.tty !== expected.tty || value.timeout_ms !== expected.timeout_ms) {
-		throw new Error("Invalid terminal review. No command was started.");
-	}
+		value.shell !== expected.shell || value.tty !== expected.tty || value.timeout_ms !== expected.timeout_ms) throw invalid();
+
+	const actual = value.isolation?.imports ?? [];
+	const requested = expected.imports ?? [];
+	if (value.isolation?.stdout_capture !== expected.capture || actual.length !== requested.length ||
+		((actual.length > 0 || expected.capture) && value.review_required !== true) ||
+		actual.some((item, i) => {
+			const known = requested[i];
+			return !known || item.path !== known.path || item.bytes !== known.bytes || item.sha256 !== known.sha256;
+		})) throw invalid();
 	return value;
 }
 

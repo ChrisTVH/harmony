@@ -45,8 +45,9 @@ export function hasLegacyTerminalOutput(message: Transcript): boolean {
 export const terminalDelivery = restrictedDelivery(MARKER, WITHHELD, isSource, hasLegacyTerminalOutput);
 
 export function transientTerminal(ctx: ExtensionContext, name: string, id: string, destination: Destination,
-	result: TerminalResult, job?: number): ReturnType<typeof terminalDelivery.stage> {
-	const text = JSON.stringify(job === undefined ? result : { ...result, background_job: job }).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+	result: TerminalResult, job?: number, artifact?: { path: string; status: string }): ReturnType<typeof terminalDelivery.stage> {
+	const text = JSON.stringify({ ...result, ...(job !== undefined && { background_job: job }),
+		...(artifact && { scratch_artifact: artifact }) }).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));
 	return terminalDelivery.stage(ctx, name, id, destination, [{ type: "text", text }]);
 }

@@ -42,8 +42,23 @@ after the command is authorized. That folder and the temporary home share
 the private, memory-backed 32 MiB `/tmp`. It can fill up: remove unneeded
 files and do not assume that artifacts will survive the command. Each
 command starts with a fresh area and teardown discards it on success,
-failure or cancellation. This is not the host's `/tmp/harmony/` or the primary Pi agent's virtual
-`harmony_scratch` area. The two are not linked.
+failure or cancellation. This is not the host's `/tmp/harmony/`. To pass text from the primary
+Pi agent's `harmony_scratch` area, set `scratchInputs` to the exact file
+paths (up to four, 8 KiB total). One command review lists the imports.
+For example, selecting `/tmp/harmony/tests/data.txt` makes a read-only
+copy available at `/tmp/harmony/inputs/tests/data.txt`. A changed or
+removed input invalidates the review. The command cannot mount the host
+scratch root, and files it creates are not automatically returned to Pi.
+
+To keep a small text artifact, have the command emit it on stdout (for
+example, `cat "$TMPDIR/report.json"`) and set `scratchOutput` to a new
+virtual path such as `/tmp/harmony/results/report.json`. The command
+review shows that destination. Pi waits for a foreground pipe command
+with a timeout of at most ten seconds. It saves at most 8 KiB of complete
+UTF-8 stdout on exit code zero, excluding stderr. An existing destination,
+failed or cancelled command, truncated output or binary output does not
+produce a saved file. Read the result with `harmony_scratch`. Nothing is
+copied to the project automatically.
 Only a small system command set and host runtime libraries are mounted.
 There is no host home, network, agent socket, or inherited credential
 environment. No descriptors other than private stdio and the inputs to

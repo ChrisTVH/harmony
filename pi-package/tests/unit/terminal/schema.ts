@@ -59,3 +59,17 @@ test("terminal background notices require a status-only response for the exact s
 		assert.equal(hasLegacyTerminalOutput({ ...result, content: [{ type: "text", text: text + " output" }] }), true);
 	}
 });
+
+test("scratch imports require exact content digests, complete paths and mandatory review", () => {
+	const plain = { shell: "sh" as const, tty: false, cwd: "/p", command: "cat fixture", timeout_ms: 100 };
+	const item = { path: "fixture", bytes: 3, sha256: "0".repeat(64) };
+	const expected = { ...plain, isolatedFiles: [], imports: [item] };
+	const isolation = { mode: "bubblewrap-v1", files: [], imports: [item] };
+	const review = { ...plain, ticket: "ab-12-review-1", review_required: true, isolation };
+	assert.doesNotThrow(() => parseTerminalReview(review, expected));
+	assert.throws(() => parseTerminalReview({ ...review, review_required: false }, expected), /No command was started/);
+	assert.throws(() => parseTerminalReview({ ...review, isolation: { ...isolation, imports: [
+		{ ...item, sha256: "1".repeat(64) },
+	] } }, expected), /No command was started/);
+	assert.throws(() => parseTerminalReview(review, { ...expected, imports: [] }), /No command was started/);
+});

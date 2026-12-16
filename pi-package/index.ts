@@ -42,10 +42,10 @@ export default function (pi: ExtensionAPI): void {
 	question(pi);
 	const ssh = registerSecret(pi);
 	read(broker.host);
-	registerScratch(pi);
+	const scratch = registerScratch(pi);
 	secondary(pi);
 	status(broker.host);
-	const terminal = registerTerminal(pi);
+	const terminal = registerTerminal(pi, scratch);
 	const orchestration = registerOrchestration(pi);
 	webProvenance(pi);
 	webfetch(pi);

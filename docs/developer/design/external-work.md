@@ -101,8 +101,13 @@ aggregate byte cap. The tool limits each text file to 16 KiB and the
 area to 32 open files, to bound tool input and open handles. Bytes are
 only written after unlinking, so closing the handles or process exit
 releases capacity. The area clears on branch or model change, extension
-reload and shutdown. Its files are not yet mounted into Terminal or
-available to delegated agents. The tool redacts its results from reusable
+reload and shutdown. Isolated Terminal can receive up to four explicitly
+selected text files (8 KiB combined) as sealed read-only copies with the
+normal command review. A foreground command may also save its complete
+successful stdout as a new Pi scratch text file, when that destination
+is part of the review. This does not mount the host scratch area, return
+arbitrary sandbox files, write back into the project, or grant access to
+delegated agents. The tool redacts its results from reusable
 history; input arguments can still appear in Pi history and must not
 contain secrets.
 
@@ -118,8 +123,8 @@ filesystem that contains the configured host scratch root (default
 `/tmp/harmony/`). The same visible path inside a confined process maps
 only to the current agent's area. The backing filesystem may be disk,
 a Btrfs subvolume, or tmpfs; Harmony does not mount or reformat `/tmp`.
-The two slices above remain separate; the Terminal tmpfs is not a measure
-of the host filesystem's capacity.
+The two storage areas remain separate even when passing a selected copy;
+the Terminal tmpfs is not a measure of host filesystem capacity.
 File tools resolve it against the private scope; an isolated process sees
 only the area assigned to its owner. Do not bind the shared host parent,
 reuse an arbitrary pre-existing directory, or follow links or mounts out
