@@ -130,6 +130,15 @@ export default function (pi: ExtensionAPI) {
 			const promptsBeforeRefusal = pages.length;
 			await assert.rejects(run(modeSwitch), (error) => error instanceof HarmonyError && error.code === "patch_boundary_unavailable");
 			assert.equal(pages.length, promptsBeforeRefusal, "Unsafe configuration must fail before approval");
+			const oldBackend = new Map<string, FixtureTool>();
+			registerApplyPatch({ ...pi, registerTool(tool) { oldBackend.set(tool.name, captureTool(tool)); } },
+				async operation => {
+					assert.equal(operation, "patch.preview", "A backend without strict proof never gets a write request.");
+					return { workspace, approval: "a".repeat(64), diffs: [] };
+				});
+			await assert.rejects(registeredTool(oldBackend, "harmony_apply_patch")
+				.execute("missing-proof", { patchText: modeSwitch }, undefined, undefined, interactive), /Invalid Harmony patch preview/);
+			assert.equal(pages.length, promptsBeforeRefusal, "An unattested preview never opens a review dialog.");
 			assert.ok(!(await readdir(workspace)).includes("no-mode-switch"));
 			const ready = await registeredTool(tools, "harmony_status").execute("status", {}, undefined, undefined, ctx);
 			assert.equal(checked(Type.Object({ ready: Type.Boolean() }), ready.details).ready, true);

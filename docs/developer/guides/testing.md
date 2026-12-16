@@ -68,8 +68,12 @@ silently skip. With cached dependencies:
 The test uses private temporary filesystems in Bubblewrap. It checks
 cross-filesystem rename rejection and applies a reviewed patch only to
 the selected filesystem. It then opens a fresh mount at the same path and
-checks that the old approval is refused without writing. The normal suite
-also rejects an ordinary directory when strict mode is requested.
+checks that the old approval is refused without writing. It also checks
+a source edit after preview, a nested mount even outside the paths being
+edited, and strict confinement markers in the preview and receipt. The
+normal suite rejects an ordinary directory when strict mode is requested.
+Pi separately rejects a backend preview that does not attest the requested
+boundary.
 
 ## Place new tests
 

@@ -23,13 +23,15 @@ const Change = Type.Union([
 ]);
 const Changes = Type.Array(Change, { maxItems: 192 });
 const Diffs = Type.Array(Type.Object({ change: Change, diff: Type.String() }, closed), { maxItems: 192 });
+const Confinement = Type.Optional(Type.Literal("dedicated_tmpfs"));
 const Preview = Type.Object({
 	workspace: Type.String({ minLength: 1 }),
 	approval: Type.String({ pattern: "^[0-9a-f]{64}$" }),
 	diffs: Diffs,
 	review_required: Type.Optional(Type.Boolean()),
+	confinement: Confinement,
 }, closed);
-const Applied = Type.Object({ changes: Changes, diffs: Diffs }, closed);
+const Applied = Type.Object({ changes: Changes, diffs: Diffs, confinement: Confinement }, closed);
 const Partial = Type.Object({
 	completed: Changes,
 	failed: Type.Object({
@@ -68,8 +70,9 @@ function sameChange(a: PatchChange, b: PatchChange): boolean {
 	return a.kind === b.kind && a.path === b.path && (a.kind !== "moved" || (b.kind === "moved" && a.from === b.from));
 }
 
-export function parsePatchPreview(value: unknown, workspace: string): PatchPreview {
+export function parsePatchPreview(value: unknown, workspace: string, mode: "1" | "tmpfs" = "1"): PatchPreview {
 	if (!Value.Check(Preview, value) || !isAbsolute(workspace) || !isAbsolute(value.workspace) ||
+		value.confinement !== (mode === "tmpfs" ? "dedicated_tmpfs" : undefined) ||
 		value.workspace.split("/").includes("..") || normalize(value.workspace).replace(/\/+$/u, "") !==
 			normalize(workspace).replace(/\/+$/u, "") || !value.diffs.every(item => validChange(item.change))) {
 		throw new Error("Invalid Harmony patch preview. No files were changed.");
@@ -78,7 +81,7 @@ export function parsePatchPreview(value: unknown, workspace: string): PatchPrevi
 }
 
 export function parsePatchApplied(value: unknown, preview: PatchPreview): Static<typeof Applied> {
-	if (!Value.Check(Applied, value) || value.changes.length !== preview.diffs.length || value.diffs.length !== preview.diffs.length ||
+	if (!Value.Check(Applied, value) || value.confinement !== preview.confinement || value.changes.length !== preview.diffs.length || value.diffs.length !== preview.diffs.length ||
 		!value.diffs.every((item, index) => {
 			const expected = preview.diffs[index];
 			const actual = value.changes[index];

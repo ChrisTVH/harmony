@@ -148,6 +148,7 @@ impl Plan {
         Ok(Applied {
             changes: completed,
             diffs: Vec::new(),
+            confinement: None,
         })
     }
 

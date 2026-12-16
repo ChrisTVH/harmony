@@ -489,6 +489,7 @@ fn dedicated_mode_rejects_an_ordinary_directory_without_trusted_fallback() {
 fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
     const INNER: &str = "HARMONY_PATCH_PRIVATE_TMPFS_TEST";
     const PREVIOUS: &str = "HARMONY_PATCH_PREVIOUS_TMPFS_APPROVAL";
+    const NESTED: &str = "HARMONY_PATCH_NESTED_TMPFS_TEST";
     if std::env::var_os(INNER).is_some() {
         let root = Path::new("/patch workspace");
         let outside = Path::new("/external");
@@ -500,6 +501,23 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
 
         let binary = Path::new("/harmony");
         let change = "*** Begin Patch\n*** Update File: nested/note\n@@\n-inside\n+updated\n*** Add File: new/sub/created\n+inside\n*** End Patch";
+        if std::env::var_os(NESTED).is_some() {
+            let rejected = run_in_backend(
+                binary,
+                Some(root),
+                Some("tmpfs"),
+                None,
+                vec![review("nested-mount", change)],
+            )
+            .remove(0);
+            assert_eq!(rejected["error"]["code"], "patch_boundary_unavailable");
+            assert_eq!(
+                fs::read_to_string(root.join("nested/note")).unwrap(),
+                "inside\n"
+            );
+            assert!(!root.join("new").exists());
+            return;
+        }
         let trusted = run_in_backend(
             binary,
             Some(root),
@@ -518,6 +536,8 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
         )
         .remove(0);
         assert_eq!(first["status"], "ok", "{first}");
+        assert_eq!(first["result"]["confinement"], "dedicated_tmpfs");
+        assert!(trusted["result"].get("confinement").is_none());
         if let Ok(previous) = std::env::var(PREVIOUS) {
             assert_ne!(first["result"]["approval"], previous);
             let stale = run_in_backend(
@@ -569,15 +589,42 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
         )
         .remove(0);
         assert_eq!(formatted["error"]["code"], "formatter_failed");
+        fs::write(root.join("nested/note"), "operator edit\ninside\n").unwrap();
+        let changed = run_in_backend(
+            binary,
+            Some(root),
+            Some("tmpfs"),
+            None,
+            vec![approved("changed-source", change, &first)],
+        )
+        .remove(0);
+        assert_eq!(changed["error"]["code"], "stale_plan");
+        assert_eq!(
+            fs::read_to_string(root.join("nested/note")).unwrap(),
+            "operator edit\ninside\n"
+        );
+        assert!(!root.join("new").exists());
+
+        fs::write(root.join("nested/note"), "inside\n").unwrap();
+        let fresh = run_in_backend(
+            binary,
+            Some(root),
+            Some("tmpfs"),
+            None,
+            vec![review("fresh", change)],
+        )
+        .remove(0);
+        assert_eq!(fresh["result"]["confinement"], "dedicated_tmpfs");
         let done = run_in_backend(
             binary,
             Some(root),
             Some("tmpfs"),
             None,
-            vec![approved("done", change, &first)],
+            vec![approved("done", change, &fresh)],
         )
         .remove(0);
         assert_eq!(done["status"], "ok", "{done}");
+        assert_eq!(done["result"]["confinement"], "dedicated_tmpfs");
         assert_eq!(
             fs::read_to_string(root.join("nested/note")).unwrap(),
             "updated\n"
@@ -598,7 +645,7 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
         return;
     }
     let host_test = std::env::current_exe().unwrap();
-    let run_private_mount = |previous: Option<&str>| {
+    let run_private_mount = |previous: Option<&str>, nested: bool| {
         let mut bwrap = Command::new("/usr/bin/bwrap");
         bwrap
             .args([
@@ -634,6 +681,15 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
         if let Some(previous) = previous {
             bwrap.args(["--setenv", PREVIOUS, previous]);
         }
+        if nested {
+            bwrap.args([
+                "--tmpfs",
+                "/patch workspace/unrelated-mount",
+                "--setenv",
+                NESTED,
+                "1",
+            ]);
+        }
         let output = bwrap
             .args([
                 "--",
@@ -653,12 +709,13 @@ fn dedicated_tmpfs_confines_the_patch_to_its_filesystem() {
         );
         stdout
     };
-    let original = run_private_mount(None);
+    let original = run_private_mount(None, false);
     let approval = original
         .lines()
         .find_map(|line| line.split_once("strict-approval:").map(|(_, token)| token))
         .expect("the first mount must produce an approval");
-    let replacement = run_private_mount(Some(approval));
+    let replacement = run_private_mount(Some(approval), false);
+    run_private_mount(None, true);
     assert!(
         replacement.contains("rejected replaced tmpfs"),
         "{replacement}"

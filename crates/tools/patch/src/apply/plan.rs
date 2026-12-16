@@ -175,6 +175,9 @@ pub(crate) fn review_or_apply(
     }
     let review = plan.review(&root, workspace, patch_text, review_required)?;
     let Some(approval) = approval else {
+        // The plan may have taken time to construct. Do not attest a
+        // boundary that no longer matches the opened mount.
+        root.verify_boundary(workspace).map_err(fs_error)?;
         return Ok(Outcome::Preview(review));
     };
     if approval != review.approval {
@@ -186,6 +189,7 @@ pub(crate) fn review_or_apply(
     root.verify_boundary(workspace).map_err(fs_error)?;
     let mut result = plan.commit(&root, |_| Ok(()))?;
     result.diffs = review.diffs;
+    result.confinement = review.confinement;
     Ok(Outcome::Applied(result))
 }
 

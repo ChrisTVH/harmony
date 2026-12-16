@@ -53,7 +53,11 @@ point, and unique mount IDs (Linux 6.8 or newer). A folder on an existing
 filesystem, a bind mount of only part of a filesystem, or missing
 kernel support is refused. The approval binds the strict mode, unique
 mount identity and boot ID. There is no fallback to trusted mode, and a
-legacy approval cannot be used here.
+legacy approval cannot be used here. A verified strict preview and its
+applied receipt both include `confinement: "dedicated_tmpfs"`. Pi checks
+the preview proof before displaying a confinement claim or requesting an
+approval. It rejects a missing or mismatched proof rather than inferring
+it from the environment. The ordinary trusted mode emits no such marker.
 
 Under a stable mount topology, the kernel prevents moving an opened
 workspace directory to a different filesystem. Together with

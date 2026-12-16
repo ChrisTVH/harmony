@@ -10,10 +10,18 @@ pub(crate) enum Change {
     Moved { from: String, path: String },
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Confinement {
+    DedicatedTmpfs,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Applied {
     pub(crate) changes: Vec<Change>,
     pub(crate) diffs: Vec<FileDiff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) confinement: Option<Confinement>,
 }
 
 #[derive(Debug, Serialize)]
@@ -28,4 +36,6 @@ pub struct Preview {
     pub(crate) approval: String,
     pub(crate) review_required: bool,
     pub(crate) diffs: Vec<FileDiff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) confinement: Option<Confinement>,
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { previewPatchCall } from "../../../src/tui/renderers/patch-call.ts";
+import { patchReviewBody, previewPatchCall } from "../../../src/tui/renderers/patch-call.ts";
 import { parsePartialApply, parsePatchApplied, parsePatchPreview, parsePatchSyntax, syntaxErrorLine } from "../../../src/patch/schema.ts";
 
 test("patch reports bind the workspace and the same changes and diff the operator saw", () => {
@@ -38,4 +38,17 @@ test("the progressive call preview counts complete directives without exposing p
 	assert.doesNotMatch(complete.join(" "), /private.txt|secret contents|not-yet/);
 	assert.deepEqual(previewPatchCall({ patchText: "not a patch\n*** Add File: nope\n" }, false).render(80),
 		["Receiving patch proposal (unverified)"]);
+});
+
+
+test("strict previews and applied receipts must both attest the dedicated tmpfs", () => {
+	const raw = { workspace: "/fixture", approval: "a".repeat(64), diffs: [] };
+	const proof = { confinement: "dedicated_tmpfs" } as const;
+	const strict = parsePatchPreview({ ...raw, ...proof }, "/fixture", "tmpfs");
+	assert.match(patchReviewBody(strict, false), /Verified boundary/);
+	assert.doesNotMatch(patchReviewBody(parsePatchPreview(raw, "/fixture"), false), /Verified boundary/);
+	assert.throws(() => parsePatchPreview(raw, "/fixture", "tmpfs"), /No files were changed/);
+	assert.throws(() => parsePatchPreview({ ...raw, ...proof }, "/fixture"), /No files were changed/);
+	assert.throws(() => parsePatchApplied({ changes: [], diffs: [] }, strict), /Verify the workspace/);
+	assert.deepEqual(parsePatchApplied({ changes: [], diffs: [], ...proof }, strict), { changes: [], diffs: [], ...proof });
 });

@@ -9,7 +9,7 @@ use ring::digest::{Context, SHA256};
 
 use crate::apply::{
     Preview, formatter,
-    report::{Change, FileDiff},
+    report::{Change, Confinement, FileDiff},
 };
 
 use super::{Content, Entry, Image, Plan, Planned, Root, fs_error};
@@ -91,13 +91,16 @@ impl Plan {
             &serde_json::to_vec(&root.fingerprint_identity().map_err(fs_error)?)
                 .expect("root identity serializes"),
         );
-        if let Some(boundary) = root.boundary_fingerprint() {
+        let confinement = if let Some(boundary) = root.boundary_fingerprint() {
             field(&mut digest, b"dedicated-tmpfs");
             field(
                 &mut digest,
                 &serde_json::to_vec(&boundary).expect("boundary serializes"),
             );
-        }
+            Some(Confinement::DedicatedTmpfs)
+        } else {
+            None
+        };
         let mut diffs = Vec::new();
         let mut budget = MAX_REVIEW_BYTES;
         field(&mut digest, &(self.directories.len() as u64).to_be_bytes());
@@ -218,6 +221,7 @@ impl Plan {
             approval,
             diffs,
             review_required,
+            confinement,
         };
         // Size check includes JSON escaping, not just the rendered diff bytes.
         if serde_json::to_vec(&result)
@@ -229,10 +233,13 @@ impl Plan {
         }
         // Also bound the eventual success response (diffs plus the changes
         // list). Leave room for the bounded apply ID and JSONL envelope.
-        let applied = serde_json::json!({
+        let mut applied = serde_json::json!({
             "changes": result.diffs.iter().map(|item| &item.change).collect::<Vec<_>>(),
             "diffs": &result.diffs,
         });
+        if let Some(proof) = confinement {
+            applied["confinement"] = serde_json::json!(proof);
+        }
         if applied.to_string().len() > MAX_RESULT_BYTES {
             return Err(too_large());
         }

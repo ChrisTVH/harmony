@@ -37,8 +37,8 @@ export function previewPatchCall(args: unknown, complete: boolean): PatchCallPre
 }
 
 /** Operator-facing context. The reviewed diff text is shared with the tool result. */
-export function patchReviewBody(review: PatchPreview, dedicatedTmpfs: boolean, mediated: boolean): string {
-	const scope = dedicatedTmpfs ? "Verified boundary: dedicated temporary filesystem.\n" : "";
+export function patchReviewBody(review: PatchPreview, mediated: boolean): string {
+	const scope = review.confinement === "dedicated_tmpfs" ? "Verified boundary: dedicated temporary filesystem.\n" : "";
 	return scope + (mediated ? "One foreground Code Mode patch. No other operations are approved.\n" : "") +
 		`Workspace: ${quotedField(review.workspace)}\n${renderDiffs(review.diffs)}`;
 }
