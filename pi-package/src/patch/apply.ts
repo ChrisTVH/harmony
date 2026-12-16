@@ -1,3 +1,6 @@
+import { scratchPatch } from "./scratch.ts";
+import type { ScratchQuery } from "../scratch/runtime.ts";
+import { Value } from "typebox/value";
 import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -21,13 +24,26 @@ async function approve(review: PatchPreview, ctx: ExtensionContext, mode: "1" | 
 	return reviewPages(ctx, "Patch preview", body, "Apply exactly this plan", signal);
 }
 
-const input = Type.Object({ patchText: Type.String({ description: "Full Harmony patch; paths must be relative to the authorized workspace." }) }, { additionalProperties: false });
+const input = Type.Object({
+	patchText: Type.String({ description: "Full Harmony patch. Use workspace-relative paths, or exact /tmp/harmony/ paths with scope: scratch." }),
+	scope: Type.Optional(Type.Literal("scratch", { description: "Operate only on the primary's private virtual scratch files." })),
+	revision: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])", description: "Optional scratch revision from an earlier preview. Apply only if unchanged." })),
+}, { additionalProperties: false });
 
-export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = request): void {
+export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = request, scratch?: ScratchQuery): void {
 	const root = process.env.HARMONY_APPLY_PATCH_ROOT ?? "";
 	const mode = process.env.HARMONY_APPLY_PATCH_TRUSTED;
-	if (process.platform !== "linux" || (mode !== "1" && mode !== "tmpfs") || !isAbsolute(root) ||
-		!root.split("/").some((part) => part && part !== "." && part !== "..") || root.split("/").includes("..")) return;
+	const workspace = (mode === "1" || mode === "tmpfs") && isAbsolute(root) &&
+		root.split("/").some((part) => part && part !== "." && part !== "..") && !root.split("/").includes("..");
+	if (process.platform !== "linux" || (!workspace && !scratch)) return;
+	const scratchRoute = (tool: string, id: string, args: unknown, ctx: ExtensionContext, signal?: AbortSignal) => {
+		if (!Value.Check(input, args)) throw new Error("Invalid Harmony patch parameters.");
+		if (args.scope === "scratch") {
+			if (!scratch || mediatedPatchReview(ctx, args.patchText)) throw new Error("Scratch Patch requires a direct primary call.");
+			return scratchPatch(scratch, send, ctx, tool, id, args.patchText, tool === "harmony_apply_patch", args.revision, signal);
+		}
+		if (!workspace || args.revision !== undefined) throw new Error("Workspace Patch is not configured or the scope is invalid.");
+	};
 
 	const assertScope = (id: string): void => {
 		if (process.env.HARMONY_APPLY_PATCH_ROOT !== root || process.env.HARMONY_APPLY_PATCH_TRUSTED !== mode) {
@@ -44,9 +60,12 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 	pi.registerTool({
 		name: "harmony_preview_patch",
 		label: "Preview Patch",
-		description: "Show the exact diff in the trusted workspace without writing. This preview does not approve or apply anything.",
+		description: "Preview without writing. With scope: scratch, show private before/after text and a revision for a later apply.",
 		parameters: input,
-		async execute(id, { patchText }, signal, _onUpdate, ctx) {
+		async execute(id, args, signal, _onUpdate, ctx) {
+			const temporary = scratchRoute("harmony_preview_patch", id, args, ctx, signal);
+			if (temporary) return temporary;
+			const { patchText } = args;
 			try {
 				const { workspace, diffs } = await preview(id, patchText, ctx, signal);
 				return {
@@ -63,11 +82,15 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 	pi.registerTool({
 		name: "harmony_apply_patch",
 		label: "Harmony Apply Patch",
-		description: "Preview an exact patch, obtain approval if required, and apply it in the trusted workspace. Add File and Move to can create missing parent directories in the same reviewed plan. Check workspace state before retrying a partial or unknown result.",
+		description: "Preview an exact patch, obtain approval if required, and apply it in the trusted workspace. Add File and Move to can create missing parent directories in the same reviewed plan. Check workspace state before retrying a partial or unknown result. With scope: scratch, atomically edit only private temporary files without another approval.",
 		executionMode: "sequential",
 		renderCall(args, _theme, { argsComplete }) { return previewPatchCall(args, argsComplete); },
 		parameters: input,
-		async execute(id, { patchText }, signal, onUpdate, ctx) {
+		async execute(id, args, signal, onUpdate, ctx) {
+			const temporary = scratchRoute("harmony_apply_patch", id, args, ctx, signal);
+			if (temporary) return temporary;
+			const { patchText } = args;
+			if (mode !== "1" && mode !== "tmpfs") throw new Error("Workspace Patch is not configured.");
 			const mediated = mediatedPatchReview(ctx, patchText);
 			if (!ctx.hasUI) throw new Error("Patch application requires an operator approval dialog. No files were changed.");
 			onUpdate?.({ content: [{ type: "text", text: "Checking patch against the workspace. No changes have been made." }],

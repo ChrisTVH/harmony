@@ -8,6 +8,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { restrictedDelivery, type Transcript, type Destination, type Content } from "../interaction/delivery.ts";
 export { physicalDestination as readDestination, recipientLabel, sameDestination } from "../interaction/delivery.ts";
 
+import { isScratchReceipt } from "../scratch/route.ts";
+
 export const WITHHELD = "[Harmony: file content was not retained for replay.]";
 const IMAGE_TOOL = "harmony_view";
 const TEXT_TOOL = "harmony_read";
@@ -77,7 +79,7 @@ export function sanitizeReadError(event: Transcript): SafeReadError | undefined 
 }
 
 export function hasLegacyReadContent(msg: Transcript): boolean {
-	if (!isSourceResult(msg) || !Array.isArray(msg.content)) return false;
+	if (!isSourceResult(msg) || !Array.isArray(msg.content) || isScratchReceipt(msg)) return false;
 	if (msg.toolName === TEXT_TOOL && msg.isError === true && msg.content.length === 1 &&
 		Value.Check(EmptyDetails, msg.details) && Value.Check(MissingRead, msg.content[0])) return false;
 	if (msg.isError === true && Value.Check(Diagnostic, msg.details) && msg.content.length === 1) {

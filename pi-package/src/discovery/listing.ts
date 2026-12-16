@@ -1,3 +1,6 @@
+import type { ScratchQuery } from "../scratch/runtime.ts";
+import { listScratch } from "../scratch/query.ts";
+import { isScratchPath } from "../scratch/route.ts";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { codeModeEnabled, SCRIPT_LIST } from "../codemode/policy.ts";
 import { realpathSync } from "node:fs";
@@ -21,7 +24,12 @@ const delivery = restrictedDelivery(MARKER, RECEIPT,
 	msg => msg.role === "toolResult" && msg.toolName === TOOL,
 	msg => !!msg.details && typeof msg.details === "object" && MARKER in msg.details);
 
-async function list(id: string, input: ListRequest, signal: AbortSignal | undefined, ctx: ExtensionContext, allowReview = true): Promise<AgentToolResult<unknown>> {
+async function list(id: string, input: ListRequest, signal: AbortSignal | undefined, ctx: ExtensionContext, allowReview = true, scratch?: ScratchQuery): Promise<AgentToolResult<unknown>> {
+	if (isScratchPath(input.path)) {
+		if (!allowReview || !scratch || !Value.Check(ListParameters, input)) throw new Error("Invalid private scratch listing.");
+		const path = input.path;
+		return scratch(ctx, TOOL, id, signal, store => listScratch(store, path, input));
+	}
 	const sameBranch = delivery.fence(ctx);
 	try {
 		const result = parseListing(await request("fs.list", ctx.cwd, signal, { id, params: input }), input);
@@ -74,7 +82,7 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 	return staged;
 }
 
-export function registerListing(pi: ExtensionAPI): void {
+export function registerListing(pi: ExtensionAPI, scratch?: ScratchQuery): void {
 	pi.on("context", (event, ctx) => {
 		const messages = delivery.project(event.messages, ctx);
 		if (messages) return { messages };
@@ -89,10 +97,10 @@ export function registerListing(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: TOOL,
 		label: "List workspace directory",
-		description: "List one directory without following links. Pass next_after as after for the next page. If a review is required, call alone; approval covers only this page.",
+		description: "List one directory without following links. Pass next_after as after for the next page. Call alone for virtual /tmp/harmony or if a review is required; approval covers only this page.",
 		parameters: ListParameters,
 		executionMode: "sequential",
-		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx),
+		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx, true, scratch),
 	});
 	if (codeModeEnabled()) pi.registerTool({
 		name: SCRIPT_LIST,
@@ -101,6 +109,7 @@ export function registerListing(pi: ExtensionAPI): void {
 		exposure: "codemode",
 		parameters: ListParameters,
 		async execute(id, params, signal, _update, ctx) {
+			if (isScratchPath(params.path)) throw new Error("Private scratch is not available to Code Mode.");
 			if (schedulingDetached()) {
 				signal?.throwIfAborted();
 				const args = { path: params.path ?? ".", ...(params.after === undefined ? {} : { after: params.after }), limit: params.limit ?? 16 };

@@ -1,3 +1,7 @@
+import type { ScratchQuery } from "../../src/scratch/runtime.ts";
+import { isScratchPath } from "../../src/scratch/route.ts";
+import { readScratch } from "../../src/scratch/query.ts";
+import { Value } from "typebox/value";
 import { notifyOperator } from "../../src/tui/host/operator.ts";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
@@ -53,7 +57,7 @@ function renderPage(page: TextPage): string {
 }
 
 const TextParameters = Type.Object({
-	path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path; directories and symlinks are not read." }),
+	path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path or a private /tmp/harmony/ text file; directories and symlinks are not read." }),
 	offset: Type.Optional(Type.Integer({ minimum: -16777216, maximum: 16777216, description: "One-based line or negative offset from the end; default 1." })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page. If omitted, uses the operator preference (baseline 2000). The byte limit also applies." })),
 	line_byte_offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 16777215, description: "Text only: byte index within the positive offset line; follow the returned line continuation." })),
@@ -61,7 +65,12 @@ const TextParameters = Type.Object({
 }, { additionalProperties: false });
 
 async function executeTextRead(id: string, params: Static<typeof TextParameters>, signal: AbortSignal | undefined,
-	ctx: ExtensionContext, allowReview: boolean): Promise<AgentToolResult<unknown>> {
+	ctx: ExtensionContext, allowReview: boolean, scratch?: ScratchQuery): Promise<AgentToolResult<unknown>> {
+	if (isScratchPath(params.path)) {
+		if (!allowReview || !scratch || !Value.Check(TextParameters, params)) throw new Error("Invalid private scratch read.");
+		return scratch(ctx, "harmony_read", id, signal,
+			store => readScratch(store, params.path, params, params.limit ?? toolPreferences(ctx).read.default_lines));
+	}
 	const input = { ...params, limit: params.limit ?? toolPreferences(ctx).read.default_lines };
 	const client = new JsonlSessionClient(ctx.cwd, { HARMONY_TERMINAL_TRUSTED: "0" }, "Harmony read", true);
 	const destination = readDestination(ctx.model);
@@ -98,7 +107,7 @@ async function executeTextRead(id: string, params: Static<typeof TextParameters>
 	return { content, details: { ...details, harmony_read_unreviewed: true } };
 }
 
-export default function (pi: ExtensionAPI): void {
+export default function (pi: ExtensionAPI, scratch?: ScratchQuery): void {
 	if (process.platform !== "linux") return;
 	pi.on("tool_result", event => sanitizeReadError({ ...event, role: "toolResult" }));
 	pi.on("context", async (event, ctx) => {
@@ -129,9 +138,9 @@ export default function (pi: ExtensionAPI): void {
 		name: "harmony_read",
 		label: "Harmony Read",
 		executionMode: "sequential",
-		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely.",
+		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely. A standalone call can also read private /tmp/harmony/ text; use line offset and limit only.",
 		parameters: TextParameters,
-		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, true),
+		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, true, scratch),
 	});
 	if (codeModeEnabled()) pi.registerTool({
 		name: SCRIPT_READ,

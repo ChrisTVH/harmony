@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, statfs, unlink, type FileHandle } from "node:fs/promises";
 import { basename, dirname } from "node:path";
@@ -9,7 +9,8 @@ export const FILE_BYTES = 16 * 1024;
 export const SCRATCH_ROOT = "/tmp/harmony";
 export const IMPORT_BYTES = 8192;
 export const IMPORT_FILES = 4;
-type ScratchFile = { handle: FileHandle; bytes: number };
+export type ScratchImage = { path: string; text: string | null };
+type ScratchFile = { handle: FileHandle; bytes: number; revision: string };
 const MAX_FILES = 32;
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
@@ -17,12 +18,17 @@ function hasCode(error: unknown, code: string): boolean {
 	return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
-function filePath(path: string): string {
+export function scratchFilePath(path: string): string {
 	if (!path.startsWith(SCRATCH_ROOT + "/") || path.length > 240 ||
 		!path.slice(SCRATCH_ROOT.length + 1).split("/").every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}(?![\s\S])/u.test(part))) {
 		throw new ScratchError("path");
 	}
 	return path;
+}
+
+export function scratchDirectory(path: string): string {
+	const directory = path.endsWith("/") ? path.slice(0, -1) : path;
+	return directory === SCRATCH_ROOT ? directory : scratchFilePath(directory);
 }
 
 export function scratchCapacity(fs: { bsize: bigint; bavail: bigint; blocks: bigint }) {
@@ -60,6 +66,7 @@ async function openRoot(root: string): Promise<FileHandle> {
 
 export class ScratchStore {
 	private readonly files = new Map<string, ScratchFile>();
+	private readonly revisionKey = randomBytes(32);
 	private root?: FileHandle;
 	private tail = Promise.resolve();
 	private retired = false;
@@ -117,9 +124,21 @@ export class ScratchStore {
 
 	read(path: string): Promise<string> {
 		return this.run(async () => {
-			const file = this.files.get(filePath(path));
+			const file = this.files.get(scratchFilePath(path));
 			if (!file) throw new ScratchError("missing");
 			return this.readFile(file);
+		});
+	}
+
+	searchText(root: string, accepts: (relative: string) => boolean) {
+		return this.run(async () => {
+			const items = [];
+			for (const [path, file] of [...this.files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+				if (path !== root && !path.startsWith(root + "/")) continue;
+				if (!accepts(path === root ? basename(path) : path.slice(root.length + 1))) continue;
+				items.push({ path, text: await this.readFile(file) });
+			}
+			return items;
 		});
 	}
 
@@ -129,7 +148,7 @@ export class ScratchStore {
 				throw new Error("Select 1 to 4 distinct scratch input files.");
 			}
 			const selected = paths.map(path => {
-				const file = this.files.get(filePath(path));
+				const file = this.files.get(scratchFilePath(path));
 				if (!file) throw new ScratchError("missing");
 				return { path, file };
 			});
@@ -151,55 +170,105 @@ export class ScratchStore {
 	}
 
 	assertAvailable(path: string): void {
-		path = filePath(path);
+		path = scratchFilePath(path);
 		if (this.retired || this.files.has(path) || [...this.files.keys()].some(
 			file => file.startsWith(path + "/") || path.startsWith(file + "/"),
 		)) throw new Error("Choose a new, unused scratch destination.");
 	}
 
+	private async allocate(text: string): Promise<ScratchFile> {
+		const bytes = Buffer.byteLength(text);
+		if (bytes > FILE_BYTES || /[\0\p{Surrogate}]/u.test(text)) throw new ScratchError("text");
+		let handle: FileHandle | undefined;
+		try {
+			const dir = this.root ??= await openRoot(this.location);
+			const temp = anchored(dir, "empty-" + randomUUID());
+			handle = await open(temp, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+			await unlink(temp);
+			const info = await handle.stat();
+			if (!info.isFile() || info.nlink !== 0 || info.size !== 0) throw new ScratchError("failed");
+			await handle.writeFile(text, "utf8");
+			// A delayed allocation failure must not replace the old file.
+			await handle.datasync();
+			const file = { handle, bytes, revision: randomUUID() };
+			handle = undefined;
+			return file;
+		} catch (error) {
+			if (hasCode(error, "ENOSPC") || hasCode(error, "EDQUOT")) throw new ScratchError("full");
+			throw error;
+		} finally {
+			if (handle) await handle.close();
+		}
+	}
+
+	private async replace(updates: readonly ScratchImage[], assertCurrent: () => void, apply = true): Promise<void> {
+		const names = new Set(this.files.keys());
+		for (const { path, text } of updates) {
+			scratchFilePath(path);
+			if (text === null) names.delete(path);
+			else names.add(path);
+		}
+		if (names.size > MAX_FILES) throw new ScratchError("count");
+		for (const name of names) {
+			if ([...names].some(other => other.startsWith(name + "/"))) throw new ScratchError("conflict");
+		}
+		assertCurrent();
+		if (!apply) return;
+		const prepared = new Map<string, ScratchFile>();
+		const retired: ScratchFile[] = [];
+		try {
+			for (const { path, text } of updates) {
+				assertCurrent();
+				if (text !== null) prepared.set(path, await this.allocate(text));
+			}
+			if (this.retired) throw new ScratchError("closed");
+			assertCurrent();
+			// No await between swapping descriptors: observers see all old or all new files.
+			for (const { path } of updates) {
+				const existing = this.files.get(path);
+				if (existing) retired.push(existing);
+				const replacement = prepared.get(path);
+				if (replacement) this.files.set(path, replacement);
+				else this.files.delete(path);
+			}
+			prepared.clear();
+		} finally {
+			await Promise.allSettled([...prepared.values(), ...retired].map(file => file.handle.close()));
+		}
+	}
+
 	write(path: string, text: string, assertCurrent: () => void = () => {}): Promise<void> {
+		return this.run(() => this.replace([{ path, text }], assertCurrent));
+	}
+
+	patch<T>(paths: readonly string[], apply: boolean, assertCurrent: () => void,
+		plan: (before: ScratchImage[], revisionSource: (directive: string) => string) => Promise<{ after: ScratchImage[]; report: T }>): Promise<T> {
 		return this.run(async () => {
 			assertCurrent();
-			path = filePath(path);
-			const bytes = Buffer.byteLength(text);
-			if (bytes > FILE_BYTES || text.includes("\0")) throw new ScratchError("text");
-			const existing = this.files.get(path);
-			if (!existing && this.files.size >= MAX_FILES) throw new ScratchError("count");
-			if (!existing && [...this.files.keys()].some(file => file.startsWith(path + "/") || path.startsWith(file + "/"))) {
-				throw new ScratchError("conflict");
+			if (paths.length < 1 || paths.length > 8 || new Set(paths).size !== paths.length) throw new ScratchError("invalid");
+			const before: ScratchImage[] = [];
+			let bytes = 0;
+			for (const path of paths) {
+				const file = this.files.get(scratchFilePath(path));
+				bytes += file?.bytes ?? 0;
+				if (bytes > IMPORT_BYTES) throw new ScratchError("patch_size");
+				before.push({ path, text: file ? await this.readFile(file) : null });
 			}
-			let file: FileHandle | undefined;
-			try {
-				const dir = this.root ??= await openRoot(this.location);
-				// Never write content to a named file. The kernel reclaims this on close or process death.
-				const temp = anchored(dir, "empty-" + randomUUID());
-				file = await open(temp, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-				await unlink(temp);
-				const info = await file.stat();
-				if (!info.isFile() || info.nlink !== 0 || info.size !== 0) throw new ScratchError("failed");
-				await file.writeFile(text, "utf8");
-				// Filesystems with delayed allocation may report ENOSPC only when syncing.
-				await file.datasync();
-				if (this.retired) throw new ScratchError("closed");
-				assertCurrent();
-				this.files.set(path, { handle: file, bytes });
-				file = undefined;
-			} catch (error) {
-				if (hasCode(error, "ENOSPC") || hasCode(error, "EDQUOT")) {
-					throw new ScratchError("full");
-				}
-				throw error;
-			} finally {
-				if (file) await file.close();
-			}
-			if (existing) await existing.handle.close();
+			assertCurrent();
+			const revisions = paths.map(path => [path, this.files.get(path)?.revision ?? null]);
+			const { after, report } = await plan(before, directive =>
+				createHmac("sha256", this.revisionKey).update(JSON.stringify([directive, revisions])).digest("hex"));
+			if (after.length !== paths.length || after.some((file, index) => file.path !== paths[index])) throw new ScratchError("invalid");
+			const updates = after.filter((file, index) => file.text !== before[index]?.text);
+			await this.replace(updates, assertCurrent, apply);
+			return report;
 		});
 	}
 
 	remove(path: string, assertCurrent: () => void = () => {}): Promise<boolean> {
 		return this.run(async () => {
 			assertCurrent();
-			path = filePath(path);
+			path = scratchFilePath(path);
 			const old = this.files.get(path);
 			if (!old) return false;
 			this.files.delete(path);

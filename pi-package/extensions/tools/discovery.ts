@@ -1,3 +1,6 @@
+import type { ScratchQuery } from "../../src/scratch/runtime.ts";
+import { findScratch, grepScratch } from "../../src/scratch/query.ts";
+import { isScratchPath } from "../../src/scratch/route.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -5,12 +8,12 @@ import { continuationGrepArgs, FindInput, scheduleNested, schedulingDetached } f
 import { registerListing } from "../../src/discovery/listing.ts";
 import { discover } from "../../src/discovery/search.ts";
 
-export default function (pi: ExtensionAPI): void {
-	registerListing(pi);
+export default function (pi: ExtensionAPI, scratch?: ScratchQuery): void {
+	registerListing(pi, scratch);
 	pi.registerTool({
 		name: "harmony_find",
 		label: "Find workspace files",
-		description: "Find regular files by glob. Patterns with / are relative to the search directory; patterns without / match basenames. Results are workspace-relative and respect .gitignore. No shell or link following.",
+		description: "Find regular files by glob. Patterns with / are relative to the search directory; patterns without / match basenames. Results are workspace-relative and respect .gitignore. No shell or link following. Call alone for private /tmp/harmony paths (simple *, ** and ? globs).",
 		parameters: Type.Object({
 			pattern: Type.String({ minLength: 1, maxLength: 1024 }),
 			path: Type.Optional(Type.String({ maxLength: 4096 })),
@@ -26,13 +29,18 @@ export default function (pi: ExtensionAPI): void {
 				}
 				return { content: [{ type: "text", text: "The limited workspace search was scheduled." }], details: {} };
 			}
+			if (isScratchPath(params.path)) {
+				if (!scratch) throw new Error("Private scratch is not available.");
+				const path = params.path;
+				return scratch(ctx, "harmony_find", id, signal, store => findScratch(store, path, params));
+			}
 			return discover("fs.find", id, params, signal, ctx);
 		},
 	});
 	pi.registerTool({
 		name: "harmony_grep",
 		label: "Search workspace text",
-		description: "Search UTF-8 text in a workspace file or directory by regex or literal. Returns workspace-relative path, 1-based line, and optional context. Directory searches respect .gitignore; narrow the path or include glob if truncated.",
+		description: "Search UTF-8 text in a workspace file or directory by regex or literal. Returns workspace-relative path, 1-based line, and optional context. Directory searches respect .gitignore; narrow the path or include glob if truncated. For private /tmp/harmony text, call alone with literal: true.",
 		parameters: Type.Object({
 			pattern: Type.String({ minLength: 1, maxLength: 1024 }),
 			path: Type.Optional(Type.String({ maxLength: 4096 })),
@@ -49,6 +57,11 @@ export default function (pi: ExtensionAPI): void {
 				const args = continuationGrepArgs(params);
 				if (!args || !await scheduleNested({ name: "harmony_grep", args })) throw new Error("Invalid detached workspace text search.");
 				return { content: [{ type: "text", text: "The bounded workspace text search was scheduled." }], details: {} };
+			}
+			if (isScratchPath(params.path)) {
+				if (!scratch) throw new Error("Private scratch is not available.");
+				const path = params.path;
+				return scratch(ctx, "harmony_grep", id, signal, store => grepScratch(store, path, params));
 			}
 			return discover("fs.grep", id, params, signal, ctx);
 		},

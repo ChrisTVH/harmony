@@ -1,24 +1,22 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-import { Value } from "typebox/value";
 import { physicalDestination, restrictedDelivery, sameDestination } from "../interaction/delivery.ts";
-import { FILE_BYTES, ScratchStore } from "./store.ts";
+import { isScratchReceipt, SCRATCH_MARKER, SCRATCH_RECEIPT } from "./route.ts";
+import { renderDiscovery } from "../discovery/search.ts";
+import { isScratchInput, ScratchParameters, useScratch } from "./operations.ts";
+import { ScratchStore } from "./store.ts";
 import { safeScratchDiagnostic, sanitizeScratchError, SCRATCH_TOOL, ScratchError } from "./errors.ts";
 
 const MAX_AREAS = 8;
-const Path = Type.String({ minLength: 1, maxLength: 240 });
-const closed = { additionalProperties: false };
-const Parameters = Type.Object({
-	action: Type.Union([Type.Literal("list"), Type.Literal("read"), Type.Literal("write"), Type.Literal("remove")]),
-	path: Type.Optional(Path), text: Type.Optional(Type.String({ maxLength: FILE_BYTES })),
-}, closed);
-
 interface Area { id: string; cwd: string; store: ScratchStore }
 
 export type SelectScratch = (ctx: ExtensionContext, paths: readonly string[]) =>
 	Promise<{ items: { path: string; text: string }[]; assertCurrent(): void }>;
 
+export type ScratchQuery = (ctx: ExtensionContext, tool: string, id: string, signal: AbortSignal | undefined,
+	work: (store: ScratchStore, assertCurrent: () => void) => Promise<object>) => Promise<{ content: { type: "text"; text: string }[]; details: object }>;
+
 export interface ScratchAccess {
+	query: ScratchQuery;
 	select: SelectScratch;
 	reserveOutput(ctx: ExtensionContext, path: string): Promise<{
 		assertCurrent(): void;
@@ -41,8 +39,8 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 		await existing?.store.close();
 		return area;
 	};
-	const delivery = restrictedDelivery("harmonyScratch", "[Harmony: scratch tool output not retained.]",
-		message => message.role === "toolResult" && message.toolName === SCRATCH_TOOL, message => !safeScratchDiagnostic(message));
+	const delivery = restrictedDelivery(SCRATCH_MARKER, SCRATCH_RECEIPT,
+		message => message.role === "toolResult" && (message.toolName === SCRATCH_TOOL || isScratchReceipt(message)), message => !safeScratchDiagnostic(message));
 	pi.on("tool_result", event => sanitizeScratchError(event));
 	const clear = async (ctx: ExtensionContext): Promise<void> => {
 		const area = areas.get(ctx.sessionManager);
@@ -57,7 +55,7 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 	pi.on("agent_end", (_event, ctx) => { delivery.clear(ctx); });
 	pi.on("cache_warming_decision", (_event, ctx) => {
 		if (delivery.used(ctx) || ctx.sessionManager.getEntries().some(
-			entry => entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === SCRATCH_TOOL,
+			entry => entry.type === "message" && entry.message.role === "toolResult" && (entry.message.toolName === SCRATCH_TOOL || isScratchReceipt(entry.message)),
 		)) return { action: "stop" as const };
 	});
 	pi.on("before_provider_request", (_event, ctx) => {
@@ -80,12 +78,11 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 		description: "Write, read, list or remove small temporary text files under the virtual /tmp/harmony/ path. " +
 			"No approval is needed. The virtual paths are private to the active Pi session and are not mounted into Terminal. " +
 			"Remove unused files when the temporary filesystem runs low on space. Never include secrets: Pi may retain tool arguments in the conversation.",
-		parameters: Parameters,
+		parameters: ScratchParameters,
 		async execute(callId, params, signal, _update, ctx) {
 			signal?.throwIfAborted();
 			ctx.signal?.throwIfAborted();
-			if (!Value.Check(Parameters, params) || (params.action === "list") !== (params.path === undefined) ||
-				(params.action === "write") !== (params.text !== undefined)) throw new ScratchError("invalid");
+			if (!isScratchInput(params)) throw new ScratchError("invalid");
 			const recipient = physicalDestination(ctx.model);
 			if (!recipient) throw new ScratchError("destination");
 			const owner = ctx.sessionManager;
@@ -98,18 +95,7 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 			const assertCurrent = (): void => {
 				if (!allowed(ctx)) throw new ScratchError("scope");
 			};
-			assertCurrent();
-			const { action, path, text } = params;
-			let result;
-			if (action === "list") result = { items: await store.list(), ...await store.capacity() };
-			else if (path !== undefined && action === "read") result = { kind: "untrusted_scratch_text", path, text: await store.read(path) };
-			else if (path !== undefined && action === "write" && text !== undefined) {
-				await store.write(path, text, assertCurrent);
-				result = { written: path, ...await store.capacity() };
-			} else if (path !== undefined && action === "remove") result = { removed: await store.remove(path, assertCurrent), ...await store.capacity() };
-			else throw new ScratchError("invalid");
-
-			assertCurrent();
+			const result = await useScratch(store, params, assertCurrent);
 			return delivery.stageChecked(ctx, SCRATCH_TOOL, callId, recipient, [{ type: "text", text: JSON.stringify(result) }],
 				async () => assertCurrent(), undefined, () => {
 					const fence = delivery.fence(ctx);
@@ -129,6 +115,37 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 	}
 
 	return {
+		async query(ctx, tool, callId, signal, work) {
+			signal?.throwIfAborted();
+			ctx.signal?.throwIfAborted();
+			const recipient = physicalDestination(ctx.model);
+			if (!recipient) throw new ScratchError("destination");
+			const owner = ctx.sessionManager;
+			const area = await areaFor(ctx);
+			const current = bound(ctx, area, recipient);
+			const before = delivery.fence(ctx);
+			const check = () => { current(); signal?.throwIfAborted(); };
+			const checkOperation = () => {
+				check();
+				if (!before()) throw new ScratchError("scope");
+			};
+			check();
+			let result: object;
+			try { result = await work(area.store, checkOperation); }
+			catch (error) {
+				if (error instanceof ScratchError) throw error;
+				throw new ScratchError("failed");
+			}
+			check();
+			if (!before()) throw new ScratchError("scope");
+			return delivery.stageChecked(ctx, tool, callId, recipient,
+				[{ type: "text", text: renderDiscovery(result) }], async () => check(), undefined, () => {
+					const fence = delivery.fence(ctx);
+					outbound.set(owner, destination => fence() && destination.sessionManager === owner &&
+						destination.cwd === area.cwd && !destination.signal?.aborted && sameDestination(destination.model, recipient) &&
+						areas.get(owner) === area && owner.getSessionId() === area.id && !signal?.aborted);
+				});
+		},
 		async select(ctx, paths) {
 			const area = areas.get(ctx.sessionManager);
 			const destination = physicalDestination(ctx.model);

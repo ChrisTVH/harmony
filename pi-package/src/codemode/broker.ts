@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { isScratchReadCall } from "../scratch/route.ts";
 import { scriptTool } from "./policy.ts";
 
 type Outcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
@@ -24,6 +25,7 @@ export function scriptBroker(pi: ExtensionAPI): ScriptBroker {
 			// Capture Harmony's definitions, not a tool supplied later by another extension.
 			handlers.set(tool.name, async (id, args, signal, ctx) => {
 				signal.throwIfAborted();
+				if (isScratchReadCall(tool.name, args)) throw new Error("Private scratch is not available to Code Mode.");
 				if (!Value.Check(Arguments, args) || !Value.Check(tool.parameters, args)) {
 					throw new Error("Invalid Code Mode tool arguments.");
 				}

@@ -2,13 +2,21 @@ import type { Transcript } from "../interaction/delivery.ts";
 
 export const SCRATCH_TOOL = "harmony_scratch";
 const messages = {
+	patch_syntax: "Invalid Harmony patch syntax. Nothing changed.",
+	patch_path: "Use distinct exact paths inside /tmp/harmony/ for all scratch patch operations.",
+	patch_context: "The scratch patch did not match a unique context. Nothing changed.",
+	patch_exists: "A scratch patch destination already exists. Nothing changed.",
+	patch_size: "Scratch patches can use at most 8 KiB of source or result text.",
+	stale_patch: "Scratch files changed since the preview. Preview the patch again.",
+	glob: "Scratch glob supports only *, ** and ? wildcards (256 characters maximum).",
+	literal: "Scratch text search requires literal: true.",
 	path: "Use an exact file path below /tmp/harmony/.",
 	unsupported: "Private scratch is available only on Linux.",
 	parent: "Scratch parent is not safely owned.",
 	private: "Scratch must be private to the operator.",
 	closed: "Scratch area closed.",
 	missing: "Scratch file not found.",
-	text: "Scratch accepts text without NUL, up to 16 KiB per file.",
+	text: "Scratch accepts valid UTF-8 text without NUL, up to 16 KiB per file.",
 	count: "Scratch has too many open files. Remove unused files.",
 	conflict: "A scratch file conflicts with this directory path.",
 	full: "Not enough space on the scratch filesystem. Remove unused files; the previous file was preserved.",

@@ -117,3 +117,57 @@ test("Terminal snapshots preserve exact selected inputs only, subject to size an
 		await assert.rejects(store.snapshot([root + "ignored", root + "ignored"]), /distinct/);
 	});
 });
+
+test("scratch revisions change on replacement and cannot cross areas with identical files", async () => {
+	await fixture(async (store, directory) => {
+		const other = new ScratchStore(directory);
+		const path = root + "example";
+		const revision = (area: ScratchStore) => area.patch([path], false, () => {}, async (before, revisionOf) =>
+			({ after: before, report: revisionOf("fixture patch") }));
+		try {
+			for (const area of [store, other]) await area.write(path, "same text");
+			const reviewed = await revision(store);
+			assert.equal(await revision(store), reviewed);
+			assert.notEqual(await revision(other), reviewed);
+			await store.write(path, "same text");
+			assert.notEqual(await revision(store), reviewed);
+			await assert.rejects(store.write(path, "\ud800"), /valid UTF-8/);
+			assert.equal(await store.read(path), "same text");
+			await store.write(path, "emoji: 🧪");
+			assert.equal(await store.read(path), "emoji: 🧪");
+		} finally { await other.close(); }
+	});
+});
+
+test("scratch grep keeps matches from long Unicode lines and later files", async () => {
+	const { grepScratch } = await import("../../../src/scratch/query.ts");
+	await fixture(async store => {
+		await store.write(root + "a", "İ".repeat(3000) + "🧪".repeat(500) + "TaRgEt" + "ó".repeat(1000));
+		await store.write(root + "b", "target two");
+		const result = await grepScratch(store, "/tmp/harmony", {
+			pattern: "target", literal: true, ignore_case: true,
+		});
+		assert.deepEqual(result.matches.map(match => match.path), [root + "a", root + "b"]);
+		assert.match(result.matches[0]!.match.text, /TaRgEt/);
+		assert.doesNotMatch(result.matches[0]!.match.text, /\uFFFD/u);
+		assert.equal(result.matches[0]!.match.line_truncated, true);
+		assert.equal(result.truncated, false);
+	});
+});
+
+test("scratch patch rolls back all prepared descriptors when the scope is revoked at commit", async () => {
+	await fixture(async (store, directory) => {
+		const a = root + "a", b = root + "b";
+		await store.write(a, "old a");
+		await store.write(b, "old b");
+		let checks = 0;
+		await assert.rejects(store.patch([a, b], true, () => {
+			if (++checks === 6) throw new Error("revoked");
+		}, async before => ({
+			after: before.map(({ path }) => ({ path, text: "new" })), report: {},
+		})), /revoked/);
+		assert.equal(await store.read(a), "old a");
+		assert.equal(await store.read(b), "old b");
+		assert.deepEqual(await readdir(directory), []);
+	});
+});

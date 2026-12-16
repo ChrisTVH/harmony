@@ -16,6 +16,7 @@ import { registerHarmonyCommands, type CommandRoute } from "../../src/commands/r
 
 import { ORCHESTRATION_TOOL, SOLITARY_CALL_REQUIRED } from "../../src/agents/coordination/contract.ts";
 
+import { isScratchPatchCall, isScratchReadCall } from "../../src/scratch/route.ts";
 import { SCRATCH_TOOL } from "../../src/scratch/errors.ts";
 import { SECRET_TOOL, SECRET_SOLITARY_CALL_REQUIRED } from "../../src/secret/contract.ts";
 
@@ -43,7 +44,7 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 		if (message.role !== "assistant") return;
 		const tools = message.content.filter(part => part.type === "toolCall");
 		mixedSecret = tools.length > 1 && tools.some(tool => tool.name === SECRET_TOOL);
-		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name)) ? tools.map(tool => tool.id) : []);
+		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name) || isScratchReadCall(tool.name, tool.arguments) || isScratchPatchCall(tool.name, tool.arguments)) ? tools.map(tool => tool.id) : []);
 	});
 	pi.on("tool_call", async (event, ctx) => {
 		if (requiresScriptParent(event.toolName) && !isScriptChild(ctx.sessionManager, event.parentToolCallId)) {
@@ -52,7 +53,8 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 		if (!primary.permits(event.toolName)) {
 			return { block: true, reason: "This tool is outside the active Harmony primary profile." };
 		}
-		if (mixed.has(event.toolCallId) || (event.parentToolCallId && requiresSolitaryCall(event.toolName) &&
+		if (mixed.has(event.toolCallId) || (event.parentToolCallId && (isScratchReadCall(event.toolName, event.input) || isScratchPatchCall(event.toolName, event.input))) ||
+			(event.parentToolCallId && requiresSolitaryCall(event.toolName) &&
 			!allowsMediatedWeb(ctx.sessionManager, event.parentToolCallId, event.toolName) &&
 			!allowsMediatedPatch(ctx.sessionManager, event.parentToolCallId, event.toolName))) {
 			return { block: true, reason: event.toolName === SECRET_TOOL || (mixed.has(event.toolCallId) && mixedSecret) ?
