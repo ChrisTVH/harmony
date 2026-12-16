@@ -115,22 +115,31 @@ mode and tool exceptions in [preferences](../reference/preferences.md). Use `HAR
 
 ## Manage Pi MCP servers
 
-Harmony does not load MCP by default. Launch `pi --with-mcp` to enable
-Pi's native MCP for that Harmony session and manage servers with `/mcp`.
-Pi starts enabled servers when the session opens, before any model tool
-call. Review user-level servers in `~/.pi/agent/mcp.json` and project servers
-in a trusted project's `.pi/mcp.json` first. Set `enabled: false` on each
-server you do not want to start; hiding its tools does not prevent startup.
-Pass `--with-mcp` as the first argument. An explicit `--no-mcp` passed
-after it still takes precedence.
+Harmony loads Pi's native MCP by default. No servers are added by the
+launcher. Manage configured servers with `/mcp`, or use `pi --no-mcp`
+to prevent them from starting for a session. `--with-mcp` still works
+as a compatibility spelling and is no longer required.
 
-The named Harmony primary policy still denies MCP tool calls. Harmony
-Code Mode and secondaries do not expose MCP tools. To call selected MCP
-tools using Pi's own policy, launch `pi --native`. If Pi's native Code Mode
-and Tool Search are disabled, give the server `"exposure": "hidden"` and
-select individual tools with `"toolExposure": {"tool_name": "direct"}`.
-The default `codemode` exposure does not make a tool callable in that setup.
-No server or tool is added automatically by the launcher.
+Pi starts enabled servers at session startup, independently of tool
+calls. Review global servers in `~/.pi/agent/mcp.json` and project servers
+in a trusted project's `.pi/mcp.json`. Hiding a tool is not the same as
+disabling its server.
+
+Expose the tools you want the primary to call with `"exposure": "direct"`,
+or keep the server's exposure `"hidden"` and set
+`"toolExposure": {"tool_name": "direct"}` for individual tools. Harmony
+does not change Pi's visibility settings. Pi's default `codemode`
+exposure is not a direct tool; Harmony Code Mode and secondaries do not
+receive MCP tools. Server authentication still uses Pi's own flow.
+
+The default Harmony profile allows direct native MCP calls without
+per-call confirmation in both strict and permissive approval modes.
+Custom profiles need an explicit `mcp.call` allow rule for the Pi tool
+name, for example `mcp__docs__*`. Denied or review-only tools are blocked,
+not prompted. To expose only MCP tools to the primary and leave the
+other model tools unavailable, start `pi --mcp-only`. This cannot be
+combined with `--no-mcp` or another tool allowlist. It keeps Harmony's
+profile enforcement active; operator slash commands remain available.
 
 ## Launch without native tools
 

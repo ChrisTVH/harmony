@@ -81,13 +81,29 @@ impl LocalPolicy {
                 "Invalid local permission policy.",
             )
         };
-        let config = match std::env::var("HARMONY_PERMISSION_RULES") {
+        let mut config = match std::env::var("HARMONY_PERMISSION_RULES") {
             Ok(value) if value.len() <= 32 * 1024 => {
                 serde_json::from_str::<LaunchConfig>(&value).map_err(|_| invalid())?
             }
             Err(std::env::VarError::NotPresent) => LaunchConfig::default(),
             _ => return Err(invalid()),
         };
+        // The bundled launcher sets this only for its stock profile. Keep
+        // the serialized profile stable so existing Pi sessions can resume.
+        // Insert a fallback, not an override: explicit policy still wins.
+        if std::env::var("HARMONY_MCP_DEFAULT").as_deref() == Ok("1")
+            && config.profile.as_deref() == Some("harmony")
+            && let Some(rules) = config.profiles.get_mut("harmony")
+        {
+            rules.insert(
+                0,
+                Rule {
+                    action: "mcp.call".into(),
+                    resource: "*".into(),
+                    effect: Effect::Allow,
+                },
+            );
+        }
         config.validate_actions()?;
         Self::from_launch(config).ok_or_else(invalid)
     }

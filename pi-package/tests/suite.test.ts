@@ -44,6 +44,7 @@ import "./integration/agents/guidance-wire.ts";
 import "./integration/agents/generation-wire.ts";
 import "./integration/agents/roles-wire.ts";
 import "./integration/agents/launcher.ts";
+import "./integration/agents/mcp-wire.ts";
 import "./integration/plan/wire.ts";
 import "./integration/knowledge/wire.ts";
 import "./integration/questions/wire.ts";

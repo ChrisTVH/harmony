@@ -2,9 +2,10 @@
 # Run the installed Pi runtime without relying on the caller’s shell.
 bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
-mcp=no
+mcp_only=0
 case ${1-} in
-    --with-mcp) mcp=yes; shift ;;
+    --with-mcp) shift ;; # Compatibility: MCP is enabled by default.
+    --mcp-only) mcp_only=1; shift ;;
     --native) shift; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
     install|remove|update|list|config|mcp) exec "$bun" run --bun "$entry" "$@" ;;
 esac
@@ -29,11 +30,29 @@ while [ "$pending" -gt 0 ]; do
             shift
             pending=$((pending - 1))
             ;;
+        yes:--no-mcp)
+            if [ "$mcp_only" -eq 1 ]; then
+                printf '%s\n' 'pi: --mcp-only cannot be combined with --no-mcp' >&2
+                exit 2
+            fi
+            set -- "$@" "$arg"
+            ;;
+        yes:--no-tools)
+            if [ "$mcp_only" -eq 1 ]; then
+                printf '%s\n' 'pi: --mcp-only already selects the allowed tools' >&2
+                exit 2
+            fi
+            set -- "$@" "$arg"
+            ;;
         yes:--no-session)
             ephemeral=yes
             set -- "$@" "$arg"
             ;;
         yes:--session-dir|yes:--name|yes:-n|yes:--provider|yes:--model|yes:--api-key|yes:--system-prompt|yes:--append-system-prompt|yes:--session|yes:--session-id|yes:--fork|yes:--models|yes:--tools|yes:-t|yes:--thinking|yes:--export|yes:--extension|yes:-e|yes:--skill|yes:--prompt-template|yes:--theme|yes:--agent-dir)
+            if [ "$mcp_only" -eq 1 ] && { [ "$arg" = --tools ] || [ "$arg" = -t ]; }; then
+                printf '%s\n' 'pi: --mcp-only cannot be combined with --tools' >&2
+                exit 2
+            fi
             set -- "$@" "$arg"
             if [ "$pending" -gt 0 ]; then
                 [ "$arg" != --session-dir ] || explicit_dir=$1
@@ -68,7 +87,10 @@ HARMONY_CODEMODE_REPL=${HARMONY_CODEMODE_REPL-1}
 HARMONY_CODEMODE_CONTINUATION=${HARMONY_CODEMODE_CONTINUATION-1}
 export HARMONY_CODEMODE_WEB HARMONY_CODEMODE_PATCH HARMONY_CODEMODE_PATCH_STATUS HARMONY_CODEMODE_TERMINAL
 export HARMONY_CODEMODE_DELEGATE HARMONY_CODEMODE_COMPOSE HARMONY_CODEMODE_WORKER HARMONY_CODEMODE_REPL HARMONY_CODEMODE_CONTINUATION
+HARMONY_MCP_ONLY=$mcp_only
+HARMONY_MCP_DEFAULT=0
 if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
+    HARMONY_MCP_DEFAULT=1
     knowledge_rules=
     if [ "${HARMONY_PROJECT_KNOWLEDGE-}" = 1 ]; then
         knowledge_rules='
@@ -97,6 +119,7 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
         ]}}'
 fi
 export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
+export HARMONY_MCP_ONLY HARMONY_MCP_DEFAULT
 
 if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SESSION_DIR-}" ]; then
     session_dir="$HOME/.pi/harmony/sessions"
@@ -121,5 +144,7 @@ if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SE
     export PI_CODING_AGENT_SESSION_DIR
 fi
 
-[ "$mcp" = yes ] || set -- --no-mcp "$@"
+if [ "$mcp_only" -eq 1 ]; then
+    set -- --tools 'mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource' "$@"
+fi
 exec "$bun" run --bun "$entry" --no-builtin-tools --exclude-tools "$excluded" "$@"

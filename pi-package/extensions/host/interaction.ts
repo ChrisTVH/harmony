@@ -5,6 +5,7 @@ import { isScriptChild } from "../../src/codemode/authority.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { JOB_TOOL } from "../../src/codemode/jobs/jobs.ts";
 import { CODE_TOOL, requiresScriptParent } from "../../src/codemode/policy.ts";
+import { checkPolicy } from "../../src/permissions/policy.ts";
 import { registerPrimaryProfile } from "../../src/permissions/primary.ts";
 import { permissionCommands } from "../../src/permissions/operator.ts";
 import { hasPolicyEnforcement } from "../../src/permissions/schema.ts";
@@ -54,6 +55,13 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 			!allowsMediatedPatch(ctx.sessionManager, event.parentToolCallId, event.toolName))) {
 			return { block: true, reason: event.toolName === SECRET_TOOL || (mixed.has(event.toolCallId) && mixedSecret) ?
 				SECRET_SOLITARY_CALL_REQUIRED : SOLITARY_CALL_REQUIRED };
+		}
+		if (primary.isMcp(event.toolName) && process.env.HARMONY_PERMISSION_RULES !== undefined) {
+			try {
+				if (!event.parentToolCallId && await checkPolicy(ctx, "mcp.call", [event.toolName], ctx.signal) === "allow" &&
+					primary.permits(event.toolName)) return;
+			} catch { /* An incompatible or unverifiable policy does not grant MCP access. */ }
+			return { block: true, reason: "This MCP call is outside the directly allowed tools of the active Harmony profile." };
 		}
 		if (process.env.HARMONY_PERMISSION_RULES !== undefined && event.toolName.startsWith("harmony_")) {
 			const binary = process.env.HARMONY_BIN || "harmony";

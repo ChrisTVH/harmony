@@ -193,15 +193,7 @@ impl<P: Provider> Session<P> {
                 summary: "Return the launch profile and its potentially available actions.",
                 permissions: &[],
             },
-            handler: |_, params| {
-                if params.is_some() {
-                    return Err(Error::new(
-                        "invalid_request",
-                        "The primary profile is selected by the launcher.",
-                    ));
-                }
-                Ok(harmony_core::permissions::LocalPolicy::load()?.primary_catalogue())
-            },
+            handler: |_, params| permissions::primary(params),
         },
         Operation {
             capability: Capability {

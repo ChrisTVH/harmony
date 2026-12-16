@@ -10,6 +10,7 @@ pub(super) const ACTIONS: &[(&str, Effect)] = &[
     ("secret.ssh.command", Effect::Ask),
     ("delegate", Effect::Ask),
     ("skill", Effect::Deny),
+    ("mcp.call", Effect::Deny),
     ("external_directory", Effect::Deny),
     ("delegate.propose", Effect::Ask),
     ("delegate.review", Effect::Ask),

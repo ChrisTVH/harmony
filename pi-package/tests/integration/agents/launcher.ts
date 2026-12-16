@@ -71,7 +71,7 @@ test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separa
 			writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [pkg] })),
 		]);
 		const standard = await inspect("/bin/sh", "-c", 'exec pi "$@"', "sh");
-		assert.ok(standard.harmony && !standard.mcp && standard.path);
+		assert.ok(standard.harmony && standard.mcp && standard.path);
 		assert.equal(dirname(standard.path), sessionDir);
 		assert.equal((await stat(sessionDir)).mode & 0o777, 0o700);
 		const native = await inspect(installed, "--native");
@@ -81,7 +81,7 @@ test.skipIf(!piCli || process.platform !== "linux")("portable Pi launcher separa
 		const ephemeral = fish ?
 			await inspect(fish, "--no-config", "-c", 'source "$argv[1]"; pi $argv[2..-1]', fishShim, "--no-session") :
 			await inspect(installed, "--no-session");
-		assert.ok(ephemeral.harmony && !ephemeral.mcp && !ephemeral.path);
+		assert.ok(ephemeral.harmony && ephemeral.mcp && !ephemeral.path);
 		const optedIn = await inspect(installed, "--with-mcp", "--no-session");
 		assert.ok(optedIn.harmony && optedIn.mcp && !optedIn.path);
 		assert.equal((await inspect(installed, "--with-mcp", "--no-session", "--no-mcp")).mcp, false);
@@ -116,10 +116,16 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		assert.equal(launch("--name", "--no-session").status, 1);
 		assert.equal(launch("--", "--no-session").status, 1);
 		assert.equal(launch("--no-session").status, 0);
-		assert.ok(launch("--no-session").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(!launch("--no-session").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(launch("--no-session", "--no-mcp").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(launch("--mcp-only", "--no-session").stdout.split("\0")
+			.includes("mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource"));
+		assert.equal(launch("--mcp-only", "--no-session", "--tools", "read").status, 2);
+		assert.equal(launch("--mcp-only", "--no-session", "--no-mcp").status, 2);
+		assert.equal(launch("--mcp-only", "--no-session", "--name", "--no-mcp").status, 0);
 		assert.ok(!launch("--with-mcp", "--no-session").stdout.split("\0").includes("--no-mcp"));
-		assert.ok(launch("--no-session", "--name", "--with-mcp").stdout.split("\0").includes("--no-mcp"));
-		assert.ok(launch("--no-session", "--", "--with-mcp").stdout.split("\0").includes("--no-mcp"));
+		assert.ok(launch("--no-session", "--name", "--with-mcp").stdout.split("\0").includes("--with-mcp"));
+		assert.ok(launch("--no-session", "--", "--with-mcp").stdout.split("\0").includes("--with-mcp"));
 		const named = launch("--name", "--exclude-tools", "--session-dir", join(home, "elsewhere"));
 		assert.equal(named.status, 0, named.stderr);
 		assert.deepEqual(named.stdout.split("\0").slice(-5),
