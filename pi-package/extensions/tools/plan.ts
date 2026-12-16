@@ -1,3 +1,4 @@
+import { projectKnowledgeEnabled } from "../../src/knowledge/contract.ts";
 import { notifyOperator, selectOption } from "../../src/tui/host/operator.ts";
 import { planLine, showPlanWidget, showInvalidPlanWidget } from "../../src/tui/widgets/plan.ts";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -95,7 +96,7 @@ export function registerPlan(pi: ExtensionAPI): CommandRoute[] {
 }
 
 export function planCommands(pi: ExtensionAPI): CommandRoute[] {
-	return process.env.HARMONY_ORCHESTRATION_ENABLED === "1" ? registerPlan(pi) : [];
+	return !projectKnowledgeEnabled() && process.env.HARMONY_ORCHESTRATION_ENABLED === "1" ? registerPlan(pi) : [];
 }
 
 export default function (pi: ExtensionAPI): void {

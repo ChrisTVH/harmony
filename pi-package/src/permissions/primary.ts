@@ -1,3 +1,4 @@
+import { projectKnowledgeEnabled } from "../knowledge/contract.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mediatedSecondaryEnabled } from "../codemode/effects/secondary/mediated-secondary.ts";
@@ -18,6 +19,7 @@ const Action = Type.Union([
 	Type.Literal("skill"), Type.Literal("external_directory"),
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
 	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("plan.read"), Type.Literal("plan.write"),
+	Type.Literal("knowledge.read"), Type.Literal("knowledge.write"), Type.Literal("knowledge.approve"),
 	Type.Literal("question"), Type.Literal("secret.probe"), Type.Literal("secret.sudo"), Type.Literal("secret.api"), Type.Literal("secret.ssh"), Type.Literal("secret.ssh.command"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
 	Type.Literal("patch.apply"), Type.Literal("terminal.exec"), Type.Literal("terminal.observe"),
 	Type.Literal("terminal.input"), Type.Literal("terminal.cancel"), Type.Literal("web.fetch"), Type.Literal("web.search"),
@@ -52,6 +54,9 @@ const tools = new Map<string, ToolRequirement>([
 	["harmony_websearch", { all: ["web.search"] }],
 	["harmony_webfetch", { all: ["web.fetch"] }],
 	["harmony_plan", { all: ["plan.read"] }],
+	["harmony_notepad", { all: ["knowledge.read"] }],
+	["harmony_todo", { all: ["knowledge.read"] }],
+	["harmony_knowledge_search", { all: ["knowledge.read"] }],
 	["harmony_ask_question", { all: ["question"] }],
 	[SECRET_TOOL, { all: [], any: ["secret.probe", "secret.ssh", "secret.api", "secret.sudo"] }],
 ]);
@@ -70,7 +75,7 @@ export function primaryToolAllowed(catalogue: Catalogue, tool: string, isolated:
 			(tool === CODE_TOOL && mediatedWebEnabled() && (action === "web.search" ||
 				(action === "web.fetch" && process.env.HARMONY_WEBFETCH_ENABLED === "1"))));
 	if (catalogue.profile === null) return true;
-	const requirement = tools.get(tool);
+	const requirement: ToolRequirement | undefined = tool === "harmony_plan" && projectKnowledgeEnabled() ? { all: ["knowledge.read"] as const } : tools.get(tool);
 	return requirement !== undefined && (!requirement.isolation || isolated) &&
 		requirement.all.every(action => catalogue.actions.includes(action)) &&
 		(requirement.any === undefined || requirement.any.some(action => catalogue.actions.includes(action)));

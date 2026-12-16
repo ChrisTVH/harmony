@@ -4,6 +4,7 @@ import codemode from "./extensions/host/codemode.ts";
 import discovery from "./extensions/tools/discovery.ts";
 import guidance from "./extensions/agents/guidance.ts";
 import { registerInteraction } from "./extensions/host/interaction.ts";
+import { registerProjectKnowledge } from "./extensions/tools/knowledge.ts";
 import { registerMemory } from "./extensions/tools/memory.ts";
 import { registerOrchestration } from "./extensions/agents/orchestration.ts";
 import patch from "./extensions/tools/patch.ts";
@@ -34,6 +35,7 @@ export default function (pi: ExtensionAPI): void {
 	const permissions = registerInteraction(pi, permits => code.push(...codemode(pi, permits, broker)));
 	patch(broker.host);
 	const plan = planCommands(pi);
+	registerProjectKnowledge(pi);
 	question(pi);
 	const ssh = registerSecret(pi);
 	read(broker.host);

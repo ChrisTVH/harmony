@@ -69,6 +69,13 @@ HARMONY_CODEMODE_CONTINUATION=${HARMONY_CODEMODE_CONTINUATION-1}
 export HARMONY_CODEMODE_WEB HARMONY_CODEMODE_PATCH HARMONY_CODEMODE_PATCH_STATUS HARMONY_CODEMODE_TERMINAL
 export HARMONY_CODEMODE_DELEGATE HARMONY_CODEMODE_COMPOSE HARMONY_CODEMODE_WORKER HARMONY_CODEMODE_REPL HARMONY_CODEMODE_CONTINUATION
 if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
+    knowledge_rules=
+    if [ "${HARMONY_PROJECT_KNOWLEDGE-}" = 1 ]; then
+        knowledge_rules='
+            {"action":"knowledge.read","resource":"*","effect":"allow"},
+            {"action":"knowledge.write","resource":"*","effect":"allow"},
+            {"action":"knowledge.approve","resource":"plan:*","effect":"allow"},'
+    fi
     HARMONY_PERMISSION_RULES='{"profile":"harmony","profiles":{"harmony":[
             {"action":"status","resource":"backend","effect":"allow"},
             {"action":"read","resource":"*","effect":"allow"},
@@ -78,7 +85,7 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
             {"action":"patch.apply","resource":"*","effect":"ask"},
             {"action":"question","resource":"operator","effect":"allow"},
             {"action":"plan.read","resource":"branch","effect":"allow"},
-            {"action":"plan.write","resource":"branch","effect":"allow"},
+            {"action":"plan.write","resource":"branch","effect":"allow"},'"${knowledge_rules}"'
             {"action":"terminal.exec","resource":"*","effect":"ask"},
             {"action":"terminal.input","resource":"*","effect":"ask"},
             {"action":"terminal.observe","resource":"*","effect":"allow"},

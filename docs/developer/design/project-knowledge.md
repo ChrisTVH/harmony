@@ -1,6 +1,6 @@
 # Project Knowledge: OpenChamber reference and Harmony rules
 
-This is the source map and design for Knowledge. K1 is implemented and tested in Rust; the separate tools, Pi integration, and cleanup policy are pending. OpenChamber
+This is the source map and design for Knowledge. K1 and the Rust Notepad and Todo slices of K2 are implemented. Plan, Pi integration, and cleanup are pending. OpenChamber
 was inspected at commit `85e99ca05249`. Paths in the source map are relative
 to that repository.
 
@@ -89,7 +89,7 @@ binding in K3.
    only SQLite plumbing in `engine`; Memory retains its 8 KiB record ceiling.
    Do not increase that global limit or introduce a v2 file or a migration
    from the unreleased draft. Checks: isolation between projects, ignored
-   sidecars, refusal of foreign records, and exact-boundary plan saves. Rust tests now cover those checks and concurrent revision conflicts. The runner and model-facing authority checks are not wired to Pi yet.
+   sidecars, refusal of foreign records, and exact-boundary plan saves. Rust tests cover those checks and concurrent revision conflicts. This storage slice exposes no Pi tools.
 2. **K2 · Domain tools.** Notepad, Todo, and Plan are separate Rust crates
    calling Knowledge with typed commands. They never pick their own
    database or accept a storage path from the model. The adapter lists
@@ -97,15 +97,80 @@ binding in K3.
    writes. Acceptance: reject stale writes, invalid dependencies and
    oversized records; deleting a plan unlinks related items in one
    transaction rather than deleting their content.
-3. **K3 · Native Pi integration.** Preserve the public `harmony_plan`
-   entry point but move it from branch journals to the project Plan tool.
-   Expose Notepad and Todo separately. Resolve authorization from the
-   launcher and existing policy, and keep the Knowledge feature switch
-   authoritative. Keep the old Plan backed by session journals until
-   the native path passes integration; do not import legacy journal
-   records automatically. Test primaries and secondaries sharing one
-   verified project across sessions, and a second project that cannot
-   receive or open those records.
+   **Notepad slice:** `crates/tools/notepad` lists up to 32 active note
+   summaries, opens a body by stable ID, and creates or edits within the
+   same project SQLite store. The trusted host supplies the actor and
+   verifier, never the note request. A secondary edits only its own notes;
+   a primary or operator still needs the applicable authority. An update
+   preserves origin and checks authority, revision and quota as appropriate
+   in the write transaction. Draft-era notes without origin remain readable
+   but cannot be edited through Notepad; the draft dispatcher cannot replace
+   or delete native notes. The storage quota is 200 active notes with a
+   warning at 160. No delete, automatic archive, export, or Pi tool is exposed
+   by this slice.
+
+   **Todo slice:** `crates/tools/todo` owns the persistent backlog. It
+   keeps stable IDs, immutable origin, up to 500 active tasks, and optional
+   links to an active plan. Dependency edges must stay inside the linked
+   plan; missing targets and cycles are rejected under the writer lock.
+   Readiness is derived from current active, completed prerequisites.
+   Cancellation or archive of a prerequisite leaves the dependent blocked.
+   The timestamp for entering a terminal state is retained on ordinary edits
+   and cleared on reopening. Draft-era tasks remain readable but are not
+   promoted to native tasks. Cleanup and the Pi adapter stay outside the Todo crate.
+
+   **Plan slice:** `crates/tools/plan` creates drafts, opens the latest
+   draft or the exact approved baseline, and lists up to 32 summaries
+   without loading Markdown into the caller. The host checks the project
+   and authority; only a normal-mode primary can approve, bound to the
+   reviewed revision. The author can propose a revision without changing
+   the approved text. Approval publishes the reviewed text and updates
+   the head in one transaction. Revisions and approvals reject stale
+   tokens; drafts without verified origin remain read-only. An identical
+   edit does not change the revision or reset the draft's activity clock.
+   Progress is computed from active, linked Todo states and returned only
+   if the host authorizes the contributing tasks.
+
+   The latest plan and the approved baseline occupy separate internal
+   rows so both can reach the per-plan size limit. Only the active head
+   counts against the 500-plan quota or enters ordinary lists and FTS.
+   Archiving a head hides both versions from native reads. The lifecycle
+   slice must treat the baseline as part of its plan when purging;
+   Plan does not yet expose close, reject, supersede, or cleanup.
+3. **K3 · Native Pi integration.** Keep the branch-journal Plan as the
+   default until the project path passes integration, including delegated
+   access. No migration of old session plans.
+   - **K3.1 · Interactive primary pilot.** Launch a matching local backend
+     with `HARMONY_PROJECT_KNOWLEDGE=1 pi`. Its model tools are
+     `harmony_notepad`, `harmony_todo`, `harmony_plan`, and
+     `harmony_knowledge_search`. The pilot uses the existing named policy,
+     the launch project's directory identity, and the Knowledge preferences
+     switch. The project Plan replaces the branch tool only in this pilot.
+     Turn off the environment flag to use the unmodified branch tool.
+   - **K3.2 · Delegated sharing.** Wire secondary authority and ownership
+     into the existing delegation path. Test that primaries and secondaries
+     share only the assigned project and that a secondary cannot approve
+     plans or inherit the primary's personal Memory. Keep the pilot opt-in
+     until the delegated path is verified.
+
+The pilot's private backend does not take project paths or actor roles
+from model parameters. Custom launcher profiles must explicitly permit
+`knowledge.read` and `knowledge.write`; `knowledge.approve` permits
+presenting a review, not bypassing it. Record resources have the form
+`note:<id>`, `task:<id>`, or `plan:<id>`; list resources are
+`list:note`, `list:task`, and `list:plan`; the search gate is
+`search`. Exclude unreadable records before applying pagination and the FTS
+result cap; stop on project verification failure instead of treating it as
+an empty set. Use one direct Knowledge call per model turn step.
+Read results are validated again before dispatch, kept out of Pi's tool
+journal, and never used for background prompt-cache warming. An assistant
+reply can still quote what it read.
+Only a primary can request approval; Pi displays the exact latest draft
+and sends approval bound to its revision only after the operator accepts.
+A Plan read labels the requested version and its `document_revision`
+separately from the current head in `summary`; edits use `summary.revision`.
+The draft dispatcher cannot remove a plan with linked tasks, even if
+those tasks are archived.
 
 Default workflow: draft a plan from the requested outcome; record the
 approved baseline; link executable tasks to its stable IDs; record checks
@@ -208,8 +273,6 @@ not settle the separate pyramidal ownership proposal below.
 - **Bounded read summary by role (operator proposal):** primaries and
   secondaries should receive a scoped summary before acting. The fields,
   visibility, and size budgets for each role are still open.
-- **Todo grace period:** seven days was suggested, not selected. It must not
-  be treated as a default in the code or tests until decided.
 - **Archive capacity:** the active quotas below do not count archives.
   The separate cap for records waiting for purge, and what happens when
   that cap is met, are still open. Do not assume unlimited storage or
@@ -230,7 +293,7 @@ at the active quota fails with a clear error and does not trigger eviction.
 
 | Type | Archive policy |
 | --- | --- |
-| Todo | Archive completed or cancelled tasks after a grace period; seven days is an operator suggestion, not a default. Archive tasks linked to a closed plan together with that plan. Archiving or cancelling a prerequisite never marks it complete or silently releases an active dependent task. |
+| Todo | Archive completed or cancelled tasks 7 days after the terminal transition. Reopening clears the timer. Archive tasks linked to a closed plan together with that plan; surface any unfinished tasks during the close review before changing their state. Archiving or cancelling a prerequisite never marks it complete or silently releases an active dependent task. |
 | Plan | Archive closed, superseded, or rejected plans. Archive an inactive draft after 30 days without a substantive change; simply reading it does not reset the clock. Never automatically archive an approved plan in progress. Keep the approved revision and the latest revision (one if they coincide). Compact intermediate revisions through the archive/purge flow; preserve evidence still needed by active references. |
 | Notepad | No automatic archival. Warn at 160 of 200 active notes (80%); leave decisions and their context intact until the operator chooses to archive them. |
 
@@ -249,7 +312,7 @@ bounded lazy pass reuses that same policy and evaluation logic. It only
 applies reversible archives and reports purge eligibility; it does not
 grant consent or call a separate per-tool cleanup.
 
-The proposed retention window is 30 days **from archival**, not creation.
+The approved retention window is 30 days **from archival**, not creation.
 Permanent purge is eligible after that window, or earlier when explicitly
 requested by the operator. Default to requiring operator confirmation
 of the purge preview; opening a project must not perform an unreviewed

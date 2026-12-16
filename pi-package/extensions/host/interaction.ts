@@ -1,3 +1,4 @@
+import { PROJECT_TOOLS, projectKnowledgeEnabled } from "../../src/knowledge/contract.ts";
 import { allowsMediatedPatch } from "../../src/codemode/effects/patch/mediated-patch.ts";
 import { allowsMediatedWeb } from "../../src/codemode/effects/web/mediated-web.ts";
 import { isScriptChild } from "../../src/codemode/authority.ts";
@@ -23,7 +24,7 @@ const guarded = new Set([
 	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);
 
-const requiresSolitaryCall = (name: string) => guarded.has(name) ||
+const requiresSolitaryCall = (name: string) => guarded.has(name) || (projectKnowledgeEnabled() && PROJECT_TOOLS.some(tool => tool === name)) ||
 	((name === "harmony_read" || name === "harmony_ls") && process.env.HARMONY_PERMISSION_RULES !== undefined);
 
 /** Pi prepares a batch before executing it. Guarded calls must be solitary,

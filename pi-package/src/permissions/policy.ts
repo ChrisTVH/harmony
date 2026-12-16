@@ -3,7 +3,7 @@ import { request, requestSecretAuthority } from "../transport/request.ts";
 import { permissive } from "../preferences/operator.ts";
 import { parsePolicyDecision, type PolicyDecision } from "./schema.ts";
 
-export type Action = "secret.probe" | "secret.sudo" | "secret.api" | "secret.ssh" | "secret.ssh.command" | "skill" | "external_directory" | "subagent" | "delegate" | "delegate.propose" | "delegate.review" | "delegate.check" | "question" | "patch.syntax" | "patch.apply" | "terminal.exec" | "terminal.input" | "web.fetch" | "web.search" | "plan.read" | "plan.write";
+export type Action = "secret.probe" | "secret.sudo" | "secret.api" | "secret.ssh" | "secret.ssh.command" | "skill" | "external_directory" | "subagent" | "delegate" | "delegate.propose" | "delegate.review" | "delegate.check" | "question" | "patch.syntax" | "patch.apply" | "terminal.exec" | "terminal.input" | "web.fetch" | "web.search" | "plan.read" | "plan.write" | "knowledge.approve";
 export type Effect = PolicyDecision["effect"];
 
 export async function policyDecision(ctx: Pick<ExtensionContext, "cwd">, action: Action, resources: readonly string[],
