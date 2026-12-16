@@ -202,6 +202,22 @@ impl ProjectKnowledge {
         Ok(stmt.step()?.is_some())
     }
 
+    /// Fetch only the bounded title and the parent plan used for visibility checks.
+    pub fn active_handoff_header(&self, key: &Key) -> Result<Option<Record>> {
+        if !["note-", "task-", "plan-"]
+            .iter()
+            .any(|prefix| key.as_str().starts_with(prefix))
+        {
+            return Err(Error::InvalidKey);
+        }
+        self.records().get_with(
+            key,
+            c"SELECT json_object('title',substr(json_extract(value,'$.content.title'),1,96),
+                'plan',CASE WHEN key GLOB 'task-*' THEN json_extract(value,'$.content.plan') END),revision
+            FROM records WHERE domain=?1 AND project=?2 AND key=?3 AND archived=0",
+        )
+    }
+
     /// Read plan metadata without materializing the Markdown body in the caller.
     pub fn active_plan_header(&self, key: &Key) -> Result<Option<Record>> {
         if !key.as_str().starts_with("plan-") {

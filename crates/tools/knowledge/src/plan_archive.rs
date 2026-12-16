@@ -4,7 +4,10 @@ use crate::{
     dispatch::storage_error,
     model::{Id, Kind, invalid},
 };
-use harmony_core::{Error, knowledge::ProjectActor};
+use harmony_core::{
+    Error,
+    knowledge::{ProjectActor, ProjectOperation},
+};
 use harmony_storage::{Error as StorageError, ProjectKnowledge, Revision};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -216,7 +219,7 @@ fn evaluate(
 }
 
 fn check_actor(actor: &ProjectActor) -> Result<(), Error> {
-    if matches!(actor, ProjectActor::Primary(_)) && actor.valid() {
+    if actor.allows(ProjectOperation::ControlPlan) {
         Ok(())
     } else {
         Err(Error::new(

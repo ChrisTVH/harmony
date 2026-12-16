@@ -1,12 +1,13 @@
 //! Project Knowledge routing for a local, attested Pi host.
 mod cleanup;
+mod evidence;
 mod records;
 
 pub(crate) use cleanup::serve_maintenance;
 
 use harmony_core::{
     Error,
-    knowledge::{ProjectActor, record_visible},
+    knowledge::{ProjectActor, ProjectOperation, record_visible},
     permissions::{Effect, LocalPolicy, SecondaryLimits},
 };
 use harmony_storage::{Key, Revision};
@@ -34,6 +35,7 @@ enum Tool {
     Plan,
     Search,
     Cleanup,
+    Evidence,
 }
 
 #[derive(Serialize)]
@@ -196,6 +198,16 @@ impl Host {
     }
 
     fn check(&self, action: &str, resource: &str) -> Result<(), Error> {
+        let operation = match action {
+            "knowledge.read" => ProjectOperation::Read,
+            "knowledge.write" => ProjectOperation::Write,
+            "knowledge.approve" => ProjectOperation::ControlPlan,
+            "knowledge.cleanup" => ProjectOperation::MaintainArchive,
+            _ => return Err(denied()),
+        };
+        if !self.actor.allows(operation) {
+            return Err(denied());
+        }
         if crate::project_scope::delegation_scope(None)? != self.scope
             || !harmony_storage::load_preferences(Some(&self.home))
                 .1
@@ -256,6 +268,7 @@ pub(crate) fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> 
             Tool::Plan => records::plan(&host, params),
             Tool::Search => search(&host, params),
             Tool::Cleanup => cleanup::run(&host, params),
+            Tool::Evidence => evidence::verify(&host, params),
         }
     })();
     let reply = match result {

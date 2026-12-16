@@ -1,7 +1,10 @@
 use harmony_core::knowledge::record_visible;
 use std::path::Path;
 
-use harmony_core::{Error, knowledge::ProjectActor};
+use harmony_core::{
+    Error,
+    knowledge::{ProjectActor, ProjectOperation},
+};
 use harmony_storage::{Error as StorageError, Key, ProjectKnowledge, Revision};
 use time::OffsetDateTime;
 
@@ -58,7 +61,7 @@ where
         }
         if !self.actor.valid()
             || matches!(access, Access::Approve(..))
-                && !matches!(self.actor, ProjectActor::Primary(_))
+                && !self.actor.allows(ProjectOperation::ControlPlan)
         {
             return Err(denied());
         }

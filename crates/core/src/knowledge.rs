@@ -14,6 +14,15 @@ pub enum ProjectActor {
     Secondary(String),
 }
 
+/// A role is a ceiling, not a grant. The verified project/policy must also allow the operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectOperation {
+    Read,
+    Write,
+    ControlPlan,
+    MaintainArchive,
+}
+
 impl ProjectActor {
     pub fn valid(&self) -> bool {
         let id = match self {
@@ -28,8 +37,24 @@ impl ProjectActor {
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
     }
 
+    pub fn allows(&self, operation: ProjectOperation) -> bool {
+        self.valid()
+            && match operation {
+                ProjectOperation::Read | ProjectOperation::Write => true,
+                ProjectOperation::ControlPlan => matches!(self, Self::Primary(_)),
+                ProjectOperation::MaintainArchive => {
+                    matches!(self, Self::Operator | Self::Primary(_))
+                }
+            }
+    }
+
     pub fn may_edit(&self, origin: &Self) -> bool {
-        !matches!(self, Self::Secondary(_)) || self == origin
+        self.allows(ProjectOperation::Write)
+            && origin.valid()
+            && match self {
+                Self::Primary(_) | Self::Operator => true,
+                Self::Secondary(_) => self == origin,
+            }
     }
 }
 
@@ -39,5 +64,25 @@ pub fn record_visible(decision: Result<(), crate::Error>) -> Result<bool, crate:
         Ok(()) => Ok(true),
         Err(error) if error.code == "knowledge_record_hidden" => Ok(false),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProjectActor::*, ProjectOperation::*};
+
+    #[test]
+    fn project_roles_never_grant_plan_control_to_a_secondary_or_operator_actor() {
+        let primary = Primary("lead".into());
+        let owner = Secondary("owner".into());
+        let other = Secondary("other".into());
+        let invalid = Secondary("../other".into());
+        assert!(primary.allows(ControlPlan) && primary.allows(MaintainArchive));
+        assert!(Operator.allows(MaintainArchive) && !Operator.allows(ControlPlan));
+        assert!(owner.allows(Read) && owner.allows(Write));
+        assert!(!owner.allows(ControlPlan) && !owner.allows(MaintainArchive));
+        assert!(primary.may_edit(&owner) && owner.may_edit(&owner));
+        assert!(!owner.may_edit(&other) && !owner.may_edit(&primary));
+        assert!(!invalid.allows(Read) && !primary.may_edit(&invalid));
     }
 }
