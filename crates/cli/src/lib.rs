@@ -5,6 +5,8 @@ mod goals;
 #[cfg(target_os = "linux")]
 mod knowledge;
 mod project_scope;
+#[cfg(target_os = "linux")]
+pub use project_scope::memory_project_identity;
 mod protocol;
 mod tools;
 

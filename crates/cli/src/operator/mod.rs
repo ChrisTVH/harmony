@@ -2,6 +2,8 @@
 #[cfg(target_os = "linux")]
 mod memory;
 #[cfg(target_os = "linux")]
+mod memory_project;
+#[cfg(target_os = "linux")]
 mod preferences;
 mod secret;
 
@@ -18,6 +20,12 @@ pub(super) fn dispatch(
     Some(match command.to_str()? {
         #[cfg(target_os = "linux")]
         "--operator-memory" => memory::run(args),
+        #[cfg(target_os = "linux")]
+        "--operator-bind-memory-project" => memory_project::run(args, true),
+        #[cfg(target_os = "linux")]
+        "--operator-memory-project" => memory_project::run(args, false),
+        #[cfg(target_os = "linux")]
+        "--operator-memory-project-preferences" => memory_project::preferences(args),
         #[cfg(target_os = "linux")]
         "--operator-knowledge" => {
             if args.into_iter().next().is_some() {

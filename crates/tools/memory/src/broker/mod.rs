@@ -1,4 +1,6 @@
 //! Private operator protocol. Its feature gate precedes all record operations.
+mod project;
+pub use project::serve_project;
 mod read;
 mod recovery;
 mod store;

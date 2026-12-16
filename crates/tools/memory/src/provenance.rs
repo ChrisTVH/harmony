@@ -54,9 +54,15 @@ fn validate(fact: &Fact, slot: Slot) -> Result<()> {
     Ok(())
 }
 
-fn seal(slot: Slot, fact: &Fact, revision: &Revision) -> Result<String> {
+fn seal(scope: Option<&str>, slot: Slot, fact: &Fact, revision: &Revision) -> Result<String> {
     let mut hash = Context::new(&SHA256);
-    hash.update(DOMAIN);
+    match scope {
+        Some(project) => {
+            hash.update(b"harmony-project-memory-stated\0");
+            hash.update(project.as_bytes());
+        }
+        None => hash.update(DOMAIN),
+    }
     hash.update(
         &serde_json::to_vec(&(slot, fact, revision.as_str()))
             .map_err(|_| Error::InvalidDatabase)?,
@@ -66,8 +72,19 @@ fn seal(slot: Slot, fact: &Fact, revision: &Revision) -> Result<String> {
 }
 
 pub(crate) fn load(records: &Records<'_>, slot: Slot) -> Result<Option<Located>> {
+    load_scoped(records, None, slot)
+}
+
+pub(crate) fn load_scoped(
+    records: &Records<'_>,
+    scope: Option<&str>,
+    slot: Slot,
+) -> Result<Option<Located>> {
     let sealed = records.get(&sealed_key(slot))?;
     let legacy = records.get(&slot.key())?;
+    if scope.is_some() && legacy.is_some() {
+        return Err(Error::InvalidDatabase);
+    }
     match (sealed, legacy) {
         (Some(row), None) => {
             if row.value.len() > MAX_RECORD_BYTES {
@@ -76,7 +93,7 @@ pub(crate) fn load(records: &Records<'_>, slot: Slot) -> Result<Option<Located>>
             let record: Sealed =
                 serde_json::from_str(&row.value).map_err(|_| Error::InvalidDatabase)?;
             validate(&record.fact, slot)?;
-            if record.seal != seal(slot, &record.fact, &row.revision)? {
+            if record.seal != seal(scope, slot, &record.fact, &row.revision)? {
                 return Err(Error::InvalidDatabase);
             }
             Ok(Some(Located {
@@ -111,6 +128,17 @@ pub(crate) fn put(
     source: Source,
     expected: Option<&Revision>,
 ) -> Result<()> {
+    put_scoped(records, None, admission, day, source, expected)
+}
+
+pub(crate) fn put_scoped(
+    records: &Records<'_>,
+    scope: Option<&str>,
+    admission: &Admitted,
+    day: Date,
+    source: Source,
+    expected: Option<&Revision>,
+) -> Result<()> {
     let slot = admission.slot();
     let fact = &Fact {
         value: admission.value().into(),
@@ -118,7 +146,7 @@ pub(crate) fn put(
         source,
     };
     validate(fact, slot)?;
-    let current = load(records, slot)?;
+    let current = load_scoped(records, scope, slot)?;
     if current.as_ref().map(|row| &row.revision) != expected {
         return Err(Error::Conflict);
     }
@@ -138,7 +166,7 @@ pub(crate) fn put(
     records.put_bound(&key, previous_seal, |revision| {
         serde_json::to_string(&BorrowedSealed {
             fact,
-            seal: seal(slot, fact, revision)?,
+            seal: seal(scope, slot, fact, revision)?,
         })
         .map_err(|_| Error::InvalidDatabase)
     })?;
@@ -147,7 +175,16 @@ pub(crate) fn put(
 
 /// Caller holds a write transaction for the statement and any affected index.
 pub(crate) fn remove(records: &Records<'_>, slot: Slot, expected: &Revision) -> Result<()> {
-    let current = load(records, slot)?.ok_or(Error::Conflict)?;
+    remove_scoped(records, None, slot, expected)
+}
+
+pub(crate) fn remove_scoped(
+    records: &Records<'_>,
+    scope: Option<&str>,
+    slot: Slot,
+    expected: &Revision,
+) -> Result<()> {
+    let current = load_scoped(records, scope, slot)?.ok_or(Error::Conflict)?;
     let key = if current.sealed {
         sealed_key(slot)
     } else {

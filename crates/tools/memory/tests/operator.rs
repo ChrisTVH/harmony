@@ -899,3 +899,207 @@ fn search_keeps_verified_hits_when_other_records_are_damaged() {
     assert_eq!(scoped["ok"]["items"], response["ok"]["items"]);
     assert!(scoped["ok"].get("degraded").is_none());
 }
+
+#[test]
+fn proposed_project_fields_and_document_imports_cannot_enter_closed_admission() {
+    let home = Home::new();
+    let storage = home.0.join(".pi/harmony/storage");
+    let marker = "PRIVATE-DOCUMENT-FIXTURE";
+    let valid = json!({"slot":"detail","value":"brief","expected":null});
+    let rejected = [
+        json!({"action":"set","slot":"detail","value":"brief","project": marker}),
+        json!({"action":"save_draft","preferences":[valid, {
+            "slot":"language","value":"es","expected":null,"scope":{"project":marker}
+        }]}),
+        json!({"action":"capture","preferences":[valid],"summary": marker}),
+        json!({"action":"save_document","body":marker}),
+        json!({"action":"import_transcript","content":marker}),
+    ];
+    for input in &rejected {
+        let response = home.request(input.clone());
+        assert_eq!(response, json!({"error":"invalid_request"}));
+        assert!(
+            !storage.exists(),
+            "schema rejection must not initialize storage"
+        );
+    }
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"writing-format","value":"prose"}))["ok"]["unchanged"],
+        false
+    );
+    let state = storage.join("state.sqlite3");
+    let before = fs::read(&state).unwrap();
+    let snapshot = home.request(json!({"action":"snapshot"}));
+    for input in rejected {
+        assert_eq!(home.request(input), json!({"error":"invalid_request"}));
+    }
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(home.request(json!({"action":"snapshot"})), snapshot);
+    assert_eq!(
+        home.request(json!({"action":"inspect","slot":"detail"}))["ok"]["entry"],
+        Value::Null
+    );
+}
+
+#[test]
+fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
+    use harmony_memory::serve_project;
+    use std::cell::Cell;
+
+    let home = Home::new();
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let call = |scope: &str, body: Value, verify: &dyn Fn() -> bool| -> Value {
+        let mut response = Vec::new();
+        serve_project(
+            &home.0,
+            scope,
+            verify,
+            Cursor::new(body.to_string()),
+            &mut response,
+        )
+        .unwrap();
+        serde_json::from_slice(&response).unwrap()
+    };
+    let inspect = |scope: &str| call(scope, json!({"action":"inspect"}), &|| true);
+    let set = |scope: &str, value: &str, expected: Value| {
+        call(
+            scope,
+            json!({"action":"set","value":value,"expected":expected}),
+            &|| true,
+        )
+    };
+    let state = home.0.join(".pi/harmony/storage/project-memory.sqlite3");
+
+    assert_eq!(
+        inspect(&a)["ok"],
+        json!({"override":null,"global_default":null})
+    );
+    assert!(!state.exists());
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","value":"full-suite","expected":null}),
+            &|| false
+        )["error"],
+        "project_unavailable"
+    );
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","value":"full-suite","project":b}),
+            &|| true
+        )["error"],
+        "invalid_request"
+    );
+    assert_eq!(
+        call(&a, json!({"action":"set","value":"full-suite"}), &|| true)["error"],
+        "invalid_request",
+        "only an explicit null represents the reviewed absence of an override"
+    );
+    assert_eq!(inspect("invalid")["error"], "project_unavailable");
+    assert_eq!(
+        set(&a, "free text", Value::Null)["error"],
+        "unsupported_preference"
+    );
+    assert!(!state.exists());
+
+    assert_eq!(
+        home.request(json!({"action":"set","slot":"test-scope","value":"targeted-tests"}))["ok"]["unchanged"],
+        false
+    );
+    let baseline = home.request(json!({"action":"topic","topic":"workflow"}));
+    assert_eq!(set(&a, "full-suite", Value::Null)["ok"]["saved"], true);
+    let initial = inspect(&a);
+    let revision = initial["ok"]["override"]["revision"].clone();
+    assert_eq!(initial["ok"]["override"]["value"], "full-suite");
+    assert_eq!(
+        inspect(&b)["ok"],
+        json!({"override":null,"global_default":"targeted-tests"})
+    );
+    assert_eq!(
+        set(&b, "targeted-tests", revision.clone())["error"],
+        "conflict"
+    );
+    assert_eq!(set(&b, "targeted-tests", Value::Null)["ok"]["saved"], true);
+    assert_eq!(inspect(&a), initial);
+
+    let checks = Cell::new(0);
+    let revoked = || {
+        checks.set(checks.get() + 1);
+        checks.get() < 4
+    };
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","value":"targeted-tests","expected":revision}),
+            &revoked
+        )["error"],
+        "unavailable"
+    );
+    assert_eq!(checks.get(), 4);
+    assert_eq!(
+        inspect(&a),
+        initial,
+        "authority loss inside the transaction rolls back"
+    );
+    let prefs = home.0.join(".pi/harmony/preferences.toml");
+    let checks = Cell::new(0);
+    let disable_before_commit = || {
+        checks.set(checks.get() + 1);
+        if checks.get() == 4 {
+            fs::write(&prefs, "version = 1\n[features]\nmemory = false\n").unwrap();
+        }
+        true
+    };
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"forget","expected":revision}),
+            &disable_before_commit
+        )["error"],
+        "unavailable"
+    );
+    assert_eq!(checks.get(), 4);
+    assert_eq!(inspect(&a)["error"], "disabled");
+    fs::remove_file(prefs).unwrap();
+    assert_eq!(
+        inspect(&a),
+        initial,
+        "disabling during a write must preserve the previous value"
+    );
+
+    // Copy a real row into a different project to model storage corruption.
+    // An invalid override never silently falls back to the global value.
+    let wrong = "c".repeat(64);
+    let store =
+        harmony_storage::ProjectMemoryStore::open(&home.0.join(".pi/harmony"), false, false)
+            .unwrap()
+            .unwrap();
+    let key = Key::parse("sealed-test-scope").unwrap();
+    let original = store.preferences(&a).unwrap().get(&key).unwrap().unwrap();
+    store
+        .preferences(&wrong)
+        .unwrap()
+        .put(&key, &original.value, None)
+        .unwrap();
+    assert_eq!(inspect(&wrong)["error"], "unavailable");
+    drop(store);
+    assert_eq!(
+        call(&a, json!({"action":"forget","expected":revision}), &|| true)["ok"]["forgotten"],
+        true
+    );
+    assert_eq!(
+        inspect(&a)["ok"],
+        json!({"override":null,"global_default":"targeted-tests"})
+    );
+    assert_eq!(inspect(&b)["ok"]["override"]["value"], "targeted-tests");
+    assert_eq!(
+        home.request(json!({"action":"topic","topic":"workflow"})),
+        baseline
+    );
+    assert_eq!(
+        fs::metadata(state).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

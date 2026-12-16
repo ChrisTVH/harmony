@@ -1,5 +1,10 @@
 //! Launch-time project scope used by tools and local operator goals.
 
+#[cfg(target_os = "linux")]
+mod memory;
+#[cfg(target_os = "linux")]
+pub use memory::memory_project_identity;
+
 use harmony_core::Error;
 use serde_json::{Value, json};
 

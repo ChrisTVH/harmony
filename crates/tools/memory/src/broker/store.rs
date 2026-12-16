@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn harmony_home(home: &Path) -> harmony_storage::Result<PathBuf> {
+pub(super) fn harmony_home(home: &Path) -> harmony_storage::Result<PathBuf> {
     let pi = home.join(".pi");
     let harmony = pi.join("harmony");
     // The operator HOME is trusted; never follow links for the two Memory app components.

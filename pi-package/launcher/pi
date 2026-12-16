@@ -3,7 +3,7 @@
 bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
 mcp_only=0
-unset HARMONY_RETENTION_LEASE
+unset HARMONY_RETENTION_LEASE HARMONY_MEMORY_PROJECT_BINDING
 # Native and custom session directories can still open a Harmony transcript.
 # Coordinate all persistent starts when a private default session root exists.
 session_writer_lease() {
@@ -164,6 +164,24 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
 fi
 export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
 export HARMONY_MCP_ONLY HARMONY_MCP_DEFAULT
+
+# An opt-in probe only. Global Memory and ordinary startup do not depend on it.
+# Never accept an inherited binding or run the probe in MCP-only mode.
+if [ "$mcp_only" -eq 0 ] && [ "${HARMONY_MEMORY_PROJECT_PROBE-}" = 1 ]; then
+    case "$HARMONY_BIN" in
+        /*)
+            if HARMONY_MEMORY_PROJECT_BINDING=$("$HARMONY_BIN" --operator-bind-memory-project 2>/dev/null) &&
+                [ "${#HARMONY_MEMORY_PROJECT_BINDING}" -eq 64 ]; then
+                case "$HARMONY_MEMORY_PROJECT_BINDING" in
+                    *[!0123456789abcdef]*) unset HARMONY_MEMORY_PROJECT_BINDING ;;
+                    *) export HARMONY_MEMORY_PROJECT_BINDING ;;
+                esac
+            else
+                unset HARMONY_MEMORY_PROJECT_BINDING
+            fi
+            ;;
+    esac
+fi
 
 if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SESSION_DIR-}" ]; then
     session_dir="$HOME/.pi/harmony/sessions"

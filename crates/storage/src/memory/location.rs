@@ -11,7 +11,12 @@ use std::{
 
 use crate::{Error, Result, StoragePaths, location::effective_user};
 
-pub(super) fn database(paths: &StoragePaths, create: bool) -> Result<CString> {
+pub(super) enum File {
+    Global,
+    Project,
+}
+
+pub(super) fn database(paths: &StoragePaths, create: bool, kind: File) -> Result<CString> {
     let uid = effective_user();
     let root = paths.sqlite_directory();
     if create {
@@ -25,7 +30,10 @@ pub(super) fn database(paths: &StoragePaths, create: bool) -> Result<CString> {
     if !directory.is_dir() || directory.uid() != uid || directory.mode() & 0o077 != 0 {
         return Err(Error::UnsafeLocation);
     }
-    let path = paths.state_database();
+    let path = match kind {
+        File::Global => paths.state_database(),
+        File::Project => root.join("project-memory.sqlite3"),
+    };
     if create {
         match OpenOptions::new()
             .write(true)

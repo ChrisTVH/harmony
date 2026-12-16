@@ -6,4 +6,4 @@ mod catalog;
 mod documents;
 mod provenance;
 
-pub use broker::serve;
+pub use broker::{serve, serve_project};

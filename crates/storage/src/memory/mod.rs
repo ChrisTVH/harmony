@@ -1,5 +1,7 @@
 //! Operator-wide Memory database and its stable on-disk schema.
 mod location;
+mod project;
+pub use project::ProjectMemoryStore;
 mod search;
 
 use crate::{
@@ -44,7 +46,7 @@ impl MemoryStore {
     /// Open a private database below an existing, trusted Harmony home.
     pub fn open(harmony_home: &Path) -> Result<Self> {
         let paths = StoragePaths::resolve(harmony_home)?;
-        let filename = location::database(&paths, true)?;
+        let filename = location::database(&paths, true, location::File::Global)?;
         Ok(Self(open_database(
             &filename,
             &OPERATOR_SCHEMA,
@@ -57,7 +59,7 @@ impl MemoryStore {
     /// or migrating an uninitialized schema. No database means `None`.
     pub fn open_existing(harmony_home: &Path, read_only: bool) -> Result<Option<Self>> {
         let paths = StoragePaths::resolve(harmony_home)?;
-        let filename = match location::database(&paths, false) {
+        let filename = match location::database(&paths, false, location::File::Global) {
             Ok(filename) => filename,
             Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(None);
@@ -91,7 +93,7 @@ mod tests {
         let home = support::Home::new();
         drop(MemoryStore::open(home.path()).unwrap());
         let paths = StoragePaths::resolve(home.path()).unwrap();
-        let filename = location::database(&paths, false).unwrap();
+        let filename = location::database(&paths, false, location::File::Global).unwrap();
         let db = Connection::open(&filename).unwrap();
         db.execute(c"CREATE TABLE obsolete (value TEXT)").unwrap();
         drop(db);

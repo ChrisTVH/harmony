@@ -24,7 +24,7 @@ pub use error::{Error, Result};
 pub use knowledge::{ArchivedDetails, ArchivedEntry, LifecycleFact, LinkedTask, ProjectKnowledge};
 pub use location::StoragePaths;
 #[cfg(feature = "sqlite")]
-pub use memory::{MemoryStore, search_ephemeral};
+pub use memory::{MemoryStore, ProjectMemoryStore, search_ephemeral};
 #[cfg(feature = "preferences")]
 pub use preferences::{
     ApprovalMode, KnowledgeRetention, Preferences, PreferencesSource, initialize_preferences,
