@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-/// Known credential filenames and directories. This is not a content scanner.
+/// Reserved private storage and known credential paths. This is not a content scanner.
 pub fn sensitive_component(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     matches!(
@@ -14,6 +14,7 @@ pub fn sensitive_component(name: &str) -> bool {
             | ".kube"
             | ".docker"
             | ".pi"
+            | ".harmony"
             | ".netrc"
             | "_netrc"
             | ".npmrc"

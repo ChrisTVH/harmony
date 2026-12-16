@@ -46,9 +46,10 @@ const fixtures: Fixture[] = [
 		}),
 		async setup(cwd) {
 			const external = join(cwd, "..", "external");
-			await Promise.all([mkdir(external), mkdir(join(cwd, "review-list")), mkdir(join(cwd, "managed-dir"))]);
+			await Promise.all([mkdir(external), mkdir(join(cwd, "review-list")), mkdir(join(cwd, "managed-dir")), mkdir(join(cwd, ".harmony"))]);
 			await Promise.all([
 				writeFile(join(cwd, "optional.txt"), "optional fixture"),
+				writeFile(join(cwd, ".harmony", ".gitignore"), "/*\n"),
 				writeFile(join(cwd, "managed.txt"), "managed fixture"),
 				writeFile(join(cwd, "managed-dir", "within.txt"), "managed shared fixture"),
 				writeFile(join(external, "first.txt"), "first fixture"),

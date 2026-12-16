@@ -49,6 +49,13 @@ export default function (pi: ExtensionAPI): void {
 			await terminalFixtureCall(tools, "harmony_exec_command", "safe-terminal",
 				{ command: "printf safe-fixture", waitMs: 500 }, operator);
 			assert.deepEqual(reviews, []);
+			const rootListing = await run("harmony_ls", { path: "." });
+			assert.doesNotMatch(JSON.stringify(rootListing), /"name":"\.harmony"/);
+			await assert.rejects(run("harmony_ls", { path: ".harmony" }));
+			await assert.rejects(run("harmony_read", { path: ".harmony/.gitignore" }));
+			await assert.rejects(run("harmony_apply_patch", { patchText: "*** Begin Patch\n*** Update File: .harmony/.gitignore\n@@\n-/*\n+fixture\n*** End Patch" }));
+			assert.equal(await readFile(join(ctx.cwd, ".harmony", ".gitignore"), "utf8"), "/*\n");
+			assert.deepEqual(reviews, [], "a reserved path is denied rather than sent for approval");
 			assert.equal(await automaticReview(operator, "web.fetch", ["https://example.com/"]), true);
 			assert.equal(await automaticReview(operator, "web.fetch", ["https://managed.example/"]), false);
 			assert.equal(await automaticReview(operator, "web.fetch", ["https://denied.example/"]), false);
