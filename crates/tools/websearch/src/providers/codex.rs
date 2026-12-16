@@ -11,7 +11,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdout, Command},
     runtime::Builder,
 };
@@ -332,7 +332,7 @@ async fn send(input: &mut tokio::process::ChildStdin, value: Value) -> Result<()
         .map_err(|_| ErrorKind::TransportError.into())
 }
 
-async fn frame(reader: &mut BufReader<ChildStdout>) -> Result<Value, SearchError> {
+async fn frame(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Value, SearchError> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_LINE + 1)
@@ -358,6 +358,17 @@ async fn receive(reader: &mut BufReader<ChildStdout>, id: u64) -> Result<Value, 
     Err(ErrorKind::InvalidProviderResponse.into())
 }
 
+// Recent Codex versions wrap native tools in an exec lifecycle item.
+// This envelope is not evidence of a search.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolEnvelope<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    tool: &'a str,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResultBody {
@@ -373,18 +384,43 @@ struct Row {
 }
 
 async fn read_turn(
-    reader: &mut BufReader<ChildStdout>,
+    reader: &mut (impl AsyncBufRead + Unpin),
     secrets: &[&str],
 ) -> Result<Vec<Hit>, SearchError> {
     let mut searched = false;
     let mut output = None;
+    let mut envelope: Option<(String, bool)> = None;
     for _ in 0..MAX_EVENTS {
         let value = frame(reader).await?;
         match value["type"].as_str() {
             Some(event @ ("item.started" | "item.updated" | "item.completed")) => {
                 let item = &value["item"];
                 match item["type"].as_str() {
-                    Some("web_search") if event == "item.completed" => searched = true,
+                    Some("tool_call") => {
+                        let item = ToolEnvelope::deserialize(item)
+                            .map_err(|_| ErrorKind::InvalidProviderResponse)?;
+                        if item.kind != "tool_call" || item.tool != "exec" || item.id.is_empty() {
+                            return Err(ErrorKind::InvalidProviderResponse.into());
+                        }
+                        match (event, &envelope) {
+                            ("item.started", None) => envelope = Some((item.id.to_owned(), false)),
+                            ("item.completed", Some((id, true))) if id == item.id => {
+                                envelope = None;
+                            }
+                            _ => return Err(ErrorKind::InvalidProviderResponse.into()),
+                        }
+                    }
+                    Some("web_search") if event == "item.completed" => {
+                        searched = true;
+                        // Do not use a message emitted before the latest search.
+                        output = None;
+                        if let Some((_, completed)) = &mut envelope {
+                            *completed = true;
+                        }
+                    }
+                    Some(kind) if envelope.is_some() && kind != "web_search" => {
+                        return Err(ErrorKind::InvalidProviderResponse.into());
+                    }
                     Some("agent_message") if event == "item.completed" => {
                         output = item["text"].as_str().map(str::to_owned);
                     }
@@ -392,7 +428,7 @@ async fn read_turn(
                     _ => return Err(ErrorKind::InvalidProviderResponse.into()),
                 }
             }
-            Some("turn.completed") if searched => {
+            Some("turn.completed") if searched && envelope.is_none() => {
                 let output = output.ok_or(ErrorKind::InvalidProviderResponse)?;
                 let body: ResultBody = serde_json::from_str(&output)
                     .map_err(|_| ErrorKind::InvalidProviderResponse)?;
@@ -497,6 +533,50 @@ mod tests {
         assert!(credential_directory(&alias, &workspace).is_none());
         fs::set_permissions(&credentials, fs::Permissions::from_mode(0o777)).unwrap();
         assert!(credential_directory(&credentials, &workspace).is_none());
+    }
+
+    #[test]
+    fn accepts_only_closed_exec_envelopes_with_native_search() {
+        const OUTPUT: &str = r#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"results\":[]}"}}"#;
+        const START: &str =
+            r#"{"type":"item.started","item":{"type":"tool_call","tool":"exec","id":"wrapper"}}"#;
+        const SEARCH: &str =
+            r#"{"type":"item.completed","item":{"type":"web_search","id":"search"}}"#;
+        const END: &str =
+            r#"{"type":"item.completed","item":{"type":"tool_call","tool":"exec","id":"wrapper"}}"#;
+        const DONE: &str = r#"{"type":"turn.completed"}"#;
+
+        let run = |events: &[&str]| {
+            let jsonl = events.join("\n") + "\n";
+            let mut reader = BufReader::new(jsonl.as_bytes());
+            Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(read_turn(&mut reader, &[]))
+        };
+        assert!(run(&[START, SEARCH, END, OUTPUT, DONE]).is_ok());
+        assert!(run(&[SEARCH, OUTPUT, DONE]).is_ok());
+        assert!(run(&[SEARCH, OUTPUT, START, SEARCH, END, OUTPUT, DONE]).is_ok());
+        let shell = START.replace(r#""exec""#, r#""shell""#);
+        let command = START.replace(r#""id":"wrapper""#, r#""id":"wrapper","command":"test""#);
+        let wrong_end = END.replace("wrapper", "other");
+        let execution =
+            r#"{"type":"item.completed","item":{"type":"command_execution","id":"cmd"}}"#;
+        for events in [
+            vec![SEARCH, START, END, OUTPUT, DONE],
+            vec![OUTPUT, START, SEARCH, END, DONE],
+            vec![SEARCH, OUTPUT, START, SEARCH, END, DONE],
+            vec![START, SEARCH, OUTPUT, DONE],
+            vec![START, SEARCH, &wrong_end, OUTPUT, DONE],
+            vec![&shell, SEARCH, END, OUTPUT, DONE],
+            vec![&command, SEARCH, END, OUTPUT, DONE],
+            vec![START, execution, SEARCH, END, OUTPUT, DONE],
+        ] {
+            assert!(matches!(
+                run(&events),
+                Err(error) if error.kind == ErrorKind::InvalidProviderResponse
+            ));
+        }
     }
 
     #[test]

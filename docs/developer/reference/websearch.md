@@ -64,9 +64,12 @@ only supported subscribed ChatGPT plans are admitted. It does not read
 `auth.json`, consume API-key environment variables, or use unpublished HTTP
 routes. It then launches an ephemeral noninteractive Luna turn in a
 private temporary directory with read-only sandboxing, no local command
-tools and a bounded output schema. Failure or missing web-search events
-is not treated as a successful search. Only normalized result links,
-titles and snippets are returned as untrusted web evidence.
+tools and a bounded output schema. The reader requires a completed native
+web search and a structured answer emitted after the last search. An
+optional Codex exec lifecycle envelope is accepted only if it closes
+around a completed web search; it is not itself evidence of a search.
+Only normalized result links, titles and snippets are returned as
+untrusted web evidence.
 
 The plan must include a reviewed Codex destination. In auto mode the
 plan must also cover every eligible direct provider, all of which must
