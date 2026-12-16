@@ -38,7 +38,10 @@ A connection holds at most eight pending tickets. They have no countdown
 and are lost at disconnect. They are not credentials. Pi shows the command
 and work directory for exact review and uses the prepared route only after
 approval. Isolated reviews include `isolation.mode = "bubblewrap-v1"`
-and the ordered `isolation.files` list. Pi refuses the isolated profile on
+and the ordered `isolation.files` list. Newer backends also return
+`isolation.scratch = {"path":"/tmp/harmony","tmpfs_bytes":33554432}`.
+The byte limit is for the command's private `/tmp`, not the host mount.
+Older backends may omit this informational field. Pi refuses the isolated profile on
 backends that do not advertise it or return the exact reviewed file list.
 Snapshot preparation has a separate two-second deadline. If a timed-out
 filesystem operation is still stopping, another snapshot cannot start.

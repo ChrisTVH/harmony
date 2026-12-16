@@ -408,6 +408,10 @@ fn named_profile_can_review_isolated_commands_but_not_trusted_shells() {
         json!({"command":"printf ok","wait_ms":750}),
     );
     assert_eq!(review["isolation"]["mode"], "bubblewrap-v1", "{review}");
+    assert_eq!(
+        review["isolation"]["scratch"],
+        json!({"path": "/tmp/harmony", "tmpfs_bytes": 32 * 1024 * 1024}),
+    );
     let ticket = json!({"ticket":review["ticket"]});
     for _ in 0..2 {
         assert_eq!(

@@ -220,6 +220,10 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">) {
 					`Output recipient: ${quoted(recipientLabel(destination))}`,
 					...(preview.isolation ? [
 						"Isolation: read-only copies, private /tmp, no host network or home",
+						...(preview.isolation.scratch ? [
+							"Scratch: /tmp/harmony (writable, discarded on exit)",
+							"Private /tmp uses memory and can fill up (32 MiB total).",
+						] : []),
 						...preview.isolation.files.map(file => `Exposed file: ${quoted(file)}`),
 						...(preview.isolation.files.length === 0 ? ["No workspace files exposed"] : []),
 					] : ["Trusted mode: command has normal user access."]),

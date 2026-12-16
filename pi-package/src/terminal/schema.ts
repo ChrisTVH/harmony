@@ -12,6 +12,9 @@ const Review = Type.Object({
 	review_required: Type.Optional(Type.Boolean()),
 	isolation: Type.Optional(Type.Object({
 		mode: Type.Literal("bubblewrap-v1"),
+		scratch: Type.Optional(Type.Object({
+			path: Type.Literal("/tmp/harmony"), tmpfs_bytes: Type.Literal(32 * 1024 * 1024),
+		}, { additionalProperties: false })),
 		files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 16 }),
 	}, closed)),
 }, closed);

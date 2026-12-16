@@ -2,7 +2,7 @@
 use super::super::{Result, TICK, request::Exec};
 use super::{State, invalid, stale, wait};
 use crate::{
-    isolation::{Selection, Snapshot},
+    isolation::{SCRATCH_PATH, Selection, Snapshot, TMPFS_BYTES},
     process::{Process, Shell},
     workdir::{WorkingDir, Workspace},
 };
@@ -132,8 +132,11 @@ impl State {
                 harmony_core::permissions::LocalPolicy::load()?
                     .protected_review("terminal.exec", &[&review.command])
             );
-            response["isolation"] =
-                json!({ "mode": "bubblewrap-v1", "files": snapshot.files().collect::<Vec<_>>() });
+            response["isolation"] = json!({
+                "mode": "bubblewrap-v1",
+                "files": snapshot.files().collect::<Vec<_>>(),
+                "scratch": {"path": SCRATCH_PATH, "tmpfs_bytes": TMPFS_BYTES},
+            });
         }
         if response.to_string().len() > 60 * 1024 {
             return Err(invalid(

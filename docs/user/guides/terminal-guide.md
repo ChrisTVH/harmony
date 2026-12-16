@@ -37,7 +37,13 @@ in otherwise permitted text. Omitting the list exposes no project files.
 
 Commands see copies taken before review under `/workspace`; the project
 itself is not mounted. Copied files and the root are read-only. The shell
-can write to its own private `/tmp` (32 MiB), including a temporary home.
+can write to `/tmp/harmony/` (`TMPDIR`) without a separate write approval
+after the command is authorized. That folder and the temporary home share
+the private, memory-backed 32 MiB `/tmp`. It can fill up: remove unneeded
+files and do not assume that artifacts will survive the command. Each
+command starts with a fresh area and teardown discards it on success,
+failure or cancellation. This is not the host's `/tmp/harmony/` or the primary Pi agent's virtual
+`harmony_scratch` area. The two are not linked.
 Only a small system command set and host runtime libraries are mounted.
 There is no host home, network, agent socket, or inherited credential
 environment. No descriptors other than private stdio and the inputs to

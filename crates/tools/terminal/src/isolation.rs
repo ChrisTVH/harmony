@@ -12,6 +12,8 @@ use harmony_generic::{io::read_bounded, linux::memfd};
 use crate::workdir::{WorkingDir, Workspace};
 
 const BWRAP: &str = "/usr/bin/bwrap";
+pub(super) const SCRATCH_PATH: &str = "/tmp/harmony";
+pub(super) const TMPFS_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_FILES: usize = 16;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const BINARIES: &[&str] = &[
@@ -98,6 +100,7 @@ impl Snapshot {
 
     pub(super) fn command(&self, cwd: &WorkingDir, tty: bool) -> (Command, Vec<RawFd>) {
         let mut builder = Command::new(BWRAP);
+        let tmpfs_size = TMPFS_BYTES.to_string();
         builder.args([
             "--unshare-all",
             "--unshare-user",
@@ -113,14 +116,21 @@ impl Snapshot {
             "HOME",
             "/tmp/home",
             "--setenv",
+            "TMPDIR",
+            SCRATCH_PATH,
+            "--setenv",
             "LC_ALL",
             "C",
             "--dev",
             "/dev",
             "--size",
-            "33554432",
+            tmpfs_size.as_str(),
             "--tmpfs",
             "/tmp",
+            "--perms",
+            "0700",
+            "--dir",
+            SCRATCH_PATH,
             "--dir",
             "/tmp/home",
             "--dir",

@@ -75,7 +75,8 @@ export default function (pi: ExtensionAPI): void {
 				! (echo blocked > note.txt) 2>/dev/null &&
 				! (touch workspace-write-marker) 2>/dev/null &&
 				! (echo ping >/dev/tcp/127.0.0.1/${address.port}) 2>/dev/null &&
-				mkdir /tmp/writable && touch /tmp/writable/sentinel &&
+				test "$TMPDIR" = /tmp/harmony &&
+				mkdir "$TMPDIR/run" && printf disposable > "$TMPDIR/run/sentinel" &&
 				printf sandbox-ok
 			` });
 			beforeAccept = undefined;
@@ -83,7 +84,14 @@ export default function (pi: ExtensionAPI): void {
 			assert.ok(!existsSync(join(ctx.cwd, "workspace-write-marker")));
 			assert.match(reviews.join("\n"), /Isolation: read-only copies/);
 			assert.match(reviews.join("\n"), /Exposed file: "note.txt"/);
-			const independent = await exec({ command: "test ! -e /tmp/writable/sentinel && printf private", waitMs: 500 });
+			assert.match(reviews.join("\n"), /Scratch: \/tmp\/harmony/);
+			assert.match(reviews.join("\n"), /can fill up \(32 MiB total\)/);
+			const full = await exec({
+				command: 'test ! -e "$TMPDIR/run/sentinel" && ! (printf "%*s" 34603008 "" > "$TMPDIR/full") 2>/dev/null && printf quota',
+				waitMs: 750,
+			});
+			assert.equal(checked(Result, full.details).output, "quota");
+			const independent = await exec({ command: 'test ! -e "$TMPDIR/full" && printf private', waitMs: 500 });
 			assert.equal(checked(Result, independent.details).output, "private");
 			const pty = await exec({ command: 'read -r value; printf "isolated:%s" "$value"', tty: true });
 			const reply = await input({ sessionId: checked(Result, pty.details).session_id, chars: "hello\n", waitMs: 500 });
@@ -98,7 +106,7 @@ export default function (pi: ExtensionAPI): void {
 			for (const method of ["cancel", "model", "tree", "shutdown"]) {
 				const marker = `harmony-isolation-fixture-${process.pid}-${method}`;
 				const child = await exec({
-					command: `setsid --fork bash -c 'exec -a "${marker}" sleep 30'; sleep 30`,
+					command: `printf marker > "$TMPDIR/active"; setsid --fork bash -c 'exec -a "${marker}" sleep 30'; sleep 30`,
 					waitMs: 100,
 				});
 				await until(() => fixtureProcessExists(marker));
