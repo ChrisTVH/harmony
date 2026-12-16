@@ -1,4 +1,4 @@
-//! Private project preference commands. None are exposed to the primary model.
+// Private project preference commands. None are exposed to the primary model.
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -22,22 +22,44 @@ const Saved = Type.Object({ saved: Type.Literal(true) }, closed);
 const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
 const values = choices["test-scope"].map(value => `test-scope=${value}`);
 
-export function projectMemoryRoutes(binary: string, home: string, rules: string | undefined,
-	eligible: (ctx: ExtensionContext, bind?: boolean) => boolean,
-	epochFor: (ctx: ExtensionContext) => object | undefined,
-	failure: (ctx: ExtensionContext, error: unknown) => void): CommandRoute[] {
+export type ProjectMemoryState = import("typebox").Static<typeof Inspect>;
+export type ProjectOverride = NonNullable<ProjectMemoryState["override"]>;
+
+export function projectMemoryAccess(binary: string, home: string, rules: string | undefined) {
 	const root = process.env.HARMONY_READ_ROOT;
 	const binding = process.env.HARMONY_MEMORY_PROJECT_BINDING;
 	if (process.env.HARMONY_MEMORY_PROJECT_PROBE !== "1" || process.env.HARMONY_MCP_ONLY !== "0" ||
-		!root || !isAbsolute(root) || !rules || !binding || !/^[a-f0-9]{64}(?![\s\S])/u.test(binding)) return [];
-	const launchCurrent = () => process.env.HARMONY_READ_ROOT === root && process.env.HARMONY_MEMORY_PROJECT_BINDING === binding &&
+		!root || !isAbsolute(root) || !rules || !binding || !/^[a-f0-9]{64}(?![\s\S])/u.test(binding)) return;
+	const current = () => process.env.HARMONY_READ_ROOT === root && process.env.HARMONY_MEMORY_PROJECT_BINDING === binding &&
 		process.env.HARMONY_MEMORY_PROJECT_PROBE === "1" && process.env.HARMONY_MCP_ONLY === "0" &&
 		process.env.HARMONY_REQUIRE_READ_ROOT === "1";
+	const request = (ctx: ExtensionContext, input: object) => {
+		if (!current()) throw new Error("Project Memory scope changed.");
+		const launch: ProjectMemoryLaunch = { root, binding, rules, cwd: ctx.cwd };
+		return requestMemoryBroker(binary, home, input, ctx.signal, launch);
+	};
+	const inspect = async (ctx: ExtensionContext): Promise<ProjectMemoryState> => {
+		const state = await request(ctx, { action: "inspect" });
+		if (!current() || !Value.Check(Inspect, state) || (state.override && state.global_default !== null)) {
+			throw new Error("Invalid project Memory response.");
+		}
+		return state;
+	};
+	return { root, current, request, inspect };
+}
+
+export type ProjectMemoryAccess = NonNullable<ReturnType<typeof projectMemoryAccess>>;
+
+export function projectMemoryRoutes(access: ProjectMemoryAccess,
+	eligible: (ctx: ExtensionContext, bind?: boolean) => boolean,
+	epochFor: (ctx: ExtensionContext) => object | undefined,
+	failure: (ctx: ExtensionContext, error: unknown) => void): CommandRoute[] {
+	const { root, current: launchCurrent } = access;
 
 	const route = (action: "show" | "set" | "forget"): CommandRoute => ({
 		group: "memory", action: `project-${action}`,
 		description: action === "show" ? "Inspect the local test-scope preference for this project." :
-			action === "set" ? "Review and save this project's test-scope preference, without sharing it with a model." :
+			action === "set" ? "Review and save this project's test-scope preference, without granting model access." :
 				"Review and remove this project's test-scope override.",
 		...(action === "set" && {
 			argument: { usage: "<test-scope=value>", required: true, valid: (value: string) => values.includes(value),
@@ -56,12 +78,10 @@ export function projectMemoryRoutes(binary: string, home: string, rules: string 
 			const current = () => launchCurrent() && ctx.sessionManager === owner && ctx.cwd === cwd &&
 				owner.getSessionId() === session && owner.getLeafId() === leaf && epochFor(ctx) === epoch &&
 				ctx.isIdle() && eligible(ctx);
-			const launch: ProjectMemoryLaunch = { root, binding, rules, cwd };
-			const request = (input: object) => requestMemoryBroker(binary, home, input, ctx.signal, launch);
+			const request = (input: object) => access.request(ctx, input);
 			try {
-				const state = await request({ action: "inspect" });
+				const state = await access.inspect(ctx);
 				if (!current()) return;
-				if (!Value.Check(Inspect, state) || (state.override && state.global_default !== null)) throw new Error("Invalid project Memory response.");
 				const label = `Project: ${quotedField(root)}`;
 				if (action === "show") {
 					const summary = state.override ? `[stated] test-scope = ${state.override.value} · ${state.override.updated_utc} UTC` :
@@ -87,7 +107,7 @@ export function projectMemoryRoutes(binary: string, home: string, rules: string 
 					return;
 				}
 				if (await reviewChoice(ctx, "Save this project's preference?",
-					`${label}\n[stated] test-scope = ${value}\nPrevious override: ${state.override?.value ?? "(none)"}\nLocal only. No model receives this preference.`,
+					`${label}\n[stated] test-scope = ${value}\nPrevious override: ${state.override?.value ?? "(none)"}\nSaving does not grant model access. Changing the revision invalidates existing project sharing.`,
 					"Save project preference", ctx.signal) !== "once" || !current()) return;
 				if (!Value.Check(Saved, await request({ action, value, expected: state.override?.revision ?? null }))) {
 					throw new Error("Invalid project Memory receipt.");

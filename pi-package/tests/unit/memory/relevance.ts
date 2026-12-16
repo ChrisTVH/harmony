@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { relevantMemoryTopics, skipMemoryForPrompt } from "../../../src/memory/relevance.ts";
+import { relevantMemoryTopics, relevantProjectTestScope, skipMemoryForPrompt } from "../../../src/memory/relevance.ts";
 
 test("Memory matches bounded current prompts by whole words in English and Spanish", () => {
 	assert.deepEqual([...relevantMemoryTopics("Explíca esta función y sus pruebas.")], ["coding", "workflow"]);
@@ -28,4 +28,14 @@ test("only a leading direct instruction opts out of Memory for a request", () =>
 	assert.equal(skipMemoryForPrompt("> Without Memory: quoted"), false);
 	assert.equal(skipMemoryForPrompt("Explain this example: \nWithout Memory"), false);
 	assert.equal(skipMemoryForPrompt("Without memory corruption, would the test still pass?"), false);
+});
+
+test("project test-scope matches testing instructions, not broad workflow or quoted text", () => {
+	for (const prompt of ["Ejecuta las pruebas dirigidas", "What test-scope applies?", "Review the test suite"]) {
+		assert.equal(relevantProjectTestScope(prompt), true, prompt);
+	}
+	for (const prompt of ["Review the workflow", "> Run tests", 'Count the words in "Run tests"',
+		"~~~md\nRun tests\n~~~", "Count: 'Run\ntests'", "Count: «Run\ntests»", "Write docs", "Sin Memory: ejecuta las pruebas", "unrelated " + "é".repeat(8192)]) {
+		assert.equal(relevantProjectTestScope(prompt), false, prompt);
+	}
 });

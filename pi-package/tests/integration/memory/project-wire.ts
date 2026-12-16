@@ -25,18 +25,32 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 		try {
 			calls++;
 			const payload = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
-			assert.match(payload, /memory\/workflow/);
-			assert.doesNotMatch(payload, /full-suite|project-set|project-show|Project preference saved/);
-			if (calls === 2) assert.match(payload, /test-scope = targeted-tests/);
+			const body = JSON.parse(payload) as { messages: { role: string; content: unknown }[] };
+			const prompt = JSON.stringify(body.messages.findLast(message => message.role === "user")?.content);
+			const asksGlobal = prompt.includes("What workflow preferences") || prompt.includes("Check the project tests");
+			const continued = body.messages.at(-1)?.role === "tool";
+			const projectTurn = prompt.includes("Check the project tests");
+			if (projectTurn) {
+				assert.match(payload, /Operator-stated preference for the current project: test-scope = full-suite/);
+				assert.doesNotMatch(payload, /test-scope = targeted-tests/);
+			} else {
+				assert.doesNotMatch(payload, /Operator-stated preference for the current project|full-suite/);
+			}
+			if (prompt.includes("What workflow preferences") && continued) assert.match(payload, /test-scope = targeted-tests/);
+			if (prompt.includes("Sin Memory:")) assert.doesNotMatch(payload, /Operator-stated Memory/);
+			if (prompt.includes("sharing disabled")) assert.match(payload, /Operator-stated Memory/);
+			assert.doesNotMatch(payload, /project-set|project-show|Project preference saved/);
+			assert.doesNotMatch(prompt, /Revoke project before dispatch/);
 			const frame = (delta: object, reason: string | null) => "data: " + JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
 				choices: [{ index: 0, delta, finish_reason: reason }],
 			}) + "\n\n";
-			const delta = calls === 1 ? { role: "assistant", tool_calls: [{ index: 0, id: "global-workflow",
+			const call = asksGlobal && !continued;
+			const delta = call ? { role: "assistant", tool_calls: [{ index: 0, id: "global-workflow-" + calls,
 				type: "function", function: { name: "harmony_memory", arguments: '{"topic":"workflow"}' } }] } :
 				{ role: "assistant", content: "Fixture done." };
 			res.writeHead(200, { "Content-Type": "text/event-stream" }).end(
-				frame(delta, null) + frame({}, calls === 1 ? "tool_calls" : "stop") + "data: [DONE]\n\n");
+				frame(delta, null) + frame({}, call ? "tool_calls" : "stop") + "data: [DONE]\n\n");
 		} catch (error) { failure = error; res.writeHead(500).end(); }
 	});
 	try {
@@ -50,26 +64,26 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 		assert.ok(address && typeof address === "object");
 		const origin = `http://127.0.0.1:${address.port}/v1`;
 
-		async function run(cwd: string, commands: readonly string[], cancelFirst = false, sendPrompt = false): Promise<string[]> {
+		async function run(cwd: string, commands: readonly string[], cancelFirst = false, revokeAtDispatch = false): Promise<string[]> {
 			const notices: string[] = [];
 			const child = spawn(launcher, ["--mode", "rpc", "--session-dir", sessions, "--no-extensions",
 				"--no-skills", "--no-context-files", "-e", fixture, "--provider", "memory-fixture", "--model", "fixture"], {
 				cwd, env: { HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1",
 					HARMONY_BIN: harmonyBin, HARMONY_FIXTURE_ORIGIN: origin,
-					HARMONY_READ_ROOT: cwd, HARMONY_MEMORY_PROJECT_PROBE: "1" },
+					HARMONY_READ_ROOT: cwd, HARMONY_MEMORY_PROJECT_PROBE: "1",
+					...(revokeAtDispatch ? { HARMONY_FIXTURE_REVOKE_PROJECT: "1" } : {}) },
 				stdio: ["pipe", "pipe", "inherit"],
 			});
 			const close = once(child, "close");
 			const timer = setTimeout(() => child.kill("SIGKILL"), 18_000);
 			const lines = createInterface({ input: child.stdout });
 			const send = (data: object) => child.stdin.write(JSON.stringify(data) + "\n");
-			let position = 0, finished = false, askedModel = false;
+			let position = 0, finished = false, waitingForModel = false;
 			const next = () => {
-				if (position < commands.length) send({ id: "command", type: "prompt", message: commands[position++] });
-				else if (sendPrompt) {
-					askedModel = true;
-					send({ id: "ordinary", type: "prompt", message: "What workflow preferences apply?" });
-				} else finished = true;
+				const command = commands[position++];
+				if (!command) { finished = true; return; }
+				waitingForModel = !command.startsWith("/");
+				send({ id: waitingForModel ? "ordinary" : "command", type: "prompt", message: command });
 			};
 			try {
 				send({ id: "ready", type: "get_state" });
@@ -77,7 +91,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 					const event = parseRpcEvent(line);
 					if (event?.type === "extension_ui_request" && event.method === "select") {
 						const latest = event.options?.at(-1);
-						assert.ok(latest && ["Next page", "Save project preference", "Forget project preference", "Enable for this session"].includes(latest));
+						assert.ok(latest && ["Next page", "Save project preference", "Forget project preference", "Enable for this session", "Share project preference"].includes(latest));
 						const decline = cancelFirst && latest === "Save project preference";
 						if (decline) cancelFirst = false;
 						send({ type: "extension_ui_response", id: event.id, value: decline ? "Cancel" : latest });
@@ -85,10 +99,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 					if (event?.type === "extension_ui_request" && event.method === "notify") notices.push(line);
 					if (event?.type === "response" && (event.id === "ready" || event.id === "command")) {
 						assert.ok(event.success, event.error);
-						assert.equal(askedModel, false);
+						assert.equal(waitingForModel, false);
 						next();
 					}
-					if (event?.type === "agent_settled" && askedModel) finished = true;
+					if (event?.type === "agent_settled" && waitingForModel) next();
 					if (finished) break;
 				}
 				assert.ok(finished, "all local commands completed");
@@ -104,10 +118,19 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 			}
 		}
 		const first = await run(a, ["/harmony memory project-show", "/harmony memory project-set test-scope=full-suite",
-			"/harmony memory project-show", "/harmony memory enable"], false, true);
+			"/harmony memory project-show", "/harmony memory enable", "What workflow preferences apply?",
+			"/harmony memory project-enable", "Check the project tests.", "What is 2 plus 2?",
+			"Count the phrase: “Run tests.”", "Count these lines: 'Run\ntests'.", "Sin Memory: ejecuta las pruebas.",
+			"/harmony memory project-disable", "Check tests with sharing disabled.", "/harmony memory project-enable",
+			"/harmony memory project-set test-scope=targeted-tests", "Check tests after a revision.",
+			"/harmony memory project-set test-scope=full-suite", "Check tests without a renewed grant."]);
 		assert.match(first.join("\n"), /No project override. Global default: targeted-tests/);
 		assert.match(first.join("\n"), /test-scope = full-suite/);
-		assert.equal(calls, 2, "only the ordinary user prompt and its Memory tool continuation contact the provider");
+		assert.equal(calls, 11, "only ordinary prompts and their tool continuations contact the provider");
+		const beforeRevocation = calls;
+		await run(a, ["/harmony memory project-enable", "Run tests. Revoke project before dispatch.",
+			"Run tests after restoring the project identity."], false, true);
+		assert.equal(calls, beforeRevocation + 1, "only the later prompt is sent, without restoring the old consent");
 		const second = await run(b, ["/harmony memory project-set test-scope=full-suite", "/harmony memory project-show"], true);
 		assert.match(second.join("\n"), /No project override. Global default: targeted-tests/);
 		assert.doesNotMatch(second.join("\n"), /preference saved|test-scope = full-suite/);

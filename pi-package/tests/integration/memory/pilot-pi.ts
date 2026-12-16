@@ -5,6 +5,22 @@ import { registerPreferences } from "../../../src/preferences/operator.ts";
 import { registerMemory } from "../../../extensions/tools/memory.ts";
 
 export default function (pi: ExtensionAPI): void {
+	if (process.env.HARMONY_FIXTURE_REVOKE_PROJECT === "1") {
+		const original = process.env.HARMONY_MEMORY_PROJECT_BINDING;
+		let revoked = false;
+		pi.on("before_provider_request", event => {
+			const payload = JSON.stringify(event.payload);
+			if (!revoked && payload.includes("Revoke project before dispatch") &&
+				payload.includes("Operator-stated preference for the current project")) {
+				process.env.HARMONY_MEMORY_PROJECT_BINDING = "0".repeat(64);
+				revoked = true;
+			}
+		});
+		pi.on("agent_settled", () => {
+			if (!revoked || original === undefined) return;
+			process.env.HARMONY_MEMORY_PROJECT_BINDING = original;
+		});
+	}
 	registerHarmonyCommands(pi, [...registerPreferences(pi), ...registerMemory(pi)]);
 	pi.registerTool({
 		name: "fixture_memory_source", label: "Source fixture", description: "Returns inert text for the Memory provenance test.",

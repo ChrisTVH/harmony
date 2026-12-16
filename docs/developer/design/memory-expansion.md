@@ -1,8 +1,9 @@
 # Memory expansion: keep the admission boundary closed
 
 Status: privacy regression baseline, opt-in launcher identity probe,
-and operator-only project pilot for `test-scope`. No model delivery,
-free text, new capture source or migration is enabled.
+operator-only writes for `test-scope`, and independent opt-in disclosure
+for its exact revision in relevant root-primary turns. No free text, new
+capture source or migration is enabled.
 
 The current pilot admits only canonical preferences that the operator
 stated and reviewed. Keep that property for the first expansion. Do not
@@ -74,8 +75,13 @@ only inspect, set and forget for the first typed field. Its distinct
 `project-memory.sqlite3` namespace and seals bind rows to the verified
 project without migrating global Memory or Knowledge. The read-only
 global fallback applies only when the verified project has no override.
-There is no workspace tool, index or delivery route for the pilot.
-A prior successful probe never authorizes a later read or write.
+There is no workspace tool or index for the project database. Scoped
+disclosure is a Pi-only system section, not a tool result or journal entry.
+Pi checks the exact revision before projection and before provider
+dispatch; a cached response or prior successful probe never authorizes
+another request. Global tool results omit the displaced field from the
+workflow body in scoped turns, and workflow search snippets in those
+turns are withheld rather than mixing project and global values.
 
 ## Free-form text is a separate decision
 
@@ -110,8 +116,8 @@ Check actual state and outgoing requests, not only a success message.
 | Failure | Disable Memory, substitute the project binding, and damage a scoped row with a synthetic marker. Fail closed without opening another scope or journaling the marker. |
 
 The current pilot regression covers the admission and history distinction.
-The launcher, storage and Pi fixtures verify the operator-only pilot:
-identity separation, local review, rollback on revocation, and a model
-that continues to see only global Memory. Scoped model consent,
-relevance, delivery and indexing remain future acceptance criteria. See [local Memory](../../user/guides/memory.md)
+The launcher, storage and Pi fixtures verify identity separation, local
+review, rollback on revocation, separate scoped consent, relevance and
+revocation before provider dispatch. There is still no project index or
+capture from the model. New scopes require their own acceptance tests. See [local Memory](../../user/guides/memory.md)
 and [Memory statement integrity](architecture.md#memory-statement-integrity).

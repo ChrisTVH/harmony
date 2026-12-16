@@ -41,6 +41,20 @@ function instructionText(prompt: string): string {
 
 export function relevantMemoryTopics(prompt: string): ReadonlySet<Topic> {
 	if (Buffer.byteLength(prompt) > MAX_TOPIC_PROMPT_BYTES) return new Set();
-	const clean = instructionText(prompt).normalize("NFD").toLowerCase().replace(/\p{M}/gu, "");
+	const clean = cleanInstructions(prompt);
 	return new Set(topics.filter(([, pattern]) => pattern.test(clean)).map(([topic]) => topic));
+}
+
+
+function cleanInstructions(prompt: string): string {
+	return instructionText(prompt).normalize("NFD").toLowerCase().replace(/\p{M}/gu, "");
+}
+
+export function relevantProjectTestScope(prompt: string): boolean {
+	if (Buffer.byteLength(prompt) > MAX_TOPIC_PROMPT_BYTES || skipMemoryForPrompt(prompt)) return false;
+	// Paired examples can span physical lines; a single apostrophe in
+	// ordinary prose and contractions is not a quotation delimiter.
+	const evidence = cleanInstructions(prompt).replace(
+		/(?<![\p{L}\p{N}])'[^']*'(?![\p{L}\p{N}])|‘[^’]*’|“[^”]*”|"[^"]*"|«[^»]*»|`+[^`]*`+/gu, " ");
+	return /\b(?:tests?|testing|test-scope|pruebas?)\b/u.test(evidence);
 }

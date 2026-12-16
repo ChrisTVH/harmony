@@ -201,8 +201,26 @@ unverified project stops the operation. Without a project override,
 `project-show` shows the global preference, if one is set. Forgetting
 the override does not change that global value.
 
-This pilot is operator-only. It does not change what the model receives,
-even if you enable Memory. The private `project-memory.sqlite3` file
+Saving only changes the local value. To share the exact saved revision
+with the current primary, use `/harmony memory project-enable` and review
+the project, model and value. Global Memory consent does not grant this.
+The value is sent only on turns whose own instructions discuss tests,
+not when the word merely appears in a Markdown quote or code block. It
+takes precedence over the global `test-scope` for that turn. Other
+workflow preferences can still be opened directly; workflow search
+snippets are withheld in scoped turns so they cannot expose the displaced
+value.
+
+Use `/harmony memory project-disable` to stop sharing without touching
+global consent. `/harmony memory disable` stops both, and `Sin Memory:`
+skips both for one turn. Changing a saved value, project, branch or model,
+or reopening the session, requires a fresh approval. A detected loss of
+project verification also revokes consent, even if verification later
+recovers. Pi does not persist
+the injected context or replay it to warm a provider cache; a model can
+still repeat something it already saw in an ordinary reply.
+
+The private `project-memory.sqlite3` file
 lives next to `state.sqlite3` in `~/.pi/harmony/storage/`, outside the
 repo, and is not part of project Knowledge. Normal launches leave these
 commands disabled.
