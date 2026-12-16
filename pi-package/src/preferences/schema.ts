@@ -10,7 +10,7 @@ const Diagnostic = Type.Object({
 		Type.Literal("toml"), Type.Literal("version"), Type.Literal("range"), Type.Literal("projects"), Type.Literal("backend")]),
 	field: Type.Optional(Type.Union([Type.Literal("version"), Type.Literal("projects"),
 		Type.Literal("tools.read.default_lines"), Type.Literal("tools.terminal.foreground_wait_ms"),
-		Type.Literal("session_retention.archive_after_days"), Type.Literal("session_retention.startup_check_hours"),
+		Type.Literal("session_retention.delete_after_days"), Type.Literal("session_retention.archive_after_days"), Type.Literal("session_retention.startup_check_hours"),
 		Type.Literal("knowledge_retention.task_archive_after_days"), Type.Literal("knowledge_retention.draft_archive_after_days"),
 		Type.Literal("knowledge_retention.purge_after_days")])),
 	line: Type.Optional(Type.Integer({ minimum: 1, maximum: 16_385 })),
@@ -45,6 +45,10 @@ const Harness = Type.Object({
 
 const Features = Type.Object({ memory: Type.Boolean(), knowledge: Type.Boolean() }, closed);
 const SessionRetention = Type.Object({
+	auto_cleanup: Type.Boolean(),
+	confirm_auto_cleanup: Type.Boolean(),
+	notify_auto_deletion: Type.Boolean(),
+	delete_after_days: Type.Integer({ minimum: 1, maximum: 3650 }),
 	archive_after_days: Type.Integer({ minimum: 1, maximum: 3650 }),
 	startup_check_hours: Type.Integer({ minimum: 0, maximum: 720 }),
 }, closed);
@@ -78,7 +82,7 @@ export type FeaturePreferences = Static<typeof Features>;
 export const disabledFeatures: FeaturePreferences = { memory: false, knowledge: false };
 const defaultFeatures: FeaturePreferences = { memory: true, knowledge: true };
 export type SessionRetentionPreferences = Static<typeof SessionRetention>;
-const defaultRetention: SessionRetentionPreferences = { archive_after_days: 30, startup_check_hours: 24 };
+const defaultRetention: SessionRetentionPreferences = { auto_cleanup: true, confirm_auto_cleanup: true, notify_auto_deletion: true, delete_after_days: 30, archive_after_days: 30, startup_check_hours: 24 };
 export type PreferenceSnapshot = Static<typeof Preferences> & { features: FeaturePreferences };
 
 export const defaultApprovals: ApprovalPreferences = {

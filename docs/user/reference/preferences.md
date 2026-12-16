@@ -194,23 +194,49 @@ review, even if the candidate list is unchanged.
 
 ```toml
 [session_retention]
+auto_cleanup = true
+confirm_auto_cleanup = true
+notify_auto_deletion = true
 archive_after_days = 30
+delete_after_days = 30
 startup_check_hours = 24
 ```
 
-`archive_after_days` sets the inactivity threshold (1–3650 days, measured
-from the last file write). `startup_check_hours` sets the minimum interval
-between startup previews (0–720 hours); `0` disables startup previews, not
-the manual `/harmony sessions retention-preview` command. A manual preview
-does not reset the interval. Both settings default when omitted from an
-existing file.
+Harmony checks at Pi startup, at most once per configured interval
+(0–720 hours; `0` is manual-only). Automatic cleanup is on by default,
+but Pi shows the separate archive and permanent deletion counts and asks
+before applying. `confirm_auto_cleanup = false` allows unattended cleanup.
+Pi notifies after a successful automatic permanent deletion unless
+`notify_auto_deletion = false`. Nothing runs while Pi is closed.
 
-For now, Pi only previews retention in Harmony's default private session
-directory. It skips the current session, secondary sessions and links,
-and reports only an aggregate candidate count. A candidate is not proof
-that another Pi process has closed the session. Nothing is archived or
-deleted; mutation requires verified coordination across Pi processes.
-Invalid preferences disable retention previews.
+- `archive_after_days` counts days since the last write to a live session.
+  `delete_after_days` starts **when Harmony archives it**, not when it was
+  last used. Both accept 1–3650 days. A new archive is never purged in the
+  same pass. Invalid preferences disable retention.
+- `/harmony sessions cleanup` runs the same policy immediately and always
+  asks before applying, even with automatic confirmation disabled. A change
+  to the retention preferences during review cancels that pass.
+  `/harmony sessions retention-preview` is a read-only count of inactive
+  transcripts; it does not guarantee that they are eligible to archive.
+- A session becomes a regular gzip file under
+  `~/.pi/harmony/sessions/archived/`, named
+  `<archive-epoch-ms>_<original-name>.jsonl.gz`. The original JSONL bytes are
+  streamed to a temporary compressed file, then decompressed and compared
+  by SHA-256 and byte count. Harmony publishes the verified copy without
+  overwriting an archive, syncs it to disk, and only then removes the
+  unchanged original. Compression is not encryption. Use `gzip -dc` to
+  recover the original JSONL before purge. Pi does not list gzip archives
+  as live sessions. If a failure leaves both files, Harmony keeps both.
+- Cleanup requires the updated Harmony launcher and Linux `flock`. Close
+  Pi instances started before upgrading. Direct Pi invocations that bypass
+  the launcher are not covered by the lock. Native and custom session
+  directories are covered when started through the updated launcher.
+  Harmony defers cleanup while another coordinated Pi writer is open. It
+  does not move the current session, forks and their parents found in the
+  managed directory, transcripts with reusable secondary session checkpoints,
+  or data in secondary
+  directories. It only touches the default private directory and its
+  `archived` child. Each pass is bounded to 16 archives and 16 deletions.
 
 ## Mandatory protections
 

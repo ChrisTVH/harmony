@@ -3,10 +3,50 @@
 bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
 mcp_only=0
+unset HARMONY_RETENTION_LEASE
+# Native and custom session directories can still open a Harmony transcript.
+# Coordinate all persistent starts when a private default session root exists.
+session_writer_lease() {
+    [ -x /usr/bin/flock ] || return 0
+    root="$HOME/.pi/harmony/sessions"
+    owner=$(command id -u) || return 1
+    for dir in "$HOME/.pi" "$HOME/.pi/harmony" "$root"; do
+        [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+        metadata=$(command stat -c '%u:%a' -- "$dir") || return 1
+        case "$metadata" in
+            "$owner":*[0145][0145]) ;;
+            *) return 0 ;;
+        esac
+    done
+    [ "$metadata" = "$owner:700" ] || return 0
+
+    retention_dir="$root/.retention-writers"
+    command mkdir -m 700 -- "$retention_dir" 2>/dev/null || :
+    if [ "$(command stat -c '%u:%a' -- "$retention_dir")" != "$owner:700" ] || [ -L "$retention_dir" ]; then
+        printf '%s\n' 'pi: unsafe Harmony session writer directory' >&2
+        return 1
+    fi
+    (
+        umask 077
+        set -C
+        : > "$retention_dir/gate"
+    ) 2>/dev/null || [ -f "$retention_dir/gate" ] || return 1
+    if [ "$(command stat -c '%u:%a:%h' -- "$retention_dir/gate")" != "$owner:600:1" ] ||
+        [ -L "$retention_dir/gate" ]; then return 1; fi
+    exec 8< "$retention_dir/gate"
+    /usr/bin/flock -x 8 || return 1
+    lease=$(command mktemp "$retention_dir/writer.XXXXXXXXXX") || return 1
+    exec 9< "$lease"
+    /usr/bin/flock -n -x 9 || return 1
+    HARMONY_RETENTION_LEASE=${lease##*/}
+    export HARMONY_RETENTION_LEASE
+    exec 8<&-
+}
+
 case ${1-} in
     --with-mcp) shift ;; # Compatibility: MCP is enabled by default.
     --mcp-only) mcp_only=1; shift ;;
-    --native) shift; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
+    --native) shift; session_writer_lease || exit 1; exec "$bun" run --bun "$entry" --tools read,bash,edit,write "$@" ;;
     install|remove|update|list|config|mcp) exec "$bun" run --bun "$entry" "$@" ;;
 esac
 
@@ -15,6 +55,7 @@ excluded=read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search
 pending=$#
 options=yes
 ephemeral=no
+explicit_source=no
 explicit_dir=
 while [ "$pending" -gt 0 ]; do
     arg=$1
@@ -55,7 +96,10 @@ while [ "$pending" -gt 0 ]; do
             fi
             set -- "$@" "$arg"
             if [ "$pending" -gt 0 ]; then
-                [ "$arg" != --session-dir ] || explicit_dir=$1
+                case "$arg" in
+                    --session-dir) explicit_dir=$1 ;;
+                    --session|--fork) explicit_source=yes ;;
+                esac
                 value=$1
                 shift
                 pending=$((pending - 1))
@@ -142,6 +186,10 @@ if [ "$ephemeral" = no ] && [ -z "$explicit_dir" ] && [ -z "${PI_CODING_AGENT_SE
     fi
     PI_CODING_AGENT_SESSION_DIR=$session_dir
     export PI_CODING_AGENT_SESSION_DIR
+fi
+
+if [ "$ephemeral" = no ] || [ "$explicit_source" = yes ]; then
+    session_writer_lease || exit 1
 fi
 
 if [ "$mcp_only" -eq 1 ]; then

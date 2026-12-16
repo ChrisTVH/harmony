@@ -140,10 +140,10 @@ function diagnosis(snapshot: PreferenceSnapshot): string {
 		(info?.field ? " (" + info.field + ")" : "") + ": " + help[info?.code ?? "backend"];
 }
 
-/** No startup maintenance for an unverified or older backend. */
-export function sessionRetentionPreferences(ctx: PreferenceContext) {
-	const snapshot = loadedState(ctx)?.snapshot;
-	return snapshot?.source === "invalid" ? undefined : snapshot?.session_retention;
+/** Session cleanup has permanent effects; never rely on a cached preference snapshot. */
+export async function readSessionRetentionPreferences(cwd: string) {
+	const snapshot = await loadPreferences(cwd);
+	return snapshot.source === "invalid" ? undefined : snapshot.session_retention;
 }
 
 const modeChoices = ["strict", "permissive", "inherit"] as const;

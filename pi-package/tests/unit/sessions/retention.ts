@@ -7,7 +7,7 @@ import { previewRetention, startupPreviewDue } from "../../../src/sessions/reten
 
 const hour = 3_600_000, day = 24 * hour;
 const now = Date.UTC(2026, 11, 16);
-const policy = { archive_after_days: 2, startup_check_hours: 3 };
+const policy = { ...defaultSnapshot.session_retention!, archive_after_days: 2, startup_check_hours: 3 };
 
 test("accepts configured retention and returns field-specific range diagnostics", () => {
 	expect(parsePreferences({ ...defaultSnapshot, source: "file", session_retention: policy }).session_retention).toEqual(policy);
