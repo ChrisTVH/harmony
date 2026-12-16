@@ -84,6 +84,7 @@ impl Default for SessionRetention {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct KnowledgeRetention {
+    pub max_archived_records: u16,
     pub task_archive_after_days: u16,
     pub draft_archive_after_days: u16,
     pub purge_after_days: u16,
@@ -92,6 +93,7 @@ pub struct KnowledgeRetention {
 impl Default for KnowledgeRetention {
     fn default() -> Self {
         Self {
+            max_archived_records: 2_000,
             task_archive_after_days: 7,
             draft_archive_after_days: 30,
             purge_after_days: 30,
@@ -330,6 +332,12 @@ pub(super) fn parse(text: &str) -> Result<Preferences, PreferenceDiagnostic> {
         ));
     }
     let retention = parsed.knowledge_retention;
+    if !(1..=10_000).contains(&retention.max_archived_records) {
+        return Err(PreferenceDiagnostic::field(
+            "range",
+            "knowledge_retention.max_archived_records",
+        ));
+    }
     for (field, days) in [
         (
             "knowledge_retention.task_archive_after_days",

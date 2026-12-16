@@ -224,6 +224,17 @@ impl ProjectKnowledge {
             .transpose()
     }
 
+    /// Count archive slots, including undated archives, but never plan baseline rows.
+    pub fn archived_record_count(&self) -> Result<usize> {
+        let mut statement = self.0.statement(
+            c"SELECT count(*) FROM records WHERE archived=1
+              AND (key GLOB 'note-*' OR key GLOB 'task-*' OR key GLOB 'plan-*')",
+            &[],
+        )?;
+        let count = statement.step()?.ok_or(Error::InvalidDatabase)?.number(0);
+        usize::try_from(count).map_err(|_| Error::InvalidDatabase)
+    }
+
     pub fn get_archived(&self, key: &Key) -> Result<Option<Record>> {
         self.records().get_with(
             key,

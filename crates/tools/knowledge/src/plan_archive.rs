@@ -1,6 +1,6 @@
 //! Reviewed, atomic archival of a closed, rejected, or superseded plan and its active linked tasks.
 use crate::{
-    cleanup::{Project, allowed, project_at},
+    cleanup::{Project, archive_full, checked_archive_limit, fits_archive, project_at, retention},
     dispatch::storage_error,
     model::{Id, Kind, invalid},
 };
@@ -66,6 +66,7 @@ pub struct Details {
     pending_revision: bool,
     replacement: Option<Replacement>,
     tasks: Vec<Task>,
+    max_archived_records: u16,
 }
 
 impl Details {
@@ -143,6 +144,7 @@ fn evaluate(
     revision: &Revision,
     transition: Transition,
     replacement: Option<ReplacementRequest<'_>>,
+    max_archived_records: u16,
 ) -> Result<Details, Error> {
     let (title, native) = read_plan(db, plan, revision)?;
     let approved = native.approved_revision;
@@ -209,6 +211,7 @@ fn evaluate(
         pending_revision: native.pending_review,
         replacement,
         tasks,
+        max_archived_records,
     })
 }
 
@@ -244,7 +247,7 @@ pub fn preview(
     };
     plan.key()?;
     let revision = Revision::parse(expected).map_err(|_| invalid())?;
-    allowed(home, &verify)?;
+    let limit = retention(home, &verify)?.max_archived_records;
     authorize(&[format!("plan:{slug}")])?;
     let project = project_at(root).map_err(storage_error)?;
     let db = ProjectKnowledge::open_existing(root, true)
@@ -254,14 +257,17 @@ pub fn preview(
     let details = db
         .records()
         .snapshot(|| {
-            evaluate(&db, &plan, &revision, transition, replacement).map_err(|error| {
+            evaluate(&db, &plan, &revision, transition, replacement, limit).map_err(|error| {
                 refused = Some(error);
                 StorageError::Conflict
             })
         })
         .map_err(|error| refused.unwrap_or_else(|| storage_error(error)))?;
     authorize(&details.resources())?;
-    allowed(home, &verify)?;
+    checked_archive_limit(home, &verify, limit)?;
+    if !fits_archive(&db, limit, details.tasks.len() + 1).map_err(storage_error)? {
+        return Err(archive_full());
+    }
     if project_at(root).map_err(storage_error)? != project {
         return Err(storage_error(StorageError::Conflict));
     }
@@ -304,7 +310,7 @@ pub fn apply_reviewed(
     let revision = Revision::parse(&details.revision).map_err(storage_error)?;
     let resources = details.resources();
     let check = || {
-        allowed(home, &verify)?;
+        checked_archive_limit(home, &verify, details.max_archived_records)?;
         if project_at(root).map_err(storage_error)? != reviewed.project {
             return Err(storage_error(StorageError::Conflict));
         }
@@ -315,6 +321,7 @@ pub fn apply_reviewed(
         .map_err(storage_error)?
         .ok_or_else(|| storage_error(StorageError::Conflict))?;
     let mut refused = None;
+    let mut quota_refused = false;
     let archived_revision = db
         .records()
         .atomic(|| {
@@ -329,10 +336,21 @@ pub fn apply_reviewed(
                 id: &next.id,
                 expected: &next.revision,
             });
-            let live = evaluate(&db, &plan, &revision, details.transition, replacement)
-                .map_err(|_| StorageError::Conflict)?;
+            let live = evaluate(
+                &db,
+                &plan,
+                &revision,
+                details.transition,
+                replacement,
+                details.max_archived_records,
+            )
+            .map_err(|_| StorageError::Conflict)?;
             if &live != details {
                 return Err(StorageError::Conflict);
+            }
+            if !fits_archive(&db, details.max_archived_records, live.tasks.len() + 1)? {
+                quota_refused = true;
+                return Err(StorageError::Limit);
             }
             let now = OffsetDateTime::now_utc().unix_timestamp();
             for task in &live.tasks {
@@ -348,7 +366,13 @@ pub fn apply_reviewed(
             check()?;
             Ok(new_revision)
         })
-        .map_err(|error| refused.unwrap_or_else(|| storage_error(error)))?;
+        .map_err(|error| {
+            if quota_refused {
+                archive_full()
+            } else {
+                refused.unwrap_or_else(|| storage_error(error))
+            }
+        })?;
     if check().is_err() {
         return Err(Error::new(
             "knowledge_outcome_unknown",
@@ -409,6 +433,22 @@ mod tests {
             matches!(preview(&root, &root, &worker, Request { transition: Transition::Close, slug: "release", expected: revision.as_str(), replacement: None }, || Ok(()), permit),
             Err(error) if error.code == "knowledge_denied")
         );
+        let config = root.join(".pi/harmony");
+        fs::create_dir_all(&config).unwrap();
+        let prefs = config.join("preferences.toml");
+        let set_limit = |max| {
+            fs::write(
+                &prefs,
+                format!("version = 1\n[knowledge_retention]\nmax_archived_records = {max}\n"),
+            )
+            .unwrap()
+        };
+        set_limit(2);
+        assert!(matches!(preview(&root, &root, &actor,
+            Request { transition: Transition::Close, slug: "release", expected: revision.as_str(), replacement: None },
+            || Ok(()), permit), Err(error) if error.code == "knowledge_archive_full"));
+        assert_eq!(db.archived_record_count().unwrap(), 0);
+        set_limit(3);
         let reviewed = ok(preview(
             &root,
             &root,
@@ -440,6 +480,26 @@ mod tests {
             assert!(db.get_active(key).unwrap().is_some());
             assert!(db.get_archived(key).unwrap().is_none());
         }
+        let note = key("note-reservation");
+        let note_revision = records
+            .put(&note, r#"{"content":{"title":"Old","body":"Note"}}"#, None)
+            .unwrap();
+        let archived_note = db.archive_at(&note, &note_revision, 1).unwrap();
+        assert_eq!(
+            apply_reviewed(&root, &root, &actor, &reviewed, || Ok(()), permit)
+                .err()
+                .unwrap()
+                .code,
+            "knowledge_archive_full"
+        );
+        assert_eq!(db.archived_record_count().unwrap(), 1);
+        assert!(
+            [&plan, &a, &b]
+                .iter()
+                .all(|key| db.get_active(key).unwrap().is_some())
+        );
+        db.restore(&note, &archived_note, &key("note-"), 200)
+            .unwrap();
         let receipt = ok(apply_reviewed(
             &root,
             &root,

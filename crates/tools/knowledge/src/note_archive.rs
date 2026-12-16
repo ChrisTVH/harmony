@@ -1,6 +1,6 @@
 //! Reversible archival of one operator-selected active note.
 use crate::{
-    cleanup::{Project, allowed, project_at},
+    cleanup::{Project, archive_full, checked_archive_limit, fits_archive, project_at, retention},
     dispatch::storage_error,
     model::{Id, Kind, invalid},
     restore::{id, unchanged},
@@ -15,6 +15,7 @@ pub struct Details {
     resource: String,
     revision: String,
     title: String,
+    max_archived_records: u16,
 }
 
 pub struct Preview {
@@ -43,7 +44,7 @@ pub fn preview(
     verify: impl Fn() -> Result<(), Error>,
 ) -> Result<Preview, Error> {
     let note = note(resource)?;
-    allowed(home, &verify)?;
+    let limit = retention(home, &verify)?.max_archived_records;
     let project = project_at(root).map_err(storage_error)?;
     let missing = || Error::new("knowledge_missing", "No matching active Knowledge note.");
     let db = ProjectKnowledge::open_existing(root, true)
@@ -56,7 +57,10 @@ pub fn preview(
     if header.value.trim().is_empty() || header.value.encode_utf16().count() > 160 {
         return Err(storage_error(StorageError::InvalidDatabase));
     }
-    allowed(home, &verify)?;
+    checked_archive_limit(home, &verify, limit)?;
+    if !fits_archive(&db, limit, 1).map_err(storage_error)? {
+        return Err(archive_full());
+    }
     unchanged(root, &project).map_err(storage_error)?;
     Ok(Preview {
         project,
@@ -64,6 +68,7 @@ pub fn preview(
             resource: resource.into(),
             revision: header.revision.as_str().into(),
             title: header.value,
+            max_archived_records: limit,
         },
     })
 }
@@ -75,7 +80,7 @@ pub fn apply_reviewed(
     verify: impl Fn() -> Result<(), Error>,
 ) -> Result<String, Error> {
     let check = || {
-        allowed(home, &verify)?;
+        checked_archive_limit(home, &verify, reviewed.details.max_archived_records)?;
         unchanged(root, &reviewed.project).map_err(storage_error)
     };
     check()?;
@@ -85,6 +90,7 @@ pub fn apply_reviewed(
         .map_err(storage_error)?
         .ok_or_else(|| storage_error(StorageError::Conflict))?;
     let mut refusal = None;
+    let mut quota_refused = false;
     let revision = db
         .records()
         .atomic(|| {
@@ -95,11 +101,21 @@ pub fn apply_reviewed(
                 })
             };
             check()?;
+            if !fits_archive(&db, reviewed.details.max_archived_records, 1)? {
+                quota_refused = true;
+                return Err(StorageError::Limit);
+            }
             let revision = db.archive(&key, &expected)?;
             check()?;
             Ok(revision)
         })
-        .map_err(|error| refusal.unwrap_or_else(|| storage_error(error)))?;
+        .map_err(|error| {
+            if quota_refused {
+                archive_full()
+            } else {
+                refusal.unwrap_or_else(|| storage_error(error))
+            }
+        })?;
     if check().is_err() {
         return Err(Error::new(
             "knowledge_outcome_unknown",

@@ -19,6 +19,7 @@ pub(super) const DAY: i64 = 86_400;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ArchiveTiming {
+    pub max_archived_records: u16,
     pub task_archive_after_days: u16,
     pub draft_archive_after_days: u16,
 }
@@ -26,6 +27,7 @@ pub struct ArchiveTiming {
 impl From<KnowledgeRetention> for ArchiveTiming {
     fn from(value: KnowledgeRetention) -> Self {
         Self {
+            max_archived_records: value.max_archived_records,
             task_archive_after_days: value.task_archive_after_days,
             draft_archive_after_days: value.draft_archive_after_days,
         }
@@ -81,11 +83,21 @@ pub struct Preview {
     project: Project,
     changes: ArchiveChanges,
     timing: ArchiveTiming,
+    fits: bool,
 }
 
 impl Preview {
     pub fn timing(&self) -> &ArchiveTiming {
         &self.timing
+    }
+
+    /// Call only after the candidate resources have been authorized.
+    pub fn ensure_capacity(&self) -> Result<(), Error> {
+        if self.fits {
+            Ok(())
+        } else {
+            Err(archive_full())
+        }
     }
 
     pub fn changes(&self) -> &ArchiveChanges {
@@ -143,6 +155,39 @@ pub(super) fn retention(
         ));
     }
     Ok(settings.knowledge_retention)
+}
+
+pub(super) fn archive_full() -> Error {
+    Error::new(
+        "knowledge_archive_full",
+        "The project archive has no room for this operation. Restore an archive, explicitly purge an eligible archive, or raise the archive limit. Nothing was deleted.",
+    )
+}
+
+pub(super) fn fits_archive(
+    db: &ProjectKnowledge,
+    limit: u16,
+    incoming: usize,
+) -> harmony_storage::Result<bool> {
+    if incoming == 0 {
+        return Ok(true);
+    }
+    Ok(db
+        .archived_record_count()?
+        .checked_add(incoming)
+        .is_some_and(|total| total <= usize::from(limit)))
+}
+
+pub(super) fn checked_archive_limit(
+    home: &Path,
+    verify: &impl Fn() -> Result<(), Error>,
+    expected: u16,
+) -> Result<(), Error> {
+    if retention(home, verify)?.max_archived_records == expected {
+        Ok(())
+    } else {
+        Err(storage_error(StorageError::Conflict))
+    }
 }
 
 fn archive_timing(
@@ -266,12 +311,18 @@ fn preview_at(
 ) -> Result<Preview, Error> {
     let timing = archive_timing(home, &verify)?;
     let project = project_at(root).map_err(storage_error)?;
-    let changes = match ProjectKnowledge::open_existing(root, true).map_err(storage_error)? {
+    let (changes, fits) = match ProjectKnowledge::open_existing(root, true)
+        .map_err(storage_error)?
+    {
         Some(db) => db
             .records()
-            .snapshot(|| evaluate(&db, now, &timing))
+            .snapshot(|| {
+                let changes = evaluate(&db, now, &timing)?;
+                let fits = fits_archive(&db, timing.max_archived_records, changes.archives.len())?;
+                Ok((changes, fits))
+            })
             .map_err(storage_error)?,
-        None => ArchiveChanges::default(),
+        None => (ArchiveChanges::default(), true),
     };
     checked_timing(home, &verify, &timing)?;
     if project_at(root).map_err(storage_error)? != project {
@@ -281,6 +332,7 @@ fn preview_at(
         project,
         changes,
         timing,
+        fits,
     })
 }
 
@@ -354,11 +406,20 @@ fn apply_at(
             StorageError::UnsafeLocation
         })
     };
+    let mut quota_refused = false;
     let operation = || {
         verify_locked()?;
         same_project()?;
         if evaluate(&db, now, &reviewed.timing)?.archives != reviewed.changes.archives {
             return Err(StorageError::Conflict);
+        }
+        if !fits_archive(
+            &db,
+            reviewed.timing.max_archived_records,
+            reviewed.changes.archives.len(),
+        )? {
+            quota_refused = true;
+            return Err(StorageError::Limit);
         }
         for candidate in &reviewed.changes.archives {
             let key = Key::parse(&format!("{}-{}", candidate.kind, candidate.id))?;
@@ -376,7 +437,13 @@ fn apply_at(
     } else {
         records.atomic(operation)
     }
-    .map_err(|error| refusal.unwrap_or_else(|| storage_error(error)))?;
+    .map_err(|error| {
+        if quota_refused {
+            archive_full()
+        } else {
+            refusal.unwrap_or_else(|| storage_error(error))
+        }
+    })?;
     if applied > 0 && (allowed(home, &verify).is_err() || same_project().is_err()) {
         return Err(Error::new(
             "knowledge_outcome_unknown",
@@ -519,6 +586,60 @@ mod tests {
         .unwrap();
         assert!(db.get_active(&task.key).unwrap().is_some());
         assert!(db.get_archived(&task.key).unwrap().is_none());
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reviewed_batch_cannot_overfill_the_archive_after_another_writer_uses_a_slot() {
+        let root = temp();
+        let config = root.join(".pi/harmony");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("preferences.toml"),
+            "version = 1\n[knowledge_retention]\nmax_archived_records = 2\n",
+        )
+        .unwrap();
+        let now = 50 * DAY;
+        let db = ProjectKnowledge::open(&root).unwrap();
+        let key = |value| Key::parse(value).unwrap();
+        for slug in ["task-first", "task-second"] {
+            db.records()
+                .put(&key(slug), &task("completed", Some(1), None), None)
+                .unwrap();
+        }
+        let review = preview_at(&root, &root, now, || Ok(()))
+            .unwrap_or_else(|err| panic!("{}", err.message));
+        assert!(review.ensure_capacity().is_ok());
+        let note = key("note-old");
+        let revision = db
+            .records()
+            .put(
+                &note,
+                r#"{"content":{"title":"Old","body":"Archived note"}}"#,
+                None,
+            )
+            .unwrap();
+        let archived = db.archive_at(&note, &revision, 1).unwrap();
+        let error = apply_at(&root, &root, &review, now, true, || Ok(())).unwrap_err();
+        assert_eq!(error.code, "knowledge_archive_full");
+        assert_eq!(db.archived_record_count().unwrap(), 1);
+        for slug in ["task-first", "task-second"] {
+            assert!(db.get_active(&key(slug)).unwrap().is_some());
+        }
+        let blocked = preview_at(&root, &root, now, || Ok(()))
+            .unwrap_or_else(|err| panic!("{}", err.message));
+        assert_eq!(
+            blocked.ensure_capacity().unwrap_err().code,
+            "knowledge_archive_full"
+        );
+        db.restore(&note, &archived, &key("note-"), 200).unwrap();
+        assert_eq!(
+            apply_at(&root, &root, &review, now, true, || Ok(()))
+                .unwrap_or_else(|err| panic!("{}", err.message)),
+            2
+        );
+        assert_eq!(db.archived_record_count().unwrap(), 2);
         drop(db);
         fs::remove_dir_all(root).unwrap();
     }

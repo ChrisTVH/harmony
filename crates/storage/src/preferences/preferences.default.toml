@@ -9,6 +9,8 @@ memory = true
 knowledge = true
 
 [knowledge_retention]
+# Project-wide archive cap (1–10000); reaching it never triggers deletion.
+max_archived_records = 2000
 # Completed or cancelled tasks, and inactive unapproved drafts (1–3650 days).
 task_archive_after_days = 7
 draft_archive_after_days = 30

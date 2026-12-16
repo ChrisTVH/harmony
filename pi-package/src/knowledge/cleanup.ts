@@ -5,7 +5,7 @@ import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "..
 import type { CommandRoute } from "../commands/router.ts";
 import { quotedField } from "../interaction/quote.ts";
 import { reviewChoice } from "../interaction/review.ts";
-import { RetentionDays } from "../preferences/schema.ts";
+import { KnowledgeArchiveLimit, RetentionDays } from "../preferences/schema.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../transport/request.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
 import { projectRequest, reviewedMaintenanceRequest, type Launch } from "./client.ts";
@@ -19,10 +19,11 @@ const Preview = Type.Object({
 			reason: Type.Union([Type.Literal("terminal_task"), Type.Literal("inactive_draft")]),
 			revision: Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" }),
 		}), { maxItems: 1000 }),
-		timing: Type.Object({ task_archive_after_days: RetentionDays, draft_archive_after_days: RetentionDays }),
+		timing: Type.Object({ max_archived_records: Type.Optional(KnowledgeArchiveLimit), task_archive_after_days: RetentionDays, draft_archive_after_days: RetentionDays }),
 		note_capacity_warning: Type.Optional(Type.Integer({ minimum: 160, maximum: 200 })),
 	}),
 });
+const ARCHIVE_FULL = "Knowledge archive capacity does not fit this operation. Restore an archive, explicitly purge an eligible archive, or raise the limit. Nothing was deleted.";
 const Receipt = Type.Object({ archived: Type.Integer({ minimum: 0, maximum: 1000 }) });
 
 const NoteArchiveArgument = /^archive:(note:[a-z0-9][a-z0-9-]{0,39})(?![\s\S])/u;
@@ -70,6 +71,10 @@ export async function runStartupArchive(ctx: ExtensionContext, launch: Launch, s
 	} catch (error) {
 		if (!current()) return;
 		if (error instanceof HarmonyError && ["knowledge_denied", "knowledge_disabled", "permission_denied"].includes(error.code)) return;
+		if (error instanceof HarmonyError && error.code === "knowledge_archive_full") {
+			notifyOperator(ctx.ui, ARCHIVE_FULL, "warning");
+			return;
+		}
 		const unknown = error instanceof MutationOutcomeUnknown ||
 			(error instanceof HarmonyError && error.code === "knowledge_outcome_unknown");
 		notifyOperator(ctx.ui, unknown ?
@@ -247,6 +252,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 				const summary = [
 					"Project: " + quotedField(scope.root),
 					"Archive is reversible. No records will be deleted.",
+					...(timing.max_archived_records === undefined ? [] : [`Project archive cap: ${timing.max_archived_records} records.`]),
 					...(note ? [note.trim()] : []),
 					...(tasks.length ? [`Tasks (${tasks.length}) · completed or cancelled for at least ${timing.task_archive_after_days} days`,
 						...tasks.map(row => `task:${row.id}`)] : []),
@@ -261,6 +267,10 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 				}
 				notifyOperator(ctx.ui, `Archived ${applied.archived} Knowledge records. Nothing was deleted.`, "info");
 			} catch (error) {
+				if (error instanceof HarmonyError && error.code === "knowledge_archive_full") {
+					notifyOperator(ctx.ui, ARCHIVE_FULL, "warning");
+					return;
+				}
 				if (argument === "rebuild-search") {
 					const code = error instanceof HarmonyError ? error.code : undefined;
 					const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?

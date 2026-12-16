@@ -730,7 +730,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 	const dir = await mkdtemp(join(tmpdir(), "harmony-note-archive-"));
 	const home = join(dir, "home"), cwd = join(dir, "project");
 	try {
-		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const config = join(home, ".pi", "harmony");
+		await Promise.all([mkdir(config, { recursive: true, mode: 0o700 }), mkdir(cwd)]);
+		await writeFile(join(config, "preferences.toml"), "version = 1\n[knowledge_retention]\nmax_archived_records = 1\n", { mode: 0o600 });
 		const environment = env(home, cwd);
 		const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
 		for (const resource of ["archive", "restore"]) {
@@ -744,6 +746,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 			draft: { title: "Project decision", body } });
 		const revision = created.ok.revision;
 		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "apply_archive_note", resource })).error.code, "knowledge_stale");
+		const originalReview = await privateCall(bound, cwd, "cleanup", { action: "preview_archive_note", resource });
+		assert.ok(originalReview.ok, JSON.stringify(originalReview));
+		await writeFile(join(config, "preferences.toml"), "version = 1\n[knowledge_retention]\nmax_archived_records = 2\n");
+		const staleLimit = await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: originalReview.ok.token },
+			cwd, "cleanup", { action: "apply_archive_note", resource });
+		assert.equal(staleLimit.error.code, "knowledge_stale");
+		assert.equal((await privateCall(bound, cwd, "notepad", { action: "show", id: "decision" })).ok.summary.revision, revision);
+		await writeFile(join(config, "preferences.toml"), "version = 1\n[knowledge_retention]\nmax_archived_records = 1\n");
 		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "preview_archive_note", resource: "task:decision" })).error.code,
 			"knowledge_invalid");
 		const denied = structuredClone(rules);
@@ -763,7 +773,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
 		const archive = (id: string) => send({ type: "prompt", id,
 			message: "/harmony knowledge cleanup archive:" + resource });
-		let confirms = 0, stale = false, archived = false;
+		let confirms = 0, stale = false, archived = false, quotaWarning = false;
 		try {
 			archive("cancel");
 			for await (const line of lines) {
@@ -798,8 +808,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 				}
 				if (line.includes("Archived note:decision")) {
 					archived = true;
-					break;
+					assert.ok((await privateCall(bound, cwd, "notepad", { action: "create", id: "later",
+						draft: { title: "Next note", body: "active" } })).ok);
+					send({ type: "prompt", id: "full", message: "/harmony knowledge cleanup archive:note:later" });
 				}
+				if (line.includes("Knowledge archive capacity does not fit")) { quotaWarning = true; break; }
 			}
 		} finally {
 			lines.close();
@@ -807,10 +820,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 			await closed;
 			clearTimeout(timeout);
 		}
-		assert.ok(stale && archived);
+		assert.ok(stale && archived && quotaWarning);
 		assert.equal(confirms, 3);
 		const listed = await privateCall(bound, cwd, "notepad", { action: "list" });
-		assert.deepEqual(listed.ok.items, []);
+		assert.deepEqual(listed.ok.items.map((row: { id: string }) => row.id), ["later"]);
 		const query = { action: "search", query: "wintercypress" };
 		assert.deepEqual((await privateCall(bound, cwd, "search", query)).ok.items, []);
 		const review = await privateCall(bound, cwd, "cleanup", { action: "preview_restore", resource });

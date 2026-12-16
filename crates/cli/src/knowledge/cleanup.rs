@@ -132,6 +132,7 @@ pub(super) fn run(host: &Host, params: Value) -> Result<Value, Error> {
             .filter(|_| policy.effect("knowledge.read", &["list:note"]) == Effect::Allow))
     };
     verify()?;
+    review.ensure_capacity()?;
     if startup {
         // No approval token, no initialization, and no write transaction for an empty scan.
         // Explicit live policy authorizes only this reversible retention batch.

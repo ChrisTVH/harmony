@@ -421,6 +421,15 @@ inspection and restoration remain available. A restore takes an active slot;
 if the quota is full, reject it without removing any other record. Creation
 at the active quota fails with a clear error and does not trigger eviction.
 
+The shared archive has a configurable per-project cap (2,000 archived
+notes, tasks and plans by default). Undated records count; private
+approved baselines do not occupy an extra slot. A batch must fit in full,
+including plan lifecycle actions with linked tasks. Capacity is verified
+again inside the write transaction, alongside the reviewed settings and
+candidate revisions. An archive over the cap is retained intact; restore
+or explicitly reviewed purge can free space. Reaching the cap never
+triggers an eviction or purge.
+
 | Type | Archive policy |
 | --- | --- |
 | Todo | Archive completed or cancelled tasks after the configured task grace period (7 days by default) from the terminal transition. Reopening clears the timer. Archive tasks linked to a closed plan together with that plan; surface any unfinished tasks during the close review before changing their state. Archiving or cancelling a prerequisite never marks it complete or silently releases an active dependent task. |

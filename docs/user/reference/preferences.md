@@ -172,13 +172,14 @@ Restrict reuse around credentials or commands.
 
 ```toml
 [knowledge_retention]
+max_archived_records = 2000
 task_archive_after_days = 7
 draft_archive_after_days = 30
 purge_after_days = 30
 ```
 
-All three values are whole days (1–3650), global for projects using
-Knowledge. They default independently if omitted. The task clock starts
+The three day settings are whole days (1–3650), global for projects
+using Knowledge. All settings default independently if omitted. The task clock starts
 when a task is completed or cancelled and resets on reopening. The draft
 clock measures inactivity, not reads. The purge clock starts at archival,
 not creation.
@@ -189,6 +190,14 @@ timers. The recovery window applies to regular and group purge. Early purge
 still needs its separate permission and confirmation; no purge runs
 automatically. Changing a relevant threshold invalidates an outstanding
 review, even if the candidate list is unchanged.
+
+The archive cap is per project (1–10,000), across archived notes, tasks
+and plans, including old archives without a date. The private approved
+baseline does not occupy an extra slot. If a manual or startup archive
+batch cannot fit, none of it is archived. Closing, rejecting or replacing
+a plan must have room for the entire plan and its active linked tasks.
+Lowering the cap never deletes existing records. Restore (subject to the
+active quota) and separately reviewed purge remain available to free room.
 
 ## `[session_retention]`
 

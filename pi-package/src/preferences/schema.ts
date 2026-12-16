@@ -11,7 +11,7 @@ const Diagnostic = Type.Object({
 	field: Type.Optional(Type.Union([Type.Literal("version"), Type.Literal("projects"),
 		Type.Literal("tools.read.default_lines"), Type.Literal("tools.terminal.foreground_wait_ms"),
 		Type.Literal("session_retention.delete_after_days"), Type.Literal("session_retention.archive_after_days"), Type.Literal("session_retention.startup_check_hours"),
-		Type.Literal("knowledge_retention.task_archive_after_days"), Type.Literal("knowledge_retention.draft_archive_after_days"),
+		Type.Literal("knowledge_retention.max_archived_records"), Type.Literal("knowledge_retention.task_archive_after_days"), Type.Literal("knowledge_retention.draft_archive_after_days"),
 		Type.Literal("knowledge_retention.purge_after_days")])),
 	line: Type.Optional(Type.Integer({ minimum: 1, maximum: 16_385 })),
 }, closed);
@@ -53,7 +53,9 @@ const SessionRetention = Type.Object({
 	startup_check_hours: Type.Integer({ minimum: 0, maximum: 720 }),
 }, closed);
 export const RetentionDays = Type.Integer({ minimum: 1, maximum: 3650 });
+export const KnowledgeArchiveLimit = Type.Integer({ minimum: 1, maximum: 10_000 });
 const KnowledgeRetention = Type.Object({
+	max_archived_records: Type.Optional(KnowledgeArchiveLimit),
 	task_archive_after_days: RetentionDays,
 	draft_archive_after_days: RetentionDays,
 	purge_after_days: RetentionDays,
@@ -103,7 +105,7 @@ export const strictApprovals: ApprovalPreferences = {
 		remember_http_credentials: false, confirm_ssh_commands: true },
 };
 
-const defaultKnowledgeRetention = { task_archive_after_days: 7, draft_archive_after_days: 30, purge_after_days: 30 };
+const defaultKnowledgeRetention = { max_archived_records: 2000, task_archive_after_days: 7, draft_archive_after_days: 30, purge_after_days: 30 };
 
 export const defaultSnapshot: PreferenceSnapshot = {
 	source: "defaults", approvals: defaultApprovals, tools: defaultTools, harness: defaultHarness, features: defaultFeatures, session_retention: defaultRetention,

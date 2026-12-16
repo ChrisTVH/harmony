@@ -362,6 +362,7 @@ fn knowledge_retention_keeps_defaults_and_rejects_out_of_range_fields() {
     let (source, prefs) = initialize_preferences(Some(home.path()));
     assert_eq!(source, PreferencesSource::File);
     let timing = prefs.knowledge_retention;
+    assert_eq!(timing.max_archived_records, 2_000);
     assert_eq!(
         (
             timing.task_archive_after_days,
@@ -372,10 +373,11 @@ fn knowledge_retention_keeps_defaults_and_rejects_out_of_range_fields() {
     );
 
     let file = home.path().join(".pi/harmony/preferences.toml");
-    fs::write(&file, "version = 1\n[knowledge_retention]\ntask_archive_after_days = 1\npurge_after_days = 3650\n").unwrap();
+    fs::write(&file, "version = 1\n[knowledge_retention]\ntask_archive_after_days = 1\npurge_after_days = 3650\nmax_archived_records = 1\n").unwrap();
     let (source, prefs, _) = inspect_preferences(Some(home.path()), false);
     assert_eq!(source, PreferencesSource::File);
     let timing = prefs.knowledge_retention;
+    assert_eq!(timing.max_archived_records, 1);
     assert_eq!(
         (
             timing.task_archive_after_days,
@@ -388,6 +390,8 @@ fn knowledge_retention_keeps_defaults_and_rejects_out_of_range_fields() {
         ("task_archive_after_days", 0),
         ("draft_archive_after_days", 3651),
         ("purge_after_days", 0),
+        ("max_archived_records", 0),
+        ("max_archived_records", 10_001),
     ] {
         fs::write(
             &file,
