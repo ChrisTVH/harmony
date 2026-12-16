@@ -8,6 +8,8 @@ const filenames = {
 	shared: "AGENTS.md", primary: "primary-behavior.md", secondary: "secondary-behavior.md",
 } as const;
 const MAX_BYTES = 8192;
+const legacyDirectory = [".pi", "harmony"] as const;
+const systemDirectory = [...legacyDirectory, "agents", "system"] as const;
 
 type Role = "primary" | "secondary";
 type GuidanceName = (typeof filenames)[keyof typeof filenames];
@@ -15,7 +17,9 @@ interface Layer { file: GuidanceName; content: string }
 export interface Guidance { layers: readonly Layer[]; revision: string }
 
 export function guidancePaths(home: string): string[] {
-	return Object.values(filenames).map(name => join(home, ".pi", "harmony", name));
+	// Keep both spellings out of Pi's own context files so Harmony
+	// controls role separation and never delivers a copy twice.
+	return [systemDirectory, legacyDirectory].flatMap(dir => Object.values(filenames).map(name => join(home, ...dir, name)));
 }
 
 export function normalizeGuidance(text: string): string {
@@ -31,10 +35,13 @@ function compose(role: Role, shared = "", behavior = ""): Guidance {
 
 export async function loadGuidance(role: Role, home = homedir(), useBundled = true): Promise<Guidance> {
 	if (process.platform !== "linux") return compose(role);
-	const loaded = await withOperatorDirectory(home, [".pi", "harmony"], true, async dir => ({
+	const readLayerFiles = (dirPath: readonly string[]) => withOperatorDirectory(home, dirPath, true, async dir => ({
 		shared: await readOperatorFile(dir, filenames.shared, MAX_BYTES, true),
 		behavior: await readOperatorFile(dir, filenames[role], MAX_BYTES, true),
 	}));
+	// Use one root per request. Once system exists, missing layers use only
+	// bundled defaults (when enabled), never stale legacy overrides.
+	const loaded = await readLayerFiles(systemDirectory) ?? await readLayerFiles(legacyDirectory);
 	const layer = async (local: string | undefined, name: GuidanceName): Promise<string> =>
 		normalizeGuidance(local ?? (useBundled ? await readFile(new URL("../../assets/guidance/" + name, import.meta.url), "utf8") : ""));
 	const [shared, behavior] = await Promise.all([

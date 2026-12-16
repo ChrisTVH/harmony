@@ -14,7 +14,7 @@ import { parseRpcEvent } from "../../fixtures/rpc.ts";
 test.skipIf(!piCli || process.platform !== "linux")("Pi sends scoped primary guidance once and reloads it between model requests", async () => {
 	assert.ok(piCli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-guidance-wire-"));
-	const directory = join(home, ".pi", "harmony");
+	const directory = join(home, ".pi", "harmony", "agents", "system");
 	const cwd = join(home, "project");
 	let seen = 0;
 	let failure: unknown;
@@ -25,7 +25,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi sends scoped primary gui
 			const shared = run === 0 ? "SHARED-GUIDANCE-FIXTURE" : "UPDATED-SHARED-GUIDANCE";
 			assert.equal(body.split(shared).length - 1, 1);
 			assert.match(body, /PROJECT-GUIDANCE-FIXTURE/);
-			assert.doesNotMatch(body, /SECONDARY-GUIDANCE-FIXTURE|PRIVATE-GOAL-FIXTURE|harmony-instructions-reloaded|Harmony reloaded instructions/);
+			assert.doesNotMatch(body, /SECONDARY-GUIDANCE-FIXTURE|LEGACY-GUIDANCE-FIXTURE|PRIVATE-GOAL-FIXTURE|harmony-instructions-reloaded|Harmony reloaded instructions/);
 			const prior = "PRIMARY-GUIDANCE-ONE";
 			const current = "PRIMARY-GUIDANCE-TWO";
 			assert.ok(body.indexOf(shared) < body.indexOf(run === 0 ? prior : current));
@@ -55,7 +55,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi sends scoped primary gui
 		await writeFile(join(directory, "AGENTS.md"), "SHARED-GUIDANCE-FIXTURE\n");
 		await writeFile(join(directory, "primary-behavior.md"), "PRIMARY-GUIDANCE-ONE");
 		await writeFile(join(directory, "secondary-behavior.md"), "SECONDARY-GUIDANCE-FIXTURE");
-		await writeFile(join(directory, "goals.json"), "PRIVATE-GOAL-FIXTURE");
+		await writeFile(join(home, ".pi", "harmony", "goals.json"), "PRIVATE-GOAL-FIXTURE");
+		await writeFile(join(home, ".pi", "harmony", "AGENTS.md"), "LEGACY-GUIDANCE-FIXTURE");
 		await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 		const address = server.address();
 		assert.ok(address && typeof address !== "string");
@@ -197,7 +198,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reloads the selected pri
 		expected = "REVIEW-PRIMARY-BODY";
 		await launch("review", ["--no-session"]);
 		assert.equal(seen, 3);
-		const behavior = join(home, ".pi", "harmony", "primary-behavior.md");
+		const behavior = join(agents, "system", "primary-behavior.md");
+		await mkdir(join(agents, "system"));
 		await writeFile(behavior, Buffer.from([0xff]));
 		expected = undefined;
 		await launch("review", ["--no-session"]);

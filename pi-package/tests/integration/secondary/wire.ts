@@ -42,9 +42,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 	const home = join(dir, "home");
 	const agents = join(home, ".pi", "harmony", "agents");
 	await Promise.all([mkdir(cwd, { recursive: true }), mkdir(agents, { recursive: true })]);
-	await writeFile(join(agents, "..", "AGENTS.md"), "SHARED-WORKER-GUIDANCE-FIXTURE");
-	await writeFile(join(agents, "..", "secondary-behavior.md"), "SECONDARY-WORKER-GUIDANCE-FIXTURE");
-	await writeFile(join(agents, "..", "primary-behavior.md"), "PRIMARY-ONLY-GUIDANCE-FIXTURE");
+	await mkdir(join(agents, "system"));
+	await writeFile(join(agents, "system", "AGENTS.md"), "SHARED-WORKER-GUIDANCE-FIXTURE");
+	await writeFile(join(agents, "system", "secondary-behavior.md"), "SECONDARY-WORKER-GUIDANCE-FIXTURE");
+	await writeFile(join(agents, "system", "primary-behavior.md"), "PRIMARY-ONLY-GUIDANCE-FIXTURE");
 	await writeFile(join(agents, "reader.md"), "---\nrole: secondary\nname: Fixture reader\ndescription: Review approved snapshots.\nmodel: worker-fixture/precise\ntemperature: 0\ntop_p: 0.75\nmax_steps: 3\n---\nAnalyze snapshots only.");
 	await writeFile(join(agents, "triage.md"), "---\nrole: secondary\nname: Fixture triage\ndescription: Summarize a task without questions.\n---\nSummarize the task without questions.");
 	await writeFile(join(agents, "coordinator.md"), "---\nrole: primary\nname: Fixture coordinator\ndescription: Coordinate approved work.\n---\nDo not activate this role.");

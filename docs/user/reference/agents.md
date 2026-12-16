@@ -210,8 +210,12 @@ specific job even if the policy says Allow.
 ## Operator guidance
 
 On Linux, Harmony ships the following UTF-8 Markdown prompts. A file
-with the same name in `~/.pi/harmony/` replaces that prompt, without
+with the same name in `~/.pi/harmony/agents/system/` replaces that prompt, without
 changing the other layers. They are plain instructions, not frontmatter.
+Move existing overrides from the old Harmony directory together. For
+compatibility, Harmony reads the old directory only until the new system
+directory exists. An existing system directory never falls back to legacy
+files.
 
 | File | Recipient |
 | --- | --- |
@@ -233,7 +237,8 @@ Harmony primary keeps using local guidance only. Invalid overrides do
 not fall back to bundled prompts.
 The operator must own the files and the containing directories, without group
 or world write access. Guidance files must be regular, single-link files;
-Harmony rejects symlinks in `.pi/harmony` and in the guidance filenames.
+Harmony rejects symlinks in the guidance path below the operator home,
+including the system directory and the guidance filenames.
 
 Pi reloads Harmony guidance before each normal model request, including
 between tool steps. It replaces only Harmony's named sections in the outgoing
