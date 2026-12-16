@@ -2,6 +2,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { AgentId } from "../definitions/definition.ts";
 import { PermissionProfile } from "../definitions/permission-fields.ts";
+import { KnowledgeAssignment } from "../delegation/knowledge-contract.ts";
 import { exactSecondaryPath } from "../delegation/artifact.ts";
 
 export const ORCHESTRATION_TOOL = "harmony_primary_child";
@@ -23,7 +24,12 @@ const JobId = Type.String({ pattern: UUID.source });
 export const isJobId = (value: string): boolean => UUID.test(value);
 export const ReportReceipt = Type.Object({ harmony_primary_delivery: JobId }, { additionalProperties: false });
 export const OrchestrationArgs = Type.Union([
-	Type.Object({ action: Type.Literal("open"), task: Type.String({ minLength: 1, maxLength: 2048 }), files: FileList }, { additionalProperties: false }),
+	Type.Object({ action: Type.Literal("open"), task: Type.String({ minLength: 1, maxLength: 2048 }), files: FileList,
+		knowledge: Type.Optional(Type.Object({
+			target: Type.Union([Type.Literal("child"), Type.Literal("secondary")]),
+			scope: KnowledgeAssignment,
+		}, { additionalProperties: false })),
+	}, { additionalProperties: false }),
 	Type.Object({ action: Type.Literal("list") }, { additionalProperties: false }),
 	Type.Object({ action: Type.Literal("follow"), id: JobId }, { additionalProperties: false }),
 	Type.Object({ action: Type.Literal("stop"), id: JobId }, { additionalProperties: false }),

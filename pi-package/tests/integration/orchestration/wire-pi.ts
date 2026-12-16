@@ -10,6 +10,8 @@ export default function (pi: ExtensionAPI): void {
 	registerOrchestration(pi);
 	if (process.env.HARMONY_FIXTURE_ROOT_MEMORY === "1") {
 		registerHarmonyCommands(pi, [...registerPreferences(pi), ...registerMemory(pi)]);
+	} else if (process.env.HARMONY_FIXTURE_PYRAMID_KNOWLEDGE === "1") {
+		registerHarmonyCommands(pi, registerPreferences(pi));
 	}
 	pi.registerProvider("primary-fixture", {
 		baseUrl: process.env.HARMONY_PRIMARY_FIXTURE_ORIGIN ?? "",

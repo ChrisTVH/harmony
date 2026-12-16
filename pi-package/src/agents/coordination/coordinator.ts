@@ -41,7 +41,7 @@ interface Job {
 const LIVE_LIMIT = 2;
 const ASSIGNMENT_LIMIT = 4;
 const LEDGER_LIMIT = 12;
-const REPORT_BYTES = 8192;
+export const REPORT_BYTES = 8192;
 
 function sameBinding(current: BranchBinding | undefined, issued: BranchBinding): boolean {
 	return current !== undefined && current.session === issued.session && current.branch === issued.branch &&

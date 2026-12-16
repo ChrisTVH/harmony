@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import type { AgentDenials } from "../definitions/permission-fields.ts";
 import { projectResource } from "../delegation/authority.ts";
 import { sameWorkspace, delegationWorkspace, type DelegationWorkspace } from "../delegation/workspace.ts";
 import { parsePolicyDecision } from "../../permissions/schema.ts";
@@ -21,7 +22,7 @@ const ProfileExists = Type.Object({ exists: Type.Literal(true) }, { additionalPr
 export interface ProjectAuthority {
 	profileExists(profile: string, signal: AbortSignal): Promise<boolean>;
 	verify(signal: AbortSignal): Promise<boolean>;
-	effect(action: "delegate" | "read", resource: string, signal: AbortSignal, childProfile?: string): Promise<Effect>;
+	effect(action: "delegate" | "read" | "knowledge.read" | "knowledge.write", resource: string, signal: AbortSignal, childProfile?: string, deny?: AgentDenials): Promise<Effect>;
 	read(resource: string, child: string, signal: AbortSignal): Promise<{ resource: string; revision: string; text: string }>;
 }
 
@@ -34,10 +35,10 @@ export function projectAuthority(workspace: DelegationWorkspace): ProjectAuthori
 		async verify(signal) {
 			return sameWorkspace(workspace, await delegationWorkspace(workspace.cwd, signal));
 		},
-		async effect(action, resource, signal, childProfile) {
+		async effect(action, resource, signal, childProfile, deny = []) {
 			const path = action === "read" ? projectResource(workspace, resource) : resource;
 			const answer = parsePolicyDecision(await request("permissions.check", workspace.cwd, signal, {
-				params: { action, resources: [path], secondary: { deny: [], ...(childProfile === undefined ? {} : { profile: childProfile }) } },
+				params: { action, resources: [path], secondary: { deny, ...(childProfile === undefined ? {} : { profile: childProfile }) } },
 			}));
 			return answer.effect === "ask" && answer.standing ? "deny" : answer.effect;
 		},

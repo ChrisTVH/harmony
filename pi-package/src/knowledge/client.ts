@@ -12,6 +12,8 @@ export interface Call { action: string; [name: string]: unknown }
 export interface DelegatedKnowledge {
 	agent: string;
 	limits: { profile?: string; deny: AgentDenials };
+	ancestor?: { profile?: string; deny: AgentDenials };
+	branch_role?: "child" | "secondary";
 	read: readonly string[];
 	write: readonly string[];
 	revisions?: readonly { resource: string; revision: string }[];
@@ -105,7 +107,10 @@ export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool:
 	const mutation = ["create", "edit", "revise", "approve", "apply", "apply_archive_note", "apply_retire", "startup_archive", "restore", "close", "reject", "supersede"].includes(params.action);
 	const payload = JSON.stringify({ tool, params });
 	if (Buffer.byteLength(payload) > LIMIT) throw new Error("Project Knowledge request exceeds its local size limit.");
-	const active = mutation ? undefined : AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
+	// Pyramidal grants are revocable during their job. If a cancelled child was
+	// already committing, the missing receipt is an unknown outcome, never a retry.
+	const active = mutation ? (launch.delegation?.branch_role ? signal : undefined) :
+		AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
 	return new Promise((resolve, reject) => {
 		const child = spawn(launch.binary, ["--operator-knowledge"], {
 			cwd: scope.cwd, env: { ...launchEnvironment(launch, scope), HARMONY_KNOWLEDGE_APPROVAL: approval },

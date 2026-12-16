@@ -32,7 +32,7 @@ private history to children. [Memory](../../user/guides/memory.md) is only
 available to the user-facing root primary; child primaries and secondaries
 receive neither its tool, index, nor statements through delegation.
 
-The current read-only pilot still has separate review gates for assignment,
+The pilot keeps separate review gates for assignment,
 secondary dispatch and report release. The general permissive preference
 does not bypass them. Normal mode remains unchanged.
 
@@ -209,9 +209,37 @@ no snapshots, provider credentials, session state, or other context are
 copied. The operator reviews the exact outgoing task and, separately, the
 exact secondary report before it goes back to the child. The root follows
 the job to surface pending reviews; waiting on the operator has no timer.
-The leaf has no tools. The child has only that request tool on its initial
+Without a Knowledge grant the leaf has no tools. The child has only that request tool on its initial
 call, and its final call is tool-free. The nested path uses at most three
-model calls.
+model calls in the text-only path.
+
+When project Knowledge is also enabled, the root can add
+`knowledge: { target, scope }` to `harmony_primary_child`'s `open` call.
+The target is `child` or the configured `secondary`; the scope names
+exact `read` IDs, a `write` subset and `revisions` for existing records,
+for example:
+
+```json
+{
+  "action": "open",
+  "task": "Read the review note and create the proposed follow-up.",
+  "files": [],
+  "knowledge": {
+    "target": "secondary",
+    "scope": {
+      "read": ["note:review", "note:follow-up"],
+      "write": ["note:follow-up"],
+      "revisions": [{ "resource": "note:review", "revision": "836d1157dc68bd1bbb8c53b8b2c2c294" }]
+    }
+  }
+}
+```
+
+Use a real current revision, not the example. Only the designated recipient
+gets Knowledge read/write tools. The branch cannot approve plans, maintain
+archives, access files through Knowledge, or expand the reviewed scope.
+An unpinned writable ID can only be created, not used to open an existing
+record. See [pyramidal Knowledge authority](project-knowledge.md#authority-across-pyramidal-branches).
 
 Stopping the job, switching the root binding, or revoking the child or leaf
 definition closes the subtree. While the assignment is active, the host
@@ -236,7 +264,8 @@ project file was created or changed.
 The automated Pi and Rust checks cover normal-mode exclusion, hierarchy
 depth, named policies, authorization without saved grants, stale owner or
 destination, revocation during the secondary request, and one-time report
-delivery. The depth and non-mutation guarantees apply to the read-only
-pilot, not to a future mode that writes. Unrestricted agents, separately
+delivery. Without a Knowledge grant the original read-only guarantee
+still applies. A reviewed Knowledge grant only permits exact record
+mutations. Unrestricted agents, separately
 configured real downstream models, and scheduled or cross-project work
 are outside this verification. The pilot remains opt-in.

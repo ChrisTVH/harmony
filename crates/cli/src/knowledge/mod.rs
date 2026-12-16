@@ -57,10 +57,19 @@ fn denied() -> Error {
 struct Delegated {
     agent: String,
     limits: SecondaryLimits,
+    ancestor: Option<SecondaryLimits>,
+    branch_role: Option<BranchRole>,
     read: Vec<String>,
     write: Vec<String>,
     #[serde(default)]
     revisions: Vec<Guard>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BranchRole {
+    Child,
+    Secondary,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +93,29 @@ fn exact_resource(resource: &str) -> bool {
 
 impl Delegated {
     fn valid(&self) -> bool {
-        !self.read.is_empty()
+        let pyramidal = self.agent.strip_prefix("pyr_");
+        let branch_matches = match self.branch_role {
+            Some(BranchRole::Child) => {
+                pyramidal.is_some() && self.limits.profile.is_some() && self.ancestor.is_none()
+            }
+            Some(BranchRole::Secondary) => {
+                pyramidal.is_some()
+                    && self.limits.profile.is_some()
+                    && self
+                        .ancestor
+                        .as_ref()
+                        .is_some_and(|limits| limits.profile.is_some())
+            }
+            None => pyramidal.is_none() && self.ancestor.is_none(),
+        };
+        branch_matches
+            && pyramidal.is_none_or(|id| {
+                id.len() == 48
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+            && !self.read.is_empty()
             && self.read.len() <= 8
             && self.write.len() <= 8
             && self.read.iter().enumerate().all(|(index, resource)| {
@@ -123,7 +154,18 @@ impl Delegated {
         if !authorized.iter().any(|item| item == resource) {
             return Effect::Deny;
         }
-        policy.secondary_effect(action, &[resource.to_owned()], &self.limits)
+        let resources = [resource.to_owned()];
+        if let Some(ancestor) = &self.ancestor
+            && LocalPolicy::load()
+                .map(|ancestor_policy| {
+                    ancestor_policy.secondary_effect(action, &resources, ancestor)
+                })
+                .unwrap_or(Effect::Deny)
+                != Effect::Allow
+        {
+            return Effect::Deny;
+        }
+        policy.secondary_effect(action, &resources, &self.limits)
     }
 }
 

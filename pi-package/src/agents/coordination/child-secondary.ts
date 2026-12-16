@@ -5,6 +5,7 @@ import { quotedField as quote } from "../../interaction/quote.ts";
 import { secondaryEndpoint, type Endpoint } from "../delegation/config.ts";
 import { askVerifiedSecondary, requestBoundedCompletion, type Message } from "../delegation/provider.ts";
 import type { ApprovalPreview } from "./coordinator.ts";
+import type { BranchKnowledge } from "./knowledge.ts";
 import type { WorkerConfig } from "./contract.ts";
 
 const Args = Type.Object({ task: Type.String({ minLength: 1, maxLength: 1024 }) }, { additionalProperties: false });
@@ -17,8 +18,10 @@ const Completion = Type.Object({ model: Type.String(), choices: Type.Tuple([Type
 	message: Type.Object({ role: Type.Literal("assistant"), content: Type.Union([Type.Null(), Type.String({ maxLength: 8192 })]),
 		tool_calls: Type.Optional(Type.Tuple([Call])) }),
 })]) });
-const tools = [{ type: "function", function: { name: "request_secondary",
-	description: "Ask the configured read-only secondary for text analysis of a short task. The operator must review the exact text. No files or other tools.",
+const secondaryTool = (knowledge: boolean) => [{ type: "function", function: { name: "request_secondary",
+	description: knowledge
+		? "Send a short task to the configured secondary with the already reviewed Knowledge scope. The operator reviews the task before dispatch. No other tools or file access."
+		: "Ask the configured text-only secondary to analyze a short task. The operator reviews the task before dispatch. No tools or files.",
 	parameters: Args } }];
 
 export interface SecondaryBranch {
@@ -47,7 +50,7 @@ function analyze(raw: unknown, model: string, canDelegate: boolean): Outcome {
 }
 
 export async function runChildSecondary(endpoint: Endpoint, messages: Message[], preview: ApprovalPreview,
-	signal: AbortSignal, branch: SecondaryBranch): Promise<string> {
+	signal: AbortSignal, branch: SecondaryBranch, knowledge?: BranchKnowledge): Promise<string> {
 	const worker = secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: branch.config.url, HARMONY_SECONDARY_MODEL: branch.config.model });
 	const label = recipientLabel({ provider: "primary-secondary", api: "openai-completions", baseUrl: worker.url, id: worker.model });
 	const verify = async (): Promise<void> => {
@@ -57,7 +60,7 @@ export async function runChildSecondary(endpoint: Endpoint, messages: Message[],
 	};
 	const ask = (transcript: readonly unknown[], allow: boolean): Promise<unknown> =>
 		requestBoundedCompletion(endpoint, JSON.stringify({
-			model: endpoint.model, messages: transcript, ...(allow ? { tools, parallel_tool_calls: false } : {}),
+			model: endpoint.model, messages: transcript, ...(allow ? { tools: secondaryTool(knowledge !== undefined), parallel_tool_calls: false } : {}),
 			stream: false, max_tokens: 2048,
 		}), AbortSignal.any([signal, AbortSignal.timeout(25_000)]));
 
@@ -70,21 +73,29 @@ export async function runChildSecondary(endpoint: Endpoint, messages: Message[],
 	if (await branch.review(preview, [
 		"Secondary destination: " + quote(label),
 		"Secondary instructions: " + quote(branch.instructions),
-		"Exact task; no evidence or history: " + quote(first.task),
+		"Exact task: " + quote(first.task),
+		"No parent evidence or history is forwarded.",
+		...(knowledge ? ["The secondary also receives this previously reviewed Knowledge scope:", knowledge.overview] : []),
 	].join("\n"), signal)) {
 		await verify();
-		const answer = await askVerifiedSecondary(worker, [
-			{ role: "system", content: "You are a text-only Harmony secondary. No tools, files, or other agents are available.\n" + branch.instructions },
+		const input: Message[] = [
+			{ role: "system", content: (knowledge ?
+				"You are a Harmony secondary with only the exact reviewed Knowledge scope. Open every pinned record before working. No other tools.\n" :
+				"You are a text-only Harmony secondary. No tools, files, or other agents are available.\n") + branch.instructions },
 			{ role: "user", content: JSON.stringify({ task: first.task }) },
-		], AbortSignal.any([signal, AbortSignal.timeout(25_000)]), { read: false, question: false });
+		];
+		const text = knowledge ? await knowledge.run(preview, worker, input, signal) : await (async () => {
+			const answer = await askVerifiedSecondary(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+				{ read: false, question: false });
+			if (answer.kind !== "answer") throw new Error("Invalid secondary report.");
+			return answer.text;
+		})();
 		await verify();
-		if (answer.kind !== "answer" || answer.text.includes("\0") || Buffer.byteLength(answer.text) > 4096) {
-			throw new Error("Invalid secondary report.");
-		}
+		if (text.includes("\0") || Buffer.byteLength(text) > 4096) throw new Error("Invalid secondary report.");
 		if (await branch.review(preview, [
 			"Return only this untrusted report to: " + quote(preview.assignment.recipient),
-			"Exact report: " + quote(answer.text),
-		].join("\n"), signal)) result = { status: "untrusted_report", text: answer.text };
+			"Exact report: " + quote(text),
+		].join("\n"), signal)) result = { status: "untrusted_report", text };
 	}
 	await verify();
 	const final = analyze(await ask([...messages,

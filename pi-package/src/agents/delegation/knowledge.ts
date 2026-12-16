@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { SecondaryDefinition } from "../definitions/definition.ts";
+import type { AgentDefinition } from "../definitions/definition.ts";
 import type { SecondaryAuthority } from "./authority.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../../transport/request.ts";
-import { projectRequest, type Call, type Launch } from "../../knowledge/client.ts";
+import { projectRequest, type Call, type Launch, type DelegatedKnowledge } from "../../knowledge/client.ts";
 import { requireKnowledgePrimary } from "../../knowledge/authority.ts";
 import { projectKnowledgeEnabled } from "../../knowledge/contract.ts";
 import { loadPreferences } from "../../preferences/load.ts";
@@ -42,7 +42,9 @@ export interface AssignedKnowledge {
 }
 
 export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, workspace: DelegationWorkspace,
-	definition: SecondaryDefinition, policy: SecondaryAuthority, transport: Transport = projectRequest): AssignedKnowledge {
+	definition: Pick<AgentDefinition, "id" | "permission_profile" | "deny">, policy: SecondaryAuthority,
+	transport: Transport = projectRequest, ancestry?: { owner: string; role: NonNullable<DelegatedKnowledge["branch_role"]>; ancestor?: DelegatedKnowledge["ancestor"] },
+): AssignedKnowledge {
 	const read = Object.freeze([...input.read]);
 	const write = Object.freeze([...(input.write ?? [])]);
 	const pins = Object.freeze((input.revisions ?? []).map(pin => Object.freeze({ ...pin })));
@@ -55,8 +57,9 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 	if (expectedPins.size !== pins.length || pins.some(pin => !read.includes(pin.resource))) {
 		throw new Error("Knowledge revisions must bind distinct assigned read records.");
 	}
-	const scoped = { ...launch, delegation: { agent: definition.id,
-		limits: { profile: definition.permission_profile, deny: definition.deny ?? [] }, read, write } };
+	const scoped = { ...launch, delegation: { agent: ancestry?.owner ?? definition.id,
+		limits: { profile: definition.permission_profile, deny: definition.deny ?? [] },
+		...(ancestry && { branch_role: ancestry.role, ancestor: ancestry.ancestor }), read, write } };
 	const opened = new Map<string, { revision: string; next: number | null }>();
 
 	async function open(resource: string, signal: AbortSignal, version?: "latest" | "approved") {

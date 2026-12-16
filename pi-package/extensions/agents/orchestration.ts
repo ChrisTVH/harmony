@@ -10,6 +10,8 @@ import type { CommandRoute } from "../../src/commands/router.ts";
 import { physicalDestination, recipientLabel, sameDestination, type Destination } from "../../src/interaction/delivery.ts";
 import { quotedField as quote } from "../../src/interaction/quote.ts";
 import { reviewChoice } from "../../src/interaction/review.ts";
+import { branchKnowledge } from "../../src/agents/coordination/knowledge.ts";
+import { projectKnowledgeEnabled } from "../../src/knowledge/contract.ts";
 import { authorizeReadDisclosure } from "../../src/agents/coordination/authority.ts";
 import { sealAssignment } from "../../src/agents/coordination/assignment.ts";
 import { ORCHESTRATION_TOOL as NAME, OrchestrationArgs, ReportReceipt, isJobId, pilotChild } from "../../src/agents/coordination/contract.ts";
@@ -52,7 +54,7 @@ function reviewText(root: string, model: Destination, name: string, instructions
 		"Child primary: " + quote(name + " (" + assignment.child + ")"),
 		"Destination: " + quote(assignment.recipient),
 		"Report recipient: " + quote(recipientLabel(model)),
-		...(secondary ? ["The child can request one text-only secondary, but no secondary transfer is approved by this dialog."] : []),
+		...(secondary ? ["The child can request one configured secondary. This dialog does not approve the secondary transfer."] : []),
 		"Project: " + quote(root),
 		"Child instructions: " + quote(instructions),
 		"Task: " + quote(assignment.task),
@@ -110,7 +112,7 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 	pi.registerTool({
 		name: NAME,
 		label: "Harmony Child Primary",
-		description: "Experimental, read-only child assignment in a fresh root. Open with an exact task and configured text files; then list, follow, or stop by ID. A report, if authorized, is returned once. No shell or edits. A configured child may queue a single text-only secondary; follow presents each exact disclosure for operator review. Issue one call per assistant tool-call message, even when following independent jobs. Do not batch calls.",
+		description: "Experimental child assignment in a fresh root. Open an exact task and configured text files; then list, follow, or stop by ID. If Knowledge is enabled, optionally grant an exact read/write scope to the child or its configured secondary. Writes are limited to assigned owned records. No shell, project file edits, plan approval or archive maintenance. Follow presents any required disclosure reviews. Issue one call per assistant tool-call message. Do not batch calls.",
 		promptGuidelines: [
 			"Call harmony_primary_child once per assistant message; never batch it with another tool.",
 			"Each child report is available only on the next model request. Before following another job, summarize only the non-sensitive conclusion you are authorized to retain or present. Never copy raw evidence or a full report into the conversation just to keep it available.",
@@ -166,9 +168,12 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 				if (def.role !== "primary" || def.permission_profile !== child.profile || def.generation) throw new Error("Child profile is not available.");
 				const childRevision = revision(def);
 				const primaryRevision = revision(await loadPrimaryDefinition(agent, home));
-				const worker = child.secondary;
+				if (args.knowledge && (!projectKnowledgeEnabled() || (args.knowledge.target === "secondary" && !child.secondary))) {
+					throw new Error("Configured Knowledge branch unavailable.");
+				}
+				const worker = args.knowledge?.target === "child" ? undefined : child.secondary;
 				const leaf = worker ? await loadAgentDefinition(worker.id, home) : undefined;
-				if (worker && (!leaf || leaf.role !== "secondary" || leaf.permission_profile !== worker.profile || leaf.generation || leaf.deny)) {
+				if (worker && (!leaf || leaf.role !== "secondary" || leaf.permission_profile !== worker.profile || leaf.generation || (leaf.deny && args.knowledge?.target !== "secondary"))) {
 					throw new Error("Configured secondary role is not available.");
 				}
 				if (worker && !await project.profileExists(worker.profile, active)) throw new Error("Secondary profile is not configured in Rust.");
@@ -188,7 +193,7 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 					},
 					review(preview, text, abort) { return activeRoot.reviews.request(preview.id, text, abort); },
 				} : undefined;
-				const runner = childReportRunner({ ...child, revision: childRevision, instructions: def.instructions }, undefined, nested);
+				const baseRunner = childReportRunner({ ...child, revision: childRevision, instructions: def.instructions });
 				const binding: BranchBinding = {
 					session: ctx.sessionManager.getSessionId(), branch: activeRoot.branch, workspaceRevision: revision(workspace),
 					authorityRevision: primaryRevision, recipient: recipientLabel(model),
@@ -198,11 +203,11 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 					throw new Error("Primary root binding changed.");
 				}
 				const ownerCurrent = (): BranchBinding | undefined => stillCurrent() ? binding : undefined;
-				const authorize = authorizeReadDisclosure({
+				const authorizeFiles = authorizeReadDisclosure({
 					ancestor: (file, abort) => project.effect("read", file, abort),
 					child: (file, abort) => project.effect("read", file, abort, child.profile),
 					async verifyAssignment(preview, _stage, abort) {
-						return await live(abort) && preview.assignment.profileRevision === childRevision && preview.assignment.recipient === runner.recipient &&
+						return await live(abort) && preview.assignment.profileRevision === childRevision && preview.assignment.recipient === baseRunner.recipient &&
 							await project.verify(abort) &&
 							await project.effect("delegate", child.id, abort) !== "deny" &&
 							(!worker || (await project.profileExists(worker.profile, abort) &&
@@ -213,6 +218,28 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 						return (await project.read(file, child.id, abort)).revision === expected;
 					},
 				});
+				const knowledge = args.knowledge ? branchKnowledge({
+					ctx, launch: { binary, home, root: rootPath, rules: rules!, actor: agent },
+					workspace, child: def, worker: leaf, target: args.knowledge.target, scope: args.knowledge.scope,
+					verify: (preview, signal) => authorizeFiles(preview, "dispatch", signal),
+					policyFor(definition) {
+						return async (action, resources, signal) => {
+							if (action !== "knowledge.read" && action !== "knowledge.write") return "deny";
+							for (const resource of resources) {
+								if (await project.effect(action, resource, signal, definition.permission_profile, definition.deny) !== "allow") return "deny";
+							}
+							return "allow";
+						};
+					},
+				}) : undefined;
+				const runner = childReportRunner({ ...child, revision: childRevision, instructions: def.instructions }, undefined, nested, knowledge);
+				const authorize: PrimaryChildHost["authorize"] = async (preview, stage, abort) => {
+					if (knowledge) {
+						try { await knowledge.verify(preview, abort); return true; }
+						catch { return false; }
+					}
+					return authorizeFiles(preview, stage, abort);
+				};
 				if (await project.effect("delegate", child.id, active) === "deny") throw new Error("Child assignment denied.");
 				const inputs = [];
 				for (const file of args.files) {
@@ -227,7 +254,8 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 					async approve(preview, abort) {
 						let ok = false;
 						try {
-							ok = await reviewChoice(ctx, "Open this child primary?", reviewText(workspace.root, model, def.name, def.instructions, preview.assignment, nested !== undefined),
+							ok = await reviewChoice(ctx, "Open this child primary?", reviewText(workspace.root, model, def.name, def.instructions, preview.assignment, nested !== undefined) +
+								(knowledge ? "\n" + knowledge.overview : ""),
 								"Open child", AbortSignal.any([active, abort]), async review => {
 									if (!fence() || !await authorize(preview, "dispatch", review)) throw new Error("Child preview is no longer authorized.");
 								}) === "once";

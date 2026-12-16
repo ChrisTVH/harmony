@@ -344,7 +344,7 @@ assigned write scope, but cannot make a plan approved.
 | --- | --- | --- | --- | --- |
 | Interactive primary, including the root in the pyramidal pilot | Project policy | Project policy and expected revision; may edit another owner's records without changing provenance | Exact revision and operator review | Separate policy and existing operator review |
 | Direct secondary | Exact assigned IDs and effective policy | Exact assigned scope, own origin and expected revision; can create at an assigned unused ID | None | None |
-| Pyramidal child primary and its nested secondary in the current pilot | No direct Knowledge API; only approved snapshots offered by their existing flow | None | None | None |
+| Pyramidal child primary or named secondary with an exact grant | Assigned revisions only; no discovery | Assigned owned records only, or preassigned IDs for create | None | None |
 
 A role is a ceiling, never a permission grant. Rust enforces the role
 before the project policy is evaluated. Pi verifies that the selected
@@ -364,19 +364,47 @@ must fail without changing the record. Storage persists and coordinates
 the transaction; it does not assign authority or approve plans.
 
 Only the authority mapping differs from pyramidal mode. Quotas, archival
-states, the existing cleanup preview and confirmation, and purge policy
-are identical. This section defines the normal-mode requirement; it does
-not settle the separate pyramidal ownership proposal below.
+states, cleanup review, and purge policy are identical.
 
-## Open decisions and operator proposals
+## Authority across pyramidal branches
 
-- **Pyramidal authority (operator proposal):** owner or root leader may
-  write after checking the current revision. Exact ownership, transfer,
-  override, approval, and per-role permissions remain to be defined.
-- **Pyramidal atomic validation (operator proposal):** apply the same
-  requirement for atomic validation and mutation; the exact pyramidal
-  ownership and approval rules remain open.
-Neither of these pyramidal proposals is implemented or treated as an approved contract.
+The interactive root owns approvals, custody changes, archive and restore,
+and superseding or approving a plan. Intermediate primaries may propose
+work and forward only an explicitly granted subset to their own
+secondaries. An intermediate primary does not gain authority from its
+title, or gain write access to another agent's records.
+
+The branch write contract is exact, short-lived scope: immutable owner identity plus project, direct parent, branch and
+job, role/profile, resource IDs and expected revisions. A worker may
+create a preassigned unused ID or update its own assigned active record;
+the root can intervene under project policy without silently transferring
+ownership. Branches cannot approve a plan, archive, purge, restore or pass
+saved approvals down. A nested grant is the intersection of every parent
+grant and current policy; permissions, ownership and all revision guards
+must be checked inside the SQLite transaction. Losing a grant at any
+level revokes the descendant scope. A report does not itself authorize
+a write.
+
+**Bounded pilot:** with project Knowledge and the orchestration pilot both
+enabled, `harmony_primary_child` accepts an optional `knowledge` grant
+when opening a job. The root names exactly one recipient: `child` or
+`secondary`. It reviews exact read/write IDs and pinned revisions;
+the secondary still has a separate review for its task and the report
+returned to its parent. The parent cannot add IDs or change the target.
+A child working with its own Knowledge grant does not have the tool to
+delegate that job further.
+
+For the recipient, an existing record requires an exact revision;
+an unpinned writable ID is create-only until created in that job. Only
+the root can approve plans or maintain archives. Rust checks the selected
+root, child and (for a secondary grant) recipient profiles and record
+ownership, and rechecks all evidence revisions in the same SQLite
+transaction as a write. The stored owner is a stable identity derived
+from the root and configured lineage, not a model-supplied agent name.
+Changing the root binding, agent definition or job validity stops
+delivery and cancels further work. If cancellation races a commit, the
+write can already exist; inspect the reviewed ID before trying again.
+Without the grant, the previous text-only path is unchanged.
 
 ## Bounded summaries by role
 
@@ -397,8 +425,12 @@ Neither of these pyramidal proposals is implemented or treated as an approved co
   in one SQLite snapshot; if any pin no longer matches, the first request
   is withheld. Pi does not replay these headings after the first request.
   They do not satisfy the required explicit pinned reads or grant writes.
-- **Other pyramidal branches:** no direct Knowledge summary or new access.
-  Existing reviewed snapshots are unaffected.
+- **Pyramidal Knowledge recipient:** the same bounded headings and exact
+  revision checks apply. No other branch receives those headings or record
+  bodies. The root receives an untrusted report with verified read/write
+  IDs and revisions. If the report exceeds its delivery budget, its text
+  is shortened and marked as truncated; verified receipts are preserved.
+  Existing reviewed file snapshots are unaffected.
 
 ## Archival, retention, and cleanup
 
