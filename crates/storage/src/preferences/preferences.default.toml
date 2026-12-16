@@ -16,6 +16,10 @@ draft_archive_after_days = 30
 purge_after_days = 30
 
 [session_retention]
+auto_cleanup = true
+confirm_auto_cleanup = true
+notify_auto_deletion = true
+delete_after_days = 30
 # Inactivity threshold in days (1–3650).
 archive_after_days = 30
 # Minimum hours between startup previews (0 disables startup previews).

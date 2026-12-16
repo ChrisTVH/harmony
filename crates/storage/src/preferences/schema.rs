@@ -60,6 +60,10 @@ impl Default for Features {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionRetention {
+    pub auto_cleanup: bool,
+    pub confirm_auto_cleanup: bool,
+    pub notify_auto_deletion: bool,
+    pub delete_after_days: u16,
     pub archive_after_days: u16,
     pub startup_check_hours: u16,
 }
@@ -67,6 +71,10 @@ pub struct SessionRetention {
 impl Default for SessionRetention {
     fn default() -> Self {
         Self {
+            auto_cleanup: true,
+            confirm_auto_cleanup: true,
+            notify_auto_deletion: true,
+            delete_after_days: 30,
             archive_after_days: 30,
             startup_check_hours: 24,
         }
@@ -307,6 +315,12 @@ pub(super) fn parse(text: &str) -> Result<Preferences, PreferenceDiagnostic> {
         return Err(PreferenceDiagnostic::field(
             "range",
             "session_retention.archive_after_days",
+        ));
+    }
+    if !(1..=3_650).contains(&parsed.session_retention.delete_after_days) {
+        return Err(PreferenceDiagnostic::field(
+            "range",
+            "session_retention.delete_after_days",
         ));
     }
     if parsed.session_retention.startup_check_hours > 720 {

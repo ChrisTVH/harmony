@@ -307,6 +307,10 @@ fn session_retention_defaults_overrides_and_ranges() {
     let home = Home::new();
     let (source, prefs) = initialize_preferences(Some(home.path()));
     assert_eq!(source, PreferencesSource::File);
+    assert!(prefs.session_retention.auto_cleanup);
+    assert!(prefs.session_retention.confirm_auto_cleanup);
+    assert!(prefs.session_retention.notify_auto_deletion);
+    assert_eq!(prefs.session_retention.delete_after_days, 30);
     assert_eq!(prefs.session_retention.archive_after_days, 30);
     assert_eq!(prefs.session_retention.startup_check_hours, 24);
     let path = home.path().join(".pi/harmony/preferences.toml");
@@ -333,6 +337,8 @@ fn session_retention_defaults_overrides_and_ranges() {
     for (key, value) in [
         ("archive_after_days", 0),
         ("archive_after_days", 3651),
+        ("delete_after_days", 0),
+        ("delete_after_days", 3651),
         ("startup_check_hours", 721),
     ] {
         fs::write(
