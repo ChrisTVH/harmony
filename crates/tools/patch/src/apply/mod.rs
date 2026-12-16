@@ -10,7 +10,7 @@ mod formatter;
 #[cfg(target_os = "linux")]
 mod plan;
 #[cfg(target_os = "linux")]
-mod text;
+pub(crate) mod text;
 
 pub use operation::{CAPABILITY, PREVIEW, TrustedWorkspace, apply, preview};
 pub use report::{Applied, Preview};

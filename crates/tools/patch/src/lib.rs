@@ -3,4 +3,6 @@
 mod grammar;
 
 pub mod apply;
+#[cfg(target_os = "linux")]
+pub mod scratch;
 pub mod syntax;

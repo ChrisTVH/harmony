@@ -19,7 +19,7 @@ pub(super) struct Operation<P> {
 
 impl<P: Provider> Session<P> {
     // Discovery and dispatch are derived from the same operation list.
-    pub(super) const OPERATIONS: [Operation<P>; 41] = [
+    pub(super) const OPERATIONS: [Operation<P>; 41 + cfg!(target_os = "linux") as usize] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -64,6 +64,11 @@ impl<P: Provider> Session<P> {
                     .unprompted("patch.syntax", &["patch"])?;
                 Ok(json!(harmony_patch::syntax::check(params)?))
             },
+        },
+        #[cfg(target_os = "linux")]
+        Operation {
+            capability: harmony_patch::scratch::CAPABILITY,
+            handler: |_, params| harmony_patch::scratch::plan(params),
         },
         Operation {
             capability: harmony_patch::apply::PREVIEW,
