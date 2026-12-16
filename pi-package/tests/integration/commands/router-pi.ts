@@ -31,7 +31,8 @@ export default function (pi: ExtensionAPI): void {
 			const groups = await editor.getSuggestions(["/harmony "], 0, 9, options);
 			assert.ok(groups);
 			const memory = process.platform === "linux" && isAbsolute(process.env.HARMONY_BIN ?? "") ? ["memory"] : [];
-			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "preferences", "plan", ...memory]);
+			const sessions = process.platform === "linux" ? ["sessions"] : [];
+			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "preferences", ...sessions, "plan", ...memory]);
 			if (memory.length) {
 				const values = "/harmony memory set language=";
 				const matches = await editor.getSuggestions([values], 0, values.length, options);
