@@ -10,6 +10,7 @@ pub mod plan_archive;
 pub mod purge_preview;
 pub mod restore;
 mod search;
+pub mod search_repair;
 
 pub use dispatch::dispatch;
 

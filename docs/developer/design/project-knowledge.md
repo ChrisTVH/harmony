@@ -69,8 +69,16 @@ the three domain tools can retain the same search contract as they evolve.
 The existing SQLite linkage is unchanged. Project storage tests FTS5
 table creation and FTS5 secure-delete before opening; persistent search
 requires SQLite 3.42+ with that support. Storage exposes `optimize_search`
-for the future consolidated cleanup transaction and `rebuild_search`
-for explicit operator repair. Neither maintenance call is model-facing.
+in the manual cleanup transaction. To repair index drift, use
+`/harmony knowledge cleanup rebuild-search`. The verified project must
+already have a database. The launcher policy must permit
+`knowledge.cleanup` on `rebuild_search`; Pi uses the private one-shot
+maintenance channel so the ordinary RPC cannot bypass confirmation. A
+database replaced after the review opens must be reviewed again.
+Rebuild and validation
+run in one transaction against the active view, without modifying records
+or their revisions. It is recoverable index maintenance, not repair of a
+damaged database schema. Neither maintenance call is model-facing.
 Index deletion is not a secure erase of backups, journal files or other
 copies of the database.
 

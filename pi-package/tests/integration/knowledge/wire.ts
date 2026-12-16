@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -597,6 +597,118 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi cleanup previews, cancel
 		assert.deepEqual((await privateCall(bound, cwd, "cleanup", { action: "preview_purge" })).ok.preview.items, []);
 		const survivors = await privateCall(editor, cwd, "cleanup", { action: "list_archived" });
 		assert.deepEqual(survivors.ok.items.map((item: { resource: string }) => item.resource), ["task:hidden", "task:unknown"]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+}, 35_000);
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi repairs Knowledge search drift only after operator confirmation", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-search-repair-"));
+	const home = join(dir, "home"), cwd = join(dir, "project"), empty = join(dir, "empty");
+	try {
+		await Promise.all([mkdir(home), mkdir(cwd), mkdir(empty)]);
+		const envWithRepair = (root: string) => {
+			const environment = env(home, root);
+			const rules = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+			for (const resource of ["archive", "rebuild_search"]) {
+				rules.profiles.test.push({ action: "knowledge.cleanup", resource, effect: "ask" });
+			}
+			return { ...environment, HARMONY_PERMISSION_RULES: JSON.stringify(rules) };
+		};
+		const emptyEnv = envWithRepair(empty);
+		const beginRepair = (environment: NodeJS.ProcessEnv, cwd: string) =>
+			backend(environment, cwd, ["--operator-knowledge-maintenance"], '{"action":"rebuild_search"}\n').then(JSON.parse);
+		const missing = await beginRepair({ ...emptyEnv, HARMONY_KNOWLEDGE_SCOPE: await scope(emptyEnv, empty) }, empty);
+		assert.equal(missing.error.code, "knowledge_missing");
+		assert.ok(!(await readdir(empty)).includes(".harmony"));
+
+		const environment = envWithRepair(cwd);
+		const bound = { ...environment, HARMONY_KNOWLEDGE_SCOPE: await scope(environment, cwd) };
+		for (const id of ["active", "archived"]) {
+			assert.ok((await privateCall(bound, cwd, "notepad", {
+				action: "create", id, draft: { title: id, body: id === "active" ? "originalword" : "hiddencanary" },
+			})).ok);
+		}
+		const resource = "note:archived";
+		const archive = await privateCall(bound, cwd, "cleanup", { action: "preview_archive_note", resource });
+		assert.ok((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: archive.ok.token },
+			cwd, "cleanup", { action: "apply_archive_note", resource })).ok);
+		const store = join(cwd, ".harmony", "knowledge.sqlite3");
+		const readRows = () => {
+			const db = new Database(store, { readonly: true });
+			try { return db.query("SELECT key,value,revision,archived,archived_at_unix FROM records ORDER BY key").all(); }
+			finally { db.close(); }
+		};
+		// Fixture only: bypass the writer's connection-local triggers to create actual index drift.
+		const raw = new Database(store);
+		try { raw.run("UPDATE records SET value=json_set(value,'$.content.body','recoverycanary') WHERE key='note-active'"); }
+		finally { raw.close(); }
+		const before = readRows();
+		const ids = async (query: string) => (await privateCall(bound, cwd, "search", { action: "search", query }))
+			.ok.items.map((item: { id: string }) => item.id);
+		assert.deepEqual(await ids("recoverycanary"), []);
+		assert.equal((await beginRepair({ ...bound, HARMONY_PERMISSION_RULES: env(home, cwd).HARMONY_PERMISSION_RULES },
+			cwd)).error.code, "knowledge_denied");
+		assert.equal((await privateCall(bound, cwd, "cleanup", { action: "rebuild_search" })).error.code,
+			"knowledge_confirmation_required");
+		assert.deepEqual(await ids("recoverycanary"), []);
+
+		const child = spawn(process.execPath, [piCli!, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-mcp",
+			"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+			"-e", fixture, "--provider", "knowledge-fixture", "--model", "fixture"], {
+			cwd, stdio: ["pipe", "pipe", "inherit"],
+			env: { ...environment, HARMONY_FIXTURE_ORIGIN: "http://127.0.0.1:1/v1" },
+		});
+		const closed = once(child, "close");
+		const timeout = setTimeout(() => child.kill("SIGKILL"), 20000);
+		const lines = createInterface({ input: child.stdout });
+		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
+		const prompt = (id: string) => send({ type: "prompt", id, message: "/harmony knowledge cleanup rebuild-search" });
+		let choices = 0, seen = false, stale = false;
+		try {
+			prompt("cancel");
+			for await (const line of lines) {
+				assert.doesNotMatch(line, /recoverycanary|hiddencanary/);
+				const event = JSON.parse(line);
+				if (event.type !== "extension_ui_request") continue;
+				if (event.method === "select") {
+					const option = event.options?.at(-1);
+					if (option === "Next page") {
+						send({ type: "extension_ui_response", id: event.id, value: option });
+						continue;
+					}
+					assert.equal(option, "Rebuild the search index");
+					choices++;
+					assert.deepEqual(await ids("recoverycanary"), []);
+					if (choices === 2) {
+						// Keep the same records and revisions but replace the reviewed DB inode.
+						const old = join(dir, "original.sqlite3");
+						await rename(store, old);
+						await copyFile(old, store);
+						await chmod(store, 0o600);
+					}
+					send({ type: "extension_ui_response", id: event.id, value: choices === 1 ? "Cancel" : option });
+					if (choices === 1) prompt("replace");
+				}
+				if (event.method === "notify" && line.includes("The Knowledge database changed")) {
+					stale = true;
+					prompt("confirm");
+				}
+				if (event.method === "notify" && line.includes("Knowledge search index rebuilt and verified")) {
+					seen = true;
+					break;
+				}
+			}
+		} finally {
+			lines.close();
+			child.stdin.end();
+			await closed;
+			clearTimeout(timeout);
+		}
+		assert.ok(seen && stale);
+		assert.equal(choices, 3);
+		assert.deepEqual(await ids("recoverycanary"), ["active"]);
+		assert.deepEqual(await ids("originalword"), []);
+		assert.deepEqual(await ids("hiddencanary"), []);
+		assert.deepEqual(readRows(), before);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }, 35_000);
 

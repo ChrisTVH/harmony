@@ -2,7 +2,7 @@
 mod cleanup;
 mod records;
 
-pub(crate) use cleanup::serve_purge;
+pub(crate) use cleanup::serve_maintenance;
 
 use harmony_core::{
     Error,

@@ -42,18 +42,18 @@ function decodeReply(line: string): unknown {
 	throw new Error("Invalid Knowledge reply.");
 }
 
-const StagedPurge = Type.Object({
+const StagedMaintenance = Type.Object({
 	preview: Type.Unknown(),
 	challenge: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
 }, { additionalProperties: false });
 
 /** Keep one child and its confirmation channel private to the operator UI. */
-export async function reviewedPurgeRequest(launch: Launch, scope: DelegationWorkspace, params: Call,
+export async function reviewedMaintenanceRequest(launch: Launch, scope: DelegationWorkspace, params: Call,
 	signal: AbortSignal | undefined, confirm: (preview: unknown) => Promise<boolean>): Promise<unknown> {
 	signal?.throwIfAborted();
 	const request = JSON.stringify(params) + "\n";
-	if (Buffer.byteLength(request) > 4096) throw new Error("Knowledge purge request is too large.");
-	const child = spawn(launch.binary, ["--operator-knowledge-purge"], {
+	if (Buffer.byteLength(request) > 4096) throw new Error("Knowledge maintenance request is too large.");
+	const child = spawn(launch.binary, ["--operator-knowledge-maintenance"], {
 		cwd: scope.cwd, env: launchEnvironment(launch, scope), stdio: ["pipe", "pipe", "ignore"],
 	});
 	child.on("error", () => {});
@@ -73,21 +73,21 @@ export async function reviewedPurgeRequest(launch: Launch, scope: DelegationWork
 		child.stdin.write(request);
 		const first = await cursor.next();
 		clearTimeout(timeout);
-		if (first.done || bytes > LIMIT) throw new Error("Knowledge purge could not be prepared.");
+		if (first.done || bytes > LIMIT) throw new Error("Knowledge maintenance could not be prepared.");
 		const review = decodeReply(first.value);
-		if (!Value.Check(StagedPurge, review)) throw new Error("Invalid Knowledge purge review.");
+		if (!Value.Check(StagedMaintenance, review)) throw new Error("Invalid Knowledge maintenance review.");
 		if (!await confirm(review.preview)) return undefined;
 		signal?.throwIfAborted();
 		sent = true;
 		child.stdin.end(JSON.stringify({ confirm: review.challenge }) + "\n");
 		const final = await cursor.next();
 		if (final.done || await closed !== 0 || bytes > LIMIT) {
-			throw new MutationOutcomeUnknown("Inspect the original project's archives before retrying.");
+			throw new MutationOutcomeUnknown("Check the original project before retrying maintenance.");
 		}
 		try { return decodeReply(final.value); }
 		catch (error) {
 			if (error instanceof HarmonyError) throw error;
-			throw new MutationOutcomeUnknown("Inspect the original project's archives before retrying.");
+			throw new MutationOutcomeUnknown("Check the original project before retrying maintenance.");
 		}
 	} finally {
 		clearTimeout(timeout);

@@ -63,6 +63,24 @@ impl ProjectKnowledge {
             .transpose()
     }
 
+    /// Physical identity for an existing database once the project location
+    /// has passed the same private-path checks as a normal open.
+    pub fn existing_identity(root: &Path) -> Result<Option<(u64, u64)>> {
+        use std::{
+            ffi::OsStr,
+            fs,
+            os::unix::{ffi::OsStrExt, fs::MetadataExt},
+        };
+        let Some(file) = project_database(root, false)? else {
+            return Ok(None);
+        };
+        let info = fs::symlink_metadata(Path::new(OsStr::from_bytes(file.as_bytes())))?;
+        if !info.is_file() {
+            return Err(Error::UnsafeLocation);
+        }
+        Ok(Some((info.dev(), info.ino())))
+    }
+
     fn connect(file: &std::ffi::CStr, create: bool, read_only: bool) -> Result<Self> {
         search::verify()?;
         let db = open_database(file, &SCHEMA, create, read_only)?;
@@ -243,10 +261,22 @@ impl ProjectKnowledge {
 
     /// Explicit operator repair. The active-content view is the source of truth.
     pub fn rebuild_search(&self) -> Result<()> {
+        self.rebuild_search_verified(|| Ok(()))
+    }
+
+    /// Recheck live authority under the writer lock and verify the rebuilt
+    /// external-content index before committing it.
+    pub fn rebuild_search_verified(&self, mut verify: impl FnMut() -> Result<()>) -> Result<()> {
         self.0.transaction(|| {
+            verify()?;
             search::secure_delete(&self.0)?;
             self.0
-                .execute(c"INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")
+                .execute(c"INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')")?;
+            self.0.execute(
+                c"INSERT INTO knowledge_fts(knowledge_fts,rank) VALUES('integrity-check',1)",
+            )?;
+            verify()?;
+            Ok(())
         })
     }
 

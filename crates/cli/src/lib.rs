@@ -77,11 +77,11 @@ pub fn serve_operator_knowledge(input: impl io::Read, output: impl Write) -> io:
     knowledge::serve(input, output)
 }
 
-/// One-shot private operator conversation for an irreversible Knowledge purge.
+/// One-shot private operator conversation for reviewed Knowledge maintenance.
 #[cfg(target_os = "linux")]
-pub fn serve_operator_knowledge_purge(
+pub fn serve_operator_knowledge_maintenance(
     input: impl io::BufRead,
     output: impl io::Write,
 ) -> io::Result<()> {
-    knowledge::serve_purge(input, output)
+    knowledge::serve_maintenance(input, output)
 }

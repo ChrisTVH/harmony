@@ -7,7 +7,7 @@ import { quotedField } from "../interaction/quote.ts";
 import { reviewChoice } from "../interaction/review.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../transport/request.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
-import { projectRequest, reviewedPurgeRequest, type Launch } from "./client.ts";
+import { projectRequest, reviewedMaintenanceRequest, type Launch } from "./client.ts";
 
 const Preview = Type.Object({
 	token: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
@@ -84,9 +84,9 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 	return {
 		group: "knowledge", action: "cleanup", description: "Review reversible archives or preview aged records for permanent purge.",
 		argument: {
-			usage: "[archive:note:id | purge-preview[:cursor] | purge[:cursor] | purge-early:kind:id | purge-group:plan:id]",
+			usage: "[rebuild-search | archive:note:id | purge-preview[:cursor] | purge[:cursor] | purge-early:kind:id | purge-group:plan:id]",
 			valid: value => {
-				if (NoteArchiveArgument.test(value)) return true;
+				if (value === "rebuild-search" || NoteArchiveArgument.test(value)) return true;
 				const match = PurgeArgument.exec(value);
 				if (!match) return false;
 				if (match[1] === "purge-early") return !!match[2] && Value.Check(PurgeResource, match[2]);
@@ -94,6 +94,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 				return match[2] === undefined || Value.Check(PurgeCursor, match[2]);
 			},
 			choices: () => [
+				{ value: "rebuild-search", label: "rebuild-search", description: "Repair the active search index without changing records." },
 				{ value: "purge-preview", label: "purge-preview", description: "Preview only. Does not delete records." },
 				{ value: "purge", label: "purge", description: "Review one page and confirm permanent deletion." },
 			],
@@ -113,6 +114,29 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 			};
 			try {
 				await check(ctx.signal);
+				if (argument === "rebuild-search") {
+					const result = await reviewedMaintenanceRequest(launch, scope, { action: "rebuild_search" }, ctx.signal, async preview => {
+						await check(ctx.signal);
+						if (!Value.Check(Type.Object({ operation: Type.Literal("rebuild_search") }, { additionalProperties: false }), preview)) {
+							throw new Error("Invalid Knowledge search repair review.");
+						}
+						const summary = [
+							"Project: " + quotedField(scope.root),
+							"Rebuild and verify search from active notes, tasks and plans.",
+							"Archived records stay out of search. Records and revisions will not change.",
+						].join("\n");
+						if (await reviewChoice(ctx, "Repair the Knowledge search index?", summary,
+							"Rebuild the search index", ctx.signal, check) !== "once") return false;
+						await check(ctx.signal);
+						return true;
+					});
+					if (result === undefined) return;
+					if (!Value.Check(Type.Object({ rebuilt: Type.Literal(true) }), result) || !current()) {
+						throw new MutationOutcomeUnknown("Check search in the original project before retrying.");
+					}
+					notifyOperator(ctx.ui, "Knowledge search index rebuilt and verified. No records changed.", "info");
+					return;
+				}
 				const noteId = argument ? NoteArchiveArgument.exec(argument)?.[1] : undefined;
 				if (noteId) {
 					const result = await projectRequest(launch, scope, "cleanup", { action: "preview_archive_note", resource: noteId }, ctx.signal);
@@ -196,7 +220,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 						await inspect(result.preview);
 						return;
 					}
-					const receipt = await reviewedPurgeRequest(launch, scope, request, ctx.signal, inspect);
+					const receipt = await reviewedMaintenanceRequest(launch, scope, request, ctx.signal, inspect);
 					if (receipt === undefined) return;
 					if (!Value.Check(PurgeReceipt, receipt) || receipt.purged !== reviewedCount || !current()) {
 						throw new MutationOutcomeUnknown("Inspect the original project's archives before retrying.");
@@ -233,6 +257,16 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 				}
 				notifyOperator(ctx.ui, `Archived ${applied.archived} Knowledge records. Nothing was deleted.`, "info");
 			} catch (error) {
+				if (argument === "rebuild-search") {
+					const code = error instanceof HarmonyError ? error.code : undefined;
+					const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?
+						"Repair outcome is uncertain. Check search in the original project before retrying." :
+						code === "knowledge_missing" ? "There is no Knowledge database to repair in this project." :
+						code === "knowledge_stale" ? "The Knowledge database changed. Run search repair again to review it." :
+						"Knowledge search repair unavailable. Check the project, backend and rebuild permission.";
+					notifyOperator(ctx.ui, message, "warning");
+					return;
+				}
 				if (argument && NoteArchiveArgument.test(argument)) {
 					const code = error instanceof HarmonyError ? error.code : undefined;
 					notifyOperator(ctx.ui, error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?

@@ -30,14 +30,17 @@ pub(super) fn dispatch(
             }
         }
         #[cfg(target_os = "linux")]
-        "--operator-knowledge-purge" => {
+        "--operator-knowledge-maintenance" => {
             if args.into_iter().next().is_some() {
                 Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "Knowledge purge accepts no arguments.",
+                    "Knowledge maintenance accepts no arguments.",
                 ))
             } else {
-                harmony::serve_operator_knowledge_purge(io::stdin().lock(), io::stdout().lock())
+                harmony::serve_operator_knowledge_maintenance(
+                    io::stdin().lock(),
+                    io::stdout().lock(),
+                )
             }
         }
         #[cfg(target_os = "linux")]
