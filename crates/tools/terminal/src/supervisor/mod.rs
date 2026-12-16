@@ -51,7 +51,32 @@ impl Supervisor {
     }
 
     pub(super) fn invoke(&self, operation: &str, params: Option<Value>) -> Result {
-        let call = request::decode(operation, params)?;
+        self.dispatch(request::decode(operation, params)?)
+    }
+
+    pub(super) fn prepare_external(
+        &self,
+        command: &str,
+        external_dir: PathBuf,
+        inputs: Vec<(String, String)>,
+    ) -> Result {
+        self.dispatch(Call::Prepare(request::Exec {
+            external_dir: Some(external_dir),
+            command: command.to_owned(),
+            shell: crate::process::Shell::default(),
+            workdir: None,
+            tty: false,
+            wait_ms: Some(1_000),
+            timeout_ms: Some(4_000),
+            scratch_inputs: inputs
+                .into_iter()
+                .map(|(path, text)| crate::isolation::ScratchInput { path, text })
+                .collect(),
+            capture_stdout: false,
+        }))
+    }
+
+    fn dispatch(&self, call: Call) -> Result {
         let (send, receive) = mpsc::sync_channel(1);
         let unavailable = || {
             Error::new(

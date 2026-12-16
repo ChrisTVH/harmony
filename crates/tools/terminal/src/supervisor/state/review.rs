@@ -16,6 +16,7 @@ const MAX_PREPARED: usize = 8;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct Prepared {
+    pub(super) external_dir: Option<PathBuf>,
     pub(super) command: String,
     pub(super) shell: Shell,
     pub(super) cwd: WorkingDir,
@@ -28,6 +29,18 @@ pub(super) struct Prepared {
 
 impl State {
     pub(super) fn validated(&mut self, request: Exec) -> std::result::Result<Prepared, Error> {
+        if let Some(directory) = &request.external_dir {
+            if self
+                .selection
+                .as_ref()
+                .is_none_or(|selection| selection.files().next().is_some())
+            {
+                return Err(invalid(
+                    "External copies require an empty isolated workspace profile.",
+                ));
+            }
+            Self::check_external(directory, &request.command, &self.root)?;
+        }
         let wait = wait(request.wait_ms)?;
         let timeout = request.timeout_ms.unwrap_or(120_000);
         if !(1..=600_000).contains(&timeout)
@@ -74,6 +87,7 @@ impl State {
             )
         };
         Ok(Prepared {
+            external_dir: request.external_dir,
             command: request.command,
             shell: request.shell,
             cwd,
@@ -142,7 +156,8 @@ impl State {
         });
         if let Some(snapshot) = &review.snapshot {
             response["review_required"] = json!(
-                review.capture_stdout
+                review.external_dir.is_some()
+                    || review.capture_stdout
                     || snapshot.imports().next().is_some()
                     || harmony_core::permissions::LocalPolicy::load()?
                         .protected_review("terminal.exec", &[&review.command])
@@ -184,15 +199,49 @@ impl State {
         Ok(())
     }
 
+    pub(super) fn check_external(
+        directory: &std::path::Path,
+        command: &str,
+        project: &Workspace,
+    ) -> std::result::Result<(), Error> {
+        let scope = directory
+            .to_str()
+            .ok_or_else(|| invalid("Invalid external directory."))?;
+        if !directory.is_absolute()
+            || directory.canonicalize().ok().as_deref() != Some(directory)
+            || directory.starts_with(project.root())
+            || project.root().starts_with(directory)
+        {
+            return Err(invalid(
+                "External directory is not separate from the project.",
+            ));
+        }
+        let policy = harmony_core::permissions::LocalPolicy::load()?.without_saved();
+        if !policy.is_named() {
+            return Err(invalid(
+                "An explicit named external directory policy is required.",
+            ));
+        }
+        policy.reviewed("external_directory", &[scope])?;
+        policy.reviewed_terminal_command(command, true)
+    }
+
     pub(super) fn start(
         &mut self,
         review: Prepared,
     ) -> std::result::Result<(String, Duration), Error> {
+        if review.external_dir.is_some() && self.selection.is_none() {
+            return Err(invalid("External copies require an isolated workspace."));
+        }
         let review = if let Some(selection) = self.selection.clone() {
             let root = Arc::clone(&self.root);
             self.with_isolation_deadline(move || {
-                harmony_core::permissions::LocalPolicy::load()?
-                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                if let Some(directory) = &review.external_dir {
+                    Self::check_external(directory, &review.command, &root)?;
+                } else {
+                    harmony_core::permissions::LocalPolicy::load()?
+                        .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                }
                 Self::validate_isolated_reads(&root, &selection)?;
                 if !root.still_current(&review.cwd) {
                     return Err(stale());
@@ -220,7 +269,7 @@ impl State {
                 "Too many terminal sessions; close a running session or wait for retained results to expire.",
             ));
         }
-        let process = Process::spawn(
+        let mut process = Process::spawn(
             &review.command,
             review.shell,
             &review.cwd,
@@ -237,6 +286,9 @@ impl State {
         })?;
         self.next += 1;
         let id = format!("{}-{}", self.prefix, self.next);
+        if review.external_dir.is_some() {
+            process.request_eof();
+        }
         self.sessions.insert(id.clone(), process);
         Ok((id, review.wait))
     }

@@ -65,12 +65,16 @@ fn external_review_is_one_use_and_local_to_one_stream() {
             {"action":"read","resource":references.join("note.txt"),"effect":"allow"}
         ]}
     });
-    let connect = || {
+    let connect = |policy: &Value, pilot: bool| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
             .env_clear()
             .env("HOME", &home)
             .env("HARMONY_READ_ROOT", &project)
             .env("HARMONY_EXTERNAL_READ_ROOT", &references)
+            .env(
+                "HARMONY_EXTERNAL_DIRECTORY_PILOT",
+                if pilot { "1" } else { "0" },
+            )
             .env("HARMONY_PERMISSION_RULES", policy.to_string())
             .current_dir(&project)
             .stdin(Stdio::piped())
@@ -85,15 +89,24 @@ fn external_review_is_one_use_and_local_to_one_stream() {
             output,
         }
     };
-    let mut primary = connect();
+    let mut legacy = connect(&policy, false);
+    let preview = legacy.request("external.prepare", json!({"path":"note.txt"}));
+    assert_eq!(preview["status"], "ok", "{preview}");
+    assert!(preview["result"].get("directory_scope").is_none());
+    assert!(preview["result"].get("standing").is_some());
+    let mut primary = connect(&policy, true);
     let prepare = |client: &mut Connection| {
         let preview = client.request("external.prepare", json!({"path":"note.txt"}));
         assert_eq!(preview["status"], "ok", "{preview}");
         assert!(preview["result"].get("text").is_none());
+        let scope = &preview["result"]["directory_scope"];
+        assert_eq!(scope["project"], json!(project));
+        assert!(scope["project_identity"].as_str().unwrap().contains(':'));
+        assert_eq!(scope["root_identity"], preview["result"]["root_identity"]);
         json!({"path":"note.txt","approval":preview["result"]["approval"]})
     };
     let params = prepare(&mut primary);
-    let mut other = connect();
+    let mut other = connect(&policy, true);
     assert_eq!(
         other.request("external.read", params.clone())["error"]["code"],
         "external_changed"
@@ -131,4 +144,15 @@ fn external_review_is_one_use_and_local_to_one_stream() {
         primary.request("external.read", current)["error"]["code"],
         "external_changed"
     );
+    for (field, effect) in [("force_ask", "ask"), ("no_save", "deny")] {
+        let mut managed = policy.clone();
+        managed[field] =
+            json!([{"action":"external_directory","resource":references,"effect":effect}]);
+        let mut channel = connect(&managed, true);
+        let preview = channel.request("external.prepare", json!({"path":"note.txt"}));
+        assert_eq!(preview["status"], "ok", "{preview}");
+        assert!(preview["result"].get("directory_scope").is_none());
+        assert!(preview["result"].get("standing").is_none());
+        assert!(preview["result"].get("text").is_none());
+    }
 }

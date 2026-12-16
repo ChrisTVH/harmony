@@ -80,9 +80,17 @@ impl Plan {
         workspace: &Path,
         text: &str,
         review_required: bool,
+        external: bool,
     ) -> Result<Preview, Error> {
         let mut digest = Context::new(&SHA256);
-        field(&mut digest, b"harmony-patch-review-v2");
+        field(
+            &mut digest,
+            if external {
+                b"harmony-external-patch-review-v1"
+            } else {
+                b"harmony-patch-review-v2"
+            },
+        );
         field(&mut digest, workspace.as_os_str().as_encoded_bytes());
         field(&mut digest, text.as_bytes());
         field(&mut digest, &[u8::from(review_required)]);

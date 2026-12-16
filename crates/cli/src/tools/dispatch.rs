@@ -17,6 +17,13 @@ impl<P: Provider> Session<P> {
         if request.operation != "external.read" {
             self.external.clear();
         }
+        #[cfg(target_os = "linux")]
+        if !matches!(
+            request.operation.as_str(),
+            "external.patch_apply" | "external.terminal_run"
+        ) {
+            self.external_pilot.clear();
+        }
         let result = if request.version != PROTOCOL_VERSION {
             Err(Error::new(
                 "unsupported_version",
@@ -68,6 +75,7 @@ impl<P: Provider> Session<P> {
         #[cfg(target_os = "linux")]
         if result.is_err() {
             self.external.clear();
+            self.external_pilot.clear();
         }
         Response {
             id: Some(request.id),

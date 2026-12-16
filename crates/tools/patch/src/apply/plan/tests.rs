@@ -250,3 +250,83 @@ fn refuses_to_plan_a_replacement_that_would_discard_an_xattr() {
     assert!(!workspace.0.join("untouched").exists());
     assert_eq!(fs::read(file).unwrap(), b"original\n");
 }
+
+#[test]
+fn external_planner_accepts_one_exact_update_and_never_mutates_on_preview() {
+    let workspace = Workspace::new();
+    let path = workspace.0.join("source");
+    fs::write(&path, "before\n").unwrap();
+    let patch = "*** Begin Patch\n*** Update File: source\n@@\n-before\n+after\n*** End Patch";
+    let root = Root::open(&workspace.0, false).unwrap();
+    let run = |approval| {
+        reviewed_plan(
+            &workspace.0,
+            patch,
+            vec![external_update(patch).ok().unwrap()],
+            None,
+            approval,
+            &root,
+            (true, true),
+        )
+    };
+    let Outcome::Preview(preview) = run(None).ok().unwrap() else {
+        panic!("expected a preview");
+    };
+    assert!(preview.review_required);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "before\n");
+    let Outcome::Preview(ordinary) = reviewed_plan(
+        &workspace.0,
+        patch,
+        vec![external_update(patch).ok().unwrap()],
+        None,
+        None,
+        &root,
+        (true, false),
+    )
+    .ok()
+    .unwrap() else {
+        panic!("expected an ordinary preview");
+    };
+    assert_ne!(preview.approval, ordinary.approval);
+    assert!(run(Some(&ordinary.approval)).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "before\n");
+    assert!(matches!(
+        run(Some(&preview.approval)).ok().unwrap(),
+        Outcome::Applied(_)
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "after\n");
+    assert!(run(Some(&preview.approval)).is_err());
+}
+
+#[test]
+fn external_planner_rejects_out_of_scope_actions() {
+    for body in [
+        "*** Add File: source\n+after",
+        "*** Delete File: source",
+        "*** Update File: source\n*** Move to: destination",
+        "*** Update File: source\n@@\n-before\n+after\n*** Delete File: another",
+        "*** Update File: .pi/private\n@@\n-before\n+after",
+        "*** Update File: ../outside\n@@\n-before\n+after",
+    ] {
+        assert!(external_update(&format!("*** Begin Patch\n{body}\n*** End Patch")).is_err());
+    }
+}
+
+#[test]
+fn external_open_requires_the_physical_root_before_any_planning() {
+    use std::os::unix::fs::MetadataExt;
+    let workspace = Workspace::new();
+    let other = Workspace::new();
+    let file = workspace.0.join("source");
+    fs::write(&file, "unchanged\n").unwrap();
+    let identity = |path: &Path| {
+        let metadata = path.metadata().unwrap();
+        [metadata.dev(), metadata.ino()]
+    };
+    assert!(matches!(
+        Root::open_external(&workspace.0, identity(&other.0)),
+        Err(FsError::Conflict)
+    ));
+    assert!(Root::open_external(&workspace.0, identity(&workspace.0)).is_ok());
+    assert_eq!(fs::read_to_string(file).unwrap(), "unchanged\n");
+}

@@ -70,6 +70,8 @@ pub struct Terminal {
     inner: Option<supervisor::Supervisor>,
     #[cfg(target_os = "linux")]
     trusted: bool,
+    #[cfg(target_os = "linux")]
+    external: bool,
 }
 
 impl Terminal {
@@ -118,10 +120,52 @@ impl Terminal {
         {
             return Self {
                 trusted: selection.is_none(),
+                external: false,
                 inner: supervisor::Supervisor::new(root, selection).ok(),
             };
         }
         Self::default()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn external_copy_profile(project: &std::path::Path) -> Result<Self, Error> {
+        let selection = isolation::Selection::parse(None).map_err(|_| external_unavailable())?;
+        let mut terminal = Self::from_profile(Some(project.to_owned()), Some(selection));
+        if terminal.inner.is_none() {
+            return Err(external_unavailable());
+        }
+        terminal.external = true;
+        Ok(terminal)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn prepare_external_copies(
+        &self,
+        command: &str,
+        external_dir: &std::path::Path,
+        inputs: Vec<(String, String)>,
+    ) -> Result<Value, Error> {
+        if !self.external {
+            return Err(external_unavailable());
+        }
+        self.inner
+            .as_ref()
+            .ok_or_else(external_unavailable)?
+            .prepare_external(command, external_dir.to_owned(), inputs)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn exec_external_prepared(&self, ticket: &str) -> Result<Value, Error> {
+        if !self.external {
+            return Err(external_unavailable());
+        }
+        self.inner
+            .as_ref()
+            .ok_or_else(external_unavailable)?
+            .invoke(
+                EXEC_PREPARED.operation,
+                Some(serde_json::json!({"ticket": ticket, "wait_without_output": true})),
+            )
     }
 
     pub fn exec(&self, params: Option<Value>) -> Result<Value, Error> {
@@ -163,6 +207,14 @@ impl Terminal {
     fn invoke(&self, operation: &str, params: Option<Value>) -> Result<Value, Error> {
         #[cfg(target_os = "linux")]
         if let Some(inner) = &self.inner {
+            if self.external
+                && !matches!(
+                    operation,
+                    "terminal.check_prepared" | "terminal.discard_prepared"
+                )
+            {
+                return Err(external_unavailable());
+            }
             if self.trusted && operation != STOP.operation && operator_credentials_present() {
                 return Err(Error::new(
                     "terminal_requires_isolation",
@@ -188,4 +240,52 @@ fn operator_credentials_present() -> bool {
         std::fs::symlink_metadata(PathBuf::from(home).join(".pi/harmony/websearch-keys.toml")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound
     )
+}
+
+#[cfg(target_os = "linux")]
+fn external_unavailable() -> Error {
+    Error::new(
+        "terminal_isolation_unavailable",
+        "External Terminal requires an isolated copy profile.",
+    )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn external_profile_exposes_no_generic_command_or_process_io() {
+        let project = std::env::current_dir().unwrap();
+        let terminal = Terminal::external_copy_profile(&project).ok().unwrap();
+        for operation in [
+            EXEC,
+            PREPARE,
+            EXEC_PREPARED,
+            STATUS,
+            TAKE_STDOUT,
+            INPUT,
+            STOP,
+        ] {
+            assert_eq!(
+                terminal
+                    .invoke(operation.operation, Some(json!({})))
+                    .unwrap_err()
+                    .code,
+                "terminal_isolation_unavailable"
+            );
+        }
+        assert!(
+            Terminal::default()
+                .exec_external_prepared("not-a-ticket")
+                .is_err()
+        );
+        assert!(terminal.exec_external_prepared("not-a-ticket").is_err());
+        assert!(
+            terminal
+                .prepare_external_copies("printf fixture", &project, vec![])
+                .is_err()
+        );
+    }
 }

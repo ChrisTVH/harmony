@@ -6,3 +6,6 @@ pub mod apply;
 #[cfg(target_os = "linux")]
 pub mod scratch;
 pub mod syntax;
+
+#[cfg(target_os = "linux")]
+pub mod external;

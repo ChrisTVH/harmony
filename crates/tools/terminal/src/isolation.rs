@@ -33,8 +33,8 @@ pub(super) struct Snapshot {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ScratchInput {
-    path: String,
-    text: String,
+    pub(super) path: String,
+    pub(super) text: String,
 }
 
 #[derive(serde::Serialize)]

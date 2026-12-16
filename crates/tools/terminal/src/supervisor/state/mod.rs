@@ -61,6 +61,7 @@ impl State {
 
     pub(super) fn handle(&mut self, call: Call) -> Result {
         let mut wait_without_output = false;
+        let mut external = false;
         let (id, wait, accepted, before, input_status) = match call {
             Call::Prepare(request) => return self.prepare(request),
             Call::Discard(ticket) => {
@@ -68,8 +69,12 @@ impl State {
             }
             Call::CheckPrepared(ticket) => {
                 let review = self.prepared.get(&ticket.ticket).ok_or_else(stale)?;
-                harmony_core::permissions::LocalPolicy::load()?
-                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                if let Some(directory) = &review.external_dir {
+                    Self::check_external(directory, &review.command, &self.root)?;
+                } else {
+                    harmony_core::permissions::LocalPolicy::load()?
+                        .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                }
                 if let Some(selection) = &self.selection {
                     Self::validate_isolated_reads(&self.root, selection)?;
                 }
@@ -90,6 +95,7 @@ impl State {
                     ));
                 }
                 wait_without_output = ticket.wait_without_output;
+                external = review.external_dir.is_some();
                 let (id, wait) = self.start(review)?;
                 (id, wait, 0, 0, "none")
             }
@@ -131,7 +137,7 @@ impl State {
         let can_observe = harmony_core::permissions::LocalPolicy::load()?
             .unprompted("terminal.observe", &[id.as_str()])
             .is_ok();
-        let until = if wait_without_output && !can_observe {
+        let until = if external || (wait_without_output && !can_observe) {
             self.sessions.get(&id).ok_or_else(unknown)?.deadline + FOREGROUND_REAP_GRACE
         } else {
             Instant::now() + wait
@@ -140,11 +146,26 @@ impl State {
             self.tick();
             let session = self.sessions.get_mut(&id).ok_or_else(unknown)?;
             if session.finished.is_some() || Instant::now() >= until {
-                return Ok(if can_observe {
+                if external && session.finished.is_none() {
+                    session.finish("timed_out");
+                    self.sessions.remove(&id);
+                    return Err(Error::new(
+                        "terminal_timeout",
+                        "The isolated external command exceeded its deadline.",
+                    ));
+                }
+                let mut result = if can_observe {
                     session.snapshot(&id, accepted, before, input_status)
                 } else {
                     session.redacted_status(&id)
-                });
+                };
+                if external {
+                    self.sessions.remove(&id);
+                    if let Some(result) = result.as_object_mut() {
+                        result.remove("session_id");
+                    }
+                }
+                return Ok(result);
             }
             thread::sleep(TICK.min(until.saturating_duration_since(Instant::now())));
         }

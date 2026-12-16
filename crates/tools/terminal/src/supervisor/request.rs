@@ -13,6 +13,8 @@ use std::path::PathBuf;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Exec {
+    #[serde(skip)]
+    pub(super) external_dir: Option<PathBuf>,
     pub(super) command: String,
     #[serde(default)]
     pub(super) shell: Shell,

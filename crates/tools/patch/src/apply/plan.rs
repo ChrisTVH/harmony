@@ -169,15 +169,106 @@ pub(crate) fn review_or_apply(
         )?;
     }
     let root = Root::open(workspace, dedicated_tmpfs).map_err(fs_error)?;
+    reviewed_plan(
+        workspace,
+        patch_text,
+        operations,
+        formatter,
+        approval,
+        &root,
+        (review_required, false),
+    )
+}
+
+pub(crate) fn external_update(patch_text: &str) -> Result<Operation, Error> {
+    if patch_text.len() > 48 * 1024 {
+        return Err(limit());
+    }
+    let mut operations = parse_patch(patch_text)?;
+    if operations.len() != 1 || !matches!(operations[0].action, Action::Update { to: None, .. }) {
+        return Err(Error::new(
+            "external_patch_scope",
+            "External Patch updates exactly one existing text file.",
+        ));
+    }
+    let op = operations.pop().expect("exactly one operation");
+    validate_path(&op.path).map_err(fs_error)?;
+    Ok(op)
+}
+
+pub(crate) fn review_or_apply_external(
+    workspace: &Path,
+    expected_root: [u64; 2],
+    patch_text: &str,
+    approval: Option<&str>,
+) -> Result<Outcome, Error> {
+    let operation = external_update(patch_text)?;
+    let root_name = workspace
+        .to_str()
+        .filter(|name| !name.chars().any(char::is_control))
+        .filter(|_| {
+            workspace.is_absolute()
+                && workspace.parent().is_some()
+                && workspace
+                    .canonicalize()
+                    .is_ok_and(|canonical| canonical.as_os_str() == workspace.as_os_str())
+                && !harmony_core::workspace::sensitive_path(workspace)
+                && !["/proc", "/sys", "/dev", "/run"]
+                    .iter()
+                    .any(|base| workspace.starts_with(base))
+        })
+        .ok_or_else(|| fs_error(FsError::Outside))?;
+    let policy = harmony_core::permissions::LocalPolicy::load()?.without_saved();
+    if !policy.is_named() {
+        return Err(fs_error(FsError::Denied));
+    }
+    let authorize = |policy: &harmony_core::permissions::LocalPolicy| {
+        policy.reviewed("external_directory", &[root_name])?;
+        let target = workspace.join(&operation.path);
+        let paths: Vec<_> = target
+            .ancestors()
+            .take_while(|path| *path != workspace)
+            .map(|path| path.to_str().expect("canonical UTF-8 resource"))
+            .chain(std::iter::once(root_name))
+            .collect();
+        // A diff itself exposes preimage data; a Patch review cannot supply missing Read consent.
+        policy.unprompted("read", &paths)?;
+        policy.reviewed("patch.apply", &paths)
+    };
+    authorize(&policy)?;
+    let root = Root::open_external(workspace, expected_root).map_err(fs_error)?;
+    reviewed_plan(
+        workspace,
+        patch_text,
+        vec![operation],
+        None,
+        approval,
+        &root,
+        (true, true),
+    )
+}
+
+fn reviewed_plan(
+    workspace: &Path,
+    patch_text: &str,
+    operations: Vec<Operation>,
+    formatter: Option<&Path>,
+    approval: Option<&str>,
+    root: &Root,
+    (review_required, external): (bool, bool),
+) -> Result<Outcome, Error> {
     let mut plan = Plan::build(&root.reader(), operations, approval.is_none())?;
     if let Some(formatter) = formatter {
         plan.format_final_files(formatter)?;
     }
-    let review = plan.review(&root, workspace, patch_text, review_required)?;
+    let review = plan.review(root, workspace, patch_text, review_required, external)?;
     let Some(approval) = approval else {
         // The plan may have taken time to construct. Do not attest a
         // boundary that no longer matches the opened mount.
         root.verify_boundary(workspace).map_err(fs_error)?;
+        if external {
+            root.verify_same_root(workspace).map_err(fs_error)?;
+        }
         return Ok(Outcome::Preview(review));
     };
     if approval != review.approval {
@@ -187,7 +278,16 @@ pub(crate) fn review_or_apply(
         ));
     }
     root.verify_boundary(workspace).map_err(fs_error)?;
-    let mut result = plan.commit(&root, |_| Ok(()))?;
+    if external {
+        root.verify_same_root(workspace).map_err(fs_error)?;
+    }
+    let mut result = plan.commit(root, |_| {
+        if external {
+            root.verify_same_root(workspace)
+        } else {
+            Ok(())
+        }
+    })?;
     result.diffs = review.diffs;
     result.confinement = review.confinement;
     Ok(Outcome::Applied(result))

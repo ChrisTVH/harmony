@@ -8,7 +8,7 @@ mod filesystem;
 #[cfg(target_os = "linux")]
 mod formatter;
 #[cfg(target_os = "linux")]
-mod plan;
+pub(crate) mod plan;
 #[cfg(target_os = "linux")]
 pub(crate) mod text;
 

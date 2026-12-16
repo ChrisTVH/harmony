@@ -50,6 +50,8 @@ changed. Verify the workspace before retrying.
 | `read.file`, `read.prepare`, `read.approve`, `read.continue` | [Read files, review protected reads and continue approved output](read.md). |
 | `read.delegated`, `read.check_delivery` | Adapter support for authorized snapshots and reviewed delivery. |
 | `external.prepare`, `external.read` | [Review and read separate external text](../../user/reference/permissions.md#skills-and-external-directories); consent and the single-use ticket belong to the same connection. |
+| `external.patch_prepare`, `external.patch_apply` | Opt-in Linux pilot: prepare `{patchText}` for one existing file; apply `{ticket}` once after exact operator review. |
+| `external.terminal_prepare`, `external.terminal_run` | Opt-in Linux pilot: prepare `{command, files}` with 1–4 paths relative to the configured external root. The copy manifest includes byte lengths; the 8 KiB aggregate is checked before review. Run `{ticket}` once after reviewing the exact command and copy manifest. |
 | `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect, preview and apply patches](patch.md). |
 | `terminal.exec_command`, `terminal.prepare`, `terminal.check_prepared`, `terminal.exec_prepared`, `terminal.discard_prepared` | [Run or review an exact command](terminal.md). |
 | `terminal.status`, `terminal.stop`, `terminal.write_stdin` | [Observe or control connection-local commands](terminal.md#status-and-operator-stop). |

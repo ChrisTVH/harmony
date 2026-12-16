@@ -28,13 +28,42 @@ impl ExternalReviews {
     }
 
     pub fn prepare(&mut self, project: &Path, input: Option<Value>) -> Result<Value, Error> {
+        self.prepare_review(project, input, None)
+            .map(|(preview, _)| preview)
+    }
+
+    /// Prepare a sealed-copy input against the exact directory opened for the
+    /// external operation, not merely a matching pathname.
+    pub fn prepare_copy(
+        &mut self,
+        project: &Path,
+        relative: &str,
+        directory: &CheckedDirectory,
+    ) -> Result<(Value, usize), Error> {
+        self.prepare_review(project, Some(json!({ "path": relative })), Some(directory))
+    }
+
+    fn prepare_review(
+        &mut self,
+        project: &Path,
+        input: Option<Value>,
+        expected: Option<&CheckedDirectory>,
+    ) -> Result<(Value, usize), Error> {
         self.clear();
         let (file, root, descriptor) = resolve(project, input, None)?;
-        let identity = descriptor.identity()?;
+        if expected.is_some_and(|directory| {
+            root != directory.root() || descriptor.directory_identity() != directory.identity()
+        }) {
+            return Err(stale());
+        }
+        let (identity, size) = descriptor.snapshot()?;
         let mut bytes = [0u8; 16];
         SystemRandom::new().fill(&mut bytes).map_err(|_| denied())?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let mut preview = json!({ "root": root, "path": file, "approval": token });
+        if let Some(directory) = descriptor.directory.as_ref() {
+            preview["directory_scope"] = directory.clone();
+        }
         if let Some(standing) = descriptor.standing.as_ref() {
             preview["standing"] = standing.clone();
             preview["root_identity"] = json!(format!(
@@ -48,7 +77,7 @@ impl ExternalReviews {
             project: project.to_owned(),
             identity,
         });
-        Ok(preview)
+        Ok((preview, size))
     }
 
     /// The trusted client must obtain operator consent before consuming the ticket.
@@ -79,23 +108,47 @@ impl ExternalReviews {
 struct Descriptor {
     root: fs::Stat,
     standing: Option<Value>,
+    directory: Option<Value>,
+    project: fs::Stat,
     file: std::os::fd::OwnedFd,
 }
 
 impl Descriptor {
-    fn identity(&self) -> Result<String, Error> {
-        let stat = fs::fstat(&self.file).map_err(|_| stale())?;
-        Ok(format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+    fn directory_identity(&self) -> [u64; 4] {
+        [
             self.root.st_dev,
             self.root.st_ino,
-            stat.st_dev,
-            stat.st_ino,
-            stat.st_size,
-            stat.st_mtime,
-            stat.st_mtime_nsec,
-            stat.st_ctime,
-            stat.st_ctime_nsec
+            self.project.st_dev,
+            self.project.st_ino,
+        ]
+    }
+
+    fn identity(&self) -> Result<String, Error> {
+        self.snapshot().map(|(identity, _)| identity)
+    }
+
+    fn snapshot(&self) -> Result<(String, usize), Error> {
+        let stat = fs::fstat(&self.file).map_err(|_| stale())?;
+        let size = usize::try_from(stat.st_size).map_err(|_| text_required())?;
+        if size > LIMIT {
+            return Err(text_required());
+        }
+        Ok((
+            format!(
+                "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                self.project.st_dev,
+                self.project.st_ino,
+                self.root.st_dev,
+                self.root.st_ino,
+                stat.st_dev,
+                stat.st_ino,
+                stat.st_size,
+                stat.st_mtime,
+                stat.st_mtime_nsec,
+                stat.st_ctime,
+                stat.st_ctime_nsec
+            ),
+            size,
         ))
     }
 }
@@ -160,6 +213,80 @@ fn resolve(
         return Err(denied());
     }
 
+    let scope = checked_directory(project)?;
+    let root = scope.root;
+    let absolute = root.join(relative);
+    if review.is_some_and(|entry| entry.file != absolute) {
+        return Err(stale());
+    }
+    let mut paths = vec![root.to_str().ok_or_else(denied)?];
+    for path in absolute.ancestors().take_while(|path| *path != root) {
+        paths.push(path.to_str().ok_or_else(denied)?);
+    }
+    scope.policy.reviewed("read", &paths)?;
+    let standing = scope
+        .policy
+        .external_standing_scope(project, paths[0], &paths);
+    let descriptor = fs::openat2(
+        &scope.parent,
+        relative,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+    )
+    .map_err(|_| denied())?;
+    let info = fs::fstat(&descriptor).map_err(|_| denied())?;
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_nlink != 1
+        || info.st_size < 0
+        || info.st_size as u64 > LIMIT as u64
+    {
+        return Err(denied());
+    }
+    Ok((
+        absolute,
+        root,
+        Descriptor {
+            root: scope.root_info,
+            standing,
+            directory: scope.directory,
+            project: scope.project_info,
+            file: descriptor,
+        },
+    ))
+}
+
+/// Current physical project and external-directory authority, independent of
+/// a concrete operation. This value cannot approve a file or a command.
+pub struct CheckedDirectory {
+    root: PathBuf,
+    parent: std::os::fd::OwnedFd,
+    root_info: fs::Stat,
+    project_info: fs::Stat,
+    directory: Option<Value>,
+    policy: LocalPolicy,
+}
+
+impl CheckedDirectory {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn identity(&self) -> [u64; 4] {
+        [
+            self.root_info.st_dev,
+            self.root_info.st_ino,
+            self.project_info.st_dev,
+            self.project_info.st_ino,
+        ]
+    }
+
+    pub fn review_scope(&self) -> Option<&Value> {
+        self.directory.as_ref()
+    }
+}
+
+pub fn checked_directory(project: &Path) -> Result<CheckedDirectory, Error> {
     let policy = LocalPolicy::load()?.without_saved();
     if !policy.is_named() {
         return Err(denied());
@@ -185,18 +312,7 @@ fn resolve(
         .to_str()
         .filter(|name| !name.chars().any(char::is_control))
         .ok_or_else(denied)?;
-    let absolute = root.join(relative);
-    if review.is_some_and(|entry| entry.file != absolute) {
-        return Err(stale());
-    }
     policy.reviewed("external_directory", &[root_name])?;
-    let mut read_paths = vec![root_name];
-    for path in absolute.ancestors().take_while(|path| *path != root) {
-        read_paths.push(path.to_str().ok_or_else(denied)?);
-    }
-    policy.reviewed("read", &read_paths)?;
-    let standing = policy.external_standing_scope(project, root_name, &read_paths);
-
     let parent = fs::openat2(
         fs::CWD,
         &root,
@@ -206,29 +322,34 @@ fn resolve(
     )
     .map_err(|_| denied())?;
     let root_info = fs::fstat(&parent).map_err(|_| denied())?;
-    let descriptor = fs::openat2(
-        &parent,
-        relative,
-        OFlags::PATH | OFlags::CLOEXEC,
+    let project_fd = fs::openat2(
+        fs::CWD,
+        project,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        ResolveFlags::NO_SYMLINKS,
     )
     .map_err(|_| denied())?;
-    let info = fs::fstat(&descriptor).map_err(|_| denied())?;
-    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
-        || info.st_nlink != 1
-        || info.st_size < 0
-        || info.st_size as u64 > LIMIT as u64
+    let project_info = fs::fstat(&project_fd).map_err(|_| denied())?;
+    let directory = if matches!(
+        std::env::var("HARMONY_EXTERNAL_DIRECTORY_PILOT").as_deref(),
+        Ok("1")
+    ) && !policy.protected_review("external_directory", &[root_name])
     {
-        return Err(denied());
-    }
-    Ok((
-        absolute,
+        Some(json!({
+            "project": project,
+            "project_identity": format!("{}:{}", project_info.st_dev, project_info.st_ino),
+            "root_identity": format!("{}:{}", root_info.st_dev, root_info.st_ino),
+        }))
+    } else {
+        None
+    };
+    Ok(CheckedDirectory {
         root,
-        Descriptor {
-            root: root_info,
-            standing,
-            file: descriptor,
-        },
-    ))
+        parent,
+        root_info,
+        project_info,
+        directory,
+        policy,
+    })
 }

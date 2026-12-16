@@ -99,6 +99,31 @@ impl Root {
         Ok(())
     }
 
+    pub(crate) fn open_external(path: &Path, expected: [u64; 2]) -> Result<Self, FsError> {
+        let root = Self::open(path, false)?;
+        let stat = fs::fstat(&root.fd).map_err(fs_error)?;
+        if [stat.st_dev, stat.st_ino] != expected {
+            return Err(FsError::Conflict);
+        }
+        Ok(root)
+    }
+
+    pub(crate) fn verify_same_root(&self, path: &Path) -> Result<(), FsError> {
+        let fd = fs::openat2(
+            fs::CWD,
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            NO_LINKS,
+        )
+        .map_err(open_error)?;
+        let stat = fs::fstat(&fd).map_err(fs_error)?;
+        if ParentIdentity::of(&stat) != self.fingerprint_identity()? {
+            return Err(FsError::Conflict);
+        }
+        Ok(())
+    }
+
     pub(crate) fn open(path: &Path, dedicated_tmpfs: bool) -> Result<Self, FsError> {
         if !path.is_absolute() {
             return Err(FsError::Outside);

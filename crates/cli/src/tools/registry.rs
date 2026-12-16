@@ -19,7 +19,7 @@ pub(super) struct Operation<P> {
 
 impl<P: Provider> Session<P> {
     // Discovery and dispatch are derived from the same operation list.
-    pub(super) const OPERATIONS: [Operation<P>; 41 + cfg!(target_os = "linux") as usize] = [
+    pub(super) const OPERATIONS: [Operation<P>; 41 + 5 * cfg!(target_os = "linux") as usize] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -139,6 +139,42 @@ impl<P: Provider> Session<P> {
                 permissions: &["filesystem_read"],
             },
             handler: |router, params| router.external_text(params, true),
+        },
+        #[cfg(target_os = "linux")]
+        Operation {
+            capability: Capability {
+                operation: "external.patch_prepare",
+                summary: "Review one text update in the trusted external Patch pilot.",
+                permissions: &["filesystem_read"],
+            },
+            handler: |router, params| router.external_pilot.prepare_patch(params),
+        },
+        #[cfg(target_os = "linux")]
+        Operation {
+            capability: Capability {
+                operation: "external.patch_apply",
+                summary: "Apply one reviewed external text update on its original file.",
+                permissions: &["write"],
+            },
+            handler: |router, params| router.external_pilot.run_patch(params),
+        },
+        #[cfg(target_os = "linux")]
+        Operation {
+            capability: Capability {
+                operation: "external.terminal_prepare",
+                summary: "Review one isolated external command and its selected read-only copies.",
+                permissions: &["process"],
+            },
+            handler: |router, params| router.external_pilot.prepare_terminal(params),
+        },
+        #[cfg(target_os = "linux")]
+        Operation {
+            capability: Capability {
+                operation: "external.terminal_run",
+                summary: "Run one reviewed foreground command with sealed external text copies.",
+                permissions: &["process"],
+            },
+            handler: |router, params| router.external_pilot.run_terminal(params),
         },
         Operation {
             capability: harmony_read::CAPABILITY,
