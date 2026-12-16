@@ -10,7 +10,18 @@ import { notifyOperator } from "../tui/host/operator.ts";
 import { choices, requestMemoryBroker, type ProjectMemoryLaunch } from "./client.ts";
 
 const closed = { additionalProperties: false };
-const Preference = Type.Union([Type.Literal("targeted-tests"), Type.Literal("full-suite")]);
+export const projectSlots = ["test-scope", "review-order", "reference-order"] as const;
+export type ProjectSlot = typeof projectSlots[number];
+export const defaultProjectSlot: ProjectSlot = "test-scope";
+export const isProjectSlot = (input: string): input is ProjectSlot => projectSlots.some(slot => slot === input);
+const Preference = Type.Union([Type.Literal("targeted-tests"), Type.Literal("full-suite"),
+	Type.Literal("blocking-first"), Type.Literal("file-by-file"), Type.Literal("local-first"), Type.Literal("official-first")]);
+const accepts = (slot: ProjectSlot, value: string) => choices[slot].some(choice => choice === value);
+export const projectSlotArgument = {
+	usage: "[test-scope | review-order | reference-order]",
+	required: false, valid: isProjectSlot,
+	choices: () => projectSlots.map(value => ({ value, label: value })),
+};
 const Inspect = Type.Object({
 	override: Type.Union([Type.Null(), Type.Object({
 		value: Preference, revision: Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" }),
@@ -18,9 +29,17 @@ const Inspect = Type.Object({
 	}, closed)]),
 	global_default: Type.Union([Type.Null(), Preference]),
 }, closed);
+const Summary = Type.Object({
+	entries: Type.Array(Type.Object({
+		slot: Type.Union([Type.Literal("test-scope"), Type.Literal("review-order"), Type.Literal("reference-order")]),
+		value: Preference,
+		updated_utc: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }),
+	}, closed), { maxItems: projectSlots.length }),
+}, closed);
+const Verified = Type.Object({ verified: Type.Literal(true) }, closed);
 const Saved = Type.Object({ saved: Type.Literal(true) }, closed);
 const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
-const values = choices["test-scope"].map(value => `test-scope=${value}`);
+const values = projectSlots.flatMap(slot => choices[slot].map(value => `${slot}=${value}`));
 
 export type ProjectMemoryState = import("typebox").Static<typeof Inspect>;
 export type ProjectOverride = NonNullable<ProjectMemoryState["override"]>;
@@ -38,14 +57,29 @@ export function projectMemoryAccess(binary: string, home: string, rules: string 
 		const launch: ProjectMemoryLaunch = { root, binding, rules, cwd: ctx.cwd };
 		return requestMemoryBroker(binary, home, input, ctx.signal, launch);
 	};
-	const inspect = async (ctx: ExtensionContext): Promise<ProjectMemoryState> => {
-		const state = await request(ctx, { action: "inspect" });
-		if (!current() || !Value.Check(Inspect, state) || (state.override && state.global_default !== null)) {
+	const inspect = async (ctx: ExtensionContext, slot = defaultProjectSlot): Promise<ProjectMemoryState> => {
+		const state = await request(ctx, { action: "inspect", slot });
+		if (!current() || !Value.Check(Inspect, state) ||
+			(state.override && (state.global_default !== null || !accepts(slot, state.override.value))) ||
+			(state.global_default !== null && !accepts(slot, state.global_default))) {
 			throw new Error("Invalid project Memory response.");
 		}
 		return state;
 	};
-	return { root, current, request, inspect };
+	const verify = async (ctx: ExtensionContext, checks: readonly { slot: ProjectSlot; revision: string }[]) => {
+		const state = await request(ctx, { action: "verify", checks });
+		if (!current() || !Value.Check(Verified, state)) throw new Error("Invalid project Memory verification.");
+	};
+	const summary = async (ctx: ExtensionContext) => {
+		const state = await request(ctx, { action: "summary" });
+		if (!current() || !Value.Check(Summary, state) ||
+			new Set(state.entries.map(entry => entry.slot)).size !== state.entries.length ||
+			state.entries.some(entry => !accepts(entry.slot, entry.value))) {
+			throw new Error("Invalid project Memory summary.");
+		}
+		return state.entries;
+	};
+	return { root, current, request, inspect, verify, summary };
 }
 
 export type ProjectMemoryAccess = NonNullable<ReturnType<typeof projectMemoryAccess>>;
@@ -56,15 +90,16 @@ export function projectMemoryRoutes(access: ProjectMemoryAccess,
 	failure: (ctx: ExtensionContext, error: unknown) => void): CommandRoute[] {
 	const { root, current: launchCurrent } = access;
 
-	const route = (action: "show" | "set" | "forget"): CommandRoute => ({
+	const route = (action: "show" | "set" | "forget" | "summary"): CommandRoute => ({
 		group: "memory", action: `project-${action}`,
-		description: action === "show" ? "Inspect the local test-scope preference for this project." :
-			action === "set" ? "Review and save this project's test-scope preference, without granting model access." :
-				"Review and remove this project's test-scope override.",
-		...(action === "set" && {
-			argument: { usage: "<test-scope=value>", required: true, valid: (value: string) => values.includes(value),
-				choices: () => values.map(value => ({ value, label: value })) },
-		}),
+		description: action === "summary" ? "Show a read-only summary of this project's saved preferences." :
+			action === "show" ? "Inspect a local preference for this project." :
+			action === "set" ? "Review and save a preference for this project, without granting model access." :
+				"Review and remove a preference for this project.",
+		...(action !== "summary" && { argument: action === "set" ? {
+			usage: "<preference=value>", required: true, valid: (value: string) => values.includes(value),
+			choices: () => values.map(value => ({ value, label: value })),
+		} : projectSlotArgument }),
 		async run(ctx, argument) {
 			if (!launchCurrent() || !ctx.isIdle() || !eligible(ctx, true)) {
 				notifyOperator(ctx.ui, "Project Memory needs an idle, verified Harmony primary in the launch project.", "warning");
@@ -80,11 +115,24 @@ export function projectMemoryRoutes(access: ProjectMemoryAccess,
 				ctx.isIdle() && eligible(ctx);
 			const request = (input: object) => access.request(ctx, input);
 			try {
-				const state = await access.inspect(ctx);
-				if (!current()) return;
 				const label = `Project: ${quotedField(root)}`;
+				if (action === "summary") {
+					const entries = await access.summary(ctx);
+					if (!current()) return;
+					const lines = entries.map(entry => `[stated] ${entry.slot} = ${entry.value} · ${entry.updated_utc} UTC`);
+					notifyOperator(ctx.ui, [
+						label, "Project Memory · saved overrides only",
+						...(lines.length ? lines : ["No project overrides saved."]),
+						"Local view only. This does not share or export Memory.",
+					].join("\n"), "info");
+					return;
+				}
+				const [slot, value] = (argument ?? defaultProjectSlot).split("=");
+				if (!slot || !isProjectSlot(slot) || (action === "set" && (!argument || !values.includes(argument) || value === undefined))) return;
+				const state = await access.inspect(ctx, slot);
+				if (!current()) return;
 				if (action === "show") {
-					const summary = state.override ? `[stated] test-scope = ${state.override.value} · ${state.override.updated_utc} UTC` :
+					const summary = state.override ? `[stated] ${slot} = ${state.override.value} · ${state.override.updated_utc} UTC` :
 						`No project override. Global default: ${state.global_default ?? "(not set)"}`;
 					notifyOperator(ctx.ui, `${label}\n${summary}`, "info");
 					return;
@@ -92,29 +140,27 @@ export function projectMemoryRoutes(access: ProjectMemoryAccess,
 				if (action === "forget") {
 					if (!state.override) { notifyOperator(ctx.ui, "There is no project override to remove.", "info"); return; }
 					if (await reviewChoice(ctx, "Forget this project's preference?",
-						`${label}\nRemove test-scope = ${state.override.value}. This returns to the current global default without changing it.`,
+						`${label}\nRemove ${slot} = ${state.override.value}. This returns to the current global default without changing it.`,
 						"Forget project preference", ctx.signal) !== "once" || !current()) return;
-					if (!Value.Check(Forgotten, await request({ action, expected: state.override.revision }))) {
+					if (!Value.Check(Forgotten, await request({ action, slot, expected: state.override.revision }))) {
 						throw new Error("Invalid project Memory receipt.");
 					}
 					if (current()) notifyOperator(ctx.ui, "Project preference removed. Global Memory was not changed.", "info");
 					return;
 				}
-				const value = argument?.split("=")[1];
-				if (!argument || !values.includes(argument) || !Value.Check(Preference, value)) return;
 				if (value === state.override?.value) {
 					notifyOperator(ctx.ui, "This project already has that preference.", "info");
 					return;
 				}
 				if (await reviewChoice(ctx, "Save this project's preference?",
-					`${label}\n[stated] test-scope = ${value}\nPrevious override: ${state.override?.value ?? "(none)"}\nSaving does not grant model access. Changing the revision invalidates existing project sharing.`,
+					`${label}\n[stated] ${slot} = ${value}\nPrevious override: ${state.override?.value ?? "(none)"}\nSaving does not grant model access. Changing the revision invalidates existing project sharing.`,
 					"Save project preference", ctx.signal) !== "once" || !current()) return;
-				if (!Value.Check(Saved, await request({ action, value, expected: state.override?.revision ?? null }))) {
+				if (!Value.Check(Saved, await request({ action, slot, value, expected: state.override?.revision ?? null }))) {
 					throw new Error("Invalid project Memory receipt.");
 				}
 				if (current()) notifyOperator(ctx.ui, "Project preference saved locally.", "info");
 			} catch (error) { if (current()) failure(ctx, error); }
 		},
 	});
-	return [route("show"), route("set"), route("forget")];
+	return [route("show"), route("set"), route("forget"), route("summary")];
 }

@@ -15,7 +15,7 @@ import { parseRpcEvent } from "../../fixtures/rpc.ts";
 const launcher = fileURLToPath(new URL("../../../launcher/pi", import.meta.url));
 const fixture = fileURLToPath(new URL("./pilot-pi.ts", import.meta.url));
 
-test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed locally and does not override global Memory sent to the model", async () => {
+test.skipIf(!piCli || process.platform !== "linux")("Project Memory shares each reviewed preference only in its matching turns", async () => {
 	assert.ok(piCli);
 	const sandbox = await mkdtemp(join(tmpdir(), "harmony-project-memory-"));
 	const home = join(sandbox, "home"), bin = join(home, ".bun/bin");
@@ -27,19 +27,34 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 			const payload = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			const body = JSON.parse(payload) as { messages: { role: string; content: unknown }[] };
 			const prompt = JSON.stringify(body.messages.findLast(message => message.role === "user")?.content);
-			const asksGlobal = prompt.includes("What workflow preferences") || prompt.includes("Check the project tests");
+			const reviewFixture = prompt.includes("Review-order fixture");
+			const refFixture = prompt.includes("Catalog fixture");
+			const allScoped = refFixture && prompt.includes("all scoped");
+			const asksGlobal = reviewFixture || refFixture || prompt.includes("What workflow preferences") || prompt.includes("Check the project tests");
 			const continued = body.messages.at(-1)?.role === "tool";
-			const projectTurn = prompt.includes("Check the project tests");
-			if (projectTurn) {
+			const projectTests = allScoped || prompt.includes("Check the project tests") || (reviewFixture && prompt.includes("both scoped"));
+			const projectReview = allScoped || reviewFixture && (prompt.includes("only scoped") || prompt.includes("both scoped"));
+			if (projectTests) {
 				assert.match(payload, /Operator-stated preference for the current project: test-scope = full-suite/);
 				assert.doesNotMatch(payload, /test-scope = targeted-tests/);
-			} else {
-				assert.doesNotMatch(payload, /Operator-stated preference for the current project|full-suite/);
-			}
+			} else assert.doesNotMatch(payload, /test-scope = full-suite/);
+			if (projectReview) {
+				assert.match(payload, /Operator-stated preference for the current project: review-order = file-by-file/);
+				assert.doesNotMatch(payload, /review-order = blocking-first/);
+			} else assert.doesNotMatch(payload, /review-order = file-by-file/);
+			const projectReference = refFixture && (allScoped || prompt.includes("only scoped"));
+			if (projectReference) {
+				assert.match(payload, /Operator-stated preference for the current project: reference-order = official-first/);
+				assert.doesNotMatch(payload, /reference-order = local-first/);
+			} else assert.doesNotMatch(payload, /reference-order = official-first/);
+			if (refFixture && !projectReference && continued) assert.match(payload, /reference-order = local-first/);
+			if (refFixture && !allScoped && continued) assert.match(payload, /test-scope = targeted-tests/);
+			if (reviewFixture && !projectTests && continued) assert.match(payload, /test-scope = targeted-tests/);
+			if (reviewFixture && !projectReview && continued) assert.match(payload, /review-order = blocking-first/);
 			if (prompt.includes("What workflow preferences") && continued) assert.match(payload, /test-scope = targeted-tests/);
 			if (prompt.includes("Sin Memory:")) assert.doesNotMatch(payload, /Operator-stated Memory/);
 			if (prompt.includes("sharing disabled")) assert.match(payload, /Operator-stated Memory/);
-			assert.doesNotMatch(payload, /project-set|project-show|Project preference saved/);
+			assert.doesNotMatch(payload, /project-set|project-show|project-summary|saved overrides only|Project preference saved/);
 			assert.doesNotMatch(prompt, /Revoke project before dispatch/);
 			const frame = (delta: object, reason: string | null) => "data: " + JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
@@ -59,6 +74,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 		await symlink(piCli, join(bin, "pi"));
 		const memory = new MemoryClient(harmonyBin, home);
 		await memory.change({ action: "set", slot: "test-scope", value: "targeted-tests", expected: null });
+		await memory.change({ action: "set", slot: "review-order", value: "blocking-first", expected: null });
+		await memory.change({ action: "set", slot: "reference-order", value: "local-first", expected: null });
 		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
 		const address = provider.address();
 		assert.ok(address && typeof address === "object");
@@ -128,10 +145,46 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 		assert.match(first.join("\n"), /test-scope = full-suite/);
 		assert.equal(calls, 11, "only ordinary prompts and their tool continuations contact the provider");
 		const beforeRevocation = calls;
-		await run(a, ["/harmony memory project-enable", "Run tests. Revoke project before dispatch.",
-			"Run tests after restoring the project identity."], false, true);
-		assert.equal(calls, beforeRevocation + 1, "only the later prompt is sent, without restoring the old consent");
-		const second = await run(b, ["/harmony memory project-set test-scope=full-suite", "/harmony memory project-show"], true);
+		await run(a, [
+			"/harmony memory project-enable", "/harmony memory project-set reference-order=official-first",
+			"/harmony memory project-enable reference-order", "Run tests. Revoke project before dispatch.",
+			"Run tests after restoring the project identity.",
+			"Consult official documentation after restoring the project identity.",
+		], false, true);
+		assert.equal(calls, beforeRevocation + 2, "the failed project fence must revoke both approved fields");
+		const reviewCalls = calls;
+		const reviewed = await run(a, [
+			"/harmony memory enable", "/harmony memory project-set review-order=file-by-file",
+			"Review-order fixture without sharing: do a code review.",
+			"/harmony memory project-enable review-order",
+			"Review-order fixture only scoped: do a code review.",
+			"/harmony memory project-enable",
+			"Review-order fixture both scoped: do a code review and run tests.",
+			"/harmony memory project-set reference-order=official-first",
+			"/harmony memory project-summary",
+			"Catalog fixture before sharing: verify the documentation.",
+			"/harmony memory project-enable reference-order",
+			"Catalog fixture only scoped: verify the documentation.",
+			"Count these words: “consult the official documentation”.",
+			"Catalog fixture all scoped: do a code review, run tests and consult the documentation.",
+			"/harmony memory project-forget reference-order",
+			"Catalog fixture after forgetting: verify the documentation.",
+			"/harmony memory project-forget review-order",
+			"Review-order fixture after forget: do a code review.",
+		]);
+		const summary = reviewed.find(line => line.includes("saved overrides only"));
+		assert.ok(summary);
+		assert.match(summary, /test-scope = full-suite/);
+		assert.match(summary, /review-order = file-by-file/);
+		assert.match(summary, /reference-order = official-first/);
+		assert.doesNotMatch(summary, /targeted-tests|blocking-first|reference-order = local-first/);
+		assert.match(reviewed.join("\n"), /Project preference removed/);
+		assert.equal(calls, reviewCalls + 17);
+		assert.equal((await memory.inspect("review-order"))?.value, "blocking-first");
+		assert.equal((await memory.inspect("reference-order"))?.value, "local-first");
+		const second = await run(b, ["/harmony memory project-set test-scope=full-suite", "/harmony memory project-show",
+			"/harmony memory project-summary"], true);
+		assert.match(second.join("\n"), /No project overrides saved/);
 		assert.match(second.join("\n"), /No project override. Global default: targeted-tests/);
 		assert.doesNotMatch(second.join("\n"), /preference saved|test-scope = full-suite/);
 		const reopened = await run(a, ["/harmony memory project-show", "/harmony memory project-forget", "/harmony memory project-show"]);
@@ -142,7 +195,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory is reviewed 
 		const journals = await Promise.all((await readdir(sessions)).filter(file => file.endsWith(".jsonl"))
 			.map(file => readFile(join(sessions, file), "utf8")));
 		assert.ok(journals.length > 0);
-		assert.doesNotMatch(journals.join("\n"), /full-suite|project-set|Project preference saved/);
+		assert.doesNotMatch(journals.join("\n"), /full-suite|file-by-file|official-first|project-set|project-summary|saved overrides only|Project preference saved/);
 	} finally {
 		provider.closeAllConnections();
 		provider.close();

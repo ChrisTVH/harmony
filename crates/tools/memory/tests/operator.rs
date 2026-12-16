@@ -942,6 +942,84 @@ fn proposed_project_fields_and_document_imports_cannot_enter_closed_admission() 
 }
 
 #[test]
+fn project_summary_and_preferences_reject_document_content_without_persisting_it() {
+    use harmony_memory::serve_project;
+
+    let home = Home::new();
+    let project = "a".repeat(64);
+    let directory = home.0.join(".pi/harmony/storage");
+    let file = directory.join("project-memory.sqlite3");
+    let marker = "PRIVATE-PROJECT-PROSE-FIXTURE";
+    let call = |body: Value| -> Value {
+        let mut response = Vec::new();
+        serve_project(
+            &home.0,
+            &project,
+            || true,
+            Cursor::new(body.to_string()),
+            &mut response,
+        )
+        .unwrap();
+        serde_json::from_slice(&response).unwrap()
+    };
+    let inputs = [
+        (
+            json!({"action":"save_document","title":marker,"body":marker}),
+            "invalid_request",
+        ),
+        (
+            json!({"action":"import_transcript","content":marker}),
+            "invalid_request",
+        ),
+        (json!({"action":"summary","body":marker}), "invalid_request"),
+        (
+            json!({"action":"summary","title":marker}),
+            "invalid_request",
+        ),
+        (
+            json!({"action":"summary","project":marker}),
+            "invalid_request",
+        ),
+        (
+            json!({"action":"set","slot":"review-order","value":"file-by-file","expected":null,"label":marker}),
+            "invalid_request",
+        ),
+        (
+            json!({"action":"set","slot":"review-order","value":marker,"expected":null}),
+            "unsupported_preference",
+        ),
+    ];
+    for (request, reason) in &inputs {
+        assert_eq!(call(request.clone()), json!({"error":reason}));
+        assert!(
+            !directory.exists(),
+            "rejected text must not initialize storage"
+        );
+    }
+
+    assert_eq!(
+        call(json!({"action":"set","slot":"review-order","value":"file-by-file","expected":null})),
+        json!({"ok":{"saved":true}})
+    );
+    let before = fs::read(&file).unwrap();
+    let listing = || {
+        fs::read_dir(&directory)
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let files = listing();
+    let view = call(json!({"action":"summary"}));
+    assert_eq!(view["ok"]["entries"][0]["value"], "file-by-file");
+    for (request, reason) in inputs {
+        assert_eq!(call(request), json!({"error":reason}));
+    }
+    assert_eq!(call(json!({"action":"summary"})), view);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert_eq!(listing(), files, "rejection must not leave a sidecar");
+}
+
+#[test]
 fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
     use harmony_memory::serve_project;
     use std::cell::Cell;
@@ -970,6 +1048,17 @@ fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
         )
     };
     let state = home.0.join(".pi/harmony/storage/project-memory.sqlite3");
+    let summary = |scope: &str| call(scope, json!({"action":"summary"}), &|| true);
+    assert_eq!(summary(&a)["ok"], json!({"entries":[]}));
+    assert_eq!(summary("invalid")["error"], "project_unavailable");
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"summary","body":"never accepted"}),
+            &|| true
+        )["error"],
+        "invalid_request"
+    );
 
     assert_eq!(
         inspect(&a)["ok"],
@@ -1012,6 +1101,129 @@ fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
     assert_eq!(set(&a, "full-suite", Value::Null)["ok"]["saved"], true);
     let initial = inspect(&a);
     let revision = initial["ok"]["override"]["revision"].clone();
+    let review_order = |scope: &str| {
+        call(
+            scope,
+            json!({"action":"inspect","slot":"review-order"}),
+            &|| true,
+        )
+    };
+    assert_eq!(review_order(&a)["ok"]["override"], Value::Null);
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","slot":"review-order","value":"full-suite","expected":null}),
+            &|| true
+        )["error"],
+        "unsupported_preference"
+    );
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","slot":"language","value":"es","expected":null}),
+            &|| true
+        )["error"],
+        "invalid_request"
+    );
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","slot":"review-order","value":"file-by-file","expected":null}),
+            &|| true
+        )["ok"]["saved"],
+        true
+    );
+    assert_eq!(review_order(&a)["ok"]["override"]["value"], "file-by-file");
+    assert_eq!(review_order(&b)["ok"]["override"], Value::Null);
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"forget","slot":"review-order","expected":revision}),
+            &|| true
+        )["error"],
+        "conflict"
+    );
+    let review_revision = review_order(&a)["ok"]["override"]["revision"].clone();
+    let reference_order = |scope: &str| {
+        call(
+            scope,
+            json!({"action":"inspect","slot":"reference-order"}),
+            &|| true,
+        )
+    };
+    assert_eq!(reference_order(&a)["ok"]["override"], Value::Null);
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","slot":"reference-order","value":"blocking-first","expected":null}),
+            &|| true
+        )["error"],
+        "unsupported_preference"
+    );
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set","slot":"reference-order","value":"official-first","expected":null}),
+            &|| true
+        )["ok"]["saved"],
+        true
+    );
+    let ref_state = reference_order(&a);
+    assert_eq!(ref_state["ok"]["override"]["value"], "official-first");
+    assert_eq!(reference_order(&b)["ok"]["override"], Value::Null);
+    let ref_revision = &ref_state["ok"]["override"]["revision"];
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"verify","checks":[
+                {"slot":"reference-order","revision":ref_revision},
+                {"slot":"reference-order","revision":ref_revision},
+            ]}),
+            &|| true
+        )["error"],
+        "unsupported_preference"
+    );
+    let verify_all = || {
+        call(
+            &a,
+            json!({"action":"verify","checks":[
+                {"slot":"test-scope","revision":revision},
+                {"slot":"review-order","revision":review_revision},
+                {"slot":"reference-order","revision":ref_revision},
+            ]}),
+            &|| true,
+        )
+    };
+    assert_eq!(verify_all()["ok"]["verified"], true);
+    let snapshot = summary(&a);
+    let entries = snapshot["ok"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries
+            .iter()
+            .map(|row| row["slot"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["test-scope", "review-order", "reference-order"]
+    );
+    assert_eq!(entries[2]["value"], "official-first");
+    assert!(
+        entries
+            .iter()
+            .all(|row| row.as_object().unwrap().len() == 3)
+    );
+    assert_eq!(summary(&b)["ok"], json!({"entries":[]}));
+
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"forget","slot":"review-order","expected":review_revision}),
+            &|| true
+        )["ok"]["forgotten"],
+        true
+    );
+    assert_eq!(verify_all()["error"], "conflict");
+    assert_eq!(summary(&a)["ok"]["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(inspect(&a), initial);
     assert_eq!(initial["ok"]["override"]["value"], "full-suite");
     assert_eq!(
         inspect(&b)["ok"],
@@ -1062,6 +1274,7 @@ fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
     );
     assert_eq!(checks.get(), 4);
     assert_eq!(inspect(&a)["error"], "disabled");
+    assert_eq!(summary(&a)["error"], "disabled");
     fs::remove_file(prefs).unwrap();
     assert_eq!(
         inspect(&a),
@@ -1084,6 +1297,7 @@ fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
         .put(&key, &original.value, None)
         .unwrap();
     assert_eq!(inspect(&wrong)["error"], "unavailable");
+    assert_eq!(summary(&wrong), json!({"error":"unavailable"}));
     drop(store);
     assert_eq!(
         call(&a, json!({"action":"forget","expected":revision}), &|| true)["ok"]["forgotten"],

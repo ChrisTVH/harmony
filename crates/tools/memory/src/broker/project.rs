@@ -1,7 +1,7 @@
-//! Operator-only, single-field pilot. A trusted caller supplies a verifier,
+//! Operator-only project preferences. A trusted caller supplies a verifier,
 //! not a project selected by the request. This is not a model tool.
 use harmony_storage::{Error, ProjectMemoryStore, Result, Revision};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::{self, Read, Write},
@@ -15,13 +15,40 @@ use super::{
 };
 use crate::{catalog::Slot, provenance};
 
-const SLOT: Slot = Slot::TestScope;
+#[derive(Clone, Copy, Default, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum ProjectSlot {
+    #[default]
+    TestScope,
+    ReviewOrder,
+    ReferenceOrder,
+}
+
+impl ProjectSlot {
+    const ALL: [Self; 3] = [Self::TestScope, Self::ReviewOrder, Self::ReferenceOrder];
+}
+
+impl From<ProjectSlot> for Slot {
+    fn from(slot: ProjectSlot) -> Self {
+        match slot {
+            ProjectSlot::TestScope => Self::TestScope,
+            ProjectSlot::ReviewOrder => Self::ReviewOrder,
+            ProjectSlot::ReferenceOrder => Self::ReferenceOrder,
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
-    Inspect,
+    Summary {},
+    Inspect {
+        #[serde(default)]
+        slot: ProjectSlot,
+    },
     Set {
+        #[serde(default)]
+        slot: ProjectSlot,
         value: String,
         // Null means the operator reviewed an empty slot. A missing
         // field is not a reviewed base.
@@ -29,8 +56,20 @@ enum Request {
         expected: Option<String>,
     },
     Forget {
+        #[serde(default)]
+        slot: ProjectSlot,
         expected: String,
     },
+    Verify {
+        checks: Vec<Check>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Check {
+    slot: ProjectSlot,
+    revision: String,
 }
 
 fn required_revision<'de, D: Deserializer<'de>>(
@@ -69,10 +108,34 @@ fn dispatch(
     };
     check()?;
     match request {
-        Request::Inspect => {
+        Request::Summary {} => {
+            let mut entries = Vec::with_capacity(ProjectSlot::ALL.len());
+            if let Some(store) = open(home, false, true)? {
+                let records = store.preferences(project)?;
+                records.snapshot(|| {
+                    check()?;
+                    for slot in ProjectSlot::ALL {
+                        if let Some(record) =
+                            provenance::load_scoped(&records, Some(project), slot.into())?
+                        {
+                            entries.push(json!({
+                                "slot": slot,
+                                "value": record.fact.value,
+                                "updated_utc": record.fact.updated_utc,
+                            }));
+                        }
+                    }
+                    check()
+                })?;
+            }
+            check()?;
+            Ok(json!({ "entries": entries }))
+        }
+        Request::Inspect { slot } => {
+            let slot = slot.into();
             let current = if let Some(store) = open(home, false, true)? {
                 let records = store.preferences(project)?;
-                records.snapshot(|| provenance::load_scoped(&records, Some(project), SLOT))?
+                records.snapshot(|| provenance::load_scoped(&records, Some(project), slot))?
             } else {
                 None
             };
@@ -85,7 +148,7 @@ fn dispatch(
                 let fallback = if let Some(store) = db(home, Open::Read)? {
                     let records = store.memory();
                     records
-                        .snapshot(|| provenance::load(&records, SLOT))?
+                        .snapshot(|| provenance::load(&records, slot))?
                         .map(|record| record.fact.value)
                 } else {
                     None
@@ -95,8 +158,12 @@ fn dispatch(
             check()?;
             Ok(result)
         }
-        Request::Set { value, expected } => {
-            let admitted = SLOT.admit(&value).ok_or(Error::Limit)?;
+        Request::Set {
+            slot,
+            value,
+            expected,
+        } => {
+            let admitted = Slot::from(slot).admit(&value).ok_or(Error::Limit)?;
             let expected = expected.as_deref().map(Revision::parse).transpose()?;
             let store = open(home, expected.is_none(), false)?.ok_or(Error::Conflict)?;
             let records = store.preferences(project)?;
@@ -114,13 +181,38 @@ fn dispatch(
                 Ok(json!({ "saved": true }))
             })
         }
-        Request::Forget { expected } => {
+        Request::Verify { checks } => {
+            if checks.is_empty()
+                || checks.len() > ProjectSlot::ALL.len()
+                || checks.iter().enumerate().any(|(index, item)| {
+                    checks[..index].iter().any(|prior| prior.slot == item.slot)
+                })
+            {
+                return Err(Error::Limit);
+            }
+            let store = open(home, false, true)?.ok_or(Error::Conflict)?;
+            let records = store.preferences(project)?;
+            records.snapshot(|| {
+                check()?;
+                for item in checks {
+                    let expected = Revision::parse(&item.revision)?;
+                    let current =
+                        provenance::load_scoped(&records, Some(project), item.slot.into())?;
+                    if current.is_none_or(|record| record.revision != expected) {
+                        return Err(Error::Conflict);
+                    }
+                }
+                check()
+            })?;
+            Ok(json!({"verified": true}))
+        }
+        Request::Forget { slot, expected } => {
             let expected = Revision::parse(&expected)?;
             let store = open(home, false, false)?.ok_or(Error::Conflict)?;
             let records = store.preferences(project)?;
             records.atomic(|| {
                 check()?;
-                provenance::remove_scoped(&records, Some(project), SLOT, &expected)?;
+                provenance::remove_scoped(&records, Some(project), slot.into(), &expected)?;
                 check()?;
                 Ok(json!({ "forgotten": true }))
             })

@@ -1,16 +1,20 @@
 # Memory expansion: keep the admission boundary closed
 
-Status: privacy regression baseline, opt-in launcher identity probe,
-operator-only writes for `test-scope`, and independent opt-in disclosure
-for its exact revision in relevant root-primary turns. No free text, new
-capture source or migration is enabled.
+Status: the bounded pilot is implemented and verified with disposable
+projects and providers. The opt-in launcher binds the project; the
+operator can review writes for `test-scope`, `review-order` and
+`reference-order`, opt in to each exact revision for relevant
+root-primary turns, or inspect a local derived summary. Existing project
+preferences upgrade in place on the first writable open. No free-form
+content, new capture source or import is enabled. Free-form admission is
+future work, not a condition of completing this pilot.
 
 The current pilot admits only canonical preferences that the operator
 stated and reviewed. Keep that property for the first expansion. Do not
 make a free-text field writable on the assumption that a model,
 classifier, redactor or human review can catch every prohibited detail.
 
-## Recommended first slice: project-scoped typed preferences
+## Implemented scope: project-scoped typed preferences
 
 Allow the operator to use a supported preference, such as test scope or
 review order, for one registered project without changing the global
@@ -71,9 +75,13 @@ the operator, authorize Memory disclosure, or persist operator enrollment.
 The private preferences command rechecks that identity at admission and
 inside each write transaction, including before it commits. A change to
 `features.memory` is rechecked at the same boundary. It accepts
-only inspect, set and forget for the first typed field. Its distinct
+only inspect, set and forget for those three typed fields and verifies pending
+disclosures together in one read snapshot. Its distinct
 `project-memory.sqlite3` namespace and seals bind rows to the verified
-project without migrating global Memory or Knowledge. The read-only
+project. A writable open transactionally widens the pilot database
+constraint for the workflow catalogue, preserving existing revisions and seals.
+Secure deletion is enabled before retiring the old table.
+Read-only inspection does not migrate; global Memory and Knowledge do not change. The read-only
 global fallback applies only when the verified project has no override.
 There is no workspace tool or index for the project database. Scoped
 disclosure is a Pi-only system section, not a tool result or journal entry.
@@ -83,16 +91,50 @@ another request. Global tool results omit the displaced field from the
 workflow body in scoped turns, and workflow search snippets in those
 turns are withheld rather than mixing project and global values.
 
+## Derived project summary
+
+`/harmony memory project-summary` is an operator-only view of the current
+project's verified overrides. The private broker reads the closed catalogue
+in one read-only snapshot; it does not initialize storage, fall back to
+global preferences, or return a project identity or revision token.
+Invalid scope, disabled Memory or invalid data produces no summary.
+Pi builds the display using a fixed template and validated fields; it never
+stages this command as a provider payload, indexes it or writes it to the Pi
+journal. The summary has no editable metadata or body. No model participates
+in production of this view.
+
 ## Free-form text is a separate decision
 
-Do not add a generic document, summary, project name or tag field to Memory
-as part of the scoped-preference work. A closed catalogue is a structural
-guarantee; it is not evidence that arbitrary prose is safe to store.
-An operator's review checks intent and provenance, but does not replace a
-privacy boundary. If free-form documents are considered later, specify
-which statements are eligible and how to enforce that policy at admission
-and read time. Until there is a demonstrable boundary, reject the entire
-free-text payload and do not save redaction candidates.
+Do not add a generic document, summary, project name or tag field to
+Memory. Two documents can have the same format and size but represent
+different privacy cases: a workflow preference versus a prohibited
+personal detail. Local storage, encryption and explicit review protect
+access or confirm intent; none decides whether those bytes are eligible
+to be saved. A model, denylist or redactor can help suggest a structured
+entry, but cannot be the admission control for arbitrary prose.
+
+| Operator goal | Destination | What is admitted |
+| --- | --- | --- |
+| Remember a personal default or a preference for one project | Memory | A statement expressly made by the operator, with a fixed key and a closed value set. No free-text title, body, labels or source excerpt. |
+| See a document or summary of saved preferences | Derived Memory view | Render verified records through a fixed template in the requested scope. No additional stored copy, history entry, or provider access from viewing it. |
+| Record an architecture decision, technical investigation, or work handoff | Project Knowledge | A project artifact, subject to Knowledge's own rules and access. Never copy it into personal Memory or move it automatically. |
+| Keep arbitrary personal prose, or import a conversation or model-written summary into Memory | Not admitted | Reject the entire input before any write; do not retain redaction candidates or the offending payload as diagnostics. |
+
+**Acceptance criteria for a new document type.** First specify what new
+information the operator needs to recall. If it can be represented as
+typed statements, define the closed fields, exact allowable values, input
+source, and scope. Unknown types, values, and fields reject the entire
+request. Rust must verify admissibility and provenance on both write and
+read. Edit and forget apply to the source records, so views cannot keep
+stale copies. Relevance and recipient consent remain independent of
+admission. A model may not mint new durable facts or widen scope.
+
+There is no approved admission mechanism for arbitrary prose under the
+current privacy contract. Keep that capability deferred rather than
+assuming manual review, a separate local database, or an opt-in setting
+makes prohibited information eligible. Reopen the decision only against
+a concrete use case and with a demonstrable admission boundary. Do not
+treat a fixed summary view as completion of the free-text feature.
 
 The local draft UI is an input surface, not persistent storage. It may
 extract supported statements into a review, but must discard the raw draft

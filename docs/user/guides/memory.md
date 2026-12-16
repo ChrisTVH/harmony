@@ -187,7 +187,7 @@ persist it or index the conversation, credentials or tool output.
 ## Try a local project preference
 
 On Linux, launch Harmony with `HARMONY_MEMORY_PROJECT_PROBE=1 pi` from a
-project. This opt-in pilot supports one field, `test-scope`:
+project. This opt-in pilot supports `test-scope`, `review-order`, and `reference-order`:
 
 ```text
 /harmony memory project-show
@@ -195,23 +195,35 @@ project. This opt-in pilot supports one field, `test-scope`:
 /harmony memory project-forget
 ```
 
-Use `targeted-tests` or `full-suite`. Pi shows the exact project and
+Use `targeted-tests` or `full-suite` for `test-scope`, and
+`blocking-first` or `file-by-file` for `review-order`, and `local-first`
+or `official-first` for `reference-order`. For example,
+`/harmony memory project-set review-order=blocking-first`. Pass
+`review-order` or `reference-order` to `project-show` or `project-forget` to select it;
+without a field those commands select `test-scope`. Pi shows the exact project and
 value before saving or removing an override. A concurrent edit or
 unverified project stops the operation. Without a project override,
 `project-show` shows the global preference, if one is set. Forgetting
 the override does not change that global value.
 
+Use `/harmony memory project-summary` to inspect all saved project
+overrides together. The summary is generated on demand from verified
+entries, excludes global defaults and stays in the operator UI. It is not
+saved as a document and does not grant model access.
+
 Saving only changes the local value. To share the exact saved revision
-with the current primary, use `/harmony memory project-enable` and review
-the project, model and value. Global Memory consent does not grant this.
-The value is sent only on turns whose own instructions discuss tests,
-not when the word merely appears in a Markdown quote or code block. It
-takes precedence over the global `test-scope` for that turn. Other
+with the current primary, use `/harmony memory project-enable` for
+`test-scope`, or append `review-order` or `reference-order` to share that field separately.
+Review the project, model and value each time. Global Memory consent does
+not grant this. Each value is sent only when the current instructions
+discuss its subject (tests, code review, or sources and documentation), not when it appears only in a
+Markdown quote or code block. It overrides only the corresponding
+global field. Other
 workflow preferences can still be opened directly; workflow search
 snippets are withheld in scoped turns so they cannot expose the displaced
 value.
 
-Use `/harmony memory project-disable` to stop sharing without touching
+Use `/harmony memory project-disable` to stop sharing project preferences without touching
 global consent. `/harmony memory disable` stops both, and `Sin Memory:`
 skips both for one turn. Changing a saved value, project, branch or model,
 or reopening the session, requires a fresh approval. A detected loss of

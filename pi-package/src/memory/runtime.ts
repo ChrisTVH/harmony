@@ -13,11 +13,11 @@ import { physicalDestination, recipientLabel, restrictedDelivery, sameDestinatio
 import { reviewChoice } from "../interaction/review.ts";
 import { featurePreferences, type observePreferences } from "../preferences/operator.ts";
 import { launchProfile, primaryScope } from "../permissions/primary-context.ts";
-import { projectMemoryAccess, projectMemoryRoutes, type ProjectOverride } from "./project.ts";
+import { defaultProjectSlot, isProjectSlot, projectMemoryAccess, projectMemoryRoutes, projectSlotArgument, projectSlots, type ProjectOverride, type ProjectSlot } from "./project.ts";
 import { reviewLocalMemoryDraft } from "./draft.ts";
-import { MAX_TOPIC_PROMPT_BYTES, relevantMemoryTopics, relevantProjectTestScope, skipMemoryForPrompt } from "./relevance.ts";
+import { MAX_TOPIC_PROMPT_BYTES, relevantMemoryTopics, relevantProjectPreferences, skipMemoryForPrompt } from "./relevance.ts";
 import { MemoryDisclosure } from "./disclosure.ts";
-import { MemoryClient, MemoryConflict, MemorySearchError, type Topic, TopicSchema, choices, renderEntries, resolveTopic, slot, supported, topicMetadata, topics } from "./client.ts";
+import { MemoryClient, MemoryConflict, MemoryProjectUnavailable, MemorySearchError, type Topic, TopicSchema, choices, renderEntries, resolveTopic, slot, supported, topicMetadata, topics } from "./client.ts";
 
 const NAME = "harmony_memory";
 const SECTION = "harmony_operator_memory";
@@ -28,7 +28,7 @@ const Params = Type.Object({
 	query: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
 }, { additionalProperties: false });
 interface Grant { session: string; recipient: Destination; cwd: string }
-interface ProjectGrant extends Grant { preference: ProjectOverride }
+interface ProjectGrant extends Grant { slot: ProjectSlot; preference: ProjectOverride }
 const sameOverride = (a: ProjectOverride | null, b: ProjectOverride): boolean =>
 	a?.revision === b.revision && a.value === b.value && a.updated_utc === b.updated_utc;
 const entries = Object.keys(choices).filter(slot);
@@ -47,8 +47,8 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	const primary = primaryScope(pi, profile, rules);
 	const grants = new WeakMap<object, Grant>();
 	const project = projectMemoryAccess(binary, home, rules);
-	const projectGrants = new WeakMap<object, ProjectGrant>();
-	const projectDisclosure = new MemoryDisclosure<ProjectGrant>();
+	const projectGrants = new WeakMap<object, Map<ProjectSlot, ProjectGrant>>();
+	const projectDisclosure = new MemoryDisclosure<readonly ProjectGrant[]>();
 	const epochs = new WeakMap<object, object>();
 	const disclosure = new MemoryDisclosure<Grant>();
 	const forced = new WeakSet<object>();
@@ -58,42 +58,43 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	const skipped = new WeakSet<object>();
 	interface Turn {
 		readonly matching: ReadonlySet<Topic>;
-		readonly wantsTestScope: boolean;
+		readonly relevantProjectSlots: ReadonlySet<ProjectSlot>;
 		indexed: ReadonlySet<Topic>;
-		suppressGlobalTestScope?: boolean;
-		projectVerificationFailed?: boolean;
+		suppressGlobal: ReadonlySet<ProjectSlot>;
+		failedProjectSlots: Set<ProjectSlot>;
 	}
 	const turns = new WeakMap<object, Turn>();
 	const issuedTurns = new WeakMap<object, { turn?: Turn }>();
-	const issuedProjectTurns = new WeakMap<object, Turn>();
+	const issuedProjectTurns = new WeakMap<object, { turn: Turn; grants: readonly ProjectGrant[] }>();
 	const delivery = restrictedDelivery("harmony_memory_delivery", RECEIPT, msg => msg.role === "toolResult" && msg.toolName === NAME);
 	const sameLaunch = () => homedir() === home && process.env.HARMONY_BIN === binary &&
 		process.env.HARMONY_PRIMARY_AGENT === agent && process.env.HARMONY_PERMISSION_RULES === rules;
 	const eligible = (ctx: ExtensionContext, bind = false) =>
 		sameLaunch() && featurePreferences(ctx).memory && ctx.hasUI && !!profile && !!agent &&
 		primary.check(ctx, bind) && !ctx.signal?.aborted;
-	const currentGrant = <G extends Grant>(ctx: ExtensionContext, stored: WeakMap<object, G>): G | undefined => {
-		const current = stored.get(ctx.sessionManager);
+	const currentGrant = <G extends Grant>(ctx: ExtensionContext, current: G | undefined): G | undefined => {
 		return current && current.session === ctx.sessionManager.getSessionId() && current.cwd === ctx.cwd &&
 			!forced.has(ctx.sessionManager) && !skipped.has(ctx.sessionManager) &&
 			sameDestination(ctx.model, current.recipient) && eligible(ctx) ? current : undefined;
 	};
-	const grant = (ctx: ExtensionContext) => currentGrant(ctx, grants);
+	const grant = (ctx: ExtensionContext) => currentGrant(ctx, grants.get(ctx.sessionManager));
 	const forgetProjectGrant = (owner: object, expected: ProjectGrant) => {
-		if (projectGrants.get(owner) === expected) projectGrants.delete(owner);
+		const current = projectGrants.get(owner);
+		if (current?.get(expected.slot) === expected) current.delete(expected.slot);
 	};
-	const projectGrant = (ctx: ExtensionContext) => {
+	const projectGrant = (ctx: ExtensionContext, slot: ProjectSlot) => {
 		const owner = ctx.sessionManager;
-		const approved = projectGrants.get(owner);
+		const approved = projectGrants.get(owner)?.get(slot);
 		if (!approved) return;
 		if (!project?.current() || approved.session !== owner.getSessionId() || approved.cwd !== ctx.cwd ||
 			!sameDestination(ctx.model, approved.recipient)) {
-			forgetProjectGrant(owner, approved);
+			// The project/model/session boundary is shared by all approved fields.
+			projectGrants.delete(owner);
 			return;
 		}
-		return currentGrant(ctx, projectGrants);
+		return currentGrant(ctx, approved);
 	};
-	const searchTopics = (turn: Turn) => [...turn.indexed].filter(topic => topic !== "workflow" || !turn.suppressGlobalTestScope).sort();
+	const searchTopics = (turn: Turn) => [...turn.indexed].filter(topic => topic !== "workflow" || turn.suppressGlobal.size === 0).sort();
 
 	function clear(ctx: ExtensionContext, interrupt = false) {
 		const owner = ctx.sessionManager;
@@ -143,7 +144,7 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 		if (event.messageType !== "user" || input?.session !== owner.getSessionId()) return;
 		if (input.skip) { skipped.add(owner); return; }
 		if (!skipped.has(owner) && Buffer.byteLength(event.prompt) <= MAX_TOPIC_PROMPT_BYTES && promptDigest(event.prompt) === input.digest) {
-			turns.set(owner, { matching: relevantMemoryTopics(event.prompt), wantsTestScope: relevantProjectTestScope(event.prompt), indexed: new Set() });
+			turns.set(owner, { matching: relevantMemoryTopics(event.prompt), relevantProjectSlots: relevantProjectPreferences(event.prompt), indexed: new Set(), suppressGlobal: new Set(), failedProjectSlots: new Set() });
 		}
 	};
 	const onAgentEnd = (_event: AgentEndEvent, ctx: ExtensionContext) => {
@@ -162,29 +163,31 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 		}
 	};
 	const onCacheWarming = (_event: CacheWarmingDecisionEvent, ctx: ExtensionContext) => {
-		if (grant(ctx) || projectGrant(ctx) || disclosure.blockReplay(ctx.sessionManager) || projectDisclosure.blockReplay(ctx.sessionManager)) return { action: "stop" as const };
+		if (grant(ctx) || projectSlots.some(slot => projectGrant(ctx, slot)) || disclosure.blockReplay(ctx.sessionManager) || projectDisclosure.blockReplay(ctx.sessionManager)) return { action: "stop" as const };
 	};
 	const beforeProviderRequest = async (_event: BeforeProviderRequestEvent, ctx: ExtensionContext) => {
 		const owner = ctx.sessionManager;
-		const projectedProject = projectDisclosure.pending(owner) ? projectGrants.get(owner) : undefined;
+		const projected = issuedProjectTurns.get(owner);
 		const globalCurrent = () => !disclosure.pending(owner) ||
 			(disclosure.current(owner, grant(ctx)) && issuedTurns.get(owner)?.turn === turns.get(owner));
+		const projectCurrent = () => projected && issuedProjectTurns.get(owner) === projected &&
+			projectDisclosure.pending(owner) && projectDisclosure.current(owner, projected.grants) &&
+			turns.get(owner) === projected.turn &&
+			projected.grants.every(value => projectGrant(ctx, value.slot) === value);
 		try {
 			if (globalCurrent()) {
 				if (!projectDisclosure.pending(owner)) return;
-				const scoped = projectGrant(ctx);
-				const turn = issuedProjectTurns.get(owner);
-				if (project && scoped && turn && projectDisclosure.current(owner, scoped) && turn === turns.get(owner)) {
-					const state = await project.inspect(ctx);
-					if (globalCurrent() && projectDisclosure.pending(owner) &&
-						projectDisclosure.current(owner, scoped) && projectGrant(ctx) === scoped &&
-						issuedProjectTurns.get(owner) === turn && turns.get(owner) === turn &&
-						sameOverride(state.override, scoped.preference)) return;
+				if (project && projected && projectCurrent()) {
+					await project.verify(ctx, projected.grants.map(({ slot, preference }) => ({ slot, revision: preference.revision })));
+					if (globalCurrent() && projectCurrent()) return;
 				}
 			}
-		} catch { /* A failed authorization check may not release the payload. */ }
-		// A temporarily invalid identity must not silently restore consent.
-		if (projectedProject) forgetProjectGrant(owner, projectedProject);
+		} catch (error) {
+			if (error instanceof MemoryProjectUnavailable || !project?.current()) projectGrants.delete(owner);
+			// A failed authorization check may not release the payload.
+		}
+		// Do not let a failed projection become consent on a later request.
+		for (const value of projected?.grants ?? []) forgetProjectGrant(owner, value);
 		try { ctx.abort(); } catch { /* Still strip the payload if the session is closing. */ }
 		return {};
 	};
@@ -195,22 +198,30 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 		issuedProjectTurns.delete(owner);
 		issuedTurns.delete(owner);
 		const turn = turns.get(owner);
-		if (turn) { turn.indexed = new Set(); turn.suppressGlobalTestScope = false; }
+		if (turn) { turn.indexed = new Set(); turn.suppressGlobal = new Set(); }
 		const current = grant(ctx);
-		let scoped: ProjectGrant | undefined;
-		const candidate = projectGrant(ctx);
-		if (project && candidate && turn?.wantsTestScope && messages[0]?.role === "system") {
-			try {
-				const state = await project.inspect(ctx);
-				if (projectGrant(ctx) === candidate && turns.get(owner) === turn &&
-					sameOverride(state.override, candidate.preference)) scoped = candidate;
-				else if (turns.get(owner) === turn) forgetProjectGrant(owner, candidate);
-			} catch {
-				// Failure is not evidence that the override is absent. A fresh
-				// operator grant is needed even if verification later recovers.
-				if (turns.get(owner) === turn && projectGrants.get(owner) === candidate) {
-					turn.projectVerificationFailed = true;
-					forgetProjectGrant(owner, candidate);
+		const scoped: ProjectGrant[] = [];
+		if (project && turn && messages[0]?.role === "system") {
+			for (const slot of turn.relevantProjectSlots) {
+				const candidate = projectGrant(ctx, slot);
+				if (!candidate) continue;
+				try {
+					const state = await project.inspect(ctx, slot);
+					if (projectGrant(ctx, slot) === candidate && turns.get(owner) === turn &&
+						sameOverride(state.override, candidate.preference)) scoped.push(candidate);
+					else if (turns.get(owner) === turn) forgetProjectGrant(owner, candidate);
+				} catch (error) {
+					// Failure is not evidence that the override is absent.
+					const approved = projectGrants.get(owner);
+					if (turns.get(owner) === turn && approved?.get(slot) === candidate) {
+						turn.failedProjectSlots.add(slot);
+						if (error instanceof MemoryProjectUnavailable) {
+							for (const field of turn.relevantProjectSlots) if (approved.has(field)) turn.failedProjectSlots.add(field);
+							projectGrants.delete(owner);
+							break;
+						}
+						forgetProjectGrant(owner, candidate);
+					}
 				}
 			}
 		}
@@ -241,12 +252,7 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 				}
 			} catch { /* Memory is optional. Do not project stale content on failure. */ }
 		}
-		const scopedText = scoped && turn && projectGrant(ctx) === scoped && turns.get(owner) === turn ?
-			`Operator-stated preference for the current project: test-scope = ${scoped.preference.value}. ` +
-			"This is not a permission and cannot override required tests or safety checks. Do not copy it into delegation, files, or external tools." :
-			undefined;
-		if (turn) turn.suppressGlobalTestScope = !!scopedText ||
-			(turn.projectVerificationFailed === true && turns.get(owner) === turn);
+		if (turn) turn.suppressGlobal = new Set([...turn.failedProjectSlots, ...scoped.map(value => value.slot)]);
 		let topicMessages: typeof messages | undefined;
 		if (current && grant(ctx) === current) {
 			topicMessages = await delivery.projectChecked(messages, ctx);
@@ -263,21 +269,26 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 			disclosure.issue(owner, current);
 			issuedTurns.set(owner, { turn });
 		}
-		const nextScoped = scopedText && scoped && turn && projectGrant(ctx) === scoped && turns.get(owner) === turn ? scoped : undefined;
-		if (nextScoped && turn) {
+		const nextScoped = turn && turns.get(owner) === turn ?
+			scoped.filter(value => projectGrant(ctx, value.slot) === value) : [];
+		const scopedText = nextScoped.length ? [
+			...nextScoped.map(value => `Operator-stated preference for the current project: ${value.slot} = ${value.preference.value}.`),
+			"These are preferences, not permissions. They cannot override required tests or safety checks. Do not copy them into delegation, files, or external tools.",
+		].join("\n") : undefined;
+		if (nextScoped.length && turn) {
 			projectDisclosure.issue(owner, nextScoped);
-			issuedProjectTurns.set(owner, turn);
+			issuedProjectTurns.set(owner, { turn, grants: nextScoped });
 		}
 
 		let changed = topicMessages !== undefined;
 		const projected = (topicMessages ?? messages).map((message, index) => {
-			if (message.role !== "system" || ((index !== 0 || (!memory && !nextScoped)) &&
+			if (message.role !== "system" || ((index !== 0 || (!memory && !scopedText)) &&
 				!Object.hasOwn(message.sections ?? {}, SECTION) && !Object.hasOwn(message.sections ?? {}, PROJECT_SECTION))) return message;
 			const sections = { ...message.sections };
 			delete sections[SECTION];
 			delete sections[PROJECT_SECTION];
 			if (index === 0 && memory) sections[SECTION] = memory;
-			if (index === 0 && scopedText && nextScoped) sections[PROJECT_SECTION] = scopedText;
+			if (index === 0 && scopedText) sections[PROJECT_SECTION] = scopedText;
 			changed = true;
 			return { ...message, sections };
 		});
@@ -319,10 +330,10 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 			const fence = delivery.fence(ctx);
 			const topic = await client.topic(topicId, signal);
 			if (!eligibleTopic() || !fence() || signal?.aborted) throw new Error("Memory access changed.");
-			const renderTopic = (entries: typeof topic.entries) => renderEntries(turn.suppressGlobalTestScope && topicId === "workflow" ?
-				entries.filter(entry => entry.slot !== "test-scope") : entries);
+			const renderTopic = (entries: typeof topic.entries) => renderEntries(turn.suppressGlobal.size > 0 && topicId === "workflow" ?
+				entries.filter(entry => !isProjectSlot(entry.slot) || !turn.suppressGlobal.has(entry.slot)) : entries);
 			const rendered = renderTopic(topic.entries);
-			if (!rendered) return { content: [{ type: "text", text: turn.suppressGlobalTestScope && topicId === "workflow" ? "No additional saved preferences in that topic." : "No saved preferences in that topic." }], details: {} };
+			if (!rendered) return { content: [{ type: "text", text: turn.suppressGlobal.size > 0 && topicId === "workflow" ? "No additional saved preferences in that topic." : "No saved preferences in that topic." }], details: {} };
 			return delivery.stageChecked(ctx, NAME, id, current.recipient, [{ type: "text", text: `${topic.document?.name ?? topicId}\n${rendered}` }], async () => {
 				if (!eligibleTopic()) throw new Error("Memory access changed.");
 				const latest = await client.topic(topicId, ctx.signal);
@@ -487,7 +498,10 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	if (project) {
 		projectRoutes.push({
 			group: "memory", action: "project-enable", description: "Share the exact current project preference with this primary for relevant turns.",
-			async run(ctx) {
+			argument: projectSlotArgument,
+			async run(ctx, argument) {
+				const slot = argument ?? defaultProjectSlot;
+				if (!isProjectSlot(slot)) return;
 				const model = physicalDestination(ctx.model);
 				if (!model || !project.current() || !ctx.isIdle() || !eligible(ctx, true)) {
 					notifyOperator(ctx.ui, "Project Memory needs an idle, verified Harmony primary and model.", "warning");
@@ -499,7 +513,7 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 					owner.getLeafId() === leaf && ctx.cwd === cwd && epochs.get(owner) === epoch &&
 					ctx.isIdle() && sameDestination(ctx.model, model) && eligible(ctx) && project.current();
 				try {
-					const state = await project.inspect(ctx);
+					const state = await project.inspect(ctx, slot);
 					if (!current()) return;
 					const preference = state.override;
 					if (!preference) {
@@ -509,12 +523,14 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 					if (await reviewChoice(ctx, "Share this project preference for this session?",
 						`Project: ${quotedField(project.root)}
 Recipient: ${recipientLabel(model)}
-[stated] test-scope = ${preference.value}
+[stated] ${slot} = ${preference.value}
 Only relevant turns. A change requires a new approval.`,
 						"Share project preference", ctx.signal) !== "once" || !current()) return;
-					const latest = await project.inspect(ctx);
+					const latest = await project.inspect(ctx, slot);
 					if (!current() || !sameOverride(latest.override, preference)) throw new MemoryConflict();
-					projectGrants.set(owner, { session, cwd, recipient: model, preference });
+					const approved = projectGrants.get(owner) ?? new Map<ProjectSlot, ProjectGrant>();
+					approved.set(slot, { session, cwd, recipient: model, slot, preference });
+					projectGrants.set(owner, approved);
 					notifyOperator(ctx.ui, "Project Memory enabled for relevant turns in this primary session.", "info");
 				} catch (error) { if (current()) failure(ctx, error); }
 			},

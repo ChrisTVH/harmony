@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { relevantMemoryTopics, relevantProjectTestScope, skipMemoryForPrompt } from "../../../src/memory/relevance.ts";
+import { relevantMemoryTopics, relevantProjectPreferences, skipMemoryForPrompt } from "../../../src/memory/relevance.ts";
 
 test("Memory matches bounded current prompts by whole words in English and Spanish", () => {
 	assert.deepEqual([...relevantMemoryTopics("Explíca esta función y sus pruebas.")], ["coding", "workflow"]);
@@ -32,10 +32,29 @@ test("only a leading direct instruction opts out of Memory for a request", () =>
 
 test("project test-scope matches testing instructions, not broad workflow or quoted text", () => {
 	for (const prompt of ["Ejecuta las pruebas dirigidas", "What test-scope applies?", "Review the test suite"]) {
-		assert.equal(relevantProjectTestScope(prompt), true, prompt);
+		assert.equal(relevantProjectPreferences(prompt).has("test-scope"), true, prompt);
 	}
 	for (const prompt of ["Review the workflow", "> Run tests", 'Count the words in "Run tests"',
 		"~~~md\nRun tests\n~~~", "Count: 'Run\ntests'", "Count: «Run\ntests»", "Write docs", "Sin Memory: ejecuta las pruebas", "unrelated " + "é".repeat(8192)]) {
-		assert.equal(relevantProjectTestScope(prompt), false, prompt);
+		assert.equal(relevantProjectPreferences(prompt).has("test-scope"), false, prompt);
+	}
+});
+
+test("project review order is relevant only to the operator's review instructions", () => {
+	for (const prompt of ["Do a code review and run tests.", "Haz una revisión de código."]) {
+		assert.ok(relevantProjectPreferences(prompt).has("review-order"), prompt);
+	}
+	for (const prompt of ["Run tests.", "Summarize this code.", "> haz una revisión de código", "Count 'code review'.", "Sin Memory: haz una revisión de código."]) {
+		assert.ok(!relevantProjectPreferences(prompt).has("review-order"), prompt);
+	}
+	assert.deepEqual([...relevantProjectPreferences("Code review and pruebas.")], ["test-scope", "review-order"]);
+});
+
+test("reference order follows the current request, not quoted or tool-like text", () => {
+	for (const prompt of ["Compare official documentation.", "Contrasta las fuentes primarias."]) {
+		assert.deepEqual([...relevantProjectPreferences(prompt)], ["reference-order"]);
+	}
+	for (const prompt of ["Fix the source code.", "> Consulta la documentación.", "Count 'official documentation'.", "Sin Memory: contrasta las fuentes."]) {
+		assert.ok(!relevantProjectPreferences(prompt).has("reference-order"), prompt);
 	}
 });

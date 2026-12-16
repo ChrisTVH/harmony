@@ -97,6 +97,7 @@ function verifiedDocument(document: Static<typeof Document>): boolean {
 }
 
 export class MemoryConflict extends Error {}
+export class MemoryProjectUnavailable extends Error {}
 export class MemorySearchError extends Error {}
 export interface ProjectMemoryLaunch { cwd: string; root: string; rules: string; binding: string }
 
@@ -133,6 +134,9 @@ export async function requestMemoryBroker(binary: string, home: string, input: o
 				if (!response || typeof response !== "object" || Array.isArray(response) || Object.keys(response).length !== 1) return fail();
 				if ("ok" in response) return resolve(response.ok);
 				if ("error" in response && response.error === "conflict") return reject(new MemoryConflict());
+				if (project && "error" in response && response.error === "project_unavailable") {
+					return reject(new MemoryProjectUnavailable("The verified project is unavailable."));
+				}
 				if ("error" in response && response.error === "fts5_unavailable") return reject(new MemorySearchError("Memory search needs SQLite with FTS5 enabled."));
 				if ("error" in response && response.error === "invalid_search") return reject(new MemorySearchError("Enter 1–16 search words, up to 512 UTF-8 bytes."));
 				return fail();

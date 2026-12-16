@@ -4,7 +4,7 @@ use std::{io::ErrorKind, path::Path};
 use crate::{
     Error, Records, Result, StoragePaths,
     engine::{
-        schema::{Schema, open_database},
+        schema::{Migration, Schema, open_database, validate_schema},
         sqlite::Connection,
     },
 };
@@ -23,9 +23,33 @@ const SCHEMA: Schema = Schema {
         revision TEXT NOT NULL CHECK (length(revision) = 32),
         PRIMARY KEY (domain, project, key)
     ) STRICT, WITHOUT ROWID",
-    migration: None,
+    migration: Some(Migration { upgrade, validate }),
     set_id: c"PRAGMA application_id = 0x4841504d",
 };
+
+const PROJECT_PREFERENCES_DDL: &std::ffi::CStr = c"CREATE TABLE records (
+        domain TEXT NOT NULL CHECK (domain = 'project_memory'),
+        project TEXT NOT NULL CHECK (length(project) = 64 AND project NOT GLOB '*[^0-9a-f]*'),
+        key TEXT NOT NULL CHECK (key IN ('sealed-test-scope', 'sealed-review-order', 'sealed-reference-order')),
+        value TEXT NOT NULL CHECK (length(CAST(value AS BLOB)) <= 256),
+        revision TEXT NOT NULL CHECK (length(revision) = 32),
+        PRIMARY KEY (domain, project, key)
+    ) STRICT, WITHOUT ROWID";
+
+fn upgrade(connection: &Connection) -> Result<()> {
+    // open_database validates the exact legacy schema and holds its writer
+    // lock. Copy stored facts and revisions without decoding or resealing.
+    connection.execute(c"ALTER TABLE records RENAME TO legacy_records")?;
+    connection.execute(PROJECT_PREFERENCES_DDL)?;
+    connection.execute(
+        c"INSERT INTO records SELECT domain, project, key, value, revision FROM legacy_records",
+    )?;
+    connection.execute(c"DROP TABLE legacy_records")
+}
+
+fn validate(connection: &Connection) -> Result<()> {
+    validate_schema(connection, PROJECT_PREFERENCES_DDL)
+}
 
 pub struct ProjectMemoryStore(Connection);
 
@@ -63,5 +87,82 @@ impl ProjectMemoryStore {
             project,
             value_limit: 256,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Key, engine::sqlite::Param};
+    use std::{ffi::CString, fs, os::unix::ffi::OsStrExt, time::SystemTime};
+
+    #[test]
+    fn project_preferences_upgrade_preserves_legacy_bytes_and_revision() {
+        let temp = std::env::temp_dir().join(format!(
+            "harmony-project-memory-migration-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&temp).unwrap();
+        fs::File::create(temp.join("fixture.sqlite3")).unwrap();
+        let file = CString::new(temp.join("fixture.sqlite3").as_os_str().as_bytes()).unwrap();
+        let legacy = Connection::open(&file).unwrap();
+        legacy.execute(c"PRAGMA secure_delete = OFF").unwrap();
+        legacy.execute(SCHEMA.ddl).unwrap();
+        legacy.execute(SCHEMA.set_id).unwrap();
+        legacy.execute(c"PRAGMA user_version = 1").unwrap();
+        let project = "a".repeat(64);
+        let revision = "b".repeat(32);
+        let marker = "legacy-project-memory-synthetic-marker";
+        legacy
+            .statement(
+                c"INSERT INTO records VALUES ('project_memory', ?1, 'sealed-test-scope', ?2, ?3)",
+                &[
+                    Param::Text(&project),
+                    Param::Text(marker),
+                    Param::Text(&revision),
+                ],
+            )
+            .unwrap()
+            .step()
+            .unwrap();
+        drop(legacy);
+        let old = open_database(&file, &SCHEMA, false, true).unwrap();
+        assert_eq!(old.number(c"PRAGMA user_version").unwrap(), 1);
+        drop(old);
+        let store = ProjectMemoryStore(open_database(&file, &SCHEMA, false, false).unwrap());
+        let records = store.preferences(&project).unwrap();
+        let stored = records
+            .get(&Key::parse("sealed-test-scope").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.value, marker);
+        assert_eq!(stored.revision.as_str(), revision);
+        assert!(
+            records
+                .put(&Key::parse("sealed-review-order").unwrap(), "fixture", None)
+                .is_ok()
+        );
+        assert!(
+            records
+                .put(&Key::parse("sealed-language").unwrap(), "fixture", None)
+                .is_err()
+        );
+        assert_eq!(store.0.number(c"PRAGMA user_version").unwrap(), 2);
+        records
+            .remove(&Key::parse("sealed-test-scope").unwrap(), &stored.revision)
+            .unwrap();
+        drop(store);
+        let bytes = fs::read(temp.join("fixture.sqlite3")).unwrap();
+        assert!(
+            !bytes
+                .windows(marker.len())
+                .any(|window| window == marker.as_bytes()),
+            "forget must not leave a copy from the dropped legacy table in the database"
+        );
+        fs::remove_dir_all(temp).unwrap();
     }
 }

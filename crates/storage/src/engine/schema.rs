@@ -28,9 +28,14 @@ pub(crate) fn open_database(
         Connection::open(file)?
     };
     connection.execute(c"PRAGMA trusted_schema = OFF")?;
+    // An upgrade can drop an old table containing private records. Enable
+    // secure deletion before any schema transaction, not only normal writes.
+    if !read_only {
+        connection.execute(c"PRAGMA secure_delete = ON")?;
+    }
     let legacy = || match schema.validate {
         Some(validate) => validate(&connection),
-        None => validate_schema(&connection, schema),
+        None => validate_schema(&connection, schema.ddl),
     };
     let upgrade = |migration: &Migration| {
         (migration.upgrade)(&connection)?;
@@ -77,14 +82,11 @@ pub(crate) fn open_database(
     } else {
         connection.read_transaction(|| verify(false))?;
     }
-    if !read_only {
-        connection.execute(c"PRAGMA secure_delete = ON")?;
-    }
     Ok(connection)
 }
 
-fn validate_schema(connection: &Connection, schema: &Schema) -> Result<()> {
-    // v1 owns the entire schema. The WITHOUT ROWID primary key adds no
+pub(crate) fn validate_schema(connection: &Connection, ddl: &std::ffi::CStr) -> Result<()> {
+    // This layout owns the entire schema. The WITHOUT ROWID primary key adds no
     // separate sqlite_schema row; all other objects are unexpected.
     let mut statement = connection.statement(
         c"SELECT sql FROM main.sqlite_schema
@@ -92,7 +94,7 @@ fn validate_schema(connection: &Connection, schema: &Schema) -> Result<()> {
             AND (SELECT count(*) FROM main.sqlite_schema) = 1",
         &[],
     )?;
-    let sql = schema.ddl.to_bytes();
+    let sql = ddl.to_bytes();
     let stored = statement.step()?.ok_or(Error::InvalidDatabase)?;
     if stored.text(0, sql.len())?.as_bytes() != sql {
         return Err(Error::InvalidDatabase);
