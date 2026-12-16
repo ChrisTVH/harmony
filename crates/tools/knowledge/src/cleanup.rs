@@ -244,6 +244,25 @@ pub fn apply_reviewed(
         root,
         reviewed,
         OffsetDateTime::now_utc().unix_timestamp(),
+        true,
+        verify,
+    )
+}
+
+/// The host must explicitly authorize automatic archival. Defer search
+/// optimization to manual cleanup rather than adding that work to startup.
+pub fn apply_at_startup(
+    home: &Path,
+    root: &Path,
+    preview: &Preview,
+    verify: impl Fn() -> Result<(), Error>,
+) -> Result<usize, Error> {
+    apply_at(
+        home,
+        root,
+        preview,
+        OffsetDateTime::now_utc().unix_timestamp(),
+        false,
         verify,
     )
 }
@@ -253,6 +272,7 @@ fn apply_at(
     root: &Path,
     reviewed: &Preview,
     now: i64,
+    optimize: bool,
     verify: impl Fn() -> Result<(), Error>,
 ) -> Result<usize, Error> {
     allowed(home, &verify)?;
@@ -267,7 +287,7 @@ fn apply_at(
     let Some(db) = ProjectKnowledge::open_existing(root, reviewed.changes.archives.is_empty())
         .map_err(storage_error)?
     else {
-        return if reviewed.changes == ArchiveChanges::default() {
+        return if reviewed.changes.archives.is_empty() {
             Ok(0)
         } else {
             Err(storage_error(StorageError::Conflict))
@@ -284,14 +304,14 @@ fn apply_at(
     let operation = || {
         verify_locked()?;
         same_project()?;
-        if evaluate(&db, now)? != reviewed.changes {
+        if evaluate(&db, now)?.archives != reviewed.changes.archives {
             return Err(StorageError::Conflict);
         }
         for candidate in &reviewed.changes.archives {
             let key = Key::parse(&format!("{}-{}", candidate.kind, candidate.id))?;
             db.archive_at(&key, &Revision::parse(&candidate.revision)?, now)?;
         }
-        if !reviewed.changes.archives.is_empty() {
+        if optimize && !reviewed.changes.archives.is_empty() {
             db.optimize_search()?;
         }
         verify_locked()?;
@@ -402,14 +422,14 @@ mod tests {
                 Some(&original),
             )
             .unwrap();
-        let err = apply_at(&home, &root, &reviewed, now, || Ok(())).unwrap_err();
+        let err = apply_at(&home, &root, &reviewed, now, true, || Ok(())).unwrap_err();
         assert_eq!(err.code, "knowledge_stale");
         assert!(db.archived_page(None, 64).unwrap().is_empty());
 
         let reviewed = preview_at(&home, &root, now, || Ok(()))
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(
-            apply_at(&home, &root, &reviewed, now, || Ok(()))
+            apply_at(&home, &root, &reviewed, now, true, || Ok(()))
                 .unwrap_or_else(|error| panic!("{}", error.message)),
             2
         );
@@ -454,7 +474,7 @@ mod tests {
         let reviewed = preview_at(&first, &first, DAY, || Ok(()))
             .unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(
-            apply_at(&first, &second, &reviewed, DAY, || Ok(()))
+            apply_at(&first, &second, &reviewed, DAY, true, || Ok(()))
                 .unwrap_err()
                 .code,
             "knowledge_stale"

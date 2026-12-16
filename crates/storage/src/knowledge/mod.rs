@@ -5,7 +5,7 @@ mod search;
 pub use archive::{ArchivedDetails, ArchivedEntry, LifecycleFact};
 
 use crate::{
-    Error, IndexEntry, Key, Record, Records, Result, SearchHit, SearchQuery,
+    Error, IndexEntry, Key, Record, Records, Result, Revision, SearchHit, SearchQuery,
     engine::{
         schema::{Migration, Schema, open_database},
         sqlite::{Connection, Param},
@@ -38,6 +38,12 @@ const SCHEMA: Schema = Schema {
 
 fn validate(db: &Connection) -> Result<()> {
     search::validate(db, SCHEMA.ddl, None)
+}
+
+pub struct LinkedTask {
+    pub key: Key,
+    pub revision: Revision,
+    pub state: String,
 }
 
 /// The caller must resolve and authenticate the project root from its
@@ -170,12 +176,35 @@ impl ProjectKnowledge {
         )
     }
 
+    /// The approved document remains separate from the editable and archivable head.
+    pub fn approved_plan_baseline_revision(&self, slug: &str) -> Result<Option<Revision>> {
+        let key = Key::parse(&format!("planbase-{slug}"))?;
+        let params = [Param::Text(key.as_str())];
+        let mut statement = self.0.statement(
+            c"SELECT json_extract(value,'$.revision') FROM records
+            WHERE key=?1 AND archived=0 AND json_valid(value)",
+            &params,
+        )?;
+        statement
+            .step()?
+            .map(|row| Revision::parse(&row.text(0, 32)?))
+            .transpose()
+    }
+
     /// Project a bounded set of active linked tasks without returning their bodies.
     /// Domain authorization and state interpretation remain with the caller.
     pub fn active_linked_task_states(&self, slug: &str) -> Result<Vec<(Key, String)>> {
+        Ok(self
+            .active_linked_tasks(slug)?
+            .into_iter()
+            .map(|row| (row.key, row.state))
+            .collect())
+    }
+
+    pub fn active_linked_tasks(&self, slug: &str) -> Result<Vec<LinkedTask>> {
         let params = [Param::Text(slug)];
         let mut statement = self.0.statement(
-            c"SELECT key, json_extract(value,'$.content.state') FROM records
+            c"SELECT key, revision, json_extract(value,'$.content.state') FROM records
             WHERE archived=0 AND key GLOB 'task-*' AND CASE WHEN json_valid(value)
                 THEN json_extract(value,'$.content.plan')=?1 ELSE 0 END
             ORDER BY key LIMIT 501",
@@ -186,7 +215,11 @@ impl ProjectKnowledge {
             if rows.len() == 500 {
                 return Err(Error::InvalidDatabase);
             }
-            rows.push((Key::parse(&row.text(0, 64)?)?, row.text(1, 32)?));
+            rows.push(LinkedTask {
+                key: Key::parse(&row.text(0, 64)?)?,
+                revision: Revision::parse(&row.text(1, 32)?)?,
+                state: row.text(2, 32)?,
+            });
         }
         Ok(rows)
     }

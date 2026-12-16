@@ -188,6 +188,48 @@ enum PlanCall {
         id: String,
         expected: String,
     },
+    ClosePreview {
+        id: String,
+        expected: String,
+    },
+    Close {
+        id: String,
+        expected: String,
+    },
+    RejectPreview {
+        id: String,
+        expected: String,
+    },
+    Reject {
+        id: String,
+        expected: String,
+    },
+    SupersedePreview {
+        id: String,
+        expected: String,
+        replacement: WireReplacement,
+    },
+    Supersede {
+        id: String,
+        expected: String,
+        replacement: WireReplacement,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireReplacement {
+    id: String,
+    expected: String,
+}
+
+impl WireReplacement {
+    fn request(&self) -> harmony_knowledge::plan_archive::ReplacementRequest<'_> {
+        harmony_knowledge::plan_archive::ReplacementRequest {
+            id: &self.id,
+            expected: &self.expected,
+        }
+    }
 }
 
 pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
@@ -227,7 +269,52 @@ pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
     fn receipt(row: Revision) -> Value {
         json!({"revision": row.as_str()})
     }
+    use harmony_knowledge::plan_archive::{Request, Transition};
+    let archive = |slug: &str, expected: &str, transition, replacement, apply| {
+        super::cleanup::archive_plan(
+            host,
+            Request {
+                transition,
+                slug,
+                expected,
+                replacement,
+            },
+            apply,
+        )
+    };
     match decode::<PlanCall>(params)? {
+        PlanCall::ClosePreview { id, expected } => {
+            archive(&id, &expected, Transition::Close, None, false)
+        }
+        PlanCall::Close { id, expected } => archive(&id, &expected, Transition::Close, None, true),
+        PlanCall::RejectPreview { id, expected } => {
+            archive(&id, &expected, Transition::Reject, None, false)
+        }
+        PlanCall::Reject { id, expected } => {
+            archive(&id, &expected, Transition::Reject, None, true)
+        }
+        PlanCall::SupersedePreview {
+            id,
+            expected,
+            replacement,
+        } => archive(
+            &id,
+            &expected,
+            Transition::Supersede,
+            Some(replacement.request()),
+            false,
+        ),
+        PlanCall::Supersede {
+            id,
+            expected,
+            replacement,
+        } => archive(
+            &id,
+            &expected,
+            Transition::Supersede,
+            Some(replacement.request()),
+            true,
+        ),
         PlanCall::List { after, limit } => {
             let cursor = after.as_deref().map(PlanId::parse).transpose()?;
             let result = tool.list(cursor.as_ref(), limit)?;
