@@ -1,6 +1,7 @@
 //! An isolated shell sees sealed copies of operator-selected files, never the live project.
 
 use std::{
+    fmt::Write as _,
     io::{self, Seek, Write},
     os::fd::{AsRawFd, OwnedFd, RawFd},
     path::{Component, Path, PathBuf},
@@ -24,7 +25,79 @@ const BINARIES: &[&str] = &[
 #[derive(Clone)]
 pub(super) struct Selection(Vec<PathBuf>);
 
-pub(super) struct Snapshot(Vec<(PathBuf, OwnedFd)>);
+pub(super) struct Snapshot {
+    files: Vec<(PathBuf, OwnedFd)>,
+    imports: Vec<(ImportReceipt, OwnedFd)>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScratchInput {
+    path: String,
+    text: String,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct ImportReceipt {
+    path: PathBuf,
+    bytes: usize,
+    sha256: String,
+}
+
+fn sealed_copy(content: &[u8]) -> io::Result<OwnedFd> {
+    let mut copy = memfd::create("harmony-terminal-file")?;
+    copy.write_all(content)?;
+    copy.rewind()?;
+    memfd::seal(&copy)?;
+    Ok(copy.into())
+}
+
+fn scratch_imports(items: Vec<ScratchInput>) -> io::Result<Vec<(ImportReceipt, OwnedFd)>> {
+    if items.len() > 4 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut imports: Vec<(ImportReceipt, OwnedFd)> = Vec::with_capacity(items.len());
+    let mut budget = 8 * 1024;
+    for item in items {
+        let bytes = item.text.as_bytes();
+        let path = PathBuf::from(&item.path);
+        let valid = |part: &str| {
+            !part.is_empty()
+                && part.len() <= 64
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+                && !harmony_core::workspace::sensitive_component(part)
+                && !part.eq_ignore_ascii_case("secrets")
+                && !part.eq_ignore_ascii_case("credentials")
+        };
+        if item.path.len() > 228
+            || !item.path.split('/').all(valid)
+            || bytes.len() > budget
+            || bytes.contains(&0)
+            || imports
+                .iter()
+                .any(|(old, _)| old.path.starts_with(&path) || path.starts_with(&old.path))
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        budget -= bytes.len();
+        let mut sha256 = String::with_capacity(64);
+        for byte in ring::digest::digest(&ring::digest::SHA256, bytes).as_ref() {
+            write!(sha256, "{byte:02x}").expect("write to String");
+        }
+        imports.push((
+            ImportReceipt {
+                path,
+                bytes: bytes.len(),
+                sha256,
+            },
+            sealed_copy(bytes)?,
+        ));
+    }
+    Ok(imports)
+}
 
 impl Selection {
     pub(super) fn parse(value: Option<&str>) -> io::Result<Self> {
@@ -64,7 +137,11 @@ impl Selection {
         self.0.iter().map(PathBuf::as_path)
     }
 
-    pub(super) fn snapshot(&self, workspace: &Workspace) -> io::Result<Snapshot> {
+    pub(super) fn snapshot(
+        &self,
+        workspace: &Workspace,
+        scratch: Vec<ScratchInput>,
+    ) -> io::Result<Snapshot> {
         if !Path::new(BWRAP).is_file() {
             return Err(io::ErrorKind::NotFound.into());
         }
@@ -83,19 +160,22 @@ impl Selection {
             if input.bytes.contains(&0) || std::str::from_utf8(&input.bytes).is_err() {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            let mut copy = memfd::create("harmony-terminal-file")?;
-            copy.write_all(&input.bytes)?;
-            copy.rewind()?;
-            memfd::seal(&copy)?;
-            files.push((path.clone(), copy.into()));
+            files.push((path.clone(), sealed_copy(&input.bytes)?));
         }
-        Ok(Snapshot(files))
+        Ok(Snapshot {
+            files,
+            imports: scratch_imports(scratch)?,
+        })
     }
 }
 
 impl Snapshot {
     pub(super) fn files(&self) -> impl Iterator<Item = &Path> {
-        self.0.iter().map(|(name, _)| name.as_path())
+        self.files.iter().map(|(name, _)| name.as_path())
+    }
+
+    pub(super) fn imports(&self) -> impl Iterator<Item = &ImportReceipt> {
+        self.imports.iter().map(|(receipt, _)| receipt)
     }
 
     pub(super) fn command(&self, cwd: &WorkingDir, tty: bool) -> (Command, Vec<RawFd>) {
@@ -155,14 +235,26 @@ impl Snapshot {
             Path::new("/workspace").join(cwd.relative())
         };
         builder.arg("--dir").arg(&dir);
-        let mut pass = Vec::with_capacity(self.0.len());
-        for (name, contents) in &self.0 {
+        let mut pass = Vec::with_capacity(self.files.len() + self.imports.len());
+        for (name, contents) in &self.files {
             let fd = contents.as_raw_fd();
             builder
                 .arg("--ro-bind-data")
                 .arg(fd.to_string())
                 .arg(Path::new("/workspace").join(name));
             pass.push(fd);
+        }
+        if !self.imports.is_empty() {
+            let import_root = Path::new(SCRATCH_PATH).join("inputs");
+            builder.arg("--dir").arg(&import_root);
+            for (receipt, contents) in &self.imports {
+                let fd = contents.as_raw_fd();
+                builder
+                    .arg("--ro-bind-data")
+                    .arg(fd.to_string())
+                    .arg(import_root.join(&receipt.path));
+                pass.push(fd);
+            }
         }
         if tty {
             builder.args(["--setenv", "TERM", "xterm-256color"]);

@@ -568,6 +568,7 @@ dependencies = [
  "harmony-core",
  "harmony-generic",
  "libc",
+ "ring",
  "rustix",
  "serde",
  "serde_json",

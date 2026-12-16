@@ -23,6 +23,7 @@ pub(super) struct Prepared {
     pub(super) wait: Duration,
     pub(super) timeout: Duration,
     pub(super) tty: bool,
+    pub(super) capture_stdout: bool,
 }
 
 impl State {
@@ -39,6 +40,17 @@ impl State {
             ));
         }
         let workdir = request.workdir.unwrap_or_else(|| PathBuf::from("."));
+        let scratch = request.scratch_inputs;
+        if request.capture_stdout && (self.selection.is_none() || request.tty || timeout > 10_000) {
+            return Err(invalid(
+                "Capturing stdout requires isolated pipes and a timeout of at most ten seconds.",
+            ));
+        }
+        if self.selection.is_none() && !scratch.is_empty() {
+            return Err(invalid(
+                "Scratch inputs require isolated Terminal and an exact command review.",
+            ));
+        }
         let (cwd, snapshot) = if let Some(selection) = self.selection.clone() {
             let root = Arc::clone(&self.root);
             let command = request.command.clone();
@@ -47,7 +59,7 @@ impl State {
                 harmony_core::permissions::LocalPolicy::load()?.reviewed_terminal_command(&command, true)?;
                 let cwd = Self::resolve_workdir(&root, &workdir, shell)?;
                 Self::validate_isolated_reads(&root, &selection)?;
-                let snapshot = selection.snapshot(&root).map_err(|_| Error::new(
+                let snapshot = selection.snapshot(&root, scratch).map_err(|_| Error::new(
                     "terminal_isolation_unavailable",
                     "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
                 ))?;
@@ -69,6 +81,7 @@ impl State {
             wait,
             timeout: Duration::from_millis(timeout),
             tty: request.tty,
+            capture_stdout: request.capture_stdout,
         })
     }
 
@@ -129,14 +142,23 @@ impl State {
         });
         if let Some(snapshot) = &review.snapshot {
             response["review_required"] = json!(
-                harmony_core::permissions::LocalPolicy::load()?
-                    .protected_review("terminal.exec", &[&review.command])
+                review.capture_stdout
+                    || snapshot.imports().next().is_some()
+                    || harmony_core::permissions::LocalPolicy::load()?
+                        .protected_review("terminal.exec", &[&review.command])
             );
             response["isolation"] = json!({
                 "mode": "bubblewrap-v1",
                 "files": snapshot.files().collect::<Vec<_>>(),
                 "scratch": {"path": SCRATCH_PATH, "tmpfs_bytes": TMPFS_BYTES},
             });
+            let imports = snapshot.imports().collect::<Vec<_>>();
+            if !imports.is_empty() {
+                response["isolation"]["imports"] = json!(imports);
+            }
+            if review.capture_stdout {
+                response["isolation"]["stdout_capture"] = json!(true);
+            }
         }
         if response.to_string().len() > 60 * 1024 {
             return Err(invalid(
@@ -205,6 +227,7 @@ impl State {
             review.snapshot.as_ref(),
             review.timeout,
             review.tty,
+            review.capture_stdout,
         )
         .map_err(|_| {
             Error::new(

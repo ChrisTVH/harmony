@@ -1,6 +1,10 @@
 //! Deserialize wire requests before they cross the supervisor channel.
 use super::invalid;
-use crate::{CHECK_PREPARED, DISCARD, EXEC, EXEC_PREPARED, PREPARE, STATUS, STOP, process::Shell};
+use crate::isolation::ScratchInput;
+use crate::{
+    CHECK_PREPARED, DISCARD, EXEC, EXEC_PREPARED, PREPARE, STATUS, STOP, TAKE_STDOUT,
+    process::Shell,
+};
 use harmony_core::Error;
 use serde::Deserialize;
 use serde_json::Value;
@@ -17,6 +21,10 @@ pub(super) struct Exec {
     pub(super) tty: bool,
     pub(super) wait_ms: Option<u64>,
     pub(super) timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub(super) scratch_inputs: Vec<ScratchInput>,
+    #[serde(default)]
+    pub(super) capture_stdout: bool,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +76,7 @@ pub(super) enum Call {
     Input(Input),
     Status(Status),
     Stop(Status),
+    TakeStdout(Status),
 }
 
 pub(super) fn decode(operation: &str, params: Option<Value>) -> Result<Call, Error> {
@@ -83,6 +92,7 @@ pub(super) fn decode(operation: &str, params: Option<Value>) -> Result<Call, Err
         }
         op if op == DISCARD.operation => serde_json::from_value(params).map(Call::Discard),
         op if op == STATUS.operation => serde_json::from_value(params).map(Call::Status),
+        op if op == TAKE_STDOUT.operation => serde_json::from_value(params).map(Call::TakeStdout),
         op if op == STOP.operation => serde_json::from_value(params).map(Call::Stop),
         _ => serde_json::from_value(params).map(Call::Input),
     }

@@ -471,3 +471,123 @@ fn unobserved_foreground_wait_rejects_trusted_commands_before_start() {
     assert_eq!(result["error"]["code"], "invalid_request", "{result}");
     assert!(!fixture.root.join("should-not-exist").exists());
 }
+
+#[test]
+fn scratch_inputs_are_sealed_and_require_an_isolated_prepared_command() {
+    let inputs = json!([{"path":"data/test.txt","text":"abc"}]);
+    let mut trusted = Fixture::new(true);
+    let request = json!({
+        "command":"cat /tmp/harmony/inputs/data/test.txt",
+        "wait_ms":750,
+        "scratch_inputs":inputs,
+    });
+    assert_eq!(
+        trusted.call("terminal.prepare", request.clone())["status"],
+        "error"
+    );
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    let mut isolated = Fixture::with_profile(true, None, Some(("isolated", "[]")));
+    assert_eq!(
+        isolated.call("terminal.exec_command", request.clone())["status"],
+        "error"
+    );
+    let review = isolated.call("terminal.prepare", request);
+    assert_eq!(review["review_required"], true, "{review}");
+    assert_eq!(
+        review["isolation"]["imports"],
+        json!([{"path":"data/test.txt","bytes":3,
+            "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]),
+    );
+    let result = isolated.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+    assert_eq!(result["output"], "abc", "{result}");
+}
+
+#[test]
+fn stdout_capture_is_bounded_success_only_and_single_use() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    let mut isolated = Fixture::with_profile(true, None, Some(("isolated", "[]")));
+    for (command, expected) in [
+        ("printf fixture; printf diagnostic >&2", "ready"),
+        ("printf partial; exit 2", "unsuccessful"),
+        ("printf '%8193s' ''", "oversized"),
+        ("printf '\\377'", "invalid_text"),
+    ] {
+        let request = json!({
+            "command":command,"capture_stdout":true,"timeout_ms":1000,"wait_ms":750
+        });
+        assert_eq!(
+            isolated.call("terminal.exec_command", request.clone())["status"],
+            "error"
+        );
+        let review = isolated.call("terminal.prepare", request);
+        assert_eq!(review["review_required"], true, "{review}");
+        assert_eq!(review["isolation"]["stdout_capture"], true, "{review}");
+        let mut result =
+            isolated.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+        let id = result["session_id"].as_str().unwrap().to_owned();
+        while matches!(result["state"].as_str(), Some("running" | "stopping")) {
+            result = isolated.call(
+                "terminal.write_stdin",
+                json!({"session_id":id,"wait_ms":750}),
+            );
+        }
+        let artifact = isolated.call("terminal.take_stdout", json!({"session_id":id}));
+        assert_eq!(artifact["status"], expected, "{artifact}");
+        if expected == "ready" {
+            assert_eq!(artifact["text"], "fixture", "{artifact}");
+        } else {
+            assert!(artifact.get("text").is_none(), "{artifact}");
+        }
+        assert_eq!(
+            isolated.call("terminal.take_stdout", json!({"session_id":id}))["status"],
+            "unavailable"
+        );
+    }
+}
+
+#[test]
+fn stdout_capture_obeys_observation_denial_and_cancellation() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    let mut denied = Fixture::with_profile(
+        true,
+        Some(r#"{"rules":[{"action":"terminal.observe","resource":"*","effect":"deny"}]}"#),
+        Some(("isolated", "[]")),
+    );
+    let review = denied.call(
+        "terminal.prepare",
+        json!({"command":"printf private","capture_stdout":true,"timeout_ms":1000,"wait_ms":750}),
+    );
+    let started = denied.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+    assert_eq!(started["output_redacted"], true, "{started}");
+    let response = denied.call(
+        "terminal.take_stdout",
+        json!({"session_id":started["session_id"]}),
+    );
+    assert_eq!(response["error"]["code"], "permission_denied", "{response}");
+    assert!(response.get("text").is_none());
+
+    let mut fixture = Fixture::with_profile(true, None, Some(("isolated", "[]")));
+    let review = fixture.call(
+        "terminal.prepare",
+        json!({"command":"printf partial; sleep 5","capture_stdout":true,"timeout_ms":8000,"wait_ms":100}),
+    );
+    let started = fixture.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+    let id = started["session_id"].as_str().unwrap();
+    assert_eq!(
+        fixture.call("terminal.take_stdout", json!({"session_id":id}))["status"],
+        "pending"
+    );
+    fixture.call("terminal.stop", json!({"session_id":id}));
+    let stopped = fixture.input(json!({"session_id":id,"wait_ms":750}));
+    assert_eq!(stopped["state"], "cancelled", "{stopped}");
+    assert_eq!(
+        fixture.call("terminal.take_stdout", json!({"session_id":id})),
+        json!({"session_id": id, "status":"unsuccessful"})
+    );
+}

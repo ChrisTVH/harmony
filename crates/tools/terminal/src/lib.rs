@@ -46,6 +46,12 @@ pub const STATUS: Capability = Capability {
     permissions: &["process"],
 };
 
+pub const TAKE_STDOUT: Capability = Capability {
+    operation: "terminal.take_stdout",
+    summary: "Take bounded UTF-8 stdout from a successful command prepared for scratch capture.",
+    permissions: &["process"],
+};
+
 pub const STOP: Capability = Capability {
     operation: "terminal.stop",
     summary: "Stop one command without reading its output.",
@@ -137,6 +143,10 @@ impl Terminal {
 
     pub fn status(&self, params: Option<Value>) -> Result<Value, Error> {
         self.invoke(STATUS.operation, params)
+    }
+
+    pub fn take_stdout(&self, params: Option<Value>) -> Result<Value, Error> {
+        self.invoke(TAKE_STDOUT.operation, params)
     }
 
     pub fn stop(&self, params: Option<Value>) -> Result<Value, Error> {

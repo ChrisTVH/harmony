@@ -53,6 +53,7 @@ changed. Verify the workspace before retrying.
 | `patch.check_syntax`, `patch.preview`, `apply_patch` | [Inspect, preview and apply patches](patch.md). |
 | `terminal.exec_command`, `terminal.prepare`, `terminal.check_prepared`, `terminal.exec_prepared`, `terminal.discard_prepared` | [Run or review an exact command](terminal.md). |
 | `terminal.status`, `terminal.stop`, `terminal.write_stdin` | [Observe or control connection-local commands](terminal.md#status-and-operator-stop). |
+| `terminal.take_stdout` | [Consume an approved, bounded stdout capture](terminal.md#one-shot-stdout-capture). |
 | `checks.json_syntax` | [Check caller-supplied JSON without opening files](secondary-checks.md#native-jsonsyntax-contract). |
 | `websearch.providers`, `websearch.query` | [List providers or send a search](websearch.md). |
 | `webfetch.prepare`, `webfetch.get`, `webfetch.next` | [Review a URL, fetch it and page the cached result](webfetch.md). |

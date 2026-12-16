@@ -14,6 +14,14 @@ use std::{
 
 const RETAIN: usize = 64 * 1024;
 const PAGE: usize = 8 * 1024;
+const MAX_CAPTURE: usize = 8 * 1024;
+
+#[derive(Default)]
+struct CapturedStdout {
+    bytes: Vec<u8>,
+    complete: bool,
+    overflow: bool,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +68,7 @@ pub(super) struct Process {
     outputs: [Option<Box<dyn Read + Send>>; 2],
     buffered: VecDeque<u8>,
     dropped: u64,
+    capture: Option<CapturedStdout>,
     pub(super) exit: Option<ExitStatus>,
     pub(super) reason: Option<&'static str>,
     pub(super) deadline: Instant,
@@ -75,6 +84,7 @@ impl Process {
         snapshot: Option<&Snapshot>,
         timeout: Duration,
         tty: bool,
+        capture_stdout: bool,
     ) -> io::Result<Self> {
         let (mut builder, pass) = match snapshot {
             Some(snapshot) => {
@@ -186,6 +196,7 @@ impl Process {
             outputs,
             buffered: VecDeque::new(),
             dropped: 0,
+            capture: capture_stdout.then(CapturedStdout::default),
             exit: None,
             reason: None,
             deadline: Instant::now() + timeout,
@@ -230,6 +241,12 @@ impl Process {
         self.exit = self.child.wait().ok();
         self.finished = Some(Instant::now());
         self.drain(128);
+        if let Some(capture) = &mut self.capture
+            && (self.reason != Some("exited")
+                || !self.exit.as_ref().is_some_and(ExitStatus::success))
+        {
+            capture.bytes = Vec::new();
+        }
         self.outputs = [None, None];
     }
 
@@ -237,13 +254,31 @@ impl Process {
         let mut scratch = [0; 4096];
         for _ in 0..passes {
             let before = self.buffered.len() as u64 + self.dropped;
-            for stream in &mut self.outputs {
+            for (index, stream) in self.outputs.iter_mut().enumerate() {
                 let Some(reader) = stream.as_mut() else {
                     continue;
                 };
                 match reader.read(&mut scratch) {
-                    Ok(0) => *stream = None,
+                    Ok(0) => {
+                        *stream = None;
+                        if index == 0
+                            && let Some(capture) = &mut self.capture
+                        {
+                            capture.complete = true;
+                        }
+                    }
                     Ok(n) => {
+                        if index == 0
+                            && let Some(capture) = &mut self.capture
+                            && !capture.overflow
+                        {
+                            if capture.bytes.len() + n <= MAX_CAPTURE {
+                                capture.bytes.extend_from_slice(&scratch[..n]);
+                            } else {
+                                capture.bytes.clear();
+                                capture.overflow = true;
+                            }
+                        }
                         let excess = (self.buffered.len() + n).saturating_sub(RETAIN);
                         self.buffered.drain(..excess);
                         self.dropped += excess as u64;
@@ -331,6 +366,32 @@ impl Process {
             "exit_code": self.exit.as_ref().and_then(ExitStatus::code),
             "signal": self.exit.as_ref().and_then(ExitStatusExt::signal),
         })
+    }
+
+    pub(super) fn take_stdout(&mut self, session_id: &str) -> serde_json::Value {
+        let unavailable =
+            |reason: &str| serde_json::json!({"session_id": session_id, "status": reason});
+        if self.finished.is_none() {
+            return unavailable("pending");
+        }
+        let Some(capture) = self.capture.take() else {
+            return unavailable("unavailable");
+        };
+        if self.reason != Some("exited") || !self.exit.as_ref().is_some_and(ExitStatus::success) {
+            return unavailable("unsuccessful");
+        }
+        if capture.overflow {
+            return unavailable("oversized");
+        }
+        if !capture.complete {
+            return unavailable("incomplete");
+        }
+        match String::from_utf8(capture.bytes) {
+            Ok(text) if !text.contains('\0') => {
+                serde_json::json!({"session_id": session_id, "status": "ready", "text": text})
+            }
+            _ => unavailable("invalid_text"),
+        }
     }
 
     pub(super) fn redacted_status(&self, session_id: &str) -> serde_json::Value {

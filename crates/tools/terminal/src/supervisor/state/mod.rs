@@ -94,6 +94,11 @@ impl State {
                 (id, wait, 0, 0, "none")
             }
             Call::Exec(request) => {
+                if !request.scratch_inputs.is_empty() || request.capture_stdout {
+                    return Err(invalid(
+                        "Scratch inputs and stdout capture require terminal.prepare.",
+                    ));
+                }
                 // Direct protocol clients are responsible for operator consent.
                 let review = self.validated(request)?;
                 let (id, wait) = self.start(review)?;
@@ -105,6 +110,13 @@ impl State {
                     .unprompted("terminal.observe", &[id.as_str()])?;
                 let session = self.sessions.get(&id).ok_or_else(unknown)?;
                 return Ok(session.status(&id));
+            }
+            Call::TakeStdout(request) => {
+                let id = request.session_id;
+                harmony_core::permissions::LocalPolicy::load()?
+                    .unprompted("terminal.observe", &[id.as_str()])?;
+                let session = self.sessions.get_mut(&id).ok_or_else(unknown)?;
+                return Ok(session.take_stdout(&id));
             }
             Call::Stop(request) => {
                 let id = request.session_id;

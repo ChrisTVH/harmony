@@ -19,7 +19,7 @@ pub(super) struct Operation<P> {
 
 impl<P: Provider> Session<P> {
     // Discovery and dispatch are derived from the same operation list.
-    pub(super) const OPERATIONS: [Operation<P>; 40] = [
+    pub(super) const OPERATIONS: [Operation<P>; 41] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, _| {
@@ -106,6 +106,10 @@ impl<P: Provider> Session<P> {
         Operation {
             capability: harmony_terminal::STATUS,
             handler: |router, params| router.terminal.status(params),
+        },
+        Operation {
+            capability: harmony_terminal::TAKE_STDOUT,
+            handler: |router, params| router.terminal.take_stdout(params),
         },
         Operation {
             capability: harmony_terminal::STOP,

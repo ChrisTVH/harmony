@@ -25,6 +25,23 @@ enable trusted mode. Pi checks the isolated ticket before and after review.
 {"id":"start","version":1,"operation":"terminal.exec_command","params":{"command":"printf 'Hello from Harmony\\n'"}}
 ```
 
+Isolated `terminal.prepare` also accepts an optional `scratch_inputs`
+array of `{path, text}` objects (up to four, 8 KiB total). The path is
+relative to the import directory, never interpreted as a host path.
+Files appear read-only under `/tmp/harmony/inputs/` and are dropped with
+the command's private scratch. The review returns their relative paths,
+byte sizes and SHA-256 digests in `isolation.imports`, never their content.
+Scratch imports force command review in Pi, even in permissive mode.
+`terminal.exec_command` rejects scratch inputs; use the prepared ticket
+after the operator approves the command and its imports.
+
+To opt into stdout capture, set `capture_stdout: true` on
+`terminal.prepare`. This requires the isolated pipe profile and
+`timeout_ms` no greater than 10,000. The review returns
+`isolation.stdout_capture: true` and requires exact approval. Captured
+stdout is separate from the normal mixed output pages; keeping a
+capture does not change their cursors.
+
 ## Review operations
 
 | Operation | Input | Behavior |
@@ -78,6 +95,17 @@ state, exit code and signal. It does not advance the output cursor.
 `terminal.stop` checks `terminal.cancel` and returns only the session ID and
 redacted state. It neither requires observation permission nor drains output.
 Both take only `session_id` and are scoped to the active backend connection.
+
+## One-shot stdout capture
+
+`terminal.take_stdout` takes `session_id` and requires
+`terminal.observe` on that ID. For an explicitly prepared capture it
+returns `pending` while the command runs. After termination, it consumes
+the capture and returns `ready` with `text` only for complete UTF-8
+stdout (no NUL, at most 8 KiB) from a successful exit. Other outcomes are
+`unavailable`, `unsuccessful`, `oversized`, `incomplete` or `invalid_text`;
+none includes captured bytes. A repeat cannot recover consumed output.
+Pi can save a ready capture solely to the reviewed, new scratch path.
 
 ## Results and cleanup
 
