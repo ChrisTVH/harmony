@@ -1,0 +1,267 @@
+# Project Knowledge: OpenChamber reference and Harmony rules
+
+This is the source map and design for Knowledge. K1 is implemented and tested in Rust; the separate tools, Pi integration, and cleanup policy are pending. OpenChamber
+was inspected at commit `85e99ca05249`. Paths in the source map are relative
+to that repository.
+
+## What OpenChamber does
+
+| Area | Observed rules | Source |
+| --- | --- | --- |
+| Ownership | Notes, todos, and plans belong to the project, not a session. Local records sit in a server-owned, identity-scoped `context.json` and `plans/`; checkouts of the same repository/subpath may share that identity. Notes/todos can opt into a repository JSON file and plans can be shared as Markdown. Agent memory is a separate store. | `packages/web/server/lib/project-context/DOCUMENTATION.md:8–29,87–132,217–243`; `packages/web/server/lib/project-identity/DOCUMENTATION.md:28–59` |
+| Notes | Short user-facing records with stable IDs and origin: manual, selection, or agent. A note may refer to a plan; chat-derived notes can point to their original message. An agent-created note is attributed to its calling session. | `packages/web/server/lib/project-context/contracts.ts:33–56`; `packages/web/server/lib/openchamber-control/project-knowledge.ts:139–157` |
+| Todos | Backlog or unfinished work, not the active turn's internal checklist. A dependency must join todos in the same plan; new missing targets, self-links, and cycles fail. Ready means unfinished with all remaining dependencies complete. Deleting a todo removes incoming links; deleting a plan unlinks its notes and todos rather than deleting them. | `packages/web/server/lib/agent-tool/knowledge-guidance.ts:1–5`; `packages/web/server/lib/openchamber-control/project-knowledge.ts:69–72`; `packages/web/server/lib/project-context/runtime.ts:61–91`; `packages/web/server/lib/project-context/DOCUMENTATION.md:176–208` |
+| Plans | Markdown starts with a title. Progress comes only from the `## Steps` checklist, not a second stored status. The agent saves and presents plans for review, and ticks steps as it implements them. Plan-to-session links are separate; listing returns summaries instead of plan bodies. | `packages/web/server/lib/openchamber-control/project-knowledge.ts:182–213`; `packages/web/server/lib/project-context/plan-progress.ts:19–36`; `packages/web/server/lib/project-context/DOCUMENTATION.md:153–174` |
+| Tool and writes | `openchamber_knowledge` has list, save, delete, and show. Calls resolve a project owner and check the setting. Lists can filter by kind, plan, or readiness; the agent is guided to list before creating. Notes/plans support conditional replacement with the previous text, but that token is optional. Todos patch named fields. The runtime serializes writes per store; neither agents nor callers choose storage filenames. | `packages/web/server/lib/openchamber-control/project-knowledge.ts:74–102,116–136,149–179,244–265`; `packages/web/server/lib/project-context/runtime.ts:161–205` |
+| Session context | Pins are explicit per-session attachments. Before sending, the server writes pinned context to session instructions separately from the user message; it survives compaction and revert. Optional failures do not block the send. | `packages/web/server/lib/session-knowledge/DOCUMENTATION.md:15–27,37–78,95–113` |
+
+## Contract for Harmony
+
+- **Storage:** one local SQLite database, proposed as `<verified-project>/.harmony/knowledge.sqlite3`. Keep the global Memory database separate. Resolve the project from the trusted launcher/session, not from a model-supplied path or Git remote. Sharing across checkouts or machines is not implicit.
+- **Git:** provision `.harmony/.gitignore` before opening a new database, using the explicit rule `/*` relative to that directory. It covers the database, any journals and sidecars, and the ignore file itself. Do not edit the project's root `.gitignore` or untrack pre-existing files automatically. Check for an already-tracked database; ignore rules cannot protect a file Git already tracks. Any shareable export is a separate, explicitly approved artifact, not the database. The workspace path policy also reserves `.harmony` from regular Read, Discovery and Patch access.
+- **Records:** use stable IDs and explicit origin. Start from notes, todos, and plans; the evidence record in Harmony's draft is a Harmony extension, not an OpenChamber type. Use project ownership and the independent Knowledge feature switch on all operations.
+- **Write rules:** validate new links and the dependency graph inside a transaction. Update named fields only. Require a revision token for replacements and deletes; fail on a stale revision rather than silently overwriting it. Apply unlinking and dependency cleanup atomically.
+- **Read rules:** list bounded summaries before loading bodies. Attach only explicitly selected or pinned records to a session. Treat bodies as project data, not as system instructions. Keep personal preferences in Memory, durable shared rules in repository docs, and unfinished work in Knowledge.
+- **Not copied:** account sync, remote-based store coalescing, automatic moves into Git, and legacy-format migrations. The Knowledge draft now opens the verified project's local database, not the global Memory database.
+
+The ignore rule was checked in a disposable Git repository: the database,
+WAL, SHM, rollback journal, and nested files stayed ignored while an ordinary
+project file remained visible.
+
+## Native authoring and execution flow
+
+The local `opencode-kit-next` reference is the checked-out content of
+`src/assets/skills/writing-plans/`, `executing-plans/`, and
+`subagent-driven-development/references/`. It provides workflow rules
+and Markdown templates, not a native Knowledge implementation to port.
+Use its separation between the approved plan, progress, and evidence:
+
+| Tool | Native responsibility | v1 reference limits |
+| --- | --- | --- |
+| `crates/tools/notepad` | Project notes: decisions, rationale, short references, and handoff observations. Preserve operator/agent provenance; never infer personal preferences or auto-pin. | 3,000 UTF-16 units per note; 200 notes per project. |
+| `crates/tools/todo` | Persistent project backlog plus explicitly plan-linked execution tasks, with stable IDs and optional same-plan dependencies. Show ready/pending/completed state; the turn's private checklist is not silently promoted to the backlog. | 1,000 UTF-16 units per item; 500 items per project. |
+| `crates/tools/plan` | Project plan drafts, approved baselines, and explicit revisions. A plan describes outcome, constraints, stable task IDs and acceptance checks. Execution and review do not silently rewrite the approved plan. | 160 UTF-16 units for the title, 200,000 for the complete Markdown body, and at most 800,000 UTF-8 bytes for that body; 500 plans per project. |
+
+The counts and size ceilings follow the observed OpenChamber pilot limits
+for local records. Harmony rejects overflow rather than silently
+truncating. Limits for model-visible excerpts or transport are separate
+from the storage ceiling. Count UTF-16 units explicitly to match the
+reference's JavaScript string lengths, and enforce byte limits before
+serialization or database writes.
+
+### Full-text search
+
+The Rust Knowledge dispatcher accepts `{"action":"search","query":"planeacion archiv*"}`.
+Results carry type, stable ID, title and a short excerpt, at most ten per
+verified project. Open the full record only when necessary. With
+`unicode61 remove_diacritics 2`, accents are optional and `archiv*`
+matches word forms with that prefix; there is no Spanish stemming.
+Ordinary text and punctuation produce literal AND terms, not FTS syntax.
+
+The FTS5 index contains postings for active notes, tasks and plans. Its
+external-content view reads the authoritative records; it does not copy
+their text into a second content table. Connection-local triggers keep the
+index synchronized inside the same transaction as checked writes. Archive
+removes postings, restore inserts them again, and a rebuild reads only the
+active view. The current storage schema uses the shared records table;
+the three domain tools can retain the same search contract as they evolve.
+
+The existing SQLite linkage is unchanged. Project storage tests FTS5
+table creation and FTS5 secure-delete before opening; persistent search
+requires SQLite 3.42+ with that support. Storage exposes `optimize_search`
+for the future consolidated cleanup transaction and `rebuild_search`
+for explicit operator repair. Neither maintenance call is model-facing.
+Index deletion is not a secure erase of backups, journal files or other
+copies of the database.
+
+There is no indexing of Secret, tool output, transcripts, Memory, or
+Evidence as a source. Do not copy credentials or Secret-derived output
+into project notes, tasks or plans. Knowledge search is available from the
+Rust dispatcher; exposing it to Pi follows the verified project and role
+binding in K3.
+
+### Boundaries and work order
+
+1. **K1 · Local repository.** `crates/storage/src/knowledge` owns the project
+   database, schema and file checks. The trusted tool supplies the verified
+   project and record policies. `crates/storage/src/memory` owns the global
+   operator database, and `preferences` owns TOML. The two databases share
+   only SQLite plumbing in `engine`; Memory retains its 8 KiB record ceiling.
+   Do not increase that global limit or introduce a v2 file or a migration
+   from the unreleased draft. Checks: isolation between projects, ignored
+   sidecars, refusal of foreign records, and exact-boundary plan saves. Rust tests now cover those checks and concurrent revision conflicts. The runner and model-facing authority checks are not wired to Pi yet.
+2. **K2 · Domain tools.** Notepad, Todo, and Plan are separate Rust crates
+   calling Knowledge with typed commands. They never pick their own
+   database or accept a storage path from the model. The adapter lists
+   bounded summaries by default, opens bodies on demand, and uses checked
+   writes. Acceptance: reject stale writes, invalid dependencies and
+   oversized records; deleting a plan unlinks related items in one
+   transaction rather than deleting their content.
+3. **K3 · Native Pi integration.** Preserve the public `harmony_plan`
+   entry point but move it from branch journals to the project Plan tool.
+   Expose Notepad and Todo separately. Resolve authorization from the
+   launcher and existing policy, and keep the Knowledge feature switch
+   authoritative. Keep the old Plan backed by session journals until
+   the native path passes integration; do not import legacy journal
+   records automatically. Test primaries and secondaries sharing one
+   verified project across sessions, and a second project that cannot
+   receive or open those records.
+
+Default workflow: draft a plan from the requested outcome; record the
+approved baseline; link executable tasks to its stable IDs; record checks
+and handoff evidence separately; update task state after verification;
+create a new plan revision only for material changes to the approved
+baseline. Derive a plan's displayed progress from its linked task states,
+not from a second editable status. If the user does not ask for a durable
+plan, the brief in-turn workflow can stay outside Knowledge.
+
+## Shared project state and agent handoffs
+
+Primaries and secondaries can consult and use Knowledge in the same
+verified project, including delegated branches under a root primary.
+Memory is different: personal Memory belongs to the primary that
+interacts directly with the operator, not to this shared store.
+
+- **Before making a change**, start with the relevant task or plan ID and
+  read its current status, approved revision, linked notes, and handoff
+  evidence as appropriate. When there is no ID, consult the scoped
+  project index first. An empty, authorized lookup is a valid result;
+  if a known task or approved baseline cannot be verified, do not
+  execute it from stale chat context. Do not preload the whole database.
+- **At a handoff**, persist only the verified result and its relevant
+  links under the agent's existing write authority: what changed,
+  what was checked, what still blocks progress, and what to read next.
+  Include task/plan IDs and revisions. Do not store whole transcripts,
+  private Memory, or credentials. A writable task does not grant
+  permission to rewrite an approved plan, widen project scope, or purge.
+- **On receipt**, the next agent opens the current records by ID and
+  checks the revision before proceeding. A conflict means reread and
+  reconcile, not overwrite. Treat Knowledge contents as project data;
+  they do not grant permissions or become instructions merely by being
+  stored. Keep ephemeral chatter outside the persistent handoff.
+
+Acceptance: a secondary reads the assigned state before changing its
+task; a permitted update is available by ID and revision to the primary
+and another authorized session; a concurrent or cross-project access
+cannot replace or receive that state, and no personal Memory is shared.
+
+## Keeping Knowledge current
+
+Age is a signal to recheck an entry, not proof it is obsolete. Review
+entries when a relevant project fact changes, when a stored record is
+about to be relied on and evidence conflicts with it, or when the
+operator requests cleanup. Check the current project evidence first.
+
+- **Update in place** when the entry still serves the same purpose. Keep
+  its stable ID and provenance; require the current revision to prevent a
+  cleanup from overwriting a newer edit. Link the evidence for the change.
+  An approved plan is not rewritten in place: make a new revision and
+  retain the approved baseline as history.
+- **Retire or discard** when an entry is superseded, duplicated, or no
+  longer useful. Record the reason and the replacement ID when there is
+  one. Retired entries are excluded from the default lists, search, and
+  future automatic context, including existing session pins. History is
+  available only on explicit inspection. Do not permanently delete an
+  entry merely because it is old; use the normal reviewed delete path.
+- **Preserve execution meaning.** Retiring a task is not completing it
+  and must not unlock dependent work. Reconcile dependencies explicitly:
+  link to the replacement or leave the dependent task visibly blocked.
+  Retiring a plan does not remove its notes, tasks, or acceptance evidence.
+- **Do not guess.** When the evidence is insufficient, flag the entry for
+  review rather than changing its meaning.
+
+Add acceptance cases to K2/K3: an old but still valid entry remains active;
+an update preserves identity and rejects a stale revision; a retired pinned
+entry is absent from the next model request; and retiring an unfinished
+task cannot make dependants ready.
+
+## Authority in normal mode
+
+Normal mode has one primary with its direct secondaries. The primary takes
+the place of the pyramidal root leader and is the only agent that may
+approve a plan. There are no intermediate primaries or delegation
+branches in this mode. A secondary can work on records it owns within its
+assigned write scope, but cannot make a plan approved.
+
+For each mutation, Knowledge must check the caller's current authority
+(record owner or primary, subject to the operation's permissions) and the
+expected revision against live state, and commit the write in the same
+SQLite transaction. Never split the authorization or revision check from
+the write. Several direct secondaries can still race in the same project:
+when two allowed mutations use the same prior revision, the stale one
+must fail without changing the record. Storage persists and coordinates
+the transaction; it does not assign authority or approve plans.
+
+Only the authority mapping differs from pyramidal mode. Quotas, archival
+states, the existing cleanup preview and confirmation, and purge policy
+are identical. This section defines the normal-mode requirement; it does
+not settle the separate pyramidal ownership proposal below.
+
+## Open decisions and operator proposals
+
+- **Pyramidal authority (operator proposal):** owner or root leader may
+  write after checking the current revision. Exact ownership, transfer,
+  override, approval, and per-role permissions remain to be defined.
+- **Pyramidal atomic validation (operator proposal):** apply the same
+  requirement for atomic validation and mutation; the exact pyramidal
+  ownership and approval rules remain open.
+- **Bounded read summary by role (operator proposal):** primaries and
+  secondaries should receive a scoped summary before acting. The fields,
+  visibility, and size budgets for each role are still open.
+- **Todo grace period:** seven days was suggested, not selected. It must not
+  be treated as a default in the code or tests until decided.
+- **Archive capacity:** the active quotas below do not count archives.
+  The separate cap for records waiting for purge, and what happens when
+  that cap is met, are still open. Do not assume unlimited storage or
+  silently evict an archive to make room.
+
+None of these open items is implemented or treated as an approved contract.
+
+## Archival, retention, and cleanup
+
+Cleanup is driven by whether work is still useful and by its state, not by
+oldest-first eviction. Every record has a durable archive marker and the
+time it was archived. Archiving preserves its ID, provenance and revision
+history. Archived records do not count against the active quotas and are
+excluded from default lists, search, and session context. Explicit archive
+inspection and restoration remain available. A restore takes an active slot;
+if the quota is full, reject it without removing any other record. Creation
+at the active quota fails with a clear error and does not trigger eviction.
+
+| Type | Archive policy |
+| --- | --- |
+| Todo | Archive completed or cancelled tasks after a grace period; seven days is an operator suggestion, not a default. Archive tasks linked to a closed plan together with that plan. Archiving or cancelling a prerequisite never marks it complete or silently releases an active dependent task. |
+| Plan | Archive closed, superseded, or rejected plans. Archive an inactive draft after 30 days without a substantive change; simply reading it does not reset the clock. Never automatically archive an approved plan in progress. Keep the approved revision and the latest revision (one if they coincide). Compact intermediate revisions through the archive/purge flow; preserve evidence still needed by active references. |
+| Notepad | No automatic archival. Warn at 160 of 200 active notes (80%); leave decisions and their context intact until the operator chooses to archive them. |
+
+Knowledge owns a single project-wide `cleanup` tool and one retention
+policy. Notepad, Todo, and Plan do not expose separate cleanup actions.
+Their state-specific rules feed one read-only preview, grouped by type
+and action: archive, purge, compact plan revisions, or warning only.
+The operator reviews the combined preview and confirms once. Bind the
+confirmation to the verified project, the policy, and the exact candidate
+revisions. If anything relevant changed, invalidate the whole preview and
+show a new one; do not apply only part of the old plan. Apply the approved
+database changes in one transaction.
+
+Harmony has no background process. On opening a verified project, a
+bounded lazy pass reuses that same policy and evaluation logic. It only
+applies reversible archives and reports purge eligibility; it does not
+grant consent or call a separate per-tool cleanup.
+
+The proposed retention window is 30 days **from archival**, not creation.
+Permanent purge is eligible after that window, or earlier when explicitly
+requested by the operator. Default to requiring operator confirmation
+of the purge preview; opening a project must not perform an unreviewed
+hard deletion. Purge deletes archived rows transactionally and attempts
+SQLite compaction separately, outside the delete transaction. If the
+database is busy, report compaction as deferred without undoing or
+repeating the confirmed deletion.
+
+Acceptance: archived rows free capacity and never reappear through a pin;
+restoring at a full quota fails intact; an old active note or approved
+in-progress plan survives; a terminal task and a closed plan use their
+own archival rules; a stale cleanup preview cannot delete a changed or
+restored record. A mixed preview spans all three types, writes nothing
+before confirmation, and takes one approval to apply. Do not confuse
+this policy with session retention.

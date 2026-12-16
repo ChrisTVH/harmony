@@ -5,7 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use harmony_storage::{Error, Records, Revision, Storage};
+use harmony_storage::{
+    Error, MemoryStore, Records, Revision, SearchQuery, search_ephemeral, verify_fts5,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -22,6 +24,10 @@ const MAX_CAPTURE: usize = 8;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Snapshot,
+    Search {
+        query: String,
+        topics: Option<Vec<Topic>>,
+    },
     Compact,
     Topic {
         topic: Topic,
@@ -104,7 +110,7 @@ enum Open {
     Read,
 }
 
-fn db(home: &Path, access: Open) -> harmony_storage::Result<Option<Storage>> {
+fn db(home: &Path, access: Open) -> harmony_storage::Result<Option<MemoryStore>> {
     let harmony = match harmony_home(home) {
         Err(Error::Io(error))
             if !matches!(access, Open::Create) && error.kind() == io::ErrorKind::NotFound =>
@@ -114,9 +120,9 @@ fn db(home: &Path, access: Open) -> harmony_storage::Result<Option<Storage>> {
         other => other?,
     };
     match access {
-        Open::Create => Storage::open(&harmony).map(Some),
-        Open::Existing => Storage::open_existing(&harmony, false),
-        Open::Read => Storage::open_existing(&harmony, true),
+        Open::Create => MemoryStore::open(&harmony).map(Some),
+        Open::Existing => MemoryStore::open_existing(&harmony, false),
+        Open::Read => MemoryStore::open_existing(&harmony, true),
     }
 }
 
@@ -220,6 +226,78 @@ fn capture(
 
 fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
     match request {
+        Request::Search { query, topics } => {
+            let search = SearchQuery::parse(&query)?;
+            verify_fts5()?;
+            let Some(db) = db(home, Open::Read)? else {
+                return Ok(json!({ "items": [] }));
+            };
+            let records = db.memory();
+            records.snapshot(|| {
+                let mut documents = Vec::new();
+                let mut degraded = false;
+                if topics.is_none() {
+                    for slot in Slot::BASE {
+                        match entry(&records, slot) {
+                            Ok(Some(entry)) => {
+                                let key = slot.key();
+                                let title = key.as_str().to_owned();
+                                documents.push((key, title, entry.value));
+                            }
+                            Ok(None) => {}
+                            Err(Error::InvalidDatabase | Error::InvalidRevision) => degraded = true,
+                            Err(error) => return Err(error),
+                        }
+                    }
+                }
+                let topics = topics.unwrap_or_else(|| Topic::ALL.to_vec());
+                if topics.len() > Topic::ALL.len() {
+                    return Err(Error::InvalidSearch);
+                }
+                for topic in topics
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
+                    // Only current admitted, provenance-verified facts. Never
+                    // index raw records, user prompts or tool output.
+                    let (entries, doc) = match documents::open(&records, topic) {
+                        Ok(result) => result,
+                        Err(Error::InvalidDatabase | Error::InvalidRevision) => {
+                            degraded = true;
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    if doc.is_none() {
+                        continue;
+                    }
+                    let (name, description, aliases) = topic.metadata();
+                    let body =
+                        std::iter::once(description.to_owned())
+                            .chain(aliases.iter().map(|alias| (*alias).to_owned()))
+                            .chain(entries.into_iter().map(|entry| {
+                                format!("{} {}", entry.slot.key().as_str(), entry.value)
+                            }))
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                    documents.push((topic.search_key(), name.to_owned(), body));
+                }
+                let hits = search_ephemeral(
+                    documents
+                        .iter()
+                        .map(|(key, title, body)| (key, title.as_str(), body.as_str())),
+                    &search,
+                )?;
+                let items = hits.into_iter().map(|hit| json!({
+                    "type":"memory", "id":hit.key.as_str(), "title":hit.title, "snippet":hit.snippet
+                })).collect::<Vec<_>>();
+                if degraded {
+                    Ok(json!({ "items": items, "degraded": true }))
+                } else {
+                    Ok(json!({ "items": items }))
+                }
+            })
+        }
         Request::Set {
             slot,
             value,
@@ -373,6 +451,8 @@ pub fn serve(home: &Path, input: impl Read, mut output: impl Write) -> io::Resul
             Err(error) => {
                 let code = match error {
                     Error::Conflict => "conflict",
+                    Error::InvalidSearch => "invalid_search",
+                    Error::MissingFts5 => "fts5_unavailable",
                     Error::Limit | Error::InvalidRevision => "unsupported_preference",
                     _ => "unavailable",
                 };

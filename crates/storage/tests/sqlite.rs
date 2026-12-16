@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", feature = "sqlite"))]
 
 mod support;
-use harmony_storage::{Error, Key, MAX_PAGE_SIZE, MAX_VALUE_BYTES, Storage, StoragePaths};
+use harmony_storage::{Error, Key, MAX_PAGE_SIZE, MAX_VALUE_BYTES, MemoryStore, StoragePaths};
 use std::{
     fs::{self, DirBuilder, OpenOptions},
     io::Write,
@@ -9,44 +9,22 @@ use std::{
 };
 use support::Home;
 
-fn open(home: &Home) -> Storage {
-    Storage::open(home.path()).unwrap()
+fn open(home: &Home) -> MemoryStore {
+    MemoryStore::open(home.path()).unwrap()
 }
 
 #[test]
-fn persists_scopes_in_a_private_sqlite_database() {
+fn persists_memory_in_a_private_sqlite_database() {
     let home = Home::new();
-    let project_a = Key::parse("project-a").unwrap();
-    let project_b = Key::parse("project-b").unwrap();
     let key = Key::parse("profile").unwrap();
-    let revision = {
-        let db = open(&home);
-        db.knowledge(&project_a)
-            .put(&key, "project A fixture", None)
-            .unwrap();
-        db.knowledge(&project_b)
-            .put(&key, "project B fixture", None)
-            .unwrap();
-        db.memory().put(&key, "global fixture", None).unwrap()
-    };
+    let revision = open(&home)
+        .memory()
+        .put(&key, "global fixture", None)
+        .unwrap();
     let db = open(&home);
     let memory = db.memory().get(&key).unwrap().unwrap();
     assert_eq!(memory.value, "global fixture");
     assert_eq!(memory.revision, revision);
-    assert_eq!(
-        db.knowledge(&project_a).get(&key).unwrap().unwrap().value,
-        "project A fixture"
-    );
-    assert_eq!(
-        db.knowledge(&project_b).get(&key).unwrap().unwrap().value,
-        "project B fixture"
-    );
-    assert!(
-        db.knowledge(&Key::parse("project-c").unwrap())
-            .list(None, 10)
-            .unwrap()
-            .is_empty()
-    );
     let path = home.path().join("storage/state.sqlite3");
     let bytes = fs::read(&path).unwrap();
     assert!(bytes.starts_with(b"SQLite format 3\0"));
@@ -158,20 +136,20 @@ fn refuses_symlinks_non_private_files_and_foreign_content() {
     fs::write(&sentinel, b"leave this untouched").unwrap();
     symlink(outside.path(), &root).unwrap();
     assert!(matches!(
-        Storage::open(home.path()),
+        MemoryStore::open(home.path()),
         Err(Error::UnsafeLocation)
     ));
     fs::remove_file(&root).unwrap();
     DirBuilder::new().mode(0o700).create(&root).unwrap();
     symlink(&sentinel, &db).unwrap();
     assert!(matches!(
-        Storage::open(home.path()),
+        MemoryStore::open(home.path()),
         Err(Error::UnsafeLocation)
     ));
     fs::remove_file(&db).unwrap();
     fs::hard_link(&sentinel, &db).unwrap();
     assert!(matches!(
-        Storage::open(home.path()),
+        MemoryStore::open(home.path()),
         Err(Error::UnsafeLocation)
     ));
     fs::remove_file(&db).unwrap();
@@ -186,11 +164,11 @@ fn refuses_symlinks_non_private_files_and_foreign_content() {
         .unwrap();
     fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(matches!(
-        Storage::open(home.path()),
+        MemoryStore::open(home.path()),
         Err(Error::UnsafeLocation)
     ));
     fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(Storage::open(home.path()).is_err());
+    assert!(MemoryStore::open(home.path()).is_err());
     assert_eq!(fs::read(&db).unwrap(), b"not a Harmony database");
 }
 
@@ -225,18 +203,18 @@ archive = true
 fn opening_existing_never_initializes_and_read_only_does_not_reserve_a_writer() {
     let home = Home::new();
     let path = home.path();
-    assert!(Storage::open_existing(path, true).unwrap().is_none());
-    assert!(Storage::open_existing(path, false).unwrap().is_none());
+    assert!(MemoryStore::open_existing(path, true).unwrap().is_none());
+    assert!(MemoryStore::open_existing(path, false).unwrap().is_none());
     assert!(!path.join("storage").exists());
 
-    let writer = Storage::open(path).unwrap();
+    let writer = MemoryStore::open(path).unwrap();
     let key = Key::parse("fixture").unwrap();
     let revision = writer.memory().put(&key, "committed", None).unwrap();
     writer
         .memory()
         .atomic(|| {
             writer.memory().put(&key, "uncommitted", Some(&revision))?;
-            let reader = Storage::open_existing(path, true)?.unwrap();
+            let reader = MemoryStore::open_existing(path, true)?.unwrap();
             assert_eq!(reader.memory().get(&key)?.unwrap().value, "committed");
             assert!(
                 reader
@@ -263,7 +241,7 @@ fn opening_existing_never_initializes_and_read_only_does_not_reserve_a_writer() 
 #[test]
 fn bound_writes_publish_the_revision_used_to_build_the_value() {
     let home = Home::new();
-    let db = Storage::open(home.path()).unwrap();
+    let db = MemoryStore::open(home.path()).unwrap();
     let key = Key::parse("bound").unwrap();
     let records = db.memory();
     let first = records

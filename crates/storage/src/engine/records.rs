@@ -1,28 +1,9 @@
-use std::path::Path;
-
-use super::{
-    location,
-    sqlite::{Connection, Param},
-};
-use crate::{Error, Result, StoragePaths};
-
-const APPLICATION_ID: i64 = 0x4841_524d; // HARM
-const SCHEMA_VERSION: i64 = 1;
+//! Shared scoped records and compare-and-set operations.
+use super::sqlite::{Connection, Param};
+use crate::{Error, Result};
 pub const MAX_KEY_BYTES: usize = 64;
 pub const MAX_VALUE_BYTES: usize = 8 * 1024;
 pub const MAX_PAGE_SIZE: usize = 64;
-
-const RECORDS: &std::ffi::CStr = c"CREATE TABLE records (
-    domain TEXT NOT NULL, project TEXT NOT NULL, key TEXT NOT NULL,
-    value TEXT NOT NULL, revision TEXT NOT NULL,
-    CHECK ((domain = 'memory' AND project = '') OR
-           (domain = 'knowledge' AND length(project) BETWEEN 1 AND 64)),
-    CHECK (length(key) BETWEEN 1 AND 64),
-    CHECK (length(CAST(value AS BLOB)) <= 8192),
-    CHECK (length(revision) = 32),
-    PRIMARY KEY (domain, project, key)
-) STRICT, WITHOUT ROWID";
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Key(String);
 
@@ -77,105 +58,12 @@ pub struct IndexEntry {
     pub revision: Revision,
 }
 
-/// Owns one local SQLite connection. Operator subsystems enforce domain policy
-/// before reading or writing records; the workspace protocol does not expose it.
-pub struct Storage(Connection);
-
-impl Storage {
-    /// Open a private database below an existing, trusted Harmony home.
-    pub fn open(harmony_home: &Path) -> Result<Self> {
-        let paths = StoragePaths::resolve(harmony_home)?;
-        let filename = location::database(&paths, true)?;
-        let connection = Connection::open(&filename)?;
-        connection.execute(c"PRAGMA trusted_schema = OFF")?;
-        connection.transaction(|| {
-            let identity = connection.number(c"PRAGMA application_id")?;
-            let version = connection.number(c"PRAGMA user_version")?;
-            match (identity, version) {
-                (APPLICATION_ID, SCHEMA_VERSION) => validate_schema(&connection),
-                (0, 0) if connection.number(c"SELECT count(*) FROM sqlite_schema")? == 0 => {
-                    connection.execute(RECORDS)?;
-                    connection.execute(c"PRAGMA application_id = 0x4841524d")?;
-                    connection.execute(c"PRAGMA user_version = 1")
-                }
-                _ => Err(Error::InvalidDatabase),
-            }
-        })?;
-        connection.execute(c"PRAGMA secure_delete = ON")?;
-        Ok(Self(connection))
-    }
-
-    /// Open an existing database without creating it, acquiring a writer reservation,
-    /// or migrating an uninitialized schema. No database means `None`.
-    pub fn open_existing(harmony_home: &Path, read_only: bool) -> Result<Option<Self>> {
-        let paths = StoragePaths::resolve(harmony_home)?;
-        let filename = match location::database(&paths, false) {
-            Ok(filename) => filename,
-            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        let connection = if read_only {
-            Connection::read_only(&filename)?
-        } else {
-            Connection::open(&filename)?
-        };
-        connection.execute(c"PRAGMA trusted_schema = OFF")?;
-        connection.read_transaction(|| {
-            if connection.number(c"PRAGMA application_id")? != APPLICATION_ID
-                || connection.number(c"PRAGMA user_version")? != SCHEMA_VERSION
-            {
-                return Err(Error::InvalidDatabase);
-            }
-            validate_schema(&connection)
-        })?;
-        if !read_only {
-            connection.execute(c"PRAGMA secure_delete = ON")?;
-        }
-        Ok(Some(Self(connection)))
-    }
-
-    pub fn memory(&self) -> Records<'_> {
-        Records {
-            connection: &self.0,
-            domain: "memory",
-            project: "",
-        }
-    }
-
-    /// The caller must authenticate the project before selecting its stable key.
-    pub fn knowledge<'a>(&'a self, project: &'a Key) -> Records<'a> {
-        Records {
-            connection: &self.0,
-            domain: "knowledge",
-            project: project.as_str(),
-        }
-    }
-}
-
-fn validate_schema(connection: &Connection) -> Result<()> {
-    // v1 owns the entire schema. The WITHOUT ROWID primary key adds no
-    // separate sqlite_schema row; all other objects are unexpected.
-    let mut statement = connection.statement(
-        c"SELECT sql FROM main.sqlite_schema
-          WHERE type = 'table' AND name = 'records' AND tbl_name = 'records'
-            AND (SELECT count(*) FROM main.sqlite_schema) = 1",
-        &[],
-    )?;
-    let sql = RECORDS.to_bytes();
-    let stored = statement.step()?.ok_or(Error::InvalidDatabase)?;
-    if stored.text(0, sql.len())?.as_bytes() != sql {
-        return Err(Error::InvalidDatabase);
-    }
-    Ok(())
-}
-
 /// A scoped handle with no SQL, alternate database paths, or cross-scope queries.
 pub struct Records<'a> {
-    connection: &'a Connection,
-    domain: &'static str,
-    project: &'a str,
+    pub(crate) connection: &'a Connection,
+    pub(crate) domain: &'static str,
+    pub(crate) project: &'a str,
+    pub(crate) value_limit: usize,
 }
 
 impl Records<'_> {
@@ -194,7 +82,7 @@ impl Records<'_> {
             .step()?
             .map(|row| {
                 Ok(Record {
-                    value: row.text(0, MAX_VALUE_BYTES)?,
+                    value: row.text(0, self.value_limit)?,
                     revision: Revision::parse(&row.text(1, 32)?)?,
                 })
             })
@@ -203,6 +91,20 @@ impl Records<'_> {
 
     /// List only keys and revisions. Pass the last key back as the exclusive cursor.
     pub fn list(&self, after: Option<&Key>, limit: usize) -> Result<Vec<IndexEntry>> {
+        self.list_with(
+            after,
+            limit,
+            c"SELECT key, revision FROM records
+            WHERE domain=?1 AND project=?2 AND key>?3 ORDER BY key LIMIT ?4",
+        )
+    }
+
+    pub(crate) fn list_with(
+        &self,
+        after: Option<&Key>,
+        limit: usize,
+        sql: &std::ffi::CStr,
+    ) -> Result<Vec<IndexEntry>> {
         if !(1..=MAX_PAGE_SIZE).contains(&limit) {
             return Err(Error::Limit);
         }
@@ -212,11 +114,7 @@ impl Records<'_> {
             Param::Text(after.map_or("", Key::as_str)),
             Param::Number(i64::try_from(limit).map_err(|_| Error::Limit)?),
         ];
-        let mut statement = self.connection.statement(
-            c"SELECT key, revision FROM records
-            WHERE domain=?1 AND project=?2 AND key>?3 ORDER BY key LIMIT ?4",
-            &params,
-        )?;
+        let mut statement = self.connection.statement(sql, &params)?;
         let mut page = Vec::with_capacity(limit);
         while let Some(row) = statement.step()? {
             page.push(IndexEntry {
@@ -229,7 +127,7 @@ impl Records<'_> {
 
     /// Create only when absent, or replace only the specified revision.
     pub fn put(&self, key: &Key, value: &str, expected: Option<&Revision>) -> Result<Revision> {
-        if value.len() > MAX_VALUE_BYTES {
+        if value.len() > self.value_limit {
             return Err(Error::Limit);
         }
         let base = [
@@ -275,7 +173,7 @@ impl Records<'_> {
         )?;
         drop(statement);
         let value = build(&revision)?;
-        if value.len() > MAX_VALUE_BYTES {
+        if value.len() > self.value_limit {
             return Err(Error::Limit);
         }
         let base = [
@@ -334,48 +232,12 @@ impl Records<'_> {
         .map(|_| ())
     }
 
-    fn write(&self, sql: &std::ffi::CStr, params: &[Param<'_>]) -> Result<Revision> {
+    pub(crate) fn write(&self, sql: &std::ffi::CStr, params: &[Param<'_>]) -> Result<Revision> {
         let mut statement = self.connection.statement(sql, params)?;
         let revision = Revision::parse(&statement.step()?.ok_or(Error::Conflict)?.text(0, 32)?)?;
         if statement.step()?.is_some() {
             return Err(Error::InvalidDatabase);
         }
         Ok(revision)
-    }
-}
-
-#[cfg(test)]
-#[path = "../../tests/support/mod.rs"]
-mod support;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tagged_database_rejects_incompatible_schema_without_rewriting() {
-        let home = support::Home::new();
-        drop(Storage::open(home.path()).unwrap());
-        let paths = StoragePaths::resolve(home.path()).unwrap();
-        let filename = location::database(&paths, false).unwrap();
-        let db = Connection::open(&filename).unwrap();
-        db.execute(c"CREATE TABLE obsolete (value TEXT)").unwrap();
-        drop(db);
-        let before = std::fs::read(paths.state_database()).unwrap();
-        assert!(matches!(
-            Storage::open(home.path()),
-            Err(Error::InvalidDatabase)
-        ));
-        assert_eq!(std::fs::read(paths.state_database()).unwrap(), before);
-
-        let db = Connection::open(&filename).unwrap();
-        db.execute(c"DROP TABLE obsolete").unwrap();
-        db.execute(c"DROP TABLE records").unwrap();
-        db.execute(c"CREATE TABLE records (value TEXT)").unwrap();
-        drop(db);
-        assert!(matches!(
-            Storage::open(home.path()),
-            Err(Error::InvalidDatabase)
-        ));
     }
 }

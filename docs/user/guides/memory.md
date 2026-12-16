@@ -167,3 +167,19 @@ This is a structured pilot. It does not infer preferences from conversation,
 store arbitrary free-text documents, or summarize such text. Do not paste a
 credential or sensitive detail into a Memory command. Local Memory is not
 a sandbox against code that you allow to run unrestricted as your Linux user.
+
+## Search saved preferences
+
+Run `/harmony memory search` and enter a few words. The query and results
+stay local. Accents are optional (`redacción` and `redaccion` match the
+same term); use a prefix of at least three letters or digits followed by
+`*` to match the start of a word. All terms must match. Search needs a
+local SQLite build with FTS5 support. If an entry cannot be verified,
+search omits it and marks the results incomplete.
+
+An enabled primary model can search only the Memory topics already
+eligible for the current request, and receives bounded excerpts rather
+than whole documents. Search never expands its consent, bypasses the
+one-turn opt-out or gives a secondary access. Memory builds the small
+search index in RAM from verified current preferences; it does not
+persist it or index the conversation, credentials or tool output.

@@ -13,12 +13,15 @@ import { reviewLocalMemoryDraft } from "../src/memory/draft.ts";
 import { MAX_TOPIC_PROMPT_BYTES, relevantMemoryTopics, skipMemoryForPrompt } from "../src/memory/relevance.ts";
 import { MemoryDisclosure } from "../src/memory/disclosure.ts";
 import { registerMemoryCapture } from "../src/memory/capture.ts";
-import { MemoryClient, MemoryConflict, type Topic, TopicSchema, choices, renderEntries, resolveTopic, slot, supported, topicMetadata, topics } from "../src/memory/client.ts";
+import { MemoryClient, MemoryConflict, MemorySearchError, type Topic, TopicSchema, choices, renderEntries, resolveTopic, slot, supported, topicMetadata, topics } from "../src/memory/client.ts";
 
 const NAME = "harmony_memory";
 const SECTION = "harmony_operator_memory";
 const RECEIPT = "[Harmony: Memory topic content was not retained.]";
-const Params = Type.Object({ topic: TopicSchema }, { additionalProperties: false });
+const Params = Type.Object({
+	topic: Type.Optional(TopicSchema),
+	query: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+}, { additionalProperties: false });
 interface Grant { session: string; recipient: Destination; cwd: string }
 const entries = Object.keys(choices).filter(slot);
 const setChoices = entries.flatMap(key => choices[key].map(value => `${key}=${value}`));
@@ -193,7 +196,7 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 	});
 	pi.registerTool({
 		name: NAME, label: "Harmony Memory",
-		description: "Read a relevant user-stated Memory topic named in the current Memory index. " +
+		description: "Read a relevant user-stated Memory topic by topic ID, or search eligible topics with query. " +
 			"Do not call without an index match. Cannot write Memory. For changes, direct the user to /harmony memory.",
 		parameters: Params, executionMode: "sequential",
 		async execute(id, params, signal, _update, ctx) {
@@ -201,16 +204,37 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 			if (!current || id.includes("/") || !Value.Check(Params, params)) throw new Error("Memory topic access is unavailable.");
 			const owner = ctx.sessionManager;
 			const turn = turns.get(owner);
-			if (!turn?.indexed.has(params.topic)) throw new Error("This Memory topic is not eligible for the current request.");
-			const eligibleTopic = () => turns.get(owner) === turn && turn.indexed.has(params.topic) && grant(ctx) === current;
+			if ((params.query === undefined) === (params.topic === undefined)) throw new Error("Provide either query or topic, not both.");
+			if (params.query !== undefined) {
+				const query = params.query;
+				if (!turn?.indexed.size) throw new Error("No Memory topics are eligible for this request.");
+				const scope = [...turn.indexed].sort();
+				const currentSearch = () => turns.get(owner) === turn && grant(ctx) === current &&
+					scope.join(",") === [...turn.indexed].sort().join(",");
+				const fence = delivery.fence(ctx);
+				const found = await client.search(query, scope, signal);
+				if (!currentSearch() || !fence() || signal?.aborted) throw new Error("Memory access changed.");
+				if (!found.items.length) return { content: [{ type: "text", text: found.degraded ?
+					"Memory search was incomplete; no verified matching topics were found." : "No matching eligible Memory topics." }], details: {} };
+				return delivery.stageChecked(ctx, NAME, id, current.recipient, [
+					{ type: "text", text: JSON.stringify(found) },
+				], async () => {
+					if (!currentSearch()) throw new Error("Memory access changed.");
+					const latest = await client.search(query, scope, ctx.signal);
+					if (!currentSearch() || JSON.stringify(latest) !== JSON.stringify(found)) throw new Error("Memory search changed.");
+				});
+			}
+			const topicId = params.topic;
+			if (!topicId || !turn?.indexed.has(topicId)) throw new Error("This Memory topic is not eligible for the current request.");
+			const eligibleTopic = () => turns.get(owner) === turn && turn.indexed.has(topicId) && grant(ctx) === current;
 			const fence = delivery.fence(ctx);
-			const topic = await client.topic(params.topic, signal);
+			const topic = await client.topic(topicId, signal);
 			if (!eligibleTopic() || !fence() || signal?.aborted) throw new Error("Memory access changed.");
 			const rendered = renderEntries(topic.entries);
 			if (!rendered) return { content: [{ type: "text", text: "No saved preferences in that topic." }], details: {} };
-			return delivery.stageChecked(ctx, NAME, id, current.recipient, [{ type: "text", text: `${topic.document?.name ?? params.topic}\n${rendered}` }], async () => {
+			return delivery.stageChecked(ctx, NAME, id, current.recipient, [{ type: "text", text: `${topic.document?.name ?? topicId}\n${rendered}` }], async () => {
 				if (!eligibleTopic()) throw new Error("Memory access changed.");
-				const latest = await client.topic(params.topic, ctx.signal);
+				const latest = await client.topic(topicId, ctx.signal);
 				if (!eligibleTopic() || JSON.stringify(latest) !== JSON.stringify(topic)) throw new Error("Memory topic changed.");
 			});
 		},
@@ -218,6 +242,7 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 
 	function failure(ctx: ExtensionContext, error: unknown) {
 		ctx.ui.notify(error instanceof MemoryConflict ? "Memory changed in another session. Review the current value and try again." :
+			error instanceof MemorySearchError ? error.message :
 			"Local Memory could not complete the operation. No details were sent to the model.", "warning");
 	}
 	registerMemoryCapture(pi, client, eligible, failure);
@@ -263,6 +288,23 @@ export function registerMemory(pi: ExtensionAPI): CommandRoute[] {
 				if (incomplete) ctx.ui.notify("Some Memory entries could not be read or verified.", "warning");
 				if (all.length || !incomplete) ctx.ui.notify(all.length ? all.map(entry =>
 					`[stated] ${entry.slot} = ${entry.value} · ${entry.updated_utc} UTC`).join("\n") : "Harmony Memory is empty.", "info");
+			} catch (error) { failure(ctx, error); }
+		},
+	}, {
+		group: "memory", action: "search", description: "Search saved preferences locally, without sending the query or results to the model.",
+		async run(ctx) {
+			try {
+				if (!sameLaunch()) throw new Error("Memory launch changed.");
+				const owner = ctx.sessionManager;
+				const epoch = epochs.get(owner);
+				const search = await ctx.ui.input("Search local Memory", "Words or a prefix such as test*", { signal: ctx.signal });
+				const active = () => sameLaunch() && epochs.get(owner) === epoch && featurePreferences(ctx).memory && !ctx.signal?.aborted;
+				if (!search?.trim() || !active()) return;
+				const found = await client.search(search, undefined, ctx.signal);
+				if (!active()) return;
+				if (found.degraded) ctx.ui.notify(degradedNotice, "warning");
+				ctx.ui.notify(found.items.length ? found.items.map(hit => `${hit.title} · ${hit.snippet}`).join("\n") :
+					found.degraded ? "No verified matching Memory entries." : "No matching Memory entries.", "info");
 			} catch (error) { failure(ctx, error); }
 		},
 	}, {

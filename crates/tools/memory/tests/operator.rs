@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use harmony_memory::serve;
-use harmony_storage::{Key, Storage};
+use harmony_storage::{Key, MemoryStore};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -79,13 +79,7 @@ fn operator_statements_persist_and_topics_are_loaded_separately() {
         0o600
     );
     assert!(!home.0.join(".pi/harmony/preferences.toml").exists());
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
-    assert!(
-        db.knowledge(&Key::parse("fixture-project").unwrap())
-            .list(None, 10)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(!home.0.join(".harmony/knowledge.sqlite3").exists());
 }
 
 #[test]
@@ -218,7 +212,7 @@ fn does_not_follow_operator_app_symlinks_or_expose_unknown_record_contents() {
         "unavailable"
     );
     fs::set_permissions(&outside.0, fs::Permissions::from_mode(0o700)).unwrap();
-    let db = Storage::open(&outside.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&outside.0.join(".pi/harmony")).unwrap();
     db.memory()
         .put(
             &Key::parse("language").unwrap(),
@@ -313,7 +307,7 @@ fn topic_metadata_is_separate_and_corrupt_body_is_not_opened_for_the_index() {
     assert!(document.get("line_revisions").is_none());
 
     // Simulate an invalid record written by another trusted local subsystem.
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     let key = Key::parse("sealed-writing-format").unwrap();
     let revision = records.get(&key).unwrap().unwrap().revision;
@@ -340,7 +334,7 @@ fn topic_metadata_is_separate_and_corrupt_body_is_not_opened_for_the_index() {
 fn compact_builds_missing_indexes_without_rewriting_facts_and_is_idempotent() {
     let home = Home::new();
     // Pre-index Memory is upgraded on a real update or explicit compaction without altering its facts.
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     db.memory()
         .put(
             &Key::parse("writing-examples").unwrap(),
@@ -401,7 +395,7 @@ fn compact_builds_missing_indexes_without_rewriting_facts_and_is_idempotent() {
 #[test]
 fn forgetting_a_newer_statement_updates_the_topic_day_without_redating_older_facts() {
     let home = Home::new();
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     db.memory()
         .put(
             &Key::parse("writing-format").unwrap(),
@@ -570,7 +564,7 @@ fn only_verified_current_records_are_returned_and_seals_stay_internal() {
     assert!(current["ok"]["document"].get("seal").is_none());
 
     // A storage fixture with a stale/corrupted revision must fail integrity validation.
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     let key = Key::parse("sealed-test-scope").unwrap();
     let previous = records.get(&key).unwrap().unwrap();
@@ -595,7 +589,7 @@ fn only_verified_current_records_are_returned_and_seals_stay_internal() {
 #[test]
 fn unlabelled_and_inferred_legacy_rows_are_not_promoted() {
     let home = Home::new();
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     let key = Key::parse("language").unwrap();
     let old = records
@@ -631,7 +625,7 @@ fn unlabelled_and_inferred_legacy_rows_are_not_promoted() {
 #[test]
 fn reviewed_changes_seal_labelled_legacy_values_without_duplicating_them() {
     let home = Home::new();
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     let old_key = Key::parse("detail").unwrap();
     let old = records
@@ -691,7 +685,7 @@ fn operator_can_remove_invalid_rows_without_disclosing_values_or_overwriting_a_c
         home.request(json!({"action":"set","slot":"detail","value":"brief"}))["ok"]["unchanged"],
         false
     );
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     let key = Key::parse("sealed-language").unwrap();
     let healthy = records.get(&key).unwrap().unwrap();
@@ -742,7 +736,7 @@ fn compaction_removes_legacy_empty_markers_without_changing_current_statements()
         home.request(json!({"action":"set","slot":"test-scope","value":"targeted-tests"}))["ok"]["unchanged"],
         false
     );
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     let empty = Key::parse("index-writing").unwrap();
     records.put(&empty, "null", None).unwrap();
@@ -780,7 +774,7 @@ fn a_damaged_slot_and_index_do_not_hide_other_verified_memory() {
         );
     }
     let previous = home.request(json!({"action":"snapshot"}));
-    let db = Storage::open(&home.0.join(".pi/harmony")).unwrap();
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
     let records = db.memory();
     for name in ["sealed-language", "index-writing"] {
         let key = Key::parse(name).unwrap();
@@ -835,4 +829,73 @@ fn disabling_memory_blocks_reads_and_writes_without_erasing_stored_data() {
         home.request(json!({"action":"snapshot"}))["ok"]["base"][0]["value"],
         "es"
     );
+}
+
+#[test]
+fn full_text_search_projects_only_current_verified_memory_in_scope() {
+    let home = Home::new();
+    let q = |query, topics| home.request(json!({"action":"search","query":query,"topics":topics}));
+    assert_eq!(q("redaccion", None)["ok"]["items"], json!([]));
+    home.request(
+        json!({"action":"set","slot":"writing-examples","value":"several","expected":null}),
+    );
+    home.request(json!({"action":"set","slot":"language","value":"es","expected":null}));
+    let path = home.0.join(".pi/harmony");
+    MemoryStore::open(&path)
+        .unwrap()
+        .memory()
+        .put(
+            &Key::parse("secret-result").unwrap(),
+            "INVALID_SENTINEL",
+            None,
+        )
+        .unwrap();
+    let file = path.join("storage/state.sqlite3");
+    let before = fs::read(&file).unwrap();
+    let hit = &q("redacción \"exam*\"", Some(vec!["writing"]))["ok"]["items"][0];
+    assert_eq!(hit["id"], "writing");
+    assert!(hit["snippet"].as_str().unwrap().contains("several"));
+    assert_eq!(q("several", Some(vec!["coding"]))["ok"]["items"], json!([]));
+    assert_eq!(q("INVALID_SENTINEL", None)["ok"]["items"], json!([]));
+    assert_eq!(
+        q("language", Some(vec!["writing"]))["ok"]["items"],
+        json!([])
+    );
+    assert_eq!(q("language", None)["ok"]["items"][0]["id"], "language");
+    assert_eq!(q("***", None)["error"], "invalid_search");
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let rev = home.request(json!({"action":"inspect","slot":"writing-examples"}));
+    home.request(json!({"action":"forget","slot":"writing-examples","expected":rev["ok"]["entry"]["revision"]}));
+    assert_eq!(q("several", None)["ok"]["items"], json!([]));
+}
+
+#[test]
+fn search_keeps_verified_hits_when_other_records_are_damaged() {
+    let home = Home::new();
+    for (slot, value) in [
+        ("language", "es"),
+        ("writing-examples", "several"),
+        ("reference-order", "local-first"),
+    ] {
+        assert_eq!(
+            home.request(json!({"action":"set","slot":slot,"value":value,"expected":null}))["ok"]["unchanged"],
+            false
+        );
+    }
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    for name in ["sealed-language", "sealed-reference-order"] {
+        let key = Key::parse(name).unwrap();
+        let revision = records.get(&key).unwrap().unwrap().revision;
+        records
+            .put(&key, "DAMAGED-FIXTURE", Some(&revision))
+            .unwrap();
+    }
+    let response = home.request(json!({"action":"search","query":"redacción"}));
+    assert_eq!(response["ok"]["degraded"], true);
+    assert_eq!(response["ok"]["items"][0]["id"], "writing");
+    assert!(!response.to_string().contains("DAMAGED-FIXTURE"));
+    let scoped = home.request(json!({"action":"search","query":"redacción","topics":["writing"]}));
+    assert_eq!(scoped["ok"]["items"], response["ok"]["items"]);
+    assert!(scoped["ok"].get("degraded").is_none());
 }

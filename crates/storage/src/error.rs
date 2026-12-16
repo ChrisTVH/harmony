@@ -12,6 +12,8 @@ pub enum Error {
     Conflict,
     InvalidDatabase,
     UnsupportedSqlite,
+    MissingFts5,
+    InvalidSearch,
     Sqlite(i32),
 }
 
@@ -35,6 +37,10 @@ impl fmt::Display for Error {
             Self::InvalidDatabase => f.write_str("Not a supported Harmony storage database."),
             Self::UnsupportedSqlite => {
                 f.write_str("Harmony storage requires SQLite 3.37 or later.")
+            }
+            Self::MissingFts5 => f.write_str("Harmony search requires SQLite with FTS5 enabled."),
+            Self::InvalidSearch => {
+                f.write_str("Search requires 1–16 words and at most 512 UTF-8 bytes.")
             }
             Self::Sqlite(code) => write!(f, "SQLite operation failed ({code})."),
         }

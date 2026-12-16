@@ -34,7 +34,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 				assert.match(body, /memory\/writing: Writing format and examples/);
 				assert.match(body, /Eligible for this request: writing/);
 				assert.doesNotMatch(body, /\[stated\] writing-examples = several/);
-			} else if (current === 1) assert.match(body, /\[stated\] writing-examples = several/);
+			} else if (current === 1) {
+				assert.match(body, /writing-examples several/);
+				assert.doesNotMatch(body, /reference-order official-first/);
+			}
 			else if (current === 2 || current === 3) {
 				assert.match(body, /\[stated\] language = es/);
 				assert.match(body, /memory\/writing: Writing format and examples/);
@@ -57,7 +60,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 			}) + "\n\n";
 			const usesMemory = current === 0 || current === 2 || current === 4 || current === 7 || current === 10;
 			const call = usesMemory ? { role: "assistant", tool_calls: [{ index: 0, id: "memory-read-" + current, type: "function",
-				function: { name: "harmony_memory", arguments: '{"topic":"writing"}' } },
+				function: { name: "harmony_memory", arguments: current === 0 ? '{"query":"redacción exam*"}' : '{"topic":"writing"}'  } },
 				...(current === 2 ? [{ index: 1, id: "source-fixture", type: "function",
 					function: { name: "fixture_memory_source", arguments: "{}" } }] : [])] } :
 				{ role: "assistant", content: current === 3 ? "Remember: coding-explanation=summary" : "Verified." };
@@ -88,6 +91,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		let reviewed = 0;
 		let sawTopic = false;
 		let sawCompaction = false;
+		let sawSearch = false;
 		let sawDisabled = false;
 		const notices: string[] = [];
 		let done = false;
@@ -97,6 +101,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 				if (failure) throw failure;
 				const event = parseRpcEvent(line);
 				if (event?.type === "extension_ui_request" && event.method === "input" && event.id) {
+					if (line.includes("Search local Memory")) {
+						assert.equal(phase, 0);
+						send({ type: "extension_ui_response", id: event.id, value: "redacción exam*" });
+						continue;
+					}
 					assert.match(line, /Memory draft/);
 					assert.equal(phase, 0, "the local draft must not start a model turn");
 					send({ type: "extension_ui_response", id: event.id, value: [
@@ -134,6 +143,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					sawCompaction = true;
 				}
 				if (event?.type === "extension_ui_request" && event.method === "notify") {
+					if (line.includes("Writing ·") && line.includes("writing-examples several")) sawSearch = true;
 					if (line.includes("Memory is disabled in Harmony preferences.")) sawDisabled = true;
 					if (line.includes("Sensitive details are not saved in Memory.")) notices.push("en");
 					if (line.includes("Los datos sensibles no se guardan en Memory.")) notices.push("es");
@@ -143,7 +153,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					assert.ok(event.success, event.error);
 					if (event.id === "set-language") ask("set-writing", "/harmony memory set writing-examples=several");
 					if (event.id === "set-writing") ask("topic", "/harmony memory topic prose");
-					if (event.id === "topic") ask("compact", "/harmony memory compact");
+					if (event.id === "topic") ask("search", "/harmony memory search");
+					if (event.id === "search") ask("compact", "/harmony memory compact");
 					if (event.id === "compact") ask("draft", "/harmony memory draft");
 					if (event.id === "draft") {
 						assert.equal((await memory.inspect("reference-order"))?.source, "pi-draft");
@@ -185,7 +196,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 			assert.equal(phase, 13);
 			assert.ok(sawDisabled, "local commands respect the disabled preference");
 			assert.equal(reviewed, 2);
-			assert.ok(sawTopic && sawCompaction, "Pi displayed the local topic and completed index compaction");
+			assert.ok(sawTopic && sawSearch && sawCompaction, "Pi displayed the local topic and completed index compaction");
 			assert.deepEqual(notices, ["en", "es"], "one local notice per draft or request, even for two sensitive lines");
 			assert.equal((await memory.inspect("detail"))?.value, "brief");
 			assert.equal((await memory.inspect("detail"))?.source, "pi-conversation");
@@ -219,7 +230,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		const journal = await Promise.all((await readdir(sessions)).filter(name => name.endsWith(".jsonl"))
 			.map(name => readFile(join(sessions, name), "utf8")));
 		assert.ok(journal.length > 0);
-		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several|DRAFT-SYNTHETIC-PRIVATE|I prefer official documentation first/);
+		assert.doesNotMatch(journal.join("\n"), /\[stated\] language = es|\[stated\] writing-examples = several|writing-examples=several|writing-examples several|DRAFT-SYNTHETIC-PRIVATE|I prefer official documentation first/);
 		assert.match(journal.join("\n"), /Memory topic content was not retained/);
 	} finally {
 		provider.closeAllConnections();

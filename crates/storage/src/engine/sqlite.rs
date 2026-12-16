@@ -12,6 +12,7 @@ enum Stmt {}
 const OK: c_int = 0;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
+const OPEN_CREATE: c_int = 0x0000_0004;
 const OPEN_READONLY: c_int = 0x0000_0001;
 const OPEN_READWRITE: c_int = 0x0000_0002;
 const OPEN_NOFOLLOW: c_int = 0x0100_0000;
@@ -49,19 +50,24 @@ unsafe extern "C" {
     fn sqlite3_finalize(stmt: *mut Stmt) -> c_int;
 }
 
-pub(super) enum Param<'a> {
+pub(crate) enum Param<'a> {
     Text(&'a str),
     Number(i64),
 }
 
-pub(super) struct Connection(NonNull<Db>);
+pub(crate) struct Connection(NonNull<Db>);
 
 impl Connection {
-    pub(super) fn open(filename: &CStr) -> Result<Self> {
+    pub(crate) fn open(filename: &CStr) -> Result<Self> {
         Self::open_with(filename, OPEN_READWRITE)
     }
 
-    pub(super) fn read_only(filename: &CStr) -> Result<Self> {
+    pub(crate) fn in_memory() -> Result<Self> {
+        // SQLite opens :memory: without a filesystem path.
+        Self::open_with(c":memory:", OPEN_READWRITE | OPEN_CREATE)
+    }
+
+    pub(crate) fn read_only(filename: &CStr) -> Result<Self> {
         Self::open_with(filename, OPEN_READONLY)
     }
 
@@ -87,7 +93,7 @@ impl Connection {
         Ok(conn)
     }
 
-    pub(super) fn statement<'db, 'params>(
+    pub(crate) fn statement<'db, 'params>(
         &'db self,
         sql: &CStr,
         params: &'params [Param<'params>],
@@ -124,24 +130,24 @@ impl Connection {
         Ok(statement)
     }
 
-    pub(super) fn execute(&self, sql: &CStr) -> Result<()> {
+    pub(crate) fn execute(&self, sql: &CStr) -> Result<()> {
         let mut statement = self.statement(sql, &[])?;
         while statement.step()?.is_some() {}
         Ok(())
     }
 
-    pub(super) fn number(&self, sql: &CStr) -> Result<i64> {
+    pub(crate) fn number(&self, sql: &CStr) -> Result<i64> {
         self.statement(sql, &[])?
             .step()?
             .map(|row| row.number(0))
             .ok_or(Error::InvalidDatabase)
     }
 
-    pub(super) fn transaction<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(crate) fn transaction<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         self.in_transaction(c"BEGIN IMMEDIATE", run)
     }
 
-    pub(super) fn read_transaction<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(crate) fn read_transaction<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         self.in_transaction(c"BEGIN", run)
     }
 
@@ -178,13 +184,13 @@ impl Drop for Connection {
     }
 }
 
-pub(super) struct Statement<'db, 'params>(
+pub(crate) struct Statement<'db, 'params>(
     NonNull<Stmt>,
     PhantomData<(&'db Connection, &'params str)>,
 );
 
 impl Statement<'_, '_> {
-    pub(super) fn step(&mut self) -> Result<Option<Row<'_>>> {
+    pub(crate) fn step(&mut self) -> Result<Option<Row<'_>>> {
         // SAFETY: the prepared statement and its bound inputs are alive.
         match unsafe { sqlite3_step(self.0.as_ptr()) } {
             ROW => Ok(Some(Row(self.0, PhantomData))),
@@ -201,10 +207,10 @@ impl Drop for Statement<'_, '_> {
     }
 }
 
-pub(super) struct Row<'a>(NonNull<Stmt>, PhantomData<&'a mut Stmt>);
+pub(crate) struct Row<'a>(NonNull<Stmt>, PhantomData<&'a mut Stmt>);
 
 impl Row<'_> {
-    pub(super) fn text(&self, index: c_int, limit: usize) -> Result<String> {
+    pub(crate) fn text(&self, index: c_int, limit: usize) -> Result<String> {
         // SAFETY: this row keeps the statement positioned; reading bytes does not invalidate this text.
         let ptr = unsafe { sqlite3_column_text(self.0.as_ptr(), index) };
         let len = usize::try_from(unsafe { sqlite3_column_bytes(self.0.as_ptr(), index) })
@@ -217,7 +223,7 @@ impl Row<'_> {
         String::from_utf8(bytes.to_vec()).map_err(|_| Error::InvalidDatabase)
     }
 
-    pub(super) fn number(&self, index: c_int) -> i64 {
+    pub(crate) fn number(&self, index: c_int) -> i64 {
         // SAFETY: this row keeps the live statement positioned.
         unsafe { sqlite3_column_int64(self.0.as_ptr(), index) }
     }

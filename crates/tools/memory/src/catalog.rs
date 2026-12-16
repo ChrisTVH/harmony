@@ -25,6 +25,15 @@ pub(crate) enum Topic {
 impl Topic {
     pub(crate) const ALL: [Self; 3] = [Self::Writing, Self::Coding, Self::Workflow];
 
+    pub(crate) fn search_key(self) -> Key {
+        Key::parse(match self {
+            Self::Writing => "writing",
+            Self::Coding => "coding",
+            Self::Workflow => "workflow",
+        })
+        .expect("static Memory search key")
+    }
+
     pub(crate) fn index_key(self) -> Key {
         Key::parse(match self {
             Self::Writing => "index-writing",

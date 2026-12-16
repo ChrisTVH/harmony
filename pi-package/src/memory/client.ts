@@ -56,6 +56,11 @@ const Snapshot = Type.Object({ base: Type.Array(EntrySchema, { maxItems: 2 }),
 	index: Type.Array(Document, { maxItems: topics.length }), degraded: Type.Optional(Type.Literal(true)) }, closed);
 const TopicResult = Type.Object({ entries: Type.Array(EntrySchema, { maxItems: 3 }),
 	document: Type.Union([Document, Type.Null()]) }, closed);
+const SearchResult = Type.Object({ items: Type.Array(Type.Object({
+	type: Type.Literal("memory"), id: Type.Union([TopicSchema, Type.Literal("language"), Type.Literal("detail")]),
+	title: Type.String({ minLength: 1, maxLength: 16 }),
+	snippet: Type.String({ minLength: 1, maxLength: 480, pattern: "^[^\\x00-\\x1f\\x7f]+$" }),
+}, closed), { maxItems: 5 }), degraded: Type.Optional(Type.Literal(true)) }, closed);
 const Inspect = Type.Object({ entry: Type.Union([EntrySchema, Type.Null()]) }, closed);
 const Updated = Type.Object({ unchanged: Type.Boolean() }, closed);
 const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
@@ -92,6 +97,7 @@ function verifiedDocument(document: Static<typeof Document>): boolean {
 }
 
 export class MemoryConflict extends Error {}
+export class MemorySearchError extends Error {}
 export class MemoryClient {
 	constructor(readonly binary: string, readonly home = homedir()) {}
 	async request(input: object, signal?: AbortSignal): Promise<unknown> {
@@ -120,6 +126,8 @@ export class MemoryClient {
 					if (!response || typeof response !== "object" || Array.isArray(response) || Object.keys(response).length !== 1) return fail();
 					if ("ok" in response) return resolve(response.ok);
 					if ("error" in response && response.error === "conflict") return reject(new MemoryConflict());
+					if ("error" in response && response.error === "fts5_unavailable") return reject(new MemorySearchError("Memory search needs SQLite with FTS5 enabled."));
+					if ("error" in response && response.error === "invalid_search") return reject(new MemorySearchError("Enter 1–16 search words, up to 512 UTF-8 bytes."));
 					return fail();
 				} catch { return fail(); }
 			});
@@ -147,6 +155,17 @@ export class MemoryClient {
 			throw new Error("Invalid Memory document.");
 		}
 		return { entries, document: document && { ...document, path: `memory/${document.topic}` } };
+	}
+
+	async search(query: string, scope?: readonly Topic[], signal?: AbortSignal) {
+		if (!query.trim() || Buffer.byteLength(query) > 512) throw new MemorySearchError("Enter 1–16 search words, up to 512 UTF-8 bytes.");
+		const result = await this.request({ action: "search", query, topics: scope }, signal);
+		if (!Value.Check(SearchResult, result) || new Set(result.items.map(hit => hit.id)).size !== result.items.length ||
+			result.items.some(({ id, title }) => id === "language" || id === "detail" ? scope !== undefined || title !== id :
+				title !== topicMetadata[id].name || (scope !== undefined && !scope.includes(id)))) {
+			throw new Error("Invalid Memory search response.");
+		}
+		return result;
 	}
 
 	async compact(signal?: AbortSignal): Promise<number> {
