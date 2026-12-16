@@ -150,6 +150,7 @@ Scope, recipient and opt-in checks still apply. An authenticated SSH directory l
 | `terminal.cancel` | Connection-local terminal session ID | `allow` | Cancel the session; it does not grant access to its output. |
 | `delegate.propose` | Exact project-root-relative proposal paths | `ask` | Allow an inert proposal for those targets, including both move paths and any missing parents that may be created. Requires a profile opt-in and `patch.syntax`. |
 | `delegate.check` | `json.syntax:<project-root-relative path>` | `ask` | Validate an approved indexed JSON snapshot. No text is disclosed unless explicitly approved separately. |
+| `knowledge.cleanup` | `archive`, `restore` | `deny` | Allow operator-only archive browsing, cleanup and restoration in the opt-in Pi pilot. Changes require confirmation and do not bypass record permissions. |
 
 ### High risk: writes, remote effects, credentials and delegation
 

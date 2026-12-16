@@ -1,6 +1,6 @@
 # Project Knowledge: OpenChamber reference and Harmony rules
 
-This is the source map and design for Knowledge. K1 and the Rust Notepad and Todo slices of K2 are implemented. Plan, Pi integration, and cleanup are pending. OpenChamber
+This is the source map and design for Knowledge. Native records, the opt-in Pi pilot and reviewed reversible archival are implemented. Plan closure and destructive retention remain pending. OpenChamber
 was inspected at commit `85e99ca05249`. Paths in the source map are relative
 to that repository.
 
@@ -147,11 +147,32 @@ binding in K3.
      the launch project's directory identity, and the Knowledge preferences
      switch. The project Plan replaces the branch tool only in this pilot.
      Turn off the environment flag to use the unmodified branch tool.
-   - **K3.2 · Delegated sharing.** Wire secondary authority and ownership
-     into the existing delegation path. Test that primaries and secondaries
-     share only the assigned project and that a secondary cannot approve
-     plans or inherit the primary's personal Memory. Keep the pilot opt-in
-     until the delegated path is verified.
+   - **K3.2 · Delegated sharing.** In the same opt-in pilot, a primary can
+     attach exact records to an unsaved analysis assignment using
+     `harmony_delegate start` with
+     `knowledge: { read: ["plan:release", "task:verify"], write: ["task:verify"] }`.
+     The operator reviews the project, worker destination and record scopes
+     before dispatch. Read takes up to eight exact `note:`, `task:` or `plan:`
+     resources. Write is optional and must be a subset of read. The primary
+     can use search to find the records; workers cannot browse outside the
+     assignment. Task links and prerequisites used by the worker must also
+     be in scope.
+     The worker receives a read tool with paged body text and, if requested
+     and allowed, a write tool for creating or editing its own records.
+     To edit, it must open the latest revision in the assignment; SQLite
+     still checks ownership and the expected revision atomically. Small
+     title, task state, exact unique text replacements and appends can
+     use `changes` without replacing the existing body. Full replacement
+     requires reading a complete short record. Live revisions are checked
+     before dispatching protected content or delivering a worker report.
+     On interruption, the operator sees any confirmed write receipts and
+     which dispatched writes have an unknown outcome. A named
+     secondary profile and agent denials can narrow the primary ceiling.
+     Neither saved grants nor plan approvals cross this boundary. The worker
+     cannot use personal Memory or Secret. The job does not save a worker
+     conversation, but its project edits persist. If an edit's outcome is
+     unknown, read the record before retrying. The session Plan remains the
+     default until the project pilot is enabled.
 
 The pilot's private backend does not take project paths or actor roles
 from model parameters. Custom launcher profiles must explicitly permit
@@ -281,6 +302,28 @@ not settle the separate pyramidal ownership proposal below.
 None of these open items is implemented or treated as an approved contract.
 
 ## Archival, retention, and cleanup
+
+The opt-in Pi pilot provides `/harmony knowledge cleanup`. It previews
+due tasks and inactive, unapproved drafts, and applies the exact group
+only after operator review. The backend checks `knowledge.cleanup` on
+`archive` as well as per-record read/write policy. The archive itself
+preserves the stored content, records the archive time and removes the
+record from active quota and FTS in the same transaction. Existing
+archives without a known timestamp remain undated after migration.
+Drafts with any active linked task stay active until the linked-plan
+closure workflow can review those tasks. Use `/harmony knowledge archives` to list visible archived IDs and UTC
+dates, or add the last visible ID as a continuation. The bounded listing
+never publishes bodies or hidden IDs. Use `/harmony knowledge restore
+<kind:id>` (for example, `plan:release`) to review and reactivate exactly
+one archived revision. Restore requires `knowledge.cleanup` on
+`restore`, read/write access to the record and read access to any linked
+plan. The operator's confirmation cannot be reused for a different
+revision. The transaction checks capacity, requires a linked task's plan
+to be active, and rejects missing or cross-plan prerequisites. A
+same-plan archived prerequisite still blocks readiness. Restored content and state are unchanged; a
+restored old draft or terminal task can still qualify for a later
+cleanup. Manual archival, closed-plan transitions, lazy cleanup and
+purge are not exposed yet.
 
 Cleanup is driven by whether work is still useful and by its state, not by
 oldest-first eviction. Every record has a durable archive marker and the

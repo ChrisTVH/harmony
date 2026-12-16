@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { parseAgentDefinition, requireSecondary } from "../../../src/agents/definitions/definition.ts";
 import { secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/agents/delegation/config.ts";
+import { assignedKnowledge } from "../../../src/agents/delegation/knowledge.ts";
 import { SecondaryJob } from "../../../src/agents/delegation/job.ts";
 import { parseReply, type ToolCall } from "../../../src/agents/delegation/provider.ts";
 
@@ -184,4 +185,111 @@ test("a secondary configured for one step receives a final-only request and cann
 		};
 	}), /without a usable answer/);
 	assert.equal(calls, 1);
+});
+
+const launch = { binary: "/fixture/harmony", home: "/fixture/home", root: "/fixture", rules: "{}" };
+const workspace = { cwd: "/fixture", root: "/fixture", cwd_identity: ["1", "2"] as [string, string],
+	root_identity: ["1", "2"] as [string, string] };
+const permit = { async check() { return "allow" as const; }, async verify() {} };
+const readId = "note:assigned";
+const revision = "1".repeat(32);
+const nextRevision = "2".repeat(32);
+const testCall = (id: string, name: ToolCall["function"]["name"], args: object): ToolCall =>
+	({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+
+test("a changed live record is not sent to the worker after local capture", async () => {
+	let reads = 0, providerCalls = 0;
+	const knowledge = assignedKnowledge({ read: [readId] }, launch, workspace, definition, permit, async () => ({
+		summary: { revision: reads++ === 0 ? revision : nextRevision, title: "Fixture" }, body: "private snapshot marker",
+	}));
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
+		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+	const args = { resource: readId };
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, messages) => {
+		providerCalls++;
+		assert.doesNotMatch(JSON.stringify(messages), /private snapshot marker/);
+		return { kind: "knowledge-read", call: testCall("read", "read_project_knowledge", args), args };
+	}), /without a usable answer/);
+	assert.equal(providerCalls, 1);
+	assert.equal(reads, 2);
+});
+
+test("bounded partial edits preserve the rest of a long document", async () => {
+	const body = "leading ".repeat(300) + "\nunique-line\n" + "trailing ".repeat(300);
+	let saved: unknown;
+	const knowledge = assignedKnowledge({ read: [readId], write: [readId] }, launch, workspace, definition, permit,
+		async (_launch, _scope, _tool, params) => {
+			if (params.action === "show") return { summary: { revision, title: "Roadmap" }, body };
+			saved = params;
+			return { revision: nextRevision };
+		});
+	const signal = new AbortController().signal;
+	await knowledge.execute({ kind: "knowledge-read", args: { resource: readId } }, signal);
+	const unsafeReplacement = await knowledge.execute({ kind: "knowledge-write", args: {
+		resource: readId, expected: revision, draft: { title: "Roadmap", body: "changed-line" },
+	} }, signal);
+	assert.equal("status" in unsafeReplacement && unsafeReplacement.status, "read_required");
+	assert.equal(saved, undefined);
+	for (let offset = 512; offset < body.length; offset += 512) {
+		await knowledge.execute({ kind: "knowledge-read", args: { resource: readId, offset } }, signal);
+	}
+	const oversizedReplacement = await knowledge.execute({ kind: "knowledge-write", args: {
+		resource: readId, expected: revision, draft: { title: "Roadmap", body: "changed-line" },
+	} }, signal);
+	assert.equal("status" in oversizedReplacement && oversizedReplacement.status, "partial_edit_required");
+	const edited = await knowledge.execute({ kind: "knowledge-write", args: {
+		resource: readId, expected: revision, changes: { replace: { before: "unique-line", after: "changed-line" } },
+	} }, signal);
+	assert.equal("status" in edited && edited.status, "written");
+	assert.deepEqual(saved, { action: "edit", id: "assigned", expected: revision,
+		draft: { title: "Roadmap", body: body.replace("unique-line", "changed-line") } });
+});
+
+for (const succeeds of [true, false]) test(`interrupted write retains ${succeeds ? "the receipt" : "unknown outcome"}`, async () => {
+	const started = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const signal = new AbortController();
+	let providerCalls = 0;
+	const knowledge = assignedKnowledge({ read: [readId], write: [readId] }, launch, workspace, definition, permit,
+		async () => {
+			started.resolve();
+			await finish.promise;
+			if (!succeeds) throw new Error("No backend receipt");
+			return { revision };
+		});
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Create a note", [], false,
+		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+	const args = { resource: readId, draft: { title: "Fixture", body: "Keep this result" } };
+	const work = job.wait(signal.signal, async () => {
+		providerCalls++;
+		return { kind: "knowledge-write", call: testCall("write", "write_project_knowledge", args), args };
+	});
+	const rejected = assert.rejects(work, /cancelled/);
+	await started.promise;
+	signal.abort();
+	finish.resolve();
+	await rejected;
+	assert.equal(providerCalls, 1);
+	assert.deepEqual(job.writeEffects(), succeeds ?
+		{ written: 1, uncertain: 0, records: [`${readId} @ ${revision}`] } :
+		{ written: 0, uncertain: 1, records: [`${readId} (unconfirmed)`] });
+});
+
+test("a completed report is withheld if its Knowledge source is archived before delivery", async () => {
+	let archived = false;
+	const knowledge = assignedKnowledge({ read: [readId] }, launch, workspace, definition, permit, async () => {
+		if (archived) throw new Error("Not active");
+		return { summary: { revision, title: "Fixture" }, body: "approved source text" };
+	});
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
+		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+	const signal = new AbortController().signal;
+	let providerCalls = 0;
+	const args = { resource: readId };
+	await job.wait(signal, async () => ++providerCalls === 1 ?
+		{ kind: "knowledge-read", call: testCall("read", "read_project_knowledge", args), args } :
+		{ kind: "answer", text: "Analysis of the source." });
+	await job.verifyKnowledgeDelivery(signal);
+	archived = true;
+	await assert.rejects(job.verifyKnowledgeDelivery(signal), /changed before delivery/);
 });

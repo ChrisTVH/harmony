@@ -2,10 +2,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { writeFile } from "node:fs/promises";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { registerPreferences } from "../../../src/preferences/operator.ts";
 import interaction from "../../../extensions/host/interaction.ts";
 import secondary from "../../../extensions/agents/secondary.ts";
 
 export default function (pi: ExtensionAPI): void {
+	if (process.env.HARMONY_PROJECT_KNOWLEDGE === "1") registerPreferences(pi);
 	interaction(pi);
 	secondary(pi);
 

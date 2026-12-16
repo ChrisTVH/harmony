@@ -138,9 +138,13 @@ and start a job.
 A secondary has an independent context. The named primary policy, the
 selected secondary profile, and approval of the specific job all have
 to permit the operation. Existing primary approvals do not transfer.
-Secondaries cannot access live files, run Terminal, use Web tools,
-delegate again, or write to the project. A proposal or textual review
-does not authorize a later write.
+Secondaries cannot access live files, run Terminal, use Web tools, or
+delegate again. A proposal or textual review does not authorize a later
+write. The opt-in Project Knowledge pilot is separate: an operator can
+approve exact records for reading and authorize a subset for writing.
+Secondaries may create records or edit their own, but cannot approve plans
+or use personal Memory. See [Project Knowledge](../../developer/design/project-knowledge.md)
+for the assignment format.
 
 ### Restrict a secondary with a permission profile
 
@@ -177,6 +181,7 @@ grant tools, exceed the launcher allowlist, or waive job approval.
 Each `deny` entry has exactly `action` and `resource` keys.
 A resource is limited to 512 UTF-8 bytes. Actions are `delegate`,
 `delegate.propose`, `delegate.review`, `delegate.check`, `patch.syntax`,
+`knowledge.read`, `knowledge.write`,
 `read`, and `question`; use `*` for all these actions. Resources use the
 policy matcher's whole-value `*` and `?` wildcards. Use project-root-relative
 file paths for Read and proposal targets. Snapshot capture and syntax
