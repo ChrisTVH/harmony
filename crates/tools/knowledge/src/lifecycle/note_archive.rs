@@ -1,9 +1,9 @@
 //! Reversible archival of one operator-selected active note.
 use crate::{
-    cleanup::{Project, archive_full, checked_archive_limit, fits_archive, project_at, retention},
-    dispatch::storage_error,
-    model::{Id, Kind, invalid},
-    restore::{id, unchanged},
+    error::storage_error,
+    lifecycle::retention::{archive_full, checked_archive_limit, fits_archive, retention},
+    project::{Project, project_at, unchanged},
+    records::model::{Id, Kind, invalid, parse_resource},
 };
 use harmony_core::Error;
 use harmony_storage::{Error as StorageError, ProjectKnowledge, Revision};
@@ -30,7 +30,7 @@ impl Preview {
 }
 
 fn note(resource: &str) -> Result<Id, Error> {
-    let id = id(resource)?;
+    let id = parse_resource(resource)?;
     if id.kind != Kind::Note {
         return Err(invalid());
     }

@@ -1,11 +1,11 @@
 //! Bounded search result projection; project authorization stays in dispatch.
-use super::{dispatch::storage_error, model::Id};
+use crate::{error::storage_error, records::model::Id};
 use harmony_core::Error;
 use harmony_storage::{Key, ProjectKnowledge, SearchHit, SearchQuery};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub(super) fn find(db: &ProjectKnowledge, search: &SearchQuery) -> Result<Value, Error> {
+pub(crate) fn find(db: &ProjectKnowledge, search: &SearchQuery) -> Result<Value, Error> {
     project(db.search(search).map_err(storage_error)?)
 }
 

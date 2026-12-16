@@ -35,6 +35,18 @@ const NoteArchiveReview = Type.Object({
 });
 const NoteArchiveReceipt = Type.Object({ archived: NoteResource, revision: NoteRevision });
 
+const RetireArgument = /^retire:((note|task):[a-z0-9][a-z0-9-]{0,39}):(obsolete|duplicate|superseded)(?::([a-z0-9][a-z0-9-]{0,39}))?(?![\s\S])/u;
+const RetireResource = Type.String({ pattern: "^(?:note|task):[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
+const RetireReview = Type.Object({
+	preview: Type.Object({ resource: RetireResource, revision: NoteRevision,
+		title: Type.String({ minLength: 1, maxLength: 160 }),
+		reason: Type.Union([Type.Literal("obsolete"), Type.Literal("duplicate"), Type.Literal("superseded")]),
+		replacement: Type.Union([RetireResource, Type.Null()]),
+	}),
+	token: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
+});
+const RetireReceipt = Type.Object({ archived: RetireResource, revision: NoteRevision });
+
 const PurgeArgument = /^(purge-preview|purge-early|purge-group|purge)(?::(p[1-9][0-9]{0,18}|(?:note|task|plan):[a-z0-9][a-z0-9-]{0,39}))?(?![\s\S])/u;
 const PurgeResource = Type.String({ pattern: "^(?:note|task|plan):[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
 const PurgeCursor = Type.String({ pattern: "^p[1-9][0-9]{0,18}(?![\\s\\S])" });
@@ -93,9 +105,11 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 	return {
 		group: "knowledge", action: "cleanup", description: "Review reversible archives or preview aged records for permanent purge.",
 		argument: {
-			usage: "[rebuild-search | archive:note:id | purge-preview[:cursor] | purge[:cursor] | purge-early:kind:id | purge-group:plan:id]",
+			usage: "[rebuild-search | archive:note:id | retire:kind:id:reason[:replacement-id] | purge-preview[:cursor] | purge[:cursor] | purge-early:kind:id | purge-group:plan:id]",
 			valid: value => {
 				if (value === "rebuild-search" || NoteArchiveArgument.test(value)) return true;
+				const retired = RetireArgument.exec(value);
+				if (retired) return retired[3] === "obsolete" || !!retired[4];
 				const match = PurgeArgument.exec(value);
 				if (!match) return false;
 				if (match[1] === "purge-early") return !!match[2] && Value.Check(PurgeResource, match[2]);
@@ -146,6 +160,35 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 						throw new MutationOutcomeUnknown("Check search in the original project before retrying.");
 					}
 					notifyOperator(ctx.ui, "Knowledge search index rebuilt and verified. No records changed.", "info");
+					return;
+				}
+				const retired = argument && RetireArgument.exec(argument);
+				if (retired) {
+					const [, resource, kind, reason, next] = retired;
+					const replacement = next ? `${kind}:${next}` : null;
+					const params = { resource, reason, replacement };
+					const result = await projectRequest(launch, scope, "cleanup", { action: "preview_retire", ...params }, ctx.signal);
+					await check(ctx.signal);
+					if (!Value.Check(RetireReview, result) || result.preview.resource !== resource ||
+						result.preview.reason !== reason || result.preview.replacement !== replacement) {
+						throw new Error("Invalid Knowledge retirement review.");
+					}
+					const review = [
+						"Project: " + quotedField(scope.root),
+						`${resource} · ${quotedField(result.preview.title)}`,
+						"Reason: " + reason,
+						...(replacement ? ["Replacement: " + replacement] : []),
+						"This record leaves active lists, search and new context. It can be restored.",
+						"Dependencies are not rewritten. Nothing will be deleted.",
+					].join("\n");
+					if (await reviewChoice(ctx, "Retire this Knowledge record?", review,
+						"Retire the reviewed record", ctx.signal, check) !== "once") return;
+					await check(ctx.signal);
+					const saved = await projectRequest(launch, scope, "cleanup", { action: "apply_retire", ...params }, ctx.signal, result.token);
+					if (!Value.Check(RetireReceipt, saved) || saved.archived !== resource || !current()) {
+						throw new MutationOutcomeUnknown("Inspect the original project's archives before retrying.");
+					}
+					notifyOperator(ctx.ui, `Retired ${resource}. The record can be restored.`, "info");
 					return;
 				}
 				const noteId = argument ? NoteArchiveArgument.exec(argument)?.[1] : undefined;
@@ -293,6 +336,18 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 							"Note archive unavailable. Check the project, backend and archive permission.", "warning");
 					return;
 				}
+				if (argument && RetireArgument.test(argument)) {
+					const code = error instanceof HarmonyError ? error.code : undefined;
+					const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?
+						"Retirement outcome is uncertain. Inspect the original project's archives before retrying." :
+						code === "knowledge_stale" || code === "knowledge_evidence_stale" || code === "knowledge_missing" ?
+							"The record or its replacement changed. Nothing was retired." :
+							code === "knowledge_replacement_scope" ? "Choose an active replacement in the same plan." :
+								"Knowledge retirement unavailable. Check the project, backend and permissions.";
+					notifyOperator(ctx.ui, message, "warning");
+					return;
+				}
+
 				if (argument) {
 					const code = error instanceof HarmonyError ? error.code : undefined;
 					const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?

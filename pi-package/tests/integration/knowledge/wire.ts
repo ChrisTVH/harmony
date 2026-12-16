@@ -993,7 +993,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi repairs Knowledge search
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }, 35_000);
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed note and restores its body and search entry", async () => {
+for (const method of ["archive", "retire"] as const) {
+	test.skipIf(!piCli || process.platform !== "linux")(`Pi can ${method} a reviewed note and restore its body and search entry`, async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-note-archive-"));
 	const home = join(dir, "home"), cwd = join(dir, "project");
 	try {
@@ -1039,7 +1040,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 		const lines = createInterface({ input: child.stdout });
 		const send = (value: object) => child.stdin.write(JSON.stringify(value) + "\n");
 		const archive = (id: string) => send({ type: "prompt", id,
-			message: "/harmony knowledge cleanup archive:" + resource });
+			message: "/harmony knowledge cleanup " + method + ":" + resource + (method === "retire" ? ":obsolete" : "") });
 		let confirms = 0, stale = false, archived = false, quotaWarning = false;
 		try {
 			archive("cancel");
@@ -1053,7 +1054,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 						send({ type: "extension_ui_response", id: event.id, value: option });
 						continue;
 					}
-					assert.equal(option, "Archive the reviewed note");
+					assert.equal(option, method === "retire" ? "Retire the reviewed record" : "Archive the reviewed note");
 					assert.match(line, confirms === 2 ? /Project decision updated/ : /Project decision/);
 					confirms++;
 					if (confirms === 1) {
@@ -1069,11 +1070,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 					continue;
 				}
 				if (event.method !== "notify") continue;
-				if (line.includes("The active note changed or is missing")) {
+				if (line.includes(method === "retire" ? "The record or its replacement changed" : "The active note changed or is missing")) {
 					stale = true;
 					archive("confirm");
 				}
-				if (line.includes("Archived note:decision")) {
+				if (line.includes(method === "retire" ? "Retired note:decision" : "Archived note:decision")) {
 					archived = true;
 					assert.ok((await privateCall(bound, cwd, "notepad", { action: "create", id: "later",
 						draft: { title: "Next note", body: "active" } })).ok);
@@ -1094,6 +1095,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 		const query = { action: "search", query: "wintercypress" };
 		assert.deepEqual((await privateCall(bound, cwd, "search", query)).ok.items, []);
 		const review = await privateCall(bound, cwd, "cleanup", { action: "preview_restore", resource });
+		assert.equal(review.ok.preview.retirement_reason, method === "retire" ? "obsolete" : null);
 		assert.ok((await privateCall({ ...bound, HARMONY_KNOWLEDGE_APPROVAL: review.ok.token }, cwd, "cleanup",
 			{ action: "restore", resource })).ok);
 		const restored = await privateCall(bound, cwd, "notepad", { action: "show", id: "decision" });
@@ -1102,6 +1104,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi archives one reviewed no
 		assert.deepEqual((await privateCall(bound, cwd, "search", query)).ok.items.map((item: { id: string }) => item.id), ["decision"]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }, 30_000);
+}
 
 test.skipIf(!piCli || process.platform !== "linux")("Pi purges an aged archived plan and linked tasks only as a complete group", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-group-purge-"));
@@ -1619,3 +1622,65 @@ test.skipIf(!piCli || process.platform !== "linux")(`Pi can ${action} a plan onl
 	}
 }, 30_000);
 }
+
+test("Knowledge retirement pins a replacement, removes pinned context and never rewires Todo", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-retirement-"));
+	try {
+		const home = join(dir, "home"), cwd = join(dir, "project");
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const base = env(home, cwd);
+		const policy = JSON.parse(base.HARMONY_PERMISSION_RULES!);
+		for (const resource of ["archive", "restore"]) policy.profiles.test.push({ action: "knowledge.cleanup", resource, effect: "ask" });
+		base.HARMONY_PERMISSION_RULES = JSON.stringify(policy);
+		base.HARMONY_KNOWLEDGE_SCOPE = await scope(base, cwd);
+		assert.ok((await privateCall(base, cwd, "plan", { action: "create", id: "pilot",
+			draft: { title: "Retirement pilot", body: "Synthetic plan with linked tasks." } })).ok);
+		const todo = (params: object) => privateCall(base, cwd, "todo", params);
+		const cleanup = (params: object, token?: string) => privateCall(token ? { ...base, HARMONY_KNOWLEDGE_APPROVAL: token } : base,
+			cwd, "cleanup", params);
+		const old = await todo({ action: "create", id: "old", draft: { title: "Original", body: "Synthetic winterelm proof", state: "completed", plan: "pilot" } });
+		const next = await todo({ action: "create", id: "new", draft: { title: "Replacement", body: "Synthetic new evidence", state: "completed", plan: "pilot" } });
+		const upon = { title: "Dependent", body: "Follow the current task.", state: "pending", plan: "pilot", dependencies: ["old"] };
+		assert.ok((await todo({ action: "create", id: "dependent", draft: upon })).ok);
+		assert.equal((await todo({ action: "show", id: "dependent" })).ok.summary.ready, true);
+
+		const request = { resource: "task:old", reason: "superseded", replacement: "task:new" };
+		const preview = () => cleanup({ action: "preview_retire", ...request });
+		const apply = (token?: string) => cleanup({ action: "apply_retire", ...request }, token);
+		const reviewed = await preview();
+		assert.ok(reviewed.ok, JSON.stringify(reviewed));
+		assert.equal((await apply()).error.code, "knowledge_stale");
+		assert.ok((await todo({ action: "edit", id: "new", expected: next.ok.revision,
+			draft: { title: "Updated replacement", body: "Synthetic evidence changed", state: "completed", plan: "pilot" } })).ok);
+		assert.equal((await apply(reviewed.ok.token)).error.code, "knowledge_stale");
+		assert.equal((await todo({ action: "show", id: "old" })).ok.summary.revision, old.ok.revision);
+
+		const fresh = await preview();
+		assert.ok((await apply(fresh.ok.token)).ok);
+		const active = await todo({ action: "list" });
+		assert.deepEqual(active.ok.items.map((item: { id: string }) => item.id), ["dependent", "new"]);
+		assert.equal((await todo({ action: "show", id: "dependent" })).ok.summary.ready, false,
+			"a completed replacement does not satisfy the retired prerequisite");
+		assert.deepEqual((await privateCall(base, cwd, "search", { action: "search", query: "winterelm" })).ok.items, []);
+		const delegate = { ...base, HARMONY_KNOWLEDGE_DELEGATION: JSON.stringify({ agent: "worker", read: ["task:old", "plan:pilot"], write: [], limits: {} }) };
+		assert.equal((await privateCall(delegate, cwd, "evidence", {
+			action: "summarize", checks: [{ resource: "task:old", revision: old.ok.revision }],
+		})).error.code, "knowledge_evidence_stale");
+		const review = await cleanup({ action: "preview_restore", resource: request.resource });
+		assert.ok(review.ok, JSON.stringify(review));
+		assert.equal(review.ok.preview.retirement_reason, "superseded");
+		assert.equal(review.ok.preview.replacement, "task:new");
+		const concealed = structuredClone(policy);
+		concealed.hard_deny = [{ action: "knowledge.read", resource: "task:new", effect: "deny" }];
+		const scopedReview = await privateCall({ ...base, HARMONY_PERMISSION_RULES: JSON.stringify(concealed) },
+			cwd, "cleanup", { action: "preview_restore", resource: request.resource });
+		assert.equal(scopedReview.ok.preview.replacement, null);
+		assert.ok((await cleanup({ action: "restore", resource: request.resource }, review.ok.token)).ok);
+		const restored = await todo({ action: "show", id: "old" });
+		assert.equal(restored.ok.summary.state, "completed");
+		assert.equal(restored.ok.body, "Synthetic winterelm proof");
+		assert.equal((await todo({ action: "show", id: "dependent" })).ok.summary.ready, true);
+		assert.deepEqual((await privateCall(base, cwd, "search", { action: "search", query: "winterelm" })).ok.items
+			.map((item: { id: string }) => item.id), ["old"]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});

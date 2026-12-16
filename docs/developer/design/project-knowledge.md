@@ -450,6 +450,27 @@ revision before it leaves active lists and search. This releases a note
 slot without deleting the note, and the normal restore flow can recover
 it. The route requires `knowledge.cleanup` on `archive` plus read and
 write access to that note. There is no automatic note archival.
+
+For an explicit retirement, use
+`/harmony knowledge cleanup retire:note:old:obsolete` or
+`/harmony knowledge cleanup retire:task:old:superseded:new`. Reasons are
+`obsolete`, `duplicate`, and `superseded`; the latter two require an
+active replacement of the same kind (and plan, for tasks). The source
+requires read and write access; the replacement and linked plan require
+read access. The review binds the source and replacement revisions
+and the archive cap. The atomic update archives only the source. It does not
+change dependencies, complete the source, or edit its replacement.
+An archived prerequisite stays blocked; connecting its dependent to the
+replacement takes an explicit Todo edit. An old session pin cannot see or
+reuse the retired record.
+
+A plan uses its existing close, reject or supersede flow, keeping
+the reviewed group and approved baseline. Retirement reason and historical
+replacement are archive metadata only. Restore shows them in the operator
+review (redacting an unreadable replacement), then clears the metadata
+while returning the record to active use. Update Pi and its backend
+together before using this flow.
+
 `/harmony knowledge cleanup purge-preview` shows up to 16 candidates
 in the operator UI, without bodies or any write action. It requires
 `knowledge.cleanup` on `purge` and read/write access to each displayed

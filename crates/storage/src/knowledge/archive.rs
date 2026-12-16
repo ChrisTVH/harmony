@@ -28,6 +28,15 @@ pub struct ArchivedDetails {
     pub entry: ArchivedEntry,
     pub title: String,
     pub linked_plan: Option<String>,
+    pub retirement_reason: Option<String>,
+    pub replacement: Option<String>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct ActiveArchiveHeader {
+    pub revision: Revision,
+    pub title: String,
+    pub linked_plan: Option<String>,
 }
 
 #[derive(Debug)]
@@ -67,6 +76,53 @@ impl ProjectKnowledge {
             c"UPDATE records SET archived=1, archived_at_unix=?3, revision=lower(hex(randomblob(16)))
             WHERE key=?1 AND revision=?2 AND archived=0 RETURNING revision",
             &[Param::Text(key.as_str()), Param::Text(expected.as_str()), Param::Number(now)],
+        )
+    }
+
+    /// Read only the active fields needed for an exact retirement review.
+    pub fn active_archive_header(&self, key: &Key) -> Result<Option<ActiveArchiveHeader>> {
+        let params = [Param::Text(key.as_str())];
+        let mut stmt = self.0.statement(c"SELECT revision,json_extract(value,'$.content.title'),
+             CASE WHEN key GLOB 'task-*' THEN coalesce(json_extract(value,'$.content.plan'),'') ELSE '' END
+             FROM records WHERE key=?1 AND archived=0 AND json_valid(value)", &params)?;
+        stmt.step()?
+            .map(|row| {
+                let plan = row.text(2, 40)?;
+                Ok(ActiveArchiveHeader {
+                    revision: Revision::parse(&row.text(0, 32)?)?,
+                    title: row.text(1, 640)?,
+                    linked_plan: (!plan.is_empty()).then_some(plan),
+                })
+            })
+            .transpose()
+    }
+
+    /// Join the reviewed writer transaction; the archived record retains only bounded
+    /// retirement metadata in addition to its original body and provenance.
+    pub fn retire_at(
+        &self,
+        key: &Key,
+        expected: &Revision,
+        now: i64,
+        reason: &str,
+        replacement: Option<&str>,
+    ) -> Result<Revision> {
+        let replacement = replacement.unwrap_or_default();
+        if reason.is_empty() || reason.len() > 24 || replacement.len() > 45 {
+            return Err(Error::Limit);
+        }
+        self.records().write(
+            c"UPDATE records SET archived=1, archived_at_unix=?3,
+          value=json_set(value,'$.retirement',json_object('reason',?4,'replacement',nullif(?5,''))),
+          revision=lower(hex(randomblob(16)))
+          WHERE key=?1 AND revision=?2 AND archived=0 AND json_valid(value) RETURNING revision",
+            &[
+                Param::Text(key.as_str()),
+                Param::Text(expected.as_str()),
+                Param::Number(now),
+                Param::Text(reason),
+                Param::Text(replacement),
+            ],
         )
     }
 
@@ -187,7 +243,9 @@ impl ProjectKnowledge {
             return Err(Error::Limit);
         }
         self.records().write(
-            c"UPDATE records SET archived=0, archived_at_unix=NULL, revision=lower(hex(randomblob(16)))
+            c"UPDATE records SET archived=0, archived_at_unix=NULL,
+            value=CASE WHEN json_type(value,'$.retirement') IS NULL THEN value ELSE json_remove(value,'$.retirement') END,
+            revision=lower(hex(randomblob(16)))
             WHERE key=?1 AND revision=?2 AND archived=1 RETURNING revision", &params,
         )
     }
@@ -198,10 +256,14 @@ impl ProjectKnowledge {
         let sql = if self.0.number(c"PRAGMA user_version")? == 1 {
             c"SELECT revision,-1,json_extract(value,'$.content.title'),
                 CASE WHEN key GLOB 'task-*' THEN coalesce(json_extract(value,'$.content.plan'),'') ELSE '' END
+                ,coalesce(json_extract(value,'$.retirement.reason'),''),
+                 coalesce(json_extract(value,'$.retirement.replacement'),'')
                 FROM records WHERE archived=1 AND key=?1 AND json_valid(value)"
         } else {
             c"SELECT revision,coalesce(archived_at_unix,-1),json_extract(value,'$.content.title'),
                 CASE WHEN key GLOB 'task-*' THEN coalesce(json_extract(value,'$.content.plan'),'') ELSE '' END
+                ,coalesce(json_extract(value,'$.retirement.reason'),''),
+                 coalesce(json_extract(value,'$.retirement.replacement'),'')
                 FROM records WHERE archived=1 AND key=?1 AND json_valid(value)"
         };
         let mut statement = self.0.statement(sql, &params)?;
@@ -211,6 +273,8 @@ impl ProjectKnowledge {
                 let date = row.number(1);
                 let title = row.text(2, 640)?;
                 let plan = row.text(3, 40)?;
+                let reason = row.text(4, 24)?;
+                let replacement = row.text(5, 45)?;
                 Ok(ArchivedDetails {
                     entry: ArchivedEntry {
                         key: key.clone(),
@@ -219,6 +283,8 @@ impl ProjectKnowledge {
                     },
                     title,
                     linked_plan: (!plan.is_empty()).then_some(plan),
+                    retirement_reason: (!reason.is_empty()).then_some(reason),
+                    replacement: (!replacement.is_empty()).then_some(replacement),
                 })
             })
             .transpose()

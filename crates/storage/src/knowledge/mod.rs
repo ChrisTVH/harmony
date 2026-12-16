@@ -2,7 +2,7 @@
 mod archive;
 mod location;
 mod search;
-pub use archive::{ArchivedDetails, ArchivedEntry, LifecycleFact};
+pub use archive::{ActiveArchiveHeader, ArchivedDetails, ArchivedEntry, LifecycleFact};
 
 use crate::{
     Error, IndexEntry, Key, Record, Records, Result, Revision, SearchHit, SearchQuery,

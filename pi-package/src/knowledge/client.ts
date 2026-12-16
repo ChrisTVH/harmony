@@ -102,7 +102,7 @@ export async function reviewedMaintenanceRequest(launch: Launch, scope: Delegati
 export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool: PrivateTool,
 	params: Call, signal?: AbortSignal, approval?: string): Promise<unknown> {
 	signal?.throwIfAborted();
-	const mutation = ["create", "edit", "revise", "approve", "apply", "apply_archive_note", "startup_archive", "restore", "close", "reject", "supersede"].includes(params.action);
+	const mutation = ["create", "edit", "revise", "approve", "apply", "apply_archive_note", "apply_retire", "startup_archive", "restore", "close", "reject", "supersede"].includes(params.action);
 	const payload = JSON.stringify({ tool, params });
 	if (Buffer.byteLength(payload) > LIMIT) throw new Error("Project Knowledge request exceeds its local size limit.");
 	const active = mutation ? undefined : AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);

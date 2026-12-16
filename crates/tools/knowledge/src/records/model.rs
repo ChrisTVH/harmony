@@ -178,3 +178,25 @@ pub(crate) fn invalid() -> Error {
         "Invalid Knowledge kind, ID or record fields.",
     )
 }
+
+pub(crate) fn parse_resource(resource: &str) -> Result<Id, Error> {
+    let (family, slug) = resource.split_once(':').ok_or_else(invalid)?;
+    let kind = match family {
+        "note" => Kind::Note,
+        "task" => Kind::Task,
+        "plan" => Kind::Plan,
+        _ => return Err(invalid()),
+    };
+    let id = Id {
+        kind,
+        slug: slug.to_owned(),
+    };
+    id.key()?;
+    Ok(id)
+}
+
+pub(crate) fn format_resource(key: &Key) -> Option<String> {
+    let (kind, slug) = key.as_str().split_once('-')?;
+    let resource = format!("{kind}:{slug}");
+    parse_resource(&resource).ok().map(|_| resource)
+}

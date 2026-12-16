@@ -1,17 +1,13 @@
 //! Operator-reviewed records. The launcher verifies the physical project.
 #![cfg(target_os = "linux")]
 
-pub mod cleanup;
-mod dispatch;
-mod export;
-mod model;
-pub mod note_archive;
-pub mod plan_archive;
-pub mod purge_preview;
-pub mod restore;
-mod search;
-pub mod search_repair;
+mod error;
+mod lifecycle;
+mod project;
+mod records;
+mod retrieval;
 
-pub use dispatch::dispatch;
-
-pub use search::search_scoped;
+// Keep the established call sites independent of the internal layout.
+pub use lifecycle::{cleanup, note_archive, plan_archive, purge_preview, restore, retirement};
+pub use records::dispatch::dispatch;
+pub use retrieval::{search::search_scoped, search_repair};

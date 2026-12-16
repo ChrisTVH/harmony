@@ -10,7 +10,10 @@ use time::OffsetDateTime;
 use super::{
     export::markdown,
     model::{Content, Id, Stored, Visibility, invalid},
-    search,
+};
+use crate::{
+    error::{storage_error, unavailable},
+    retrieval::search,
 };
 
 const LIMIT: usize = 64;
@@ -41,36 +44,12 @@ enum Input {
     },
 }
 
-fn unavailable() -> Error {
-    Error::new(
-        "knowledge_store",
-        "Private Knowledge storage is unavailable.",
-    )
-}
 fn missing() -> Error {
     Error::new(
         "knowledge_missing",
         "No matching Knowledge record in this project.",
     )
 }
-pub(super) fn storage_error(error: harmony_storage::Error) -> Error {
-    match error {
-        harmony_storage::Error::MissingFts5 => Error::new(
-            "knowledge_fts5",
-            "Knowledge needs SQLite with FTS5 and secure-delete support.",
-        ),
-        harmony_storage::Error::InvalidSearch => Error::new(
-            "knowledge_search_invalid",
-            "Search requires 1–16 words and at most 512 UTF-8 bytes.",
-        ),
-        harmony_storage::Error::Conflict => Error::new(
-            "knowledge_stale",
-            "The record changed. Review it again before writing.",
-        ),
-        _ => unavailable(),
-    }
-}
-
 // The draft dispatcher may list/search alongside dedicated tools, but
 // cannot overwrite or remove records it does not understand.
 fn require_draft_record(

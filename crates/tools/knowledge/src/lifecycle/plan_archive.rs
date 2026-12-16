@@ -1,8 +1,9 @@
 //! Reviewed, atomic archival of a closed, rejected, or superseded plan and its active linked tasks.
 use crate::{
-    cleanup::{Project, archive_full, checked_archive_limit, fits_archive, project_at, retention},
-    dispatch::storage_error,
-    model::{Id, Kind, invalid},
+    error::storage_error,
+    lifecycle::retention::{archive_full, checked_archive_limit, fits_archive, retention},
+    project::{Project, project_at, unchanged},
+    records::model::{Id, Kind, invalid},
 };
 use harmony_core::{
     Error,
@@ -271,9 +272,7 @@ pub fn preview(
     if !fits_archive(&db, limit, details.tasks.len() + 1).map_err(storage_error)? {
         return Err(archive_full());
     }
-    if project_at(root).map_err(storage_error)? != project {
-        return Err(storage_error(StorageError::Conflict));
-    }
+    unchanged(root, &project).map_err(storage_error)?;
     Ok(Preview { project, details })
 }
 
@@ -314,9 +313,7 @@ pub fn apply_reviewed(
     let resources = details.resources();
     let check = || {
         checked_archive_limit(home, &verify, details.max_archived_records)?;
-        if project_at(root).map_err(storage_error)? != reviewed.project {
-            return Err(storage_error(StorageError::Conflict));
-        }
+        unchanged(root, &reviewed.project).map_err(storage_error)?;
         authorize(&resources)
     };
     check()?;
@@ -365,7 +362,17 @@ pub fn apply_reviewed(
                 .map_err(|_| StorageError::InvalidKey)?;
                 db.archive_at(&key, &Revision::parse(&task.revision)?, now)?;
             }
-            let new_revision = db.archive_at(&project_key, &revision, now)?;
+            let reason = match live.transition {
+                Transition::Close => "closed",
+                Transition::Reject => "rejected",
+                Transition::Supersede => "superseded",
+            };
+            let replacement = live
+                .replacement
+                .as_ref()
+                .map(|next| format!("plan:{}", next.id));
+            let new_revision =
+                db.retire_at(&project_key, &revision, now, reason, replacement.as_deref())?;
             check()?;
             Ok(new_revision)
         })
@@ -513,6 +520,9 @@ mod tests {
         ));
         assert_eq!(receipt.archived_tasks, 2);
         assert_eq!(receipt.unfinished_tasks, 1);
+        let details = db.archived_details(&plan).unwrap().unwrap();
+        assert_eq!(details.retirement_reason.as_deref(), Some("closed"));
+        assert!(details.replacement.is_none());
         let archived = db.archived_page(None, 8).unwrap();
         assert_eq!(archived.len(), 3);
         assert!(

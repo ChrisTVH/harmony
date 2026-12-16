@@ -6,7 +6,7 @@ use harmony_core::{
 };
 use harmony_knowledge::{
     cleanup::{apply_at_startup, apply_reviewed, preview},
-    note_archive, plan_archive, purge_preview, restore, search_repair,
+    note_archive, plan_archive, purge_preview, restore, retirement, search_repair,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,6 +30,16 @@ enum Input {
     },
     ApplyArchiveNote {
         resource: String,
+    },
+    PreviewRetire {
+        resource: String,
+        reason: retirement::Reason,
+        replacement: Option<String>,
+    },
+    ApplyRetire {
+        resource: String,
+        reason: retirement::Reason,
+        replacement: Option<String>,
     },
     PreviewPurge {
         after: Option<String>,
@@ -91,6 +101,20 @@ pub(super) fn run(host: &Host, params: Value) -> Result<Value, Error> {
         }
         Input::PreviewArchiveNote { resource } => return archive_note(host, &resource, false),
         Input::ApplyArchiveNote { resource } => return archive_note(host, &resource, true),
+        Input::PreviewRetire {
+            resource,
+            reason,
+            replacement,
+        } => {
+            return retire_record(host, &resource, reason, replacement.as_deref(), false);
+        }
+        Input::ApplyRetire {
+            resource,
+            reason,
+            replacement,
+        } => {
+            return retire_record(host, &resource, reason, replacement.as_deref(), true);
+        }
         Input::ListArchived { after } => return list_archived(host, after.as_deref()),
         Input::PreviewRestore { resource } => return restore_record(host, &resource, false),
         Input::Restore { resource } => return restore_record(host, &resource, true),
@@ -447,6 +471,43 @@ fn archive_note(host: &Host, resource: &str, apply: bool) -> Result<Value, Error
     expect_review(&token)?;
     let revision = note_archive::apply_reviewed(&host.home, &host.root, &review, verify)?;
     Ok(json!({"archived": resource, "revision": revision}))
+}
+
+fn retire_record(
+    host: &Host,
+    resource: &str,
+    reason: retirement::Reason,
+    replacement: Option<&str>,
+    apply: bool,
+) -> Result<Value, Error> {
+    let verify = || host.check("knowledge.cleanup", "archive");
+    let authorize = |source: &str, replacement: Option<&str>, plan: Option<&str>| {
+        authorize_archives(&[source.to_owned()])?;
+        let policy = LocalPolicy::load()?.without_saved();
+        for reference in replacement.into_iter().chain(plan) {
+            if policy.effect("knowledge.read", &[reference]) != Effect::Allow {
+                return Err(denied());
+            }
+        }
+        Ok(())
+    };
+    let review = retirement::preview(
+        &host.home,
+        &host.root,
+        resource,
+        reason,
+        replacement,
+        &verify,
+        &authorize,
+    )?;
+    let token = review_token(host, "knowledge-retire-record", &review.details)?;
+    if !apply {
+        return Ok(json!({"preview":review.details, "token":token}));
+    }
+    expect_review(&token)?;
+    let revision =
+        retirement::apply_reviewed(&host.home, &host.root, &review, &verify, &authorize)?;
+    Ok(json!({"archived":resource, "revision":revision}))
 }
 
 fn restore_record(host: &Host, resource: &str, apply: bool) -> Result<Value, Error> {

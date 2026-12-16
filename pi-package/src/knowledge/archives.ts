@@ -20,7 +20,10 @@ const Page = Type.Object({
 });
 const Review = Type.Object({
 	preview: Type.Object({ resource: Resource, revision: Revision, title: Type.String({ minLength: 1, maxLength: 160 }),
-		archived_utc: Date, linked_plan: Type.Union([Resource, Type.Null()]) }),
+		archived_utc: Date, linked_plan: Type.Union([Resource, Type.Null()]),
+		retirement_reason: Type.Optional(Type.Union([Type.String({ pattern: "^(?:obsolete|duplicate|superseded|closed|rejected)$" }), Type.Null()])),
+		replacement: Type.Optional(Type.Union([Resource, Type.Null()])),
+	}),
 	token: Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
 });
 const Receipt = Type.Object({ restored: Resource, revision: Revision });
@@ -62,6 +65,8 @@ export function archiveRoutes(launch: Launch, bind: BindKnowledgeOperator): Comm
 				id + " · " + quotedField(preview.title),
 				"Archived: " + (preview.archived_utc ?? "unknown"),
 				...(preview.linked_plan ? ["Linked plan: " + preview.linked_plan] : []),
+				...(preview.retirement_reason ? ["Retirement reason: " + preview.retirement_reason] : []),
+				...(preview.replacement ? ["Replacement at retirement: " + preview.replacement] : []),
 				"Return this record to active lists and search if its family has room. Its content and state will not change.",
 			].join("\n");
 			if (await reviewChoice(ctx, "Restore this Knowledge record?", body, "Restore reviewed record", ctx.signal, check) !== "once") return;

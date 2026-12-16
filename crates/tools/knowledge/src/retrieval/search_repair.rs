@@ -1,8 +1,8 @@
 //! Operator-only repair of the active Knowledge full-text index.
 use crate::{
-    cleanup::{Project, allowed, project_at},
-    dispatch::storage_error,
-    restore::unchanged,
+    error::storage_error,
+    lifecycle::retention::allowed,
+    project::{Project, project_at, unchanged},
 };
 use harmony_core::Error;
 use harmony_storage::{Error as StorageError, ProjectKnowledge};

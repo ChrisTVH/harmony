@@ -1,12 +1,13 @@
 //! Archived record discovery and reviewed restoration for a verified project.
 use crate::{
-    cleanup::{Project, allowed, project_at},
-    dispatch::storage_error,
-    model::{Id, Kind, invalid},
+    error::storage_error,
+    lifecycle::retention::allowed,
+    project::{Project, project_at, unchanged},
+    records::model::{format_resource, parse_resource},
 };
 use harmony_core::Error;
 use harmony_storage::{
-    ArchivedDetails, ArchivedEntry, Error as StorageError, Key, ProjectKnowledge, Revision,
+    ArchivedDetails, ArchivedEntry, Error as StorageError, ProjectKnowledge, Revision,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -14,28 +15,6 @@ use time::OffsetDateTime;
 
 const PAGE: usize = 16;
 const SCAN_LIMIT: usize = 1024;
-
-pub(super) fn id(resource: &str) -> Result<Id, Error> {
-    let (family, slug) = resource.split_once(':').ok_or_else(invalid)?;
-    let kind = match family {
-        "note" => Kind::Note,
-        "task" => Kind::Task,
-        "plan" => Kind::Plan,
-        _ => return Err(invalid()),
-    };
-    let id = Id {
-        kind,
-        slug: slug.to_owned(),
-    };
-    id.key()?;
-    Ok(id)
-}
-
-pub(super) fn resource(key: &Key) -> Option<String> {
-    let (kind, slug) = key.as_str().split_once('-')?;
-    let resource = format!("{kind}:{slug}");
-    id(&resource).ok().map(|_| resource)
-}
 
 fn date(entry: &ArchivedEntry) -> Option<String> {
     entry
@@ -64,7 +43,7 @@ pub fn list(
     mut visible: impl FnMut(&str) -> Result<bool, Error>,
 ) -> Result<Page, Error> {
     let mut cursor = after
-        .map(id)
+        .map(parse_resource)
         .transpose()?
         .map(|value| value.key())
         .transpose()?;
@@ -83,7 +62,7 @@ pub fn list(
                 let complete = rows.len() < 64;
                 cursor = rows.last().map(|entry| entry.key.clone());
                 for entry in rows {
-                    let Some(resource) = resource(&entry.key) else {
+                    let Some(resource) = format_resource(&entry.key) else {
                         continue;
                     };
                     if !visible(&resource).map_err(|error| {
@@ -120,6 +99,8 @@ pub struct Details {
     pub title: String,
     pub archived_utc: Option<String>,
     pub linked_plan: Option<String>,
+    pub retirement_reason: Option<String>,
+    pub replacement: Option<String>,
 }
 
 pub struct RestorePreview {
@@ -133,14 +114,6 @@ impl RestorePreview {
     }
 }
 
-pub(super) fn unchanged(root: &Path, project: &Project) -> harmony_storage::Result<()> {
-    if &project_at(root)? == project {
-        Ok(())
-    } else {
-        Err(StorageError::Conflict)
-    }
-}
-
 pub fn preview(
     home: &Path,
     root: &Path,
@@ -148,7 +121,7 @@ pub fn preview(
     verify: impl Fn() -> Result<(), Error>,
     authorize: impl Fn(&str, Option<&str>) -> Result<(), Error>,
 ) -> Result<RestorePreview, Error> {
-    let id = id(resource)?;
+    let id = parse_resource(resource)?;
     allowed(home, &verify)?;
     authorize(resource, None)?;
     let project = project_at(root).map_err(storage_error)?;
@@ -165,15 +138,21 @@ pub fn preview(
         entry,
         title,
         linked_plan,
+        retirement_reason,
+        replacement,
     } = db
         .archived_details(&id.key()?)
         .map_err(storage_error)?
         .ok_or_else(missing)?;
     let linked_plan = linked_plan.map(|slug| format!("plan:{slug}"));
     if let Some(plan) = &linked_plan {
-        self::id(plan)?;
+        parse_resource(plan)?;
     }
     authorize(resource, linked_plan.as_deref())?;
+    // Historical links are never needed to restore the original record.
+    // An unreadable or malformed replacement is omitted from the operator view.
+    let replacement = replacement
+        .filter(|next| parse_resource(next).is_ok() && authorize(resource, Some(next)).is_ok());
     allowed(home, &verify)?;
     unchanged(root, &project).map_err(storage_error)?;
     Ok(RestorePreview {
@@ -184,6 +163,8 @@ pub fn preview(
             title,
             archived_utc: date(&entry),
             linked_plan,
+            retirement_reason,
+            replacement,
         },
     })
 }
@@ -204,7 +185,7 @@ pub fn apply_reviewed(
         )
     };
     check()?;
-    let id = id(&reviewed.details.resource)?;
+    let id = parse_resource(&reviewed.details.resource)?;
     let db = ProjectKnowledge::open_existing(root, false)
         .map_err(storage_error)?
         .ok_or_else(|| storage_error(StorageError::Conflict))?;
@@ -252,6 +233,7 @@ pub fn apply_reviewed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use harmony_storage::Key;
     use serde_json::json;
     use std::{cell::Cell, fs};
 
@@ -342,6 +324,7 @@ mod tests {
 #[cfg(test)]
 mod dependencies_tests {
     use super::*;
+    use harmony_storage::Key;
 
     #[test]
     fn archived_dependent_cannot_reenter_with_a_cross_plan_prerequisite() {

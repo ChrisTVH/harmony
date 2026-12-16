@@ -21,7 +21,10 @@ pub use engine::{
 };
 pub use error::{Error, Result};
 #[cfg(feature = "sqlite")]
-pub use knowledge::{ArchivedDetails, ArchivedEntry, LifecycleFact, LinkedTask, ProjectKnowledge};
+pub use knowledge::{
+    ActiveArchiveHeader, ArchivedDetails, ArchivedEntry, LifecycleFact, LinkedTask,
+    ProjectKnowledge,
+};
 pub use location::StoragePaths;
 #[cfg(feature = "sqlite")]
 pub use memory::{MemoryStore, ProjectMemoryStore, search_ephemeral};

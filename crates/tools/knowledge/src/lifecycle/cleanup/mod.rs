@@ -1,21 +1,17 @@
 //! Reversible retention preview and transaction for a verified project.
 //! No background execution, automatic purge, or agent-facing approval.
+mod candidates;
+use self::candidates::evaluate;
+use super::retention::{allowed, archive_full, fits_archive, retention};
 use crate::{
-    dispatch::storage_error,
-    model::{Id, Kind},
+    error::storage_error,
+    project::{Project, project_at, unchanged},
 };
-use harmony_core::{Error, knowledge::ProjectActor};
+use harmony_core::Error;
 use harmony_storage::{Error as StorageError, Key, KnowledgeRetention, ProjectKnowledge, Revision};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashSet,
-    fs,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-};
+use serde::Serialize;
+use std::path::Path;
 use time::OffsetDateTime;
-
-pub(super) const DAY: i64 = 86_400;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct ArchiveTiming {
@@ -71,13 +67,6 @@ impl ArchiveChanges {
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct Project {
-    root: PathBuf,
-    device: u64,
-    inode: u64,
-}
-
 #[derive(Debug)]
 pub struct Preview {
     project: Project,
@@ -105,91 +94,6 @@ impl Preview {
     }
 }
 
-#[derive(Deserialize)]
-struct TaskFact {
-    origin: Option<ProjectActor>,
-    state: Option<String>,
-    plan: Option<String>,
-    terminal_since_unix: Option<i64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlanFact {
-    origin: ProjectActor,
-    changed_unix: i64,
-    // Required (including explicit null): incomplete metadata never means draft.
-    approved_revision: serde_json::Value,
-    pending_review: bool,
-}
-
-pub(super) fn project_at(root: &Path) -> harmony_storage::Result<Project> {
-    if !root.is_absolute() || root.canonicalize()? != root {
-        return Err(StorageError::UnsafeLocation);
-    }
-    let meta = fs::symlink_metadata(root)?;
-    if !meta.is_dir() {
-        return Err(StorageError::UnsafeLocation);
-    }
-    Ok(Project {
-        root: root.to_owned(),
-        device: meta.dev(),
-        inode: meta.ino(),
-    })
-}
-
-pub(super) fn allowed(home: &Path, verify: &impl Fn() -> Result<(), Error>) -> Result<(), Error> {
-    retention(home, verify).map(|_| ())
-}
-
-pub(super) fn retention(
-    home: &Path,
-    verify: &impl Fn() -> Result<(), Error>,
-) -> Result<KnowledgeRetention, Error> {
-    verify()?;
-    let (_, settings) = harmony_storage::load_preferences(Some(home));
-    if !settings.features.knowledge {
-        return Err(Error::new(
-            "knowledge_disabled",
-            "Knowledge is disabled in Harmony preferences.",
-        ));
-    }
-    Ok(settings.knowledge_retention)
-}
-
-pub(super) fn archive_full() -> Error {
-    Error::new(
-        "knowledge_archive_full",
-        "The project archive has no room for this operation. Restore an archive, explicitly purge an eligible archive, or raise the archive limit. Nothing was deleted.",
-    )
-}
-
-pub(super) fn fits_archive(
-    db: &ProjectKnowledge,
-    limit: u16,
-    incoming: usize,
-) -> harmony_storage::Result<bool> {
-    if incoming == 0 {
-        return Ok(true);
-    }
-    Ok(db
-        .archived_record_count()?
-        .checked_add(incoming)
-        .is_some_and(|total| total <= usize::from(limit)))
-}
-
-pub(super) fn checked_archive_limit(
-    home: &Path,
-    verify: &impl Fn() -> Result<(), Error>,
-    expected: u16,
-) -> Result<(), Error> {
-    if retention(home, verify)?.max_archived_records == expected {
-        Ok(())
-    } else {
-        Err(storage_error(StorageError::Conflict))
-    }
-}
-
 fn archive_timing(
     home: &Path,
     verify: &impl Fn() -> Result<(), Error>,
@@ -207,86 +111,6 @@ fn checked_timing(
     } else {
         Err(storage_error(StorageError::Conflict))
     }
-}
-
-fn due(since: i64, grace: i64, now: i64) -> bool {
-    since >= 0
-        && now
-            .checked_sub(since)
-            .is_some_and(|elapsed| elapsed >= grace)
-}
-
-fn evaluate(
-    db: &ProjectKnowledge,
-    now: i64,
-    timing: &ArchiveTiming,
-) -> harmony_storage::Result<ArchiveChanges> {
-    let count = db.active_count(&Key::parse("note-")?)?;
-    let mut changes = ArchiveChanges {
-        note_capacity_warning: (count >= 160).then_some(count),
-        ..Default::default()
-    };
-    let mut linked = HashSet::new();
-    let mut plans = Vec::new();
-    for fact in db.lifecycle_facts()? {
-        let id = Id::from_key(&fact.key).map_err(|_| StorageError::InvalidDatabase)?;
-        match id.kind {
-            Kind::Task => {
-                // The link is relevant even when the task is not eligible.
-                let meta: TaskFact = if fact.metadata == "null" {
-                    continue;
-                } else {
-                    serde_json::from_str(&fact.metadata)
-                        .map_err(|_| StorageError::InvalidDatabase)?
-                };
-                if let Some(plan) = meta.plan {
-                    linked.insert(plan);
-                }
-                if meta.origin.is_some_and(|origin| origin.valid())
-                    && matches!(meta.state.as_deref(), Some("completed" | "cancelled"))
-                    && meta.terminal_since_unix.is_some_and(|since| {
-                        due(since, i64::from(timing.task_archive_after_days) * DAY, now)
-                    })
-                {
-                    changes.archives.push(Candidate {
-                        kind: "task",
-                        id: id.slug,
-                        revision: fact.revision.as_str().into(),
-                        reason: Reason::TerminalTask,
-                    });
-                }
-            }
-            Kind::Plan => plans.push((id.slug, fact)),
-            _ => return Err(StorageError::InvalidDatabase),
-        }
-    }
-    for (id, fact) in plans {
-        if fact.metadata == "null" {
-            continue;
-        }
-        let plan: PlanFact =
-            serde_json::from_str(&fact.metadata).map_err(|_| StorageError::InvalidDatabase)?;
-        // Leave a linked draft active until the plan workflow can review its
-        // linked tasks explicitly. Never hide unfinished work in this pass.
-        if plan.origin.valid()
-            && plan.approved_revision.is_null()
-            && plan.pending_review
-            && !linked.contains(&id)
-            && due(
-                plan.changed_unix,
-                i64::from(timing.draft_archive_after_days) * DAY,
-                now,
-            )
-        {
-            changes.archives.push(Candidate {
-                kind: "plan",
-                id,
-                revision: fact.revision.as_str().into(),
-                reason: Reason::InactiveDraft,
-            });
-        }
-    }
-    Ok(changes)
 }
 
 /// Read-only; a nonexistent store is an empty project, not an implicit create.
@@ -325,9 +149,7 @@ fn preview_at(
         None => (ArchiveChanges::default(), true),
     };
     checked_timing(home, &verify, &timing)?;
-    if project_at(root).map_err(storage_error)? != project {
-        return Err(storage_error(StorageError::Conflict));
-    }
+    unchanged(root, &project).map_err(storage_error)?;
     Ok(Preview {
         project,
         changes,
@@ -381,13 +203,7 @@ fn apply_at(
     verify: impl Fn() -> Result<(), Error>,
 ) -> Result<usize, Error> {
     checked_timing(home, &verify, &reviewed.timing)?;
-    let same_project = || -> harmony_storage::Result<()> {
-        if project_at(root)? == reviewed.project {
-            Ok(())
-        } else {
-            Err(StorageError::Conflict)
-        }
-    };
+    let same_project = || unchanged(root, &reviewed.project);
     same_project().map_err(storage_error)?;
     let Some(db) = ProjectKnowledge::open_existing(root, reviewed.changes.archives.is_empty())
         .map_err(storage_error)?
@@ -456,7 +272,9 @@ fn apply_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lifecycle::retention::DAY;
     use serde_json::json;
+    use std::{fs, path::PathBuf};
 
     fn temp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
