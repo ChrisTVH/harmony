@@ -23,6 +23,7 @@ const Approvals = Type.Object({
 	moderate_risk: Type.Object({ confirm_ssh_listings: Type.Boolean() }, closed),
 	high_risk: Type.Object({
 		remember_http_approvals: Type.Boolean(),
+		reuse_http_batch_review: Type.Optional(Type.Boolean()),
 		remember_ssh_approvals: Type.Boolean(),
 		remember_sudo_approvals: Type.Boolean(),
 		remember_http_credentials: Type.Boolean(),
@@ -68,7 +69,7 @@ export const defaultApprovals: ApprovalPreferences = {
 	review: defaultReview,
 	low_risk: { remember_text_reads: true, remember_directory_listings: true, remember_questions: true },
 	moderate_risk: { confirm_ssh_listings: false },
-	high_risk: { remember_http_approvals: true, remember_ssh_approvals: true, remember_sudo_approvals: true,
+	high_risk: { remember_http_approvals: true, reuse_http_batch_review: false, remember_ssh_approvals: true, remember_sudo_approvals: true,
 		remember_http_credentials: true, confirm_ssh_commands: false },
 };
 
@@ -77,7 +78,7 @@ export const strictApprovals: ApprovalPreferences = {
 	review: defaultReview,
 	low_risk: { remember_text_reads: false, remember_directory_listings: false, remember_questions: false },
 	moderate_risk: { confirm_ssh_listings: true },
-	high_risk: { remember_http_approvals: false, remember_ssh_approvals: false, remember_sudo_approvals: false,
+	high_risk: { remember_http_approvals: false, reuse_http_batch_review: false, remember_ssh_approvals: false, remember_sudo_approvals: false,
 		remember_http_credentials: false, confirm_ssh_commands: true },
 };
 

@@ -3,11 +3,13 @@ import { registerInteraction } from "../../../extensions/host/interaction.ts";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
 import { registerSecret } from "../../../extensions/tools/secret.ts";
+import { registerMemory } from "../../../extensions/tools/memory.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerInteraction(pi);
 	const preferences = process.env.HARMONY_FIXTURE_PREFERENCES === "1" ? registerPreferences(pi) : [];
-	registerHarmonyCommands(pi, [...preferences, ...registerSecret(pi)]);
+	const memory = process.env.HARMONY_SECRET_MEMORY_FIXTURE === "1" ? registerMemory(pi) : [];
+	registerHarmonyCommands(pi, [...preferences, ...registerSecret(pi), ...memory]);
 	pi.on("session_start", (_event, ctx) => { ctx.ui.notify("HARMONY_SECRET_TEST_READY"); });
 	const baseUrl = process.env.HARMONY_FIXTURE_ORIGIN;
 	if (!baseUrl) throw new Error("Missing local fixture origin.");

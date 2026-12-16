@@ -143,6 +143,7 @@ Restrict reuse around credentials or commands.
 | Field | Type | Required | Default | Meaning |
 | ----- | ---- | -------- | ------- | ------- |
 | `remember_http_approvals` | boolean | no | `true` | Offer and reuse eligible exact Secret HTTP approvals in the current Pi session. |
+| `reuse_http_batch_review` | boolean | no | `false` | Let an approved Secret batch cover its exact, static HTTP steps without asking twice. It is not a session approval: referenced output, one-shot credentials, managed reviews and explicit per-tool review still follow their own rules. |
 | `remember_ssh_approvals` | boolean | no | `true` | Offer and reuse eligible SSH session or exact command approvals. Does not remember the SSH password. |
 | `remember_sudo_approvals` | boolean | no | `true` | Offer and reuse approval for the fixed local process diagnostic. Does not remember the sudo password. |
 | `remember_http_credentials` | boolean | no | `true` | Let the operator opt into temporary retention for eligible profiles. Disabling this revokes remembered HTTP credentials on reload. One-shot profiles never retain them. |

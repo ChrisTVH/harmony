@@ -14,7 +14,18 @@ import { apiBindings, apiResource, type ApiScalar, validBody, type ApiBinding } 
 import type { ApiKeyLease } from "./api-lease.ts";
 
 interface Report { text: string; status: string; output?: { field: string; values: readonly ApiScalar[] } }
-interface BatchCall { profileScope: string; display: string; forceReview: boolean; requireAutomatic?: boolean }
+interface BatchCall {
+	profileScope: string;
+	display: string;
+	forceReview: boolean;
+	requireAutomatic?: boolean;
+	reviewedBody?: string;
+}
+
+export function allowsBatchReviewReuse(ctx: Pick<ExtensionContext, "sessionManager" | "cwd">): boolean {
+	const settings = approvalPreferences(ctx);
+	return settings.high_risk.reuse_http_batch_review === true && !settings.review.secret;
+}
 
 export function httpApprovalScope(binding: ApiBinding, body: Record<string, unknown>, profileScope?: string): readonly unknown[] {
 	const fixedBody = Object.fromEntries(Object.entries(body)
@@ -88,11 +99,15 @@ export async function useApi(ctx: ExtensionContext, binding: ApiBinding, json: s
 	const automatic = reuse && !forced && hasHttpApproval(ctx, approvals, lease, scope, approvalScope) &&
 		await automaticReview(ctx, "secret.api", [resource], signal);
 	if (batch?.requireAutomatic && !automatic) return { status: "expired", text: "The batch now needs credential or request approval. No request was sent for this step." };
-	const ask = !automatic && (!batch || forced || decision.effect !== "allow");
+	const batchCoversRequest = (freshReview: boolean | undefined): boolean =>
+		batch?.reviewedBody === canonical && !batch.forceReview &&
+		binding.credentialLifetime !== "one-shot" && freshReview === false && allowsBatchReviewReuse(ctx);
+	const approvedInBatch = batchCoversRequest(decision.fresh_review);
+	const ask = !automatic && !approvedInBatch && (!batch || forced || decision.effect !== "allow");
 	const reviewScope = !forced && approvals.available(ctx, approvalScope) ?
 		"\nSession approval: " + scopeDescription.charAt(0).toLowerCase() + scopeDescription.slice(1) : "";
 	if (ask && !await reviewScopedSecret(ctx, "Send this API request?",
-		(batch ? batch.display + "\n" : "") + binding.method + " " + dest + (reuse ? "\nUse the key remembered for this Pi session." : "") +
+		(batch ? batch.display + "\n" : "") + binding.method + " " + dest + (reuse ? "\nUse the " + (basic ? "password" : "key") + " remembered for this Pi session." : "") +
 		(basic ? "\nHTTP Basic user: " + basic.username : "") +
 		(!mayRemember ? "\nCredential: not remembered." : "") + "\nBody to send:\n" + canonical + reviewScope, signal, approvals, approvalScope, forced)) {
 		return { status: "declined", text: "API request cancelled. No key was requested or sent." };
@@ -112,6 +127,14 @@ export async function useApi(ctx: ExtensionContext, binding: ApiBinding, json: s
 		if (!await authorized() || !live() || !brokerCurrent() ||
 			(automatic && (!await automaticReview(ctx, "secret.api", [resource], signal) || !hasHttpApproval(ctx, approvals, lease, scope, approvalScope)))) {
 			return { status: "cancelled", text: "API request cancelled before sending." };
+		}
+		if (approvedInBatch) {
+			const latest = await policyDecision(ctx, "secret.api", [resource], signal);
+			if (latest.effect === "deny" || !batchCoversRequest(latest.fresh_review) ||
+				!current() || signal.aborted || !live() || !brokerCurrent() ||
+				process.env.HARMONY_SECRET_HTTP_PROFILES !== registry || process.env.HARMONY_PERMISSION_RULES !== rules) {
+				return { status: "batch-approval-expired", text: "Batch approval no longer covers this step. No request was sent." };
+			}
 		}
 		if (remembered && !remembered.isOpen()) return { status: "expired", text: "The remembered credential expired before sending. No request was sent." };
 		pipe ??= openApiPipe(binary, binding);

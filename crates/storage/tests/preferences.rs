@@ -21,6 +21,7 @@ fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
         harmony_storage::ApprovalMode::Permissive
     );
     assert!(defaults.approvals.high_risk.remember_http_credentials);
+    assert!(!defaults.approvals.high_risk.reuse_http_batch_review);
     assert!(!defaults.approvals.moderate_risk.confirm_ssh_listings);
     assert_eq!(defaults.tools.read.default_lines, 2_000);
     assert_eq!(defaults.tools.terminal.foreground_wait_ms, 5_000);
@@ -47,12 +48,26 @@ fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
     assert!(settings.harness.announce_terminal_job_start);
     assert_eq!(fs::read(&file).unwrap(), fixture);
     assert!(!root.join("storage").exists());
+    assert!(!settings.approvals.high_risk.reuse_http_batch_review);
+    fs::write(
+        &file,
+        "version = 1\n[approvals.high_risk]\nreuse_http_batch_review = true\n",
+    )
+    .unwrap();
+    assert!(
+        load_preferences(Some(home.path()))
+            .1
+            .approvals
+            .high_risk
+            .reuse_http_batch_review
+    );
 
     for invalid in [
         "version = 2",
         "version = 1\n[approvals]\nmode = \"unknown\"",
         "[approvals.low_risk]\nremember_questions = false",
         "version = 1\n[approvals.high_risk]\nunknown = false",
+        "version = 1\n[approvals.high_risk]\nreuse_http_batch_review = 1",
         "version = 1\n[approvals.high_risk]\nconfirm_ssh_commands = \"true\"",
         "version = 1\n[approvals.high_risk]\nconfirm_ssh_commands = true\nconfirm_ssh_commands = false",
         "version = 1\n[approvals.high_risk]\nforce_ask = false",
@@ -71,6 +86,7 @@ fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
         );
         assert!(effective.approvals.high_risk.confirm_ssh_commands);
         assert!(!effective.approvals.high_risk.remember_http_approvals);
+        assert!(!effective.approvals.high_risk.reuse_http_batch_review);
         assert!(!effective.approvals.low_risk.remember_questions);
     }
 }

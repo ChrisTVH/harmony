@@ -5,7 +5,7 @@ import { automaticReview } from "../../permissions/policy.ts";
 import { checkPolicy } from "../../interaction/lifecycle.ts";
 import { ApiBatch, OutputRef, type Batch, type Step, type Profile } from "./api-batch-schema.ts";
 import { apiBindings, apiResource, matchesField, validBody, type ApiBinding, type ApiScalar } from "./api-target.ts";
-import { apiEnabled, hasHttpApproval, httpApprovalScope, useApi } from "./api.ts";
+import { allowsBatchReviewReuse, apiEnabled, hasHttpApproval, httpApprovalScope, useApi } from "./api.ts";
 import type { SecretApprovals } from "../approvals.ts";
 import { reviewSecret } from "../review.ts";
 import type { ApiKeyLease } from "./api-lease.ts";
@@ -80,6 +80,7 @@ export async function runApiBatch(ctx: ExtensionContext, input: unknown, signal:
 	}
 	const review = plan.steps.map(({ step, profile, binding, sources }) =>
 		step.id + " · " + profile.label + " · " + binding.method + " " + binding.url +
+		("kind" in binding.auth ? "\n  HTTP Basic user: " + binding.auth.username : "") +
 		[...new Set(sources.values())].map(source => "\n  Reads " + source.binding.output.name +
 			" from " + source.step.id + " (" + source.profile.id + ")").join("") +
 		"\n  " + JSON.stringify(step.values)).join("\n");
@@ -91,7 +92,18 @@ export async function runApiBatch(ctx: ExtensionContext, input: unknown, signal:
 			hasHttpApproval(ctx, approvals, lease, leaseScope, httpApprovalScope(binding, step.values, profileScope));
 	}) &&
 		await automaticReview(ctx, "secret.api", resources, signal);
+	// Only the exact, static requests shown in this review can reuse it.
+	// This is not a session approval and is never stored on a credential lease.
+	const reviewed = new Map<string, string>();
+	if (!automatic && allowsBatchReviewReuse(ctx)) {
+		for (const { step, binding, sources } of plan.steps) {
+			if (sources.size || binding.credentialLifetime === "one-shot") continue;
+			const body = checkedBody(binding, step.values);
+			if (body) reviewed.set(step.id, body);
+		}
+	}
 	if (!automatic && !await reviewSecret(ctx, "Review Secret batch?", review +
+		(reviewed.size ? "\n\nThis review can cover the exact static requests above. Managed reviews and credential prompts still apply." : "") +
 		"\n\nReferences are resolved after earlier steps. Cross-profile transfers need their own review.", signal)) {
 		return { status: "declined", text: "Secret batch declined. No requests were sent." };
 	}
@@ -113,7 +125,12 @@ export async function runApiBatch(ctx: ExtensionContext, input: unknown, signal:
 				display: "Step " + step.id + " · " + profile.label + (external.length ? "\nTransfers output from " + external.join(", ") : ""),
 				forceReview: external.length > 0,
 				requireAutomatic: automatic,
+				reviewedBody: reviewed.get(step.id),
 			});
+			if (reply.status === "batch-approval-expired") {
+				const report = batchResult(reply.status, output, step.id, live());
+				return { ...report, text: reply.text + "\n" + report.text };
+			}
 			if (!live()) return batchResult("step-unconfirmed", output, step.id, false);
 			if (reply.status !== "api-ok" || !reply.output) {
 				const report = batchResult(reply.status === "unavailable" || reply.status === "cancelled" ?

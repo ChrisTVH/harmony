@@ -118,6 +118,7 @@ pub struct ModerateRisk {
 #[serde(default, deny_unknown_fields)]
 pub struct HighRisk {
     pub remember_http_approvals: bool,
+    pub reuse_http_batch_review: bool,
     pub remember_ssh_approvals: bool,
     pub remember_sudo_approvals: bool,
     pub remember_http_credentials: bool,
@@ -128,6 +129,7 @@ impl Default for HighRisk {
     fn default() -> Self {
         Self {
             remember_http_approvals: true,
+            reuse_http_batch_review: false,
             remember_ssh_approvals: true,
             remember_sudo_approvals: true,
             remember_http_credentials: true,
@@ -220,6 +222,7 @@ pub(super) fn invalid_preferences() -> (PreferencesSource, Preferences) {
                 },
                 high_risk: HighRisk {
                     remember_http_approvals: false,
+                    reuse_http_batch_review: false,
                     remember_ssh_approvals: false,
                     remember_sudo_approvals: false,
                     remember_http_credentials: false,

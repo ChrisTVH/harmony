@@ -26,6 +26,8 @@ confirm_ssh_listings = false
 [approvals.high_risk]
 # Reuse eligible approvals only within the current Pi session.
 remember_http_approvals = true
+# Count one reviewed batch for exact static HTTP steps; never bypass managed reviews.
+reuse_http_batch_review = false
 remember_ssh_approvals = true
 remember_sudo_approvals = true
 # Allow eligible API credentials to be kept temporarily in memory, never on disk.

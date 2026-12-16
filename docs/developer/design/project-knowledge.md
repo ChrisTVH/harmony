@@ -202,6 +202,14 @@ accept the other project's scope. The worker regression explicitly enables
 personal Memory for the primary and checks the worker's provider requests
 and tool declarations. It also checks that the Memory operator interface
 rejects export and that Knowledge search does not return Memory entries.
+
+The Secret isolation regression enables Memory for the primary and uses
+a synthetic credential through the private Secret prompt and a local
+fixture consumer. The credential is absent from model requests, the
+screen and all fixture files. A permitted Secret response that resembles
+a Memory declaration does not change the Memory database, topic
+document, or catalog, including after compaction.
+
 Only a primary can request approval; Pi displays the exact latest draft
 and sends approval bound to its revision only after the operator accepts.
 A Plan read labels the requested version and its `document_revision`
