@@ -565,8 +565,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi hands off exact Knowledg
 				assert.deepEqual(assignment.untrusted_pinned_knowledge_headings, turn === 0
 					? [{ resource: "plan:delivery", revision: planRevision, title: "Delivery plan" }] : undefined);
 				const tools = body.tools?.map((item: { function: { name: string } }) => item.function.name);
-				assert.deepEqual(tools, turn === 0 ? ["read_project_knowledge"] :
-					turn < 5 ? ["read_project_knowledge", "write_project_knowledge"] : undefined);
+				assert.deepEqual(tools, turn === 0 ? ["scratch_files", "read_project_knowledge"] :
+					turn < 5 ? ["scratch_files", "read_project_knowledge", "write_project_knowledge"] : undefined);
 				const previous = turn ? JSON.parse(body.messages.at(-1).content) : undefined;
 				const read = (resource: string) => call("read_project_knowledge", { resource }, "worker-" + turn);
 				const write = (state: string, expected?: string) => call("write_project_knowledge",

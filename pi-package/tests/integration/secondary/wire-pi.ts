@@ -15,7 +15,7 @@ export default function (pi: ExtensionAPI): void {
 	} else {
 		interaction(pi);
 	}
-	secondary(pi);
+	secondary(pi, process.env.HARMONY_FIXTURE_SCRATCH_ROOT);
 
 	const Start = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Revoke before wait") });
 	const Wait = Type.Object({ action: Type.Literal("wait") });

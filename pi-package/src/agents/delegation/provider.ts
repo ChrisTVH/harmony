@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { isScratchInput, ScratchParameters, type ScratchInput } from "../../scratch/operations.ts";
 import type { Endpoint } from "./config.ts";
 import { ReadKnowledge, WriteKnowledge, WriteKnowledgeParameters, type KnowledgeCall } from "./knowledge-contract.ts";
 import type { SecondaryControls } from "./generation.ts";
@@ -9,7 +10,7 @@ const MAX_REQUEST = 80 * 1024;
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
 		name: Type.Union([Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
-			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge")]),
+			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files")]),
 		arguments: Type.String({ maxLength: 2048 }),
 	}) });
 const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Type.Tuple([Type.Object({
@@ -22,6 +23,7 @@ const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Typ
 const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 }) }, { additionalProperties: false });
 const QuestionArgs = Type.Object({ question: Type.String({ minLength: 1, maxLength: 400 }) }, { additionalProperties: false });
 const Tools = [
+	{ type: "function", function: { name: "scratch_files", description: "Use private temporary text files for this assignment only. list needs no path; read, write and remove need an exact /tmp/harmony/ path; only write takes text. The whole tool argument object is limited to 2 KiB. No secrets, project files, shell or network. Nothing is automatically shared or saved when the assignment ends.", parameters: ScratchParameters } },
 	{ type: "function", function: { name: "read_project_knowledge", description: "Open an assigned record before working. For long bodies continue with next_offset. Read the entire latest record before updating; choose version=approved only for a plan baseline.", parameters: ReadKnowledge } },
 	{ type: "function", function: { name: "write_project_knowledge", description: "Create with draft and no expected revision. Edit an owned record at its current revision. Prefer changes to preserve the rest: set title or task state, replace one uniquely matching substring with {before,after}, or append text. A full draft replacement requires reading the whole short record. Plans remain drafts.", parameters: WriteKnowledgeParameters } },
 	{ type: "function", function: { name: "check_snapshot_json", description: "Validate one approved numbered JSON snapshot. Returns a typed syntax result, not file content.", parameters: SnapshotArgs } },
@@ -32,7 +34,7 @@ const Tools = [
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge"; arguments: string };
+	function: { name: "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files"; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user"; content: string }
@@ -42,7 +44,8 @@ export type Reply =
 	| { kind: "answer"; text: string }
 	| { kind: "read" | "json-check"; call: ToolCall; index: number }
 	| { kind: "question"; call: ToolCall; question: string }
-	| (KnowledgeCall & { call: ToolCall });
+	| (KnowledgeCall & { call: ToolCall })
+	| { kind: "scratch"; call: ToolCall; args: ScratchInput };
 
 export function parseReply(value: unknown, expectedModel?: string): Reply {
 	if (!Value.Check(Response, value)) throw new Error("Invalid secondary model response.");
@@ -59,6 +62,9 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 	const args: unknown = JSON.parse(call.function.arguments);
 	if (Buffer.byteLength(call.function.arguments) > 2048) throw new Error("Secondary tool arguments exceed their byte limit.");
 	switch (call.function.name) {
+		case "scratch_files":
+			if (isScratchInput(args)) return { kind: "scratch", call, args };
+			break;
 		case "read_project_knowledge":
 			if (Value.Check(ReadKnowledge, args)) return { kind: "knowledge-read", call, args };
 			break;
@@ -100,7 +106,7 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 	return JSON.parse(text);
 }
 
-export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true }
+export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true }
 
 export function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
@@ -116,6 +122,7 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void): Promise<Reply> {
 	const tools = Tools.filter(({ function: { name } }) => {
 		switch (name) {
+			case "scratch_files": return available.scratch === true;
 			case "read_snapshot": return available.read;
 			case "read_project_knowledge": return available.knowledgeRead === true;
 			case "write_project_knowledge": return available.knowledgeWrite === true;

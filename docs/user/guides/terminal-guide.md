@@ -57,8 +57,26 @@ review shows that destination. Pi waits for a foreground pipe command
 with a timeout of at most ten seconds. It saves at most 8 KiB of complete
 UTF-8 stdout on exit code zero, excluding stderr. An existing destination,
 failed or cancelled command, truncated output or binary output does not
-produce a saved file. Read the result with `harmony_scratch`. Nothing is
-copied to the project automatically.
+produce a saved file. Nothing is copied to the project automatically.
+
+The active primary can inspect virtual scratch files without another
+approval. Use a standalone `harmony_read` call with an exact file path
+and optional line offset and limit, `harmony_ls` for a directory page,
+`harmony_find` for simple `*`, `**` and `?` patterns, or
+`harmony_grep` with `literal: true` for bounded text matches. Each call
+must explicitly target `/tmp/harmony` or a path below it. These calls
+never read host files and keep their results out of session history.
+Code Mode and secondaries cannot use the primary's scratch routes. A
+direct secondary has its own [job-local temporary text](secondary.md#private-temporary-text). Use
+`harmony_scratch` to write and remove files, or use
+`harmony_preview_patch` and `harmony_apply_patch` with `scope: "scratch"`
+and exact virtual paths. Preview returns private before/after text and a
+`revision` you can pass back to reject changes made since preview. A
+scratch patch applies as one operation without an extra approval. It
+cannot mix workspace and scratch paths. It supports up to four patch
+directives and 8 KiB of source or resulting text in total. Workspace
+Patch permissions are unchanged.
+
 Only a small system command set and host runtime libraries are mounted.
 There is no host home, network, agent socket, or inherited credential
 environment. No descriptors other than private stdio and the inputs to

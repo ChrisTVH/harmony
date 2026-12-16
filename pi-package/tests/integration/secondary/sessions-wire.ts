@@ -32,6 +32,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 	let id = "";
 	let calls = 0;
 	let approvals = 0;
+	let scratchTurn = 0;
+	const scratchPath = "/tmp/harmony/worker.txt";
+	const scratchMarker = "PRIVATE-SCRATCH-FIXTURE-BYTES";
 	let sawReview = false;
 	let failure: unknown;
 	const provider = createServer(async (req, res) => {
@@ -41,22 +44,45 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 			assert.doesNotMatch(raw, /DEDICATED-FIXTURE-TOKEN/u);
 			if (req.url === "/worker/chat/completions") {
 				assert.equal(req.headers.authorization, "Bearer " + secret);
-				assert.equal(calls, approvals - 1);
-				if (calls++ === 0) {
-					assert.equal(mode, "create");
-					assert.doesNotMatch(raw, /untrusted_previous_assignment/u);
-				} else {
-					assert.equal(mode, "reuse");
-					assert.ok(sawReview);
-					assert.match(raw, /untrusted_previous_assignment/u);
-					assert.ok(raw.includes(task) && raw.includes(report));
+				if (scratchTurn === 0) {
+					assert.equal(calls++, approvals - 1);
+					assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
+					if (mode === "create") assert.doesNotMatch(raw, /untrusted_previous_assignment/u);
+					else {
+						assert.equal(mode, "reuse");
+						assert.ok(sawReview);
+						assert.match(raw, /untrusted_previous_assignment/u);
+						assert.ok(raw.includes(task) && raw.includes(report));
+					}
 				}
-				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
-					choices: [{ finish_reason: "stop", message: { role: "assistant", content: report } }],
-				}));
+				const tools = (JSON.parse(raw).tools as { function: { name: string } }[] | undefined);
+				assert.ok(tools?.some(tool => tool.function.name === "scratch_files"));
+				const call = (args: object) => ({ finish_reason: "tool_calls", message: { role: "assistant", content: null,
+					tool_calls: [{ id: "scratch-" + scratchTurn, type: "function",
+						function: { name: "scratch_files", arguments: JSON.stringify(args) } }] } });
+				let choice: object;
+				const prior = scratchTurn === 0 ? undefined : JSON.parse(checked(Content, body.messages.at(-1)).content);
+				if (mode === "create" && scratchTurn === 0) {
+					choice = call({ action: "write", path: scratchPath, text: scratchMarker });
+				} else if (mode === "create" && scratchTurn === 1) {
+					assert.equal(prior.written, scratchPath);
+					choice = call({ action: "read", path: scratchPath });
+				} else if (mode === "reuse" && scratchTurn === 0) {
+					choice = call({ action: "read", path: scratchPath });
+				} else {
+					if (mode === "create") assert.equal(prior.text, scratchMarker);
+					else {
+						assert.equal(prior.status, "scratch_error");
+						assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
+					}
+					choice = { finish_reason: "stop", message: { role: "assistant", content: report } };
+				}
+				scratchTurn++;
+				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [choice] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
+			assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
 			const previous = phase > 0 ? checked(Content, body.messages.at(-1)).content : "";
 			let next: object | undefined;
 			if (phase === 0) {
@@ -99,13 +125,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 			assert.ok(piCli);
 			mode = selected;
 			phase = 0;
+			scratchTurn = 0;
 			const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
 				"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
 				...(primary ? ["--session", primary] : []), "-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)),
 				"--provider", "primary-fixture", "--model", "primary"], {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: {
-					HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
+					HOME: home, HARMONY_FIXTURE_SCRATCH_ROOT: join(home, "scratch"), PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
 					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
 					HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
@@ -163,14 +190,15 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 		assert.ok(!(await readdir(join(sessions, "secondary"))).includes(id + ".2.claim"));
 		await launch("reuse", primary);
 		assert.equal(calls, 2);
+		assert.deepEqual(await readdir(join(home, "scratch")), []);
 		assert.equal(approvals, 2);
 		const stored = join(sessions, "secondary", id + ".2.json");
 		const record = await readFile(stored, "utf8");
 		assert.match(record, /Updated title/u);
-		assert.doesNotMatch(record, /DEDICATED-FIXTURE-TOKEN|primary-fixture-credential|tool_calls|ORIGINAL-SNAPSHOT-BYTES/u);
+		assert.doesNotMatch(record, /DEDICATED-FIXTURE-TOKEN|primary-fixture-credential|tool_calls|ORIGINAL-SNAPSHOT-BYTES|PRIVATE-SCRATCH-FIXTURE-BYTES/u);
 		assert.equal((await stat(stored)).mode & 0o777, 0o600);
 		const transcript = await readFile(primary, "utf8");
-		assert.doesNotMatch(transcript, /PRIOR-WORKER-REPORT|DEDICATED-FIXTURE-TOKEN/u);
+		assert.doesNotMatch(transcript, /PRIOR-WORKER-REPORT|DEDICATED-FIXTURE-TOKEN|PRIVATE-SCRATCH-FIXTURE-BYTES/u);
 	} finally {
 		provider.close();
 		provider.closeAllConnections();

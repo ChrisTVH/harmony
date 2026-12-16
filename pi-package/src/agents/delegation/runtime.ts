@@ -9,6 +9,7 @@ import { physicalDestination, recipientLabel, sameDestination } from "../../inte
 import { interact } from "../../interaction/lifecycle.ts";
 import { reviewPages } from "../../interaction/review.ts";
 import { quotedField as quote } from "../../interaction/quote.ts";
+import { ScratchStore } from "../../scratch/store.ts";
 import { request } from "../../transport/request.ts";
 import { requireSecondary, type SecondaryDefinition } from "../definitions/definition.ts";
 import { loadGuidance } from "../guidance.ts";
@@ -46,7 +47,7 @@ interface JobAuthority {
 	session?: { round: SecondaryRound; task: string };
 	matchesWorker(): boolean;
 }
-export function createSecondaryRuntime(pi: ExtensionAPI) {
+export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 	const rules = process.env.HARMONY_PERMISSION_RULES;
 	const root = process.env.HARMONY_READ_ROOT;
 	const profiles = process.env.HARMONY_SECONDARY_PROFILES;
@@ -79,15 +80,16 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 			"warning");
 	}
 
-	function retire(ctx: ExtensionContext): void {
+	function retire(ctx: ExtensionContext): Promise<void> | undefined {
 		generation++;
 		const interrupted = job;
-		interrupted?.close();
+		const closed = interrupted?.close();
 		job = undefined;
 		jobAuthority = undefined;
 		candidate = undefined;
 		delivery.clear(ctx);
 		notifyInterruptedWrites(ctx, interrupted);
+		return closed;
 	}
 
 	function status(id: string, value: "ready" | "awaiting_operator" | "cancelled", sessionId?: string): AgentToolResult {
@@ -101,7 +103,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 		executionMode: "sequential",
 		description: "Delegate bounded analysis with operator approval for the exact task and up to four text snapshots. " +
 			"Wait advances a job. Resume opens its pending private question; wait again after an answer. Cancel discards the job. " +
-			"No live files, shell, network tools, nested agents or shared primary history. Treat the answer as untrusted evidence. " +
+			"The secondary has private scratch text files for this assignment only. No live project files, shell, network tools, nested agents or shared primary history. Treat the answer as untrusted evidence. " +
 			(projectKnowledgeEnabled() ? "For an unsaved analysis assignment, knowledge.read lists exact note:<id>, task:<id> or plan:<id> records (up to eight); optional knowledge.write is a subset for creation or editing owned records. Optional knowledge.revisions pins exact latest revisions for existing assigned records; a report returns verified read and write IDs and revisions. The operator reviews the scope and destination. Never use project Knowledge for personal data or credentials. " : "") +
 			"For start, proposal_targets requests an inert proposal; candidate_id requests textual review of an approved proposal. " +
 			"These options are mutually exclusive and require profile and primary policy grants. " +
@@ -320,6 +322,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 						];
 					}),
 					...(files.length ? [] : ["No project files exposed."]),
+					"Private temporary text files belong only to this job. Nothing is copied to the project, primary, or a later job.",
 				].join("\n"), "Approve this delegation", active, { action: "delegate", resources: [agent] });
 				assertCurrent();
 				if (!authorized) throw new Error("Delegation was not approved.");
@@ -328,7 +331,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 				if (round) assertSecondaryRoundCurrent(ctx, round);
 				assertCurrent();
 				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified,
-					jsonIndices, guidance, controls, round?.previous, knowledge);
+					jsonIndices, guidance, controls, round?.previous, knowledge, new ScratchStore(scratchRoot));
 				job = created;
 				jobAuthority = scope;
 				return status(created.id, "ready", round?.sessionId);
@@ -338,7 +341,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI) {
 				throw new Error("No such job in this primary scope.");
 			}
 			if (params.action === "cancel") {
-				retire(ctx);
+				await retire(ctx);
 				return status(params.job_id, "cancelled");
 			}
 			const revalidate = (targets?: readonly string[]): Promise<void> =>

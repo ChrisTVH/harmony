@@ -198,6 +198,25 @@ is delivered once to the approved primary model, without keeping its text
 in reusable tool history. Start parameters still appear in that history:
 do not paste secrets into the task.
 
+### Private temporary text
+
+An approved direct secondary job can call `scratch_files` to list, read,
+write or remove text it creates under its virtual `/tmp/harmony/`. No
+additional approval is needed. Paths are local to that job, even when
+another job or the primary uses the same name. These are not real paths
+that the model can open, and they do not grant access to the project,
+Terminal, primary Scratch, or another worker. Code Mode workers and
+pyramid pilot branches do not get this tool.
+
+The area survives an operator question within the same job. Completion,
+cancellation or retirement discards it. A new assignment starts empty
+even if it reuses a saved secondary session. Scratch files and tool
+messages are not checkpointed or automatically attached to the report.
+A report can still quote its own work, so never put credentials in
+scratch. The existing model-call budget applies, and each call's
+arguments are limited to 2 KiB. Scratch warns when its backing filesystem
+runs low.
+
 ## Propose and review without writing
 
 Use selectable profiles and opt in separately to each capability:

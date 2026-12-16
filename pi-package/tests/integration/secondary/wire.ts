@@ -90,15 +90,15 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				if (turn < 3) {
 					assert.equal(body.parallel_tool_calls, turn < 2 ? false : undefined);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),
-						turn < 2 ? ["read_snapshot", "ask_operator"] : undefined);
+						turn < 2 ? ["scratch_files", "read_snapshot", "ask_operator"] : undefined);
 				} else if (turn >= 5) {
 					assert.equal(body.parallel_tool_calls, turn === 5 || turn === 7 ? false : undefined);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),
-						turn === 5 ? ["check_snapshot_json"] : turn === 7 ? ["check_snapshot_json", "read_snapshot"] : undefined);
+						turn === 5 ? ["scratch_files", "check_snapshot_json"] : turn === 7 ? ["scratch_files", "check_snapshot_json", "read_snapshot"] : undefined);
 					if (turn !== 8) assert.doesNotMatch(raw, /check-raw-fixture/);
 				} else {
-					assert.equal(body.tools, undefined);
-					assert.equal(body.parallel_tool_calls, undefined);
+					assert.deepEqual(body.tools?.map(tool => tool.function.name), ["scratch_files"]);
+					assert.equal(body.parallel_tool_calls, false);
 					if (turn === 3) assert.match(raw, /Summarize the task without questions/);
 					assert.doesNotMatch(raw, /sealed fixture evidence|operator-fixture-answer/);
 				}

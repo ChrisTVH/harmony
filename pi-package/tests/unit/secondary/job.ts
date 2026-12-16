@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ScratchStore } from "../../../src/scratch/store.ts";
 import { parseAgentDefinition, requireSecondary } from "../../../src/agents/definitions/definition.ts";
 import { secondaryEndpoint, secondarySelection, selectSecondary } from "../../../src/agents/delegation/config.ts";
 import { assignedKnowledge } from "../../../src/agents/delegation/knowledge.ts";
@@ -405,4 +409,60 @@ test("a report requires one batch receipt for all reads and the approved baselin
 	verified = true;
 	await job.verifyKnowledgeDelivery(signal);
 	assert.equal(batches.length, 2);
+});
+
+test("secondary scratch isolates jobs and primary, survives a question, and closes on cancel or completion", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-job-scratch-"));
+	const root = join(home, "scratch");
+	const primary = new ScratchStore(root), left = new ScratchStore(root), right = new ScratchStore(root);
+	const path = "/tmp/harmony/work.txt";
+	const jobFor = (id: string, area: ScratchStore) => new SecondaryJob(id, owner, endpoint, definition, "Think in private", [],
+		true, { kind: "analysis" }, undefined, [], undefined, undefined, undefined, undefined, area);
+	const a = jobFor("a", left), b = jobFor("b", right);
+	const token = new AbortController();
+	const call = (id: string, action: "write" | "read", text?: string) => {
+		const args = { action, path, ...(text !== undefined ? { text } : {}) };
+		return { kind: "scratch" as const, args,
+			call: { id, type: "function" as const, function: { name: "scratch_files" as const, arguments: JSON.stringify(args) } } };
+	};
+	try {
+		await primary.write(path, "primary private bytes");
+		let turn = 0;
+		const paused = await a.wait(token.signal, async (_endpoint, messages, _signal, tools) => {
+			assert.equal(tools.scratch, true);
+			assert.doesNotMatch(JSON.stringify(messages), /primary private bytes/);
+			if (++turn === 1) return call("write", "write", "secondary A private bytes");
+			return { kind: "question", question: "Continue?", call: { id: "q", type: "function",
+				function: { name: "ask_operator", arguments: '{"question":"Continue?"}' } } };
+		});
+		assert.equal(paused.kind, "awaiting_operator");
+		let siblingTurn = 0;
+		await b.wait(token.signal, async (_endpoint, messages) => {
+			assert.doesNotMatch(JSON.stringify(messages), /primary private bytes|secondary A private bytes/);
+			if (++siblingTurn === 1) return call("b-read", "read");
+			assert.match(JSON.stringify(messages.at(-1)), /Scratch file not found/);
+			return { kind: "answer", text: "Done" };
+		});
+		await assert.rejects(right.read(path), /closed/);
+		a.resume("Yes");
+		turn = 0;
+		const started = Promise.withResolvers<void>();
+		const running = a.wait(token.signal, async (_endpoint, messages, signal) => {
+			if (++turn === 1) return call("a-read", "read");
+			assert.match(JSON.stringify(messages.at(-1)), /secondary A private bytes/);
+			started.resolve();
+			await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+			return { kind: "answer", text: "Late" };
+		});
+		const rejected = assert.rejects(running, /cancelled/);
+		await started.promise;
+		await a.close();
+		await rejected;
+		await assert.rejects(left.read(path), /closed/);
+		assert.equal(await primary.read(path), "primary private bytes");
+		assert.deepEqual(await readdir(root), []);
+	} finally {
+		await Promise.all([a.close(), b.close(), primary.close()]);
+		await rm(home, { recursive: true, force: true });
+	}
 });
