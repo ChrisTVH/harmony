@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import type { KnowledgeOutbound } from "../../knowledge/outbound.ts";
 import { restrictedDelivery, type Transcript } from "../../interaction/delivery.ts";
 import { CandidateState, PublicState, SECONDARY_TOOL as NAME } from "./tool-contract.ts";
 
@@ -38,15 +39,22 @@ export function registerSecondaryErrorRedaction(pi: ExtensionAPI): void {
 	});
 }
 
-export function registerSecondaryHistory(pi: ExtensionAPI, delivery: ReturnType<typeof restrictedDelivery>, current: (ctx: ExtensionContext) => boolean): void {
+export function registerSecondaryHistory(pi: ExtensionAPI, delivery: ReturnType<typeof restrictedDelivery>, current: (ctx: ExtensionContext) => boolean,
+	outbound: KnowledgeOutbound<ExtensionContext>): void {
 	pi.on("agent_end", (_event, ctx) => delivery.clear(ctx));
+	pi.on("before_provider_request", async (_event, ctx) => {
+		if (await outbound.allowsRequest(ctx.sessionManager, ctx)) return;
+		try { ctx.abort(); } catch { /* Still withhold the request payload. */ }
+		return {};
+	});
 	pi.on("context", async (event, ctx) => {
+		outbound.begin(ctx.sessionManager);
 		if (!current(ctx)) delivery.clear(ctx);
 		const messages = await delivery.projectChecked(event.messages, ctx);
 		if (messages) return { messages };
 	});
 	pi.on("cache_warming_decision", (_event, ctx) => {
-		if (delivery.used(ctx) || ctx.sessionManager.getBranch().some(
+		if (outbound.blocksWarming(ctx.sessionManager) || delivery.used(ctx) || ctx.sessionManager.getBranch().some(
 			entry => entry.type === "message" && unretained(entry.message))) return { action: "stop" };
 	});
 	pi.on("session_before_compact", ({ preparation }) => {

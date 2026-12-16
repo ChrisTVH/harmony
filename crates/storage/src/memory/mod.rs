@@ -32,6 +32,7 @@ const OPERATOR_SCHEMA: Schema = Schema {
     setup: None,
     validate: None,
     ddl: RECORDS,
+    migration: None,
     set_id: c"PRAGMA application_id = 0x4841524d",
 };
 

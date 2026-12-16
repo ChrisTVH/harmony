@@ -21,6 +21,7 @@ pub(super) const ACTIONS: &[(&str, Effect)] = &[
     ("knowledge.read", Effect::Deny),
     ("knowledge.write", Effect::Deny),
     ("knowledge.approve", Effect::Deny),
+    ("knowledge.cleanup", Effect::Deny),
     ("read", Effect::Allow),
     ("view", Effect::Allow),
     ("discover", Effect::Allow),
@@ -54,6 +55,8 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "patch.syntax",
     "question",
     "read",
+    "knowledge.read",
+    "knowledge.write",
 ];
 
 #[cfg(test)]

@@ -1,19 +1,27 @@
 import { spawn } from "node:child_process";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import type { AgentDenials } from "../agents/definitions/permission-fields.ts";
 import type { DelegationWorkspace } from "../agents/delegation/workspace.ts";
 import { HarmonyError, MutationOutcomeUnknown } from "../transport/request.ts";
 
 export type Family = "notepad" | "todo" | "plan" | "search";
+type PrivateTool = Family | "cleanup";
 export interface Call { action: string; [name: string]: unknown }
-export interface Launch { binary: string; home: string; root: string; rules: string; actor?: string }
+export interface DelegatedKnowledge {
+	agent: string;
+	limits: { profile?: string; deny: AgentDenials };
+	read: readonly string[];
+	write: readonly string[];
+}
+export interface Launch { binary: string; home: string; root: string; rules: string; actor?: string; delegation?: DelegatedKnowledge }
 const LIMIT = 1_250_000;
 const Failure = Type.Object({ code: Type.String(), message: Type.String(), data: Type.Optional(Type.Unknown()) });
 
-export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool: Family,
+export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool: PrivateTool,
 	params: Call, signal?: AbortSignal, approval?: string): Promise<unknown> {
 	signal?.throwIfAborted();
-	const mutation = ["create", "edit", "revise", "approve"].includes(params.action);
+	const mutation = ["create", "edit", "revise", "approve", "apply", "restore"].includes(params.action);
 	const payload = JSON.stringify({ tool, params });
 	if (Buffer.byteLength(payload) > LIMIT) throw new Error("Project Knowledge request exceeds its local size limit.");
 	const active = mutation ? undefined : AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
@@ -25,6 +33,7 @@ export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool:
 				HARMONY_PERMISSION_RULES: launch.rules,
 				HARMONY_PRIMARY_AGENT: launch.actor,
 				HARMONY_KNOWLEDGE_APPROVAL: approval,
+				HARMONY_KNOWLEDGE_DELEGATION: launch.delegation ? JSON.stringify(launch.delegation) : undefined,
 			},
 			stdio: ["pipe", "pipe", "ignore"],
 			...(active && { signal: active, killSignal: "SIGKILL" as const }),

@@ -10,6 +10,8 @@ pub enum Error {
     InvalidRevision,
     Limit,
     Conflict,
+    LinkedPlanInactive,
+    TaskDependenciesChanged,
     InvalidDatabase,
     UnsupportedSqlite,
     MissingFts5,
@@ -33,6 +35,10 @@ impl fmt::Display for Error {
             Self::InvalidKey => f.write_str("Invalid storage identifier."),
             Self::InvalidRevision => f.write_str("Invalid storage revision."),
             Self::Limit => f.write_str("Storage request exceeds its limit."),
+            Self::TaskDependenciesChanged => {
+                f.write_str("A Knowledge task prerequisite is missing or belongs to another plan.")
+            }
+            Self::LinkedPlanInactive => f.write_str("The linked Knowledge plan is not active."),
             Self::Conflict => f.write_str("Storage record changed; reload it before retrying."),
             Self::InvalidDatabase => f.write_str("Not a supported Harmony storage database."),
             Self::UnsupportedSqlite => {

@@ -74,18 +74,27 @@ fn schema(db: &Connection) -> Result<Vec<SchemaEntry>> {
     Ok(rows)
 }
 
-pub(super) fn validate(db: &Connection, records: &CStr) -> Result<()> {
-    // Compare the actual declarations and FTS shadow objects against the
-    // same library's output, never trusting a database-supplied trigger.
-    static EXPECTED: OnceLock<Vec<SchemaEntry>> = OnceLock::new();
-    let expected = match EXPECTED.get() {
+pub(super) fn validate(
+    db: &Connection,
+    records: &CStr,
+    archive: Option<fn(&Connection) -> Result<()>>,
+) -> Result<()> {
+    // Compare actual declarations against the same library's output. Never
+    // trust SQL from an existing database or cache an unchecked structure.
+    static LEGACY: OnceLock<Vec<SchemaEntry>> = OnceLock::new();
+    static CURRENT: OnceLock<Vec<SchemaEntry>> = OnceLock::new();
+    let cache = if archive.is_some() { &CURRENT } else { &LEGACY };
+    let expected = match cache.get() {
         Some(expected) => expected,
         None => {
             let reference = Connection::in_memory()?;
             reference.execute(records)?;
             create(&reference)?;
+            if let Some(upgrade) = archive {
+                upgrade(&reference)?;
+            }
             let reference = schema(&reference)?;
-            EXPECTED.get_or_init(|| reference)
+            cache.get_or_init(|| reference)
         }
     };
     if &schema(db)? != expected {

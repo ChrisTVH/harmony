@@ -1,10 +1,13 @@
 //! Project-scoped Knowledge database, separated from operator Memory.
+mod archive;
 mod location;
 mod search;
+pub use archive::{ArchivedDetails, ArchivedEntry, LifecycleFact};
+
 use crate::{
-    Error, IndexEntry, Key, Record, Records, Result, Revision, SearchHit, SearchQuery,
+    Error, IndexEntry, Key, Record, Records, Result, SearchHit, SearchQuery,
     engine::{
-        schema::{Schema, open_database},
+        schema::{Migration, Schema, open_database},
         sqlite::{Connection, Param},
     },
 };
@@ -15,6 +18,10 @@ const SCHEMA: Schema = Schema {
     id: 0x484b4e57, // HKNW
     setup: Some(search::create),
     validate: Some(validate),
+    migration: Some(Migration {
+        upgrade: archive::upgrade,
+        validate: archive::validate,
+    }),
     set_id: c"PRAGMA application_id = 0x484b4e57",
     ddl: c"CREATE TABLE records (
         id INTEGER PRIMARY KEY,
@@ -30,7 +37,7 @@ const SCHEMA: Schema = Schema {
 };
 
 fn validate(db: &Connection) -> Result<()> {
-    search::validate(db, SCHEMA.ddl)
+    search::validate(db, SCHEMA.ddl, None)
 }
 
 /// The caller must resolve and authenticate the project root from its
@@ -193,55 +200,6 @@ impl ProjectKnowledge {
         )?;
         let count = stmt.step()?.ok_or(Error::InvalidDatabase)?.number(0);
         usize::try_from(count).map_err(|_| Error::InvalidDatabase)
-    }
-
-    /// Archive only the expected active revision; can join a caller's transaction.
-    pub fn archive(&self, key: &Key, expected: &Revision) -> Result<Revision> {
-        self.set_archived(key, expected, true)
-    }
-
-    /// Restore only if the reviewed archived revision still exists and the
-    /// record's active family has room. Hold the writer lock across both checks.
-    pub fn restore(
-        &self,
-        key: &Key,
-        expected: &Revision,
-        family: &Key,
-        limit: usize,
-    ) -> Result<Revision> {
-        // Only the trusted domain supplies the family and quota. An unrelated
-        // key or a partial family name cannot satisfy the check.
-        let (kind, slug) = key.as_str().split_once('-').ok_or(Error::InvalidKey)?;
-        if slug.is_empty() || family.as_str().strip_suffix('-') != Some(kind) {
-            return Err(Error::InvalidKey);
-        }
-        self.0.transaction(|| {
-            let params = [Param::Text(key.as_str()), Param::Text(expected.as_str())];
-            self.0
-                .statement(
-                    c"SELECT 1 FROM records WHERE key=?1 AND revision=?2 AND archived=1",
-                    &params,
-                )?
-                .step()?
-                .ok_or(Error::Conflict)?;
-            if self.active_count(family)? >= limit {
-                return Err(Error::Limit);
-            }
-            self.set_archived(key, expected, false)
-        })
-    }
-
-    fn set_archived(&self, key: &Key, expected: &Revision, archived: bool) -> Result<Revision> {
-        let params = [
-            Param::Text(key.as_str()),
-            Param::Text(expected.as_str()),
-            Param::Number(i64::from(archived)),
-        ];
-        self.records().write(
-            c"UPDATE records SET archived=?3, revision=lower(hex(randomblob(16)))
-            WHERE key=?1 AND revision=?2 AND archived<>?3 RETURNING revision",
-            &params,
-        )
     }
 
     /// Called by the trusted cleanup transaction, not a model-facing operation.

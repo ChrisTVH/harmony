@@ -10,6 +10,9 @@ import { reviewChoice } from "../interaction/review.ts";
 import { featurePreferences } from "../preferences/operator.ts";
 import { projectRequest, type Call, type Family, type Launch } from "./client.ts";
 
+import { cleanupRoute, type BindKnowledgeOperator } from "./cleanup.ts";
+import { archiveRoutes } from "./archives.ts";
+import type { CommandRoute } from "../commands/router.ts";
 import { KnowledgeOutbound } from "./outbound.ts";
 import { PROJECT_TOOLS, projectKnowledgeEnabled } from "./contract.ts";
 
@@ -65,9 +68,9 @@ function knowledgeLaunch(): (Launch & { original: string }) | undefined {
 	catch { return; }
 }
 
-export function registerProjectKnowledge(pi: ExtensionAPI): void {
+export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 	const candidate = knowledgeLaunch();
-	if (!candidate) return;
+	if (!candidate) return [];
 	const launch = candidate;
 	const sameLaunch = () => projectKnowledgeEnabled() && process.env.HARMONY_BIN === launch.binary &&
 		process.env.HOME === launch.home && process.env.HARMONY_READ_ROOT === launch.root &&
@@ -204,4 +207,15 @@ export function registerProjectKnowledge(pi: ExtensionAPI): void {
 	add("harmony_todo", "todo", "List, show, create or edit project tasks. Edit requires the latest revision. Tasks can link to a plan and same-plan prerequisites." + hint, Todo, objectParameters(TodoDraft));
 	add("harmony_plan", "plan", "List project plans, show the latest or approved text, read linked-task progress, create, revise or request operator approval of an exact revision. This is not the session checklist." + hint, Plan, objectParameters(PlanDraft, true));
 	add("harmony_knowledge_search", "search", "Search active project notes, tasks and plans; returns up to ten short matches. Use action=search and query. Does not search personal Memory or Secret." + hint, Search, Search);
+	const bind: BindKnowledgeOperator = ctx => {
+		const project = workspaces.get(ctx.sessionManager);
+		const fence = delivery.fence(ctx);
+		if (!project) return;
+		return {
+			scope: project.scope,
+			current: () => sameLaunch() && featurePreferences(ctx).knowledge && ctx.isIdle() && fence() &&
+				workspaces.get(ctx.sessionManager) === project && ctx.sessionManager.getSessionId() === project.session,
+		};
+	};
+	return [cleanupRoute(launch, bind), ...archiveRoutes(launch, bind)];
 }

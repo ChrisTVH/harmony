@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use harmony_core::Error;
-use harmony_storage::{ProjectKnowledge, Records, Revision, SearchQuery};
+use harmony_storage::{ProjectKnowledge, Revision, SearchQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -74,16 +74,18 @@ pub(super) fn storage_error(error: harmony_storage::Error) -> Error {
 // The draft dispatcher may list/search alongside dedicated tools, but
 // cannot overwrite or remove records it does not understand.
 fn require_draft_record(
-    records: &Records<'_>,
+    db: &ProjectKnowledge,
     key: &harmony_storage::Key,
 ) -> harmony_storage::Result<()> {
+    let current = db
+        .get_active(key)?
+        .ok_or(harmony_storage::Error::Conflict)?;
     if !["note-", "task-", "plan-"]
         .iter()
         .any(|prefix| key.as_str().starts_with(prefix))
     {
         return Ok(());
     }
-    let current = records.get(key)?.ok_or(harmony_storage::Error::Conflict)?;
     serde_json::from_str::<Stored>(&current.value)
         .map_err(|_| harmony_storage::Error::InvalidDatabase)?;
     Ok(())
@@ -93,9 +95,9 @@ fn revision(value: &str) -> Result<Revision, Error> {
     Revision::parse(value).map_err(|_| invalid())
 }
 
-fn located(records: &Records<'_>, id: &Id) -> Result<(Stored, Revision), Error> {
-    let row = records
-        .get(&id.key()?)
+fn located(db: &ProjectKnowledge, id: &Id) -> Result<(Stored, Revision), Error> {
+    let row = db
+        .get_active(&id.key()?)
         .map_err(storage_error)?
         .ok_or_else(missing)?;
     let stored: Stored = serde_json::from_str(&row.value).map_err(|_| unavailable())?;
@@ -189,11 +191,11 @@ pub fn dispatch(
             json!({ "items": items, "next_after": next_after })
         }
         Input::Show { id } => {
-            let (stored, revision) = located(&records, &id)?;
+            let (stored, revision) = located(&db, &id)?;
             json!({ "id": id, "content": stored.content, "updated_utc": stored.updated_utc, "revision": revision.as_str() })
         }
         Input::Export { id } => {
-            let (stored, _) = located(&records, &id)?;
+            let (stored, _) = located(&db, &id)?;
             if stored.content.visibility != Visibility::Versionable {
                 return Err(Error::new(
                     "knowledge_private",
@@ -222,7 +224,7 @@ pub fn dispatch(
                         return Err(harmony_storage::Error::Limit);
                     }
                     if expected.is_some() {
-                        require_draft_record(&records, &key)?;
+                        require_draft_record(&db, &key)?;
                     }
                     records.put(&key, &serialized, expected.as_ref())
                 })
@@ -246,7 +248,7 @@ pub fn dispatch(
             records
                 .atomic(|| {
                     verify().map_err(|_| harmony_storage::Error::UnsafeLocation)?;
-                    require_draft_record(&records, &key)?;
+                    require_draft_record(&db, &key)?;
                     // Preserve native task links, including archived tasks that can be restored.
                     if let Some(slug) = key.as_str().strip_prefix("plan-")
                         && db.has_linked_plan_tasks(slug)?

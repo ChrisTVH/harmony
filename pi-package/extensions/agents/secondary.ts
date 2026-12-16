@@ -10,6 +10,6 @@ export default function (pi: ExtensionAPI): void {
 	pi.on("model_select", (_event, ctx) => secondary.retire(ctx));
 	pi.on("session_tree", (_event, ctx) => secondary.retire(ctx));
 	pi.on("session_shutdown", (_event, ctx) => secondary.retire(ctx));
-	registerSecondaryHistory(pi, secondary.delivery, secondary.current);
+	registerSecondaryHistory(pi, secondary.delivery, secondary.current, secondary.outbound);
 	pi.registerTool(secondary.tool);
 }

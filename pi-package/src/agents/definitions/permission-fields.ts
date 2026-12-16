@@ -4,6 +4,7 @@ export const PermissionProfile = Type.String({ pattern: "^[a-z0-9_-]{1,48}(?![\\
 const DelegatedAction = Type.Union([
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"),
 	Type.Literal("delegate.check"), Type.Literal("patch.syntax"), Type.Literal("read"), Type.Literal("question"),
+	Type.Literal("knowledge.read"), Type.Literal("knowledge.write"),
 ]);
 export type DelegatedAction = Static<typeof DelegatedAction>;
 

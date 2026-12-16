@@ -74,7 +74,9 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
         knowledge_rules='
             {"action":"knowledge.read","resource":"*","effect":"allow"},
             {"action":"knowledge.write","resource":"*","effect":"allow"},
-            {"action":"knowledge.approve","resource":"plan:*","effect":"allow"},'
+            {"action":"knowledge.approve","resource":"plan:*","effect":"allow"},
+            {"action":"knowledge.cleanup","resource":"archive","effect":"ask"},
+            {"action":"knowledge.cleanup","resource":"restore","effect":"ask"},'
     fi
     HARMONY_PERMISSION_RULES='{"profile":"harmony","profiles":{"harmony":[
             {"action":"status","resource":"backend","effect":"allow"},

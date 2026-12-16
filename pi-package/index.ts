@@ -35,7 +35,7 @@ export default function (pi: ExtensionAPI): void {
 	const permissions = registerInteraction(pi, permits => code.push(...codemode(pi, permits, broker)));
 	patch(broker.host);
 	const plan = planCommands(pi);
-	registerProjectKnowledge(pi);
+	const knowledge = registerProjectKnowledge(pi);
 	question(pi);
 	const ssh = registerSecret(pi);
 	read(broker.host);
@@ -46,5 +46,5 @@ export default function (pi: ExtensionAPI): void {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...preferences, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...preferences, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory, ...knowledge]);
 }

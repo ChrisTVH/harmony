@@ -1,5 +1,6 @@
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { KnowledgeAssignment } from "./knowledge-contract.ts";
 import { AgentId } from "../definitions/definition.ts";
 import { SecondarySessionId, SecondarySessionTitle } from "./sessions.ts";
 
@@ -20,6 +21,7 @@ const Start = Type.Object({
 	json_check_snapshots: Type.Optional(JsonIndices),
 	json_read_snapshots: Type.Optional(JsonIndices),
 	task: Type.String({ minLength: 1, maxLength: 2048 }),
+	knowledge: Type.Optional(KnowledgeAssignment),
 	files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true })),
 }, { additionalProperties: false });
 const Follow = Type.Object({
@@ -37,6 +39,7 @@ export const Parameters = Type.Object({
 	json_check_snapshots: Start.properties.json_check_snapshots,
 	json_read_snapshots: Start.properties.json_read_snapshots,
 	files: Start.properties.files,
+	knowledge: Start.properties.knowledge,
 	job_id: Type.Optional(JobId),
 }, { additionalProperties: false });
 export const PublicState = Type.Object({

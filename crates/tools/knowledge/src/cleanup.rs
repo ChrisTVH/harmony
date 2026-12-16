@@ -1,0 +1,466 @@
+//! Reversible retention preview and transaction for a verified project.
+//! No background execution, automatic purge, or agent-facing approval.
+use crate::{
+    dispatch::storage_error,
+    model::{Id, Kind},
+};
+use harmony_core::{Error, knowledge::ProjectActor};
+use harmony_storage::{Error as StorageError, Key, ProjectKnowledge, Revision};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use time::OffsetDateTime;
+
+const DAY: i64 = 86_400;
+const TASK_GRACE: i64 = 7 * DAY;
+const DRAFT_GRACE: i64 = 30 * DAY;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    TerminalTask,
+    InactiveDraft,
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct Candidate {
+    kind: &'static str,
+    id: String,
+    revision: String,
+    reason: Reason,
+}
+
+impl Candidate {
+    pub fn resource(&self) -> String {
+        format!("{}:{}", self.kind, self.id)
+    }
+}
+
+#[derive(Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ArchiveChanges {
+    archives: Vec<Candidate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note_capacity_warning: Option<usize>,
+}
+
+impl ArchiveChanges {
+    pub fn archives(&self) -> &[Candidate] {
+        &self.archives
+    }
+    pub fn note_capacity_warning(&self) -> Option<usize> {
+        self.note_capacity_warning
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Project {
+    root: PathBuf,
+    device: u64,
+    inode: u64,
+}
+
+#[derive(Debug)]
+pub struct Preview {
+    project: Project,
+    changes: ArchiveChanges,
+}
+
+impl Preview {
+    pub fn changes(&self) -> &ArchiveChanges {
+        &self.changes
+    }
+}
+
+#[derive(Deserialize)]
+struct TaskFact {
+    origin: Option<ProjectActor>,
+    state: Option<String>,
+    plan: Option<String>,
+    terminal_since_unix: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanFact {
+    origin: ProjectActor,
+    changed_unix: i64,
+    // Required (including explicit null): incomplete metadata never means draft.
+    approved_revision: serde_json::Value,
+    pending_review: bool,
+}
+
+pub(super) fn project_at(root: &Path) -> harmony_storage::Result<Project> {
+    if !root.is_absolute() || root.canonicalize()? != root {
+        return Err(StorageError::UnsafeLocation);
+    }
+    let meta = fs::symlink_metadata(root)?;
+    if !meta.is_dir() {
+        return Err(StorageError::UnsafeLocation);
+    }
+    Ok(Project {
+        root: root.to_owned(),
+        device: meta.dev(),
+        inode: meta.ino(),
+    })
+}
+
+pub(super) fn allowed(home: &Path, verify: &impl Fn() -> Result<(), Error>) -> Result<(), Error> {
+    verify()?;
+    if !harmony_storage::load_preferences(Some(home))
+        .1
+        .features
+        .knowledge
+    {
+        return Err(Error::new(
+            "knowledge_disabled",
+            "Knowledge is disabled in Harmony preferences.",
+        ));
+    }
+    Ok(())
+}
+
+fn due(since: i64, grace: i64, now: i64) -> bool {
+    since >= 0
+        && now
+            .checked_sub(since)
+            .is_some_and(|elapsed| elapsed >= grace)
+}
+
+fn evaluate(db: &ProjectKnowledge, now: i64) -> harmony_storage::Result<ArchiveChanges> {
+    let count = db.active_count(&Key::parse("note-")?)?;
+    let mut changes = ArchiveChanges {
+        note_capacity_warning: (count >= 160).then_some(count),
+        ..Default::default()
+    };
+    let mut linked = HashSet::new();
+    let mut plans = Vec::new();
+    for fact in db.lifecycle_facts()? {
+        let id = Id::from_key(&fact.key).map_err(|_| StorageError::InvalidDatabase)?;
+        match id.kind {
+            Kind::Task => {
+                // The link is relevant even when the task is not eligible.
+                let meta: TaskFact = if fact.metadata == "null" {
+                    continue;
+                } else {
+                    serde_json::from_str(&fact.metadata)
+                        .map_err(|_| StorageError::InvalidDatabase)?
+                };
+                if let Some(plan) = meta.plan {
+                    linked.insert(plan);
+                }
+                if meta.origin.is_some_and(|origin| origin.valid())
+                    && matches!(meta.state.as_deref(), Some("completed" | "cancelled"))
+                    && meta
+                        .terminal_since_unix
+                        .is_some_and(|since| due(since, TASK_GRACE, now))
+                {
+                    changes.archives.push(Candidate {
+                        kind: "task",
+                        id: id.slug,
+                        revision: fact.revision.as_str().into(),
+                        reason: Reason::TerminalTask,
+                    });
+                }
+            }
+            Kind::Plan => plans.push((id.slug, fact)),
+            _ => return Err(StorageError::InvalidDatabase),
+        }
+    }
+    for (id, fact) in plans {
+        if fact.metadata == "null" {
+            continue;
+        }
+        let plan: PlanFact =
+            serde_json::from_str(&fact.metadata).map_err(|_| StorageError::InvalidDatabase)?;
+        // Leave a linked draft active until the plan workflow can review its
+        // linked tasks explicitly. Never hide unfinished work in this pass.
+        if plan.origin.valid()
+            && plan.approved_revision.is_null()
+            && plan.pending_review
+            && !linked.contains(&id)
+            && due(plan.changed_unix, DRAFT_GRACE, now)
+        {
+            changes.archives.push(Candidate {
+                kind: "plan",
+                id,
+                revision: fact.revision.as_str().into(),
+                reason: Reason::InactiveDraft,
+            });
+        }
+    }
+    Ok(changes)
+}
+
+/// Read-only; a nonexistent store is an empty project, not an implicit create.
+pub fn preview(
+    home: &Path,
+    root: &Path,
+    verify: impl Fn() -> Result<(), Error>,
+) -> Result<Preview, Error> {
+    preview_at(
+        home,
+        root,
+        OffsetDateTime::now_utc().unix_timestamp(),
+        verify,
+    )
+}
+
+fn preview_at(
+    home: &Path,
+    root: &Path,
+    now: i64,
+    verify: impl Fn() -> Result<(), Error>,
+) -> Result<Preview, Error> {
+    allowed(home, &verify)?;
+    let project = project_at(root).map_err(storage_error)?;
+    let changes = match ProjectKnowledge::open_existing(root, true).map_err(storage_error)? {
+        Some(db) => db
+            .records()
+            .snapshot(|| evaluate(&db, now))
+            .map_err(storage_error)?,
+        None => ArchiveChanges::default(),
+    };
+    allowed(home, &verify)?;
+    if project_at(root).map_err(storage_error)? != project {
+        return Err(storage_error(StorageError::Conflict));
+    }
+    Ok(Preview { project, changes })
+}
+
+/// The trusted operator caller supplies the exact preview after consent.
+/// Recompute the whole set under the writer lock; never apply a stale subset.
+pub fn apply_reviewed(
+    home: &Path,
+    root: &Path,
+    reviewed: &Preview,
+    verify: impl Fn() -> Result<(), Error>,
+) -> Result<usize, Error> {
+    apply_at(
+        home,
+        root,
+        reviewed,
+        OffsetDateTime::now_utc().unix_timestamp(),
+        verify,
+    )
+}
+
+fn apply_at(
+    home: &Path,
+    root: &Path,
+    reviewed: &Preview,
+    now: i64,
+    verify: impl Fn() -> Result<(), Error>,
+) -> Result<usize, Error> {
+    allowed(home, &verify)?;
+    let same_project = || -> harmony_storage::Result<()> {
+        if project_at(root)? == reviewed.project {
+            Ok(())
+        } else {
+            Err(StorageError::Conflict)
+        }
+    };
+    same_project().map_err(storage_error)?;
+    let Some(db) = ProjectKnowledge::open_existing(root, reviewed.changes.archives.is_empty())
+        .map_err(storage_error)?
+    else {
+        return if reviewed.changes == ArchiveChanges::default() {
+            Ok(0)
+        } else {
+            Err(storage_error(StorageError::Conflict))
+        };
+    };
+    let records = db.records();
+    let mut refusal = None;
+    let mut verify_locked = || {
+        allowed(home, &verify).map_err(|error| {
+            refusal = Some(error);
+            StorageError::UnsafeLocation
+        })
+    };
+    let operation = || {
+        verify_locked()?;
+        same_project()?;
+        if evaluate(&db, now)? != reviewed.changes {
+            return Err(StorageError::Conflict);
+        }
+        for candidate in &reviewed.changes.archives {
+            let key = Key::parse(&format!("{}-{}", candidate.kind, candidate.id))?;
+            db.archive_at(&key, &Revision::parse(&candidate.revision)?, now)?;
+        }
+        if !reviewed.changes.archives.is_empty() {
+            db.optimize_search()?;
+        }
+        verify_locked()?;
+        same_project()?;
+        Ok(reviewed.changes.archives.len())
+    };
+    let applied = if reviewed.changes.archives.is_empty() {
+        records.snapshot(operation)
+    } else {
+        records.atomic(operation)
+    }
+    .map_err(|error| refusal.unwrap_or_else(|| storage_error(error)))?;
+    if applied > 0 && (allowed(home, &verify).is_err() || same_project().is_err()) {
+        return Err(Error::new(
+            "knowledge_outcome_unknown",
+            "Reopen the original project and inspect archived records before retrying.",
+        ));
+    }
+    Ok(applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "harmony-cleanup-{}-{}",
+            std::process::id(),
+            OffsetDateTime::now_utc().unix_timestamp_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    fn task(state: &str, since: Option<i64>, plan: Option<&str>) -> String {
+        json!({
+            "origin": {"type":"primary","id":"owner"},
+            "content": {"title":"Release check","body":"releaseproof","state":state,"plan":plan},
+            "terminal_since_unix": since
+        })
+        .to_string()
+    }
+
+    fn plan(changed: i64, approved: Option<&str>) -> String {
+        json!({
+            "content":{"title":"Draft","body":"releaseproof"},
+            "native":{"origin":{"type":"primary","id":"owner"},"changed_unix":changed,
+                "approved_revision":approved,"pending_review":true}
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn state_and_exact_revision_control_the_whole_archive_batch() {
+        let root = temp();
+        let home = root.join("home");
+        fs::create_dir(&home).unwrap();
+        let now = 50 * DAY;
+        assert_eq!(
+            preview_at(&home, &root, now, || Ok(()))
+                .unwrap_or_else(|error| panic!("{}", error.message))
+                .changes
+                .archives
+                .len(),
+            0
+        );
+        assert!(!root.join(".harmony").exists());
+        let db = ProjectKnowledge::open(&root).unwrap();
+        let records = db.records();
+        let seed = |key, data: String| records.put(&Key::parse(key).unwrap(), &data, None).unwrap();
+        let original = seed(
+            "task-reopen",
+            task("completed", Some(now - TASK_GRACE), None),
+        );
+        seed("task-due", task("cancelled", Some(now - TASK_GRACE), None));
+        seed(
+            "task-new",
+            task("completed", Some(now - TASK_GRACE + 1), None),
+        );
+        seed("task-linked", task("pending", None, Some("linked")));
+        seed("plan-due", plan(now - DRAFT_GRACE, None));
+        seed("plan-new", plan(now - DRAFT_GRACE + 1, None));
+        seed(
+            "plan-active",
+            plan(now - DRAFT_GRACE, Some("aaaabbbbccccddddaaaabbbbccccdddd")),
+        );
+        seed("plan-linked", plan(now - DRAFT_GRACE, None));
+        seed("note-old", json!({"content":{"title":"Old note","body":"releaseproof"},"updated_utc":"2000-01-01"}).to_string());
+
+        let reviewed = preview_at(&home, &root, now, || Ok(()))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(
+            reviewed
+                .changes
+                .archives
+                .iter()
+                .map(Candidate::resource)
+                .collect::<Vec<_>>(),
+            ["task:due", "task:reopen", "plan:due"]
+        );
+        assert!(db.archived_page(None, 64).unwrap().is_empty());
+        records
+            .put(
+                &Key::parse("task-reopen").unwrap(),
+                &task("pending", None, None),
+                Some(&original),
+            )
+            .unwrap();
+        let err = apply_at(&home, &root, &reviewed, now, || Ok(())).unwrap_err();
+        assert_eq!(err.code, "knowledge_stale");
+        assert!(db.archived_page(None, 64).unwrap().is_empty());
+
+        let reviewed = preview_at(&home, &root, now, || Ok(()))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(
+            apply_at(&home, &root, &reviewed, now, || Ok(()))
+                .unwrap_or_else(|error| panic!("{}", error.message)),
+            2
+        );
+        let archived = db.archived_page(None, 64).unwrap();
+        assert_eq!(archived.len(), 2);
+        assert!(
+            archived.iter().all(|row| row.archived_at_unix == Some(now)
+                && db.get_active(&row.key).unwrap().is_none())
+        );
+        let query = harmony_storage::SearchQuery::parse("releaseproof").unwrap();
+        assert!(
+            db.search(&query)
+                .unwrap()
+                .iter()
+                .all(|hit| !archived.iter().any(|entry| hit.key == entry.key))
+        );
+        let task = archived
+            .iter()
+            .find(|row| row.key.as_str() == "task-due")
+            .unwrap();
+        assert!(matches!(
+            db.restore(&task.key, &task.revision, &Key::parse("task-").unwrap(), 3),
+            Err(StorageError::Limit)
+        ));
+        db.restore(
+            &task.key,
+            &task.revision,
+            &Key::parse("task-").unwrap(),
+            500,
+        )
+        .unwrap();
+        assert!(db.get_active(&task.key).unwrap().is_some());
+        assert!(db.get_archived(&task.key).unwrap().is_none());
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn review_cannot_cross_a_project_boundary() {
+        let first = temp();
+        let second = temp();
+        let reviewed = preview_at(&first, &first, DAY, || Ok(()))
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        assert_eq!(
+            apply_at(&first, &second, &reviewed, DAY, || Ok(()))
+                .unwrap_err()
+                .code,
+            "knowledge_stale"
+        );
+        assert!(!second.join(".harmony").exists());
+        fs::remove_dir_all(first).unwrap();
+        fs::remove_dir_all(second).unwrap();
+    }
+}
