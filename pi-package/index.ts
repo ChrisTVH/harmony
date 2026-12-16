@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerSkillCommand } from "./src/skills/command.ts";
 import authorizedSources from "./extensions/host/authorized-sources.ts";
 import codemode from "./extensions/host/codemode.ts";
 import discovery from "./extensions/tools/discovery.ts";
@@ -31,6 +32,7 @@ export default function (pi: ExtensionAPI): void {
 	const retention = registerSessionRetention(pi);
 	const broker = scriptBroker(pi);
 	authorizedSources(pi);
+	registerSkillCommand(pi);
 	const scratchQuery: ScratchQuery = (...args) => scratch.query(...args);
 	discovery(broker.host, scratchQuery);
 	const goals = registerGoals(pi);

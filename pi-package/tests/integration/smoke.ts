@@ -79,7 +79,7 @@ const fixtures: Fixture[] = [
 	},
 	{
 		name: "operator commands", extension: "commands/router-pi.ts",
-		marker: "single operator command and editor completion",
+		marker: "operator commands and editor completion",
 		env: () => ({ HARMONY_ORCHESTRATION_ENABLED: "1" }),
 	},
 	{ name: "office documents", extension: "read/office-pi.ts", marker: "sections and restricted embedded assets verified", linux: true },

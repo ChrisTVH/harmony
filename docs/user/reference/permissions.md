@@ -189,14 +189,25 @@ scope, and mandatory review still apply. For `question`, use resource
 
 Enable `HARMONY_SKILLS_ENABLED=1` with a named primary profile to use
 `harmony_skill`. Its ID selects exactly
-`~/.pi/harmony/skills/<id>/SKILL.md`. Only bounded, operator-owned UTF-8
+`~/.pi/harmony/agents/skills/<id>/SKILL.md` across projects. Move any
+existing skill folders from `~/.pi/harmony/skills/` to this location; the
+old path is no longer searched. Only bounded, operator-owned UTF-8
 text is loaded. Group- or world-writable directories or files, symlinks,
 and hard-linked files are rejected. Allow loads the text for the current
 model; Ask shows the exact text and recipient before sending it. It does
-not run a script or load other files. Launch with Pi's `--no-skills`
-when using this policy-controlled route in place of native skills;
-Harmony's action does not control instructions loaded independently
-by Pi or other extensions.
+not run a script or load other files. This directory is independent
+of Pi's native skill discovery: `~/.agents/skills/` and the project's
+`.agents/skills/` continue to follow Pi's own settings and trust rules.
+If you want to use only Harmony's policy-controlled route, launch Pi
+with `--no-skills` to disable automatic native discovery.
+
+In Harmony's Pi editor, type `/skills ` and press Tab to find skills by
+name, with their original descriptions and source labels. Press Enter on
+`/skills` with no argument to open the selector. `/skills <name> [task]`
+uses Pi's native skill flow; `/skills harmony:<id> [task]` asks the model
+to call the policy-controlled `harmony_skill` tool. The menu hides Pi's
+individual `/skill:<name>` suggestions without changing native discovery,
+automatic invocation, or manually typed Pi commands.
 
 Set `HARMONY_EXTERNAL_READ_ROOT` to one **canonical absolute directory**
 separate from the configured project. A named policy, explicit project

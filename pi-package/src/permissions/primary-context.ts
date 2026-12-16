@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import { quotedField as quote } from "../interaction/quote.ts";
+import { globalSkillRoot } from "../skills/store.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -42,7 +43,7 @@ export function primaryScope(pi: ExtensionAPI, profile: string | null | undefine
 	].map(name => ({ name, value: process.env[name] }));
 	const sourceBoundary = () => {
 		const externalRoot = process.env.HARMONY_EXTERNAL_READ_ROOT;
-		const skillsRoot = process.env.HARMONY_SKILLS_ENABLED === "1" ? join(homedir(), ".pi/harmony/skills") : undefined;
+		const skillsRoot = process.env.HARMONY_SKILLS_ENABLED === "1" ? globalSkillRoot() : undefined;
 		return [
 			...(externalRoot ? [{ name: "HARMONY_EXTERNAL_READ_ROOT", value: externalRoot }] : []),
 			...(skillsRoot ? [{ name: "harmony_skill_directory", value: skillsRoot }] : []),

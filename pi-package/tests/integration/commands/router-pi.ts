@@ -3,31 +3,51 @@ import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import harmony from "../../../index.ts";
-import { harmonyAutocomplete } from "../../../src/tui/editor/autocomplete.ts";
+import { harmonyAutocomplete, skillsAutocomplete } from "../../../src/tui/editor/autocomplete.ts";
 
 export default function (pi: ExtensionAPI): void {
 	const names: string[] = [];
+	let skillsOptions: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
 	let commandOptions: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
 	harmony({
 		...pi,
+		getCommands() {
+			return [...pi.getCommands(), {
+				name: "skill:catalog-docs", description: "Original description", source: "skill",
+				sourceInfo: { path: "fixture", scope: "project", source: "test", origin: "top-level" },
+			}];
+		},
 		registerCommand(name, command) {
 			names.push(name);
 			if (name === "harmony") commandOptions = command;
+			if (name === "skills") skillsOptions = command;
 			pi.registerCommand(name, command);
 		},
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
-			assert.deepEqual(names, ["harmony"]);
+			assert.deepEqual(names, ["skills", "harmony"]);
+			assert.ok(skillsOptions?.getArgumentCompletions);
 			assert.ok(commandOptions?.getArgumentCompletions);
 			const native = new CombinedAutocompleteProvider([
 				{ name: "harmony", getArgumentCompletions: commandOptions.getArgumentCompletions },
+				{ name: "skills", getArgumentCompletions: skillsOptions.getArgumentCompletions },
+				{ name: "skill:catalog-docs", description: "Original description" },
 			], ctx.cwd);
-			const editor = harmonyAutocomplete(native);
+			const editor = harmonyAutocomplete(skillsAutocomplete(native));
 			const options = { signal: new AbortController().signal, force: true };
 			assert.ok(editor.shouldTriggerFileCompletion?.(["/harmony "], 0, 9));
 			assert.equal(editor.shouldTriggerFileCompletion?.(["/model "], 0, 7), false);
+			const root = await editor.getSuggestions(["/ski"], 0, 4, { ...options, force: false });
+			assert.deepEqual(root?.items.map(item => item.value), ["skills"]);
+			assert.ok(editor.shouldTriggerFileCompletion?.(["/skills "], 0, 8));
+			const skillLine = "/skills cat";
+			const skills = await editor.getSuggestions([skillLine], 0, skillLine.length, options);
+			assert.deepEqual(skills?.items, [{
+				value: "catalog-docs", label: "[Project] catalog-docs", description: "Original description",
+			}]);
+			assert.equal(await editor.getSuggestions(["/skills cat", "task"], 0, 11, { ...options, force: false }), null);
 			const groups = await editor.getSuggestions(["/harmony "], 0, 9, options);
 			assert.ok(groups);
 			const memory = process.platform === "linux" && isAbsolute(process.env.HARMONY_BIN ?? "") ? ["memory"] : [];
@@ -66,7 +86,7 @@ export default function (pi: ExtensionAPI): void {
 			assert.equal(notices.at(-1), "Usage: /harmony plan show");
 			await commandOptions.handler("plan show", operator);
 			assert.equal(notices.at(-1), "No plan for this branch.");
-			console.log("Base Pi → Harmony: single operator command and editor completion");
+			console.log("Base Pi → Harmony: operator commands and editor completion");
 			process.exit(0);
 		} catch (error) {
 			console.error(error);

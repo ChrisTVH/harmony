@@ -26,3 +26,30 @@ export function harmonyAutocomplete(current: AutocompleteProvider): Autocomplete
 		},
 	};
 }
+
+// Hide individual Pi skill commands only in the root command menu. Native
+// discovery, automatic use, and expansion remain owned by Pi.
+export function skillsAutocomplete(current: AutocompleteProvider): AutocompleteProvider {
+	const routed: AutocompleteProvider = {
+		shouldTriggerFileCompletion(lines, row, column) {
+			return (lines.length === 1 && row === 0 && /^\s*\/skills /u.test((lines[0] ?? "").slice(0, column))) ||
+				(current.shouldTriggerFileCompletion?.(lines, row, column) ?? true);
+		},
+		async getSuggestions(lines, row, column, options) {
+			const prefix = (lines[row] ?? "").slice(0, column).trimStart();
+			if (lines.length !== 1 || row !== 0) {
+				if (prefix.startsWith("/skills ") && !options.force) return null;
+				return current.getSuggestions(lines, row, column, options);
+			}
+			if (prefix.startsWith("/skills ")) {
+				return current.getSuggestions(lines, row, column, { ...options, force: false });
+			}
+			const result = await current.getSuggestions(lines, row, column, options);
+			if (options.force || !result || !/^\/[^\s]*$/u.test(prefix) || result.prefix !== prefix) return result;
+			const items = result.items.filter(item => !item.value.startsWith("skill:"));
+			return items.length ? { ...result, items } : null;
+		},
+		applyCompletion: (...args) => current.applyCompletion(...args),
+	};
+	return routed;
+}

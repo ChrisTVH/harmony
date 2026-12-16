@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import interaction from "../../../extensions/host/interaction.ts";
+import { registerSkillCommand } from "../../../src/skills/command.ts";
 import sources from "../../../extensions/host/authorized-sources.ts";
 import { grantStore } from "../../../src/permissions/store.ts";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
@@ -8,6 +9,7 @@ export default function (pi: ExtensionAPI): void {
 	interaction(pi);
 	registerPreferences(pi);
 	sources(pi);
+	registerSkillCommand(pi);
 	let externalReturns = 0;
 	pi.on("tool_result", event => {
 		if (event.toolName !== "harmony_read_external" || event.input.path !== "note.txt" || event.isError) return;

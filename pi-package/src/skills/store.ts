@@ -1,16 +1,20 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isAgentId } from "../agents/definitions/definition.ts";
 
 const LIMIT = 8192;
+const GLOBAL_SKILL_COMPONENTS = [".pi", "harmony", "agents", "skills"] as const;
 
-export async function loadSkill(id: string, home = homedir()): Promise<string> {
-	if (!isAgentId(id)) throw new Error("Invalid Harmony skill ID.");
+export function globalSkillRoot(home = homedir()): string {
+	return join(home, ...GLOBAL_SKILL_COMPONENTS);
+}
+
+async function checkedDirectory(home: string, id?: string): Promise<string> {
 	const owner = process.getuid?.();
 	let dir = home;
-	for (const component of ["", ".pi", "harmony", "skills", id]) {
+	for (const component of ["", ...GLOBAL_SKILL_COMPONENTS, ...(id === undefined ? [] : [id])]) {
 		dir = join(dir, component);
 		const info = await lstat(dir);
 		if (!info.isDirectory() || info.uid !== owner || (info.mode & 0o022) !== 0) {
@@ -18,6 +22,28 @@ export async function loadSkill(id: string, home = homedir()): Promise<string> {
 		}
 	}
 	if (await realpath(dir) !== dir) throw new Error("Harmony skill directories cannot be symlinks.");
+	return dir;
+}
+
+export async function listSkillIds(home = homedir()): Promise<string[]> {
+	const ids: string[] = [];
+	try {
+		const entries = await opendir(await checkedDirectory(home));
+		let inspected = 0;
+		for await (const entry of entries) {
+			if (++inspected > 512 || ids.length >= 128) break;
+			if (entry.isDirectory() && isAgentId(entry.name)) ids.push(entry.name);
+		}
+	} catch {
+		return [];
+	}
+	return ids.sort();
+}
+
+export async function loadSkill(id: string, home = homedir()): Promise<string> {
+	if (!isAgentId(id)) throw new Error("Invalid Harmony skill ID.");
+	const owner = process.getuid?.();
+	const dir = await checkedDirectory(home, id);
 	const file = await open(join(dir, "SKILL.md"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
 		const info = await file.stat();

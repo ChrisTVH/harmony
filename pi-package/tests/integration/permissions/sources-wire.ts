@@ -25,8 +25,17 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 	const cwd = join(dir, "project");
 	const external = join(dir, "references");
 	const sessions = join(dir, "sessions");
-	const skillDir = join(home, ".pi/harmony/skills/readable");
-	await Promise.all([mkdir(cwd), mkdir(external), mkdir(sessions), mkdir(skillDir, { recursive: true })]);
+	const skillDir = join(home, ".pi/harmony/agents/skills/readable");
+	const legacySkillDir = join(home, ".pi/harmony/skills/legacy-only");
+	await Promise.all([mkdir(cwd), mkdir(external), mkdir(sessions),
+		mkdir(skillDir, { recursive: true }), mkdir(legacySkillDir, { recursive: true })]);
+	await writeFile(join(legacySkillDir, "SKILL.md"), "LEGACY-SKILL-NOT-DISCLOSED");
+	for (const [root, name] of [[home, "native-user-skill"], [cwd, "native-project-skill"]] as const) {
+		const skill = join(root, ".agents", "skills", name);
+		await mkdir(skill, { recursive: true });
+		await writeFile(join(skill, "SKILL.md"),
+			`---\nname: ${name}\ndescription: Native discovery fixture\n---\nNative skill body.\n`);
+	}
 	const skillText = "APPROVED-SKILL-FIXTURE";
 	const updatedSkill = "UPDATED-SKILL-FIXTURE";
 	const changedSkill = "EDITED-AFTER-SKILL-APPROVAL";
@@ -38,6 +47,7 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 	await symlink(join(external, "note.txt"), join(external, "linked.txt"));
 	const cases = [
 		{ name: "harmony_skill", args: { id: "denied" }, result: /blocked by the local permission policy/ },
+		{ name: "harmony_skill", args: { id: "legacy-only" }, result: /ENOENT/ },
 		{ name: "harmony_skill", args: { id: "readable" }, result: /APPROVED-SKILL-FIXTURE/ },
 		{ name: "harmony_skill", args: { id: "readable" }, result: /UPDATED-SKILL-FIXTURE/ },
 		{ name: "harmony_skill", args: { id: "readable" }, result: /reviewed source was not retained/ },
@@ -56,10 +66,17 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 			const body = checked(ProviderRequest, JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString("utf8")));
 			assert.deepEqual(body.tools?.map(tool => tool.function.name).sort(), ["harmony_read_external", "harmony_skill"]);
 			const i = turn++;
+			if (i === 0) {
+				assert.match(JSON.stringify(body.messages.at(-1)), /Native skill body.*Verify model-facing source controls/);
+			}
+			if (i === cases.length + 1) {
+				assert.match(JSON.stringify(body.messages.at(-1)), /Load the Harmony skill.*readable.*with harmony_skill/);
+				assert.doesNotMatch(JSON.stringify(body.messages.at(-1)), /EDITED-AFTER-SKILL-APPROVAL/);
+			}
 			const last = cases[i - 1];
 			if (last) assert.match(JSON.stringify(body.messages.at(-1)), last.result);
-			if (i === 2) await writeFile(join(skillDir, "SKILL.md"), updatedSkill);
-			assert.doesNotMatch(JSON.stringify(body.messages), /EDITED-AFTER-SKILL-APPROVAL|harmony-instructions-reloaded/);
+			if (i === 3) await writeFile(join(skillDir, "SKILL.md"), updatedSkill);
+			assert.doesNotMatch(JSON.stringify(body.messages), /EDITED-AFTER-SKILL-APPROVAL|LEGACY-SKILL-NOT-DISCLOSED|harmony-instructions-reloaded/);
 			assert.doesNotMatch(JSON.stringify(body.messages.slice(0, -1)), /APPROVED-SKILL-FIXTURE|UPDATED-SKILL-FIXTURE|APPROVED-EXTERNAL-FIXTURE|DENIED-TEXT-NOT-DISCLOSED/);
 			const frame = (delta: object, reason: string | null): string => "data: " + JSON.stringify({
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model,
@@ -78,12 +95,13 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		assert.ok(address && typeof address === "object");
 		const rules = [
 			{ action: "skill", resource: "readable", effect: "ask" },
+			{ action: "skill", resource: "legacy-only", effect: "allow" },
 			{ action: "external_directory", resource: external, effect: "allow" },
 			{ action: "read", resource: external, effect: "allow" },
 			{ action: "read", resource: external + "/*", effect: "allow" },
 			{ action: "read", resource: join(external, "denied.txt"), effect: "deny" },
 		];
-		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
+		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--approve",
 			"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
 			"-e", fileURLToPath(new URL("./sources-pi.ts", import.meta.url)), "--provider", "authority-fixture", "--model", "local"], {
 			cwd, stdio: ["pipe", "pipe", "inherit"], env: { PATH: process.env.PATH, HOME: home, TERM: "dumb", PI_OFFLINE: "1",
@@ -100,15 +118,30 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 		let finished = false;
 		let reloads = 0;
 		try {
-			send({ type: "prompt", message: "Verify model-facing source controls." });
+			send({ type: "get_commands", id: "native-skills" });
 			for await (const line of lines) {
 				const event = parseRpcEvent(line);
+				if (event?.type === "response" && event.id === "native-skills") {
+					assert.equal(event.success, true);
+					assert.match(line, /"name":"skill:native-user-skill","description":"Native discovery fixture"/);
+					assert.match(line, /"name":"skills"/);
+					assert.match(line, /"name":"skill:native-project-skill"/);
+					assert.doesNotMatch(line, /"name":"skill:(readable|legacy-only)"|Native skill body/);
+					send({ type: "prompt", message: "/skills native-user-skill Verify model-facing source controls." });
+				}
 				if (event?.type === "entry_appended" && line.includes('"customType":"harmony-instructions-reloaded"')) {
 					assert.match(line, /"layers":\["skill"\]/u);
 					assert.doesNotMatch(line, /SKILL-FIXTURE|EDITED-AFTER/u);
 					reloads++;
 				}
-				if (event?.type === "agent_settled") { finished = true; break; }
+				if (event?.type === "agent_settled") {
+					if (turn === cases.length + 1) {
+						send({ type: "prompt", message: "/skills harmony:readable" });
+						continue;
+					}
+					finished = true;
+					break;
+				}
 				if (event?.type !== "extension_ui_request" || event.method !== "select" || !event.id) continue;
 				const choices = event.options ?? [];
 				const choice = choices.includes("Next page") ? "Next page" :
@@ -124,7 +157,7 @@ test.skipIf(!piCli || process.platform !== "linux")("declared skill and external
 			}
 			if (failure) throw failure;
 			assert.ok(finished);
-			assert.equal(turn, cases.length + 1);
+			assert.equal(turn, cases.length + 2);
 			assert.equal(approvals, 5);
 			assert.equal(reloads, 1);
 		} finally {
