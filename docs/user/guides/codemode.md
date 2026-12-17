@@ -140,6 +140,11 @@ opt-ins, and an eligible secondary profile, declare one literal task:
 ;
 ```
 
+In approved secondary jobs, an omitted model or thinking level uses the
+active primary value on the already configured, compatible secondary
+route. The worker keeps those effective settings for the run. No primary
+credentials or permissions are inherited from this model selection.
+
 The agent variant uses one read-only secondary run with up to four approved
 text snapshots and the selected profile's model budget. The model variant
 uses `{"kind":"model","agent":"reader","task":"Summarize this supplied text."}`

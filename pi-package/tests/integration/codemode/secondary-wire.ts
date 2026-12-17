@@ -18,9 +18,9 @@ const Wire = Type.Object({ model: Type.String(), messages: Type.Array(Type.Objec
 const report = "PRIVATE_SECONDARY_REPORT";
 const evidence = "LOCAL_SNAPSHOT_TEXT";
 const task = "Summarize the harmless fixture.";
-const definition = "---\nrole: secondary\nname: Fixture reader\ndescription: Summarize selected text.\nmax_steps: 2\n---\nRead only the approved evidence.";
+const definition = "---\nrole: secondary\nname: Fixture reader\ndescription: Summarize selected text.\nmax_steps: 2\nmodel: roles-worker/precise\n---\nRead only the approved evidence.";
 
-for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model"] as const) {
+for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model", "inherited-model", "unroutable-model"] as const) {
 	test.skipIf(!piCli || process.platform !== "linux")("Pi mediates Code Mode delegation: " + variant, async () => {
 		assert.ok(piCli);
 		const box = await mkdtemp(join(tmpdir(), "harmony-code-delegate-"));
@@ -28,8 +28,11 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 		const agents = join(home, ".pi", "harmony", "agents");
 		const agentFile = join(agents, "reader.md");
 		const kind = variant === "agent" || variant === "file-denied" ? "agent" : "model";
-		const delivered = variant === "agent" || variant === "model";
-		const skipped = variant === "disabled" || variant === "denied" || variant === "file-denied";
+		const inherited = variant === "inherited-model";
+		const unroutable = variant === "unroutable-model";
+		const agentDefinition = inherited || unroutable ? definition.replace("model: roles-worker/precise\n", "") : definition;
+		const delivered = variant === "agent" || variant === "model" || inherited;
+		const skipped = variant === "disabled" || variant === "denied" || variant === "file-denied" || unroutable;
 		const code = "// @options: " + JSON.stringify({ delegate: { kind, agent: "reader", task,
 			...(kind === "agent" ? { files: ["note.txt"] } : {}) } }) + "\n;";
 		let failure: unknown;
@@ -41,7 +44,9 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 			try {
 				const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 				const wire = checked(Wire, JSON.parse(raw));
-				if (req.url === "/worker/chat/completions") {
+				if (req.headers.authorization === "Bearer dedicated-test-token") {
+					assert.equal(req.url, inherited ? "/primary/chat/completions" : "/worker/chat/completions");
+					assert.equal(wire.model, inherited ? "native" : "precise");
 					const turn = workerCalls++;
 					assert.equal(approvals, 1);
 					assert.equal(req.headers.authorization, "Bearer dedicated-test-token");
@@ -97,7 +102,7 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 		});
 		try {
 			await Promise.all([mkdir(cwd), mkdir(agents, { recursive: true }), mkdir(sessions)]);
-			await writeFile(agentFile, definition);
+			await writeFile(agentFile, agentDefinition);
 			await writeFile(join(cwd, "note.txt"), evidence);
 			await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 			const address = server.address();
@@ -109,7 +114,8 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 					HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
 					HARMONY_CODEMODE: "1", HARMONY_CODEMODE_DELEGATE: variant === "disabled" ? "0" : "1", HARMONY_READ_ROOT: cwd,
 					HARMONY_ROLES_FIXTURE_ORIGIN: origin, HARMONY_SECONDARY_ENABLED: "1",
-					HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_MODEL: "precise",
+					HARMONY_SECONDARY_ENDPOINT: origin + (inherited ? "/primary" : "/worker") + "/chat/completions",
+					...(inherited ? {} : { HARMONY_SECONDARY_MODEL: "precise" }),
 					HARMONY_SECONDARY_TOKEN: "dedicated-test-token",
 					HARMONY_SECONDARY_PROFILES: JSON.stringify([{ id: "reader", files: ["note.txt"], question: true }]),
 					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts", profiles: { scripts: [
@@ -124,6 +130,7 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 			const send = (value: object): void => { child.stdin.write(JSON.stringify(value) + "\n"); };
 			let settled = 0, pages = 0;
 			let switched = false;
+			let sawThinking = false;
 			switchModel = () => send({ type: "set_model", provider: "roles-primary", modelId: "tuned", id: "switch" });
 			try {
 				send({ type: "prompt", message: "primary-history-probe" });
@@ -139,6 +146,7 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 						pages++;
 						assert.equal(workerCalls, 0);
 						sawSnapshot ||= line.includes(evidence);
+						sawThinking ||= line.includes('Thinking:') && line.includes('off') && line.includes('(inherited)');
 						const choice = variant === "cancel" ? "Cancel" : event.options.at(-1);
 						assert.ok(choice);
 						if (choice === "Send this approved task") approvals++;
@@ -153,8 +161,9 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 				if (failure) throw failure;
 				assert.equal(settled, delivered ? 2 : 1);
 				assert.equal(pages > 0, !skipped);
+				if (variant !== "cancel") assert.equal(sawThinking, !skipped);
 				assert.equal(sawSnapshot, variant === "agent");
-				assert.equal(workerCalls, variant === "agent" ? 2 : ["model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model"].includes(variant) ? 1 : 0);
+				assert.equal(workerCalls, variant === "agent" ? 2 : ["model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model", "inherited-model"].includes(variant) ? 1 : 0);
 				if (variant === "cancel") assert.equal(primaryCalls, 1);
 				if (variant === "switch-model") assert.ok(switched && await clientClosed.promise);
 			} finally {

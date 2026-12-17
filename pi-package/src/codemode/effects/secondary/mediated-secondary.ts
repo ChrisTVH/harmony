@@ -5,6 +5,7 @@ import { Value } from "typebox/value";
 import { restrictedDelivery, type Destination } from "../../../interaction/delivery.ts";
 import { quotedField } from "../../../interaction/quote.ts";
 import { reviewPages } from "../../../interaction/review.ts";
+import type { SecondaryInheritance } from "../../../agents/delegation/generation.ts";
 import { secondarySelection } from "../../../agents/delegation/config.ts";
 import { withScriptScope } from "../../authority.ts";
 import { verifyNativeBinary } from "../../native-backend.ts";
@@ -45,7 +46,7 @@ export function registerMediatedSecondary(pi: ExtensionAPI): void {
 
 
 export async function runMediatedSecondary(ctx: ExtensionToolContext, id: string, primary: Destination, input: SecondaryRequest,
-	signal: AbortSignal, verify: () => void): Promise<ReturnType<typeof delivery.stageChecked>> {
+	signal: AbortSignal, thinking: SecondaryInheritance["thinking"], verify: () => void): Promise<ReturnType<typeof delivery.stageChecked>> {
 	if (!mediatedSecondaryEnabled() || !ctx.hasUI || !Value.Check(SecondaryRequest, input)) {
 		throw new Error("Code Mode delegation requires opt-in and an interactive operator.");
 	}
@@ -57,6 +58,7 @@ export async function runMediatedSecondary(ctx: ExtensionToolContext, id: string
 	const owner = ctx.sessionManager;
 	const generation = generations.get(owner);
 	const home = homedir();
+	const generationDefaults: SecondaryInheritance = { model: ctx.model, thinking };
 	const scoped = <T>(call: () => T): T => withScriptScope(owner, id, call);
 	const check = (): void => {
 		signal.throwIfAborted();
@@ -74,7 +76,7 @@ export async function runMediatedSecondary(ctx: ExtensionToolContext, id: string
 	inFlight.set(owner, controller);
 	const live = AbortSignal.any([signal, controller.signal]);
 	const prepare = (step: SecondaryStep, maxCalls?: number): Promise<PreparedSecondaryStep> =>
-		prepareSecondaryStep({ ctx, primary, input: step, selection, home, signal: live, check, scoped, maxCalls });
+		prepareSecondaryStep({ ctx, primary, generationDefaults, input: step, selection, home, signal: live, check, scoped, maxCalls });
 	const approve = async (title: string, lines: string[], authorize: (active: AbortSignal) => Promise<void>): Promise<void> => {
 		if (!await reviewPages(ctx, title, lines.join("\n"), "Send this approved task", live, authorize)) {
 			throw new Error("The reviewed task was cancelled. No further requests were sent.");

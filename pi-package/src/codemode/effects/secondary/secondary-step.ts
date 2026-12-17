@@ -11,7 +11,7 @@ import { exactSecondaryPath } from "../../../agents/delegation/artifact.ts";
 import { authorizeSecondaryEffect } from "../../../agents/delegation/authorization.ts";
 import { authorizeSecondaryInputs, secondaryAuthority } from "../../../agents/delegation/authority.ts";
 import { secondaryEndpoint, selectSecondary, type Selection } from "../../../agents/delegation/config.ts";
-import { sameSecondaryRun, secondaryRun } from "../../../agents/delegation/generation.ts";
+import { sameSecondaryRun, secondaryRun, secondaryThinkingLabel, type SecondaryInheritance } from "../../../agents/delegation/generation.ts";
 import { SecondaryJob, type Intent, type Snapshot } from "../../../agents/delegation/job.ts";
 import { askVerifiedSecondary } from "../../../agents/delegation/provider.ts";
 import { delegationWorkspace, sameWorkspace } from "../../../agents/delegation/workspace.ts";
@@ -30,6 +30,7 @@ export interface PreparedSecondaryStep {
 interface Preparation {
 	ctx: ExtensionToolContext;
 	primary: Destination;
+	generationDefaults: SecondaryInheritance;
 	input: SecondaryStep;
 	selection: Selection;
 	home: string;
@@ -50,7 +51,8 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 	check();
 	const definition = requireSecondary(await loadAgentDefinition(chosen.id, home));
 	const policy = secondaryAuthority(ctx, definition, chosen.permission_profile, home);
-	const run = secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry);
+	const resolveRun = () => secondaryRun(secondaryEndpoint(process.env, true), definition.generation, ctx.modelRegistry, options.generationDefaults);
+	const run = resolveRun();
 	const controls = { ...run.controls, maxSteps: Math.min(run.controls.maxSteps, input.kind === "model" ? 1 : options.maxCalls ?? 6) };
 	if (paths.length >= controls.maxSteps) {
 		throw new Error("The secondary profile does not have enough model calls to read every requested snapshot and answer.");
@@ -72,7 +74,7 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 		await policy.verify(active);
 		check();
 		active.throwIfAborted();
-		if (!sameSecondaryRun(run, secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry))) {
+		if (!sameSecondaryRun(run, resolveRun())) {
 			throw new Error("The approved secondary recipient changed.");
 		}
 	});
@@ -109,7 +111,7 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 			"Maximum model calls: " + controls.maxSteps,
 			"Temperature: " + (run.controls.temperature ?? "provider default"),
 			"Top P: " + (run.controls.topP ?? "provider default"),
-			"Reasoning effort: " + (run.controls.reasoningEffort ?? "provider default"),
+			"Thinking: " + secondaryThinkingLabel(run.controls, definition.generation?.thinking === undefined),
 			"Task (exact text): " + quotedField(task),
 			...(input.kind === "agent" ? ["Secondary instructions: " + quotedField(definition.instructions),
 				...(guidance?.layers ?? []).map(layer => layer.file + ": " + quotedField(layer.content))] : []),

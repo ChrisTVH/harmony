@@ -95,7 +95,7 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 			const source = boundedScript(input);
 			if (source.delegate) {
 				if (!delegationEnabled || !model) throw new Error("Code Mode delegation is disabled or the recipient cannot be verified.");
-				return runMediatedSecondary(ctx, id, model, source.delegate, turn, () => {
+				return runMediatedSecondary(ctx, id, model, source.delegate, turn, pi.getThinkingLevel(), () => {
 					check();
 					if (!permits(DELEGATE_TOOL) || !ctx.tools.some(tool => tool.name === DELEGATE_TOOL)) {
 						throw new Error("Delegation is outside the active primary profile.");

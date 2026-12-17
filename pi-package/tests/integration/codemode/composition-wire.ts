@@ -26,7 +26,7 @@ const Prior = Type.Object({ task: Type.String(), instructions: Type.String(),
 const Wrapped = Type.Object({ task: Type.String() });
 const analysis = { summary: "PRIVATE_INTERMEDIATE_FIXTURE", findings: ["One observation"] };
 const synthesis = { summary: "PRIVATE_FINAL_FIXTURE", findings: [] };
-const agent = "---\nrole: secondary\nname: Fixture\ndescription: Approved analysis only.\n---\nReport observations.";
+const agent = "---\nrole: secondary\nname: Fixture\ndescription: Approved analysis only.\nmodel: roles-worker/precise\n---\nReport observations.";
 const task = "Summarize the approved analysis.";
 const note = "PRIVATE_SNAPSHOT_FIXTURE";
 
