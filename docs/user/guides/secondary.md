@@ -80,14 +80,19 @@ to the exposed input tools:
 - `tools.harmony_read_mcp_resource({server, uri})` returns the exact MCP text
   that was separately approved and shared in this assignment. It uses the
   approved in-memory copy and never contacts the MCP server.
+- `tools.harmony_read_web_evidence({action, resource})` returns the bounded
+  Web text already shared for that exact URL (`web.fetch`) or query
+  (`web.search`). It does not fetch, search or open links.
 
-Both tools are absent until their respective inputs have been shared.
+These tools are absent until their respective inputs have been shared.
 The script review lists the eligible inputs. Harmony rechecks their scope
 and the script permission before execution and delivery, failing closed
 on revocation. The script cannot request another review or open new data.
 No shell, network, project writes, general MCP calls, credentials, scratch,
 or subdelegation is exposed. Prior script results and snapshots are not
-sent again when a child session is resumed.
+sent again when a child session is resumed. Web search evidence cannot be
+reused if the search settings change or the provider that produced it is no
+longer available.
 
 ## Scoped MCP resources
 

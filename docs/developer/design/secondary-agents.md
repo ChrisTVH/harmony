@@ -274,7 +274,16 @@ This is not an exactly-once guarantee for external effects.
     matches. Malformed or inconsistent entries for an assigned URI are
     withheld. Listing does not consume or replace the separate reviewed
     Read. The tool is not projected to Code Mode or pyramidal workers.
-16. **Pending:** Add remaining scoped handlers. Do not expose additional
+16. **Implemented:** Secondary Code Mode can also process the bounded
+    text already shared by a separately reviewed Fetch or Search. The
+    broker uses exact URL or query keys and shares the same two-attempt
+    budget with file and MCP reads. [OpenCode 2.5.1 can invoke live nested
+    tools within their permission scope](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/codemode/tool.ts#L735-L755);
+    Harmony does not expose Fetch, Search, or a runtime network client
+    to this script. Current policy and search-provider availability are
+    checked again. Copies are discarded on completion or retirement;
+    only the existing authority receipts are needed to deliver a report.
+17. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 
