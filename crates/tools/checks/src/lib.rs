@@ -8,7 +8,7 @@ use serde_json::Value;
 
 pub const JSON_SYNTAX: Capability = Capability {
     operation: "checks.json_syntax",
-    summary: "Validate one bounded JSON document without materializing its values.",
+    summary: "Validate JSON text up to 4096 UTF-8 bytes and 32 nesting levels without returning values.",
     permissions: &[],
 };
 
@@ -19,8 +19,14 @@ struct Input {
 }
 
 pub fn json_syntax(params: Option<Value>) -> Result<Value, Error> {
-    let input: Input = serde_json::from_value(params.unwrap_or(Value::Null))
-        .map_err(|_| Error::new("invalid_request", "Expected the JSON document as text."))?;
+    let invalid = || {
+        Error::new(
+            "invalid_request",
+            "Expected an object containing only JSON text in the text field.",
+        )
+    };
+    let input: Input = serde_json::from_value(params.filter(Value::is_object).ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
     serde_json::to_value(json::check(input.text.as_bytes()))
         .map_err(|_| Error::new("internal_error", "Could not encode the check result."))
 }

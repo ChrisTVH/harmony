@@ -10,6 +10,17 @@ const DISCOVERY: Capability = Capability {
     permissions: &[],
 };
 
+fn no_arguments(params: Option<Value>) -> Result<(), Error> {
+    if params.is_none_or(|value| value.as_object().is_some_and(|fields| fields.is_empty())) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            "invalid_request",
+            "This operation accepts no arguments.",
+        ))
+    }
+}
+
 type Handler<P> = fn(&mut Session<P>, Option<Value>) -> Result<Value, Error>;
 
 pub(super) struct Operation<P> {
@@ -22,7 +33,8 @@ impl<P: Provider> Session<P> {
     pub(super) const OPERATIONS: [Operation<P>; 41 + 5 * cfg!(target_os = "linux") as usize] = [
         Operation {
             capability: DISCOVERY,
-            handler: |_, _| {
+            handler: |_, params| {
+                no_arguments(params)?;
                 let operations = Self::OPERATIONS.map(|operation| operation.capability);
                 Ok(
                     json!({"protocol_version": PROTOCOL_VERSION, "operations": operations.as_slice(), "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "terminal_wait_without_output": true, "permission_enforcement": "backend-v1"}),
@@ -31,7 +43,8 @@ impl<P: Provider> Session<P> {
         },
         Operation {
             capability: harmony_status::CAPABILITY,
-            handler: |_, _| {
+            handler: |_, params| {
+                no_arguments(params)?;
                 harmony_core::permissions::LocalPolicy::load()?
                     .unprompted("status", &["backend"])?;
                 Ok(json!(harmony_status::status()))

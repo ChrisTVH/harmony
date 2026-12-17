@@ -73,7 +73,14 @@ pub(super) fn dispatch(
             }
         }
         "--operator-goals" => {
-            harmony::serve_operator_goals(io::stdin().lock(), io::stdout().lock())
+            if args.into_iter().next().is_some() {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Goals accepts no arguments.",
+                ))
+            } else {
+                harmony::serve_operator_goals(io::stdin().lock(), io::stdout().lock())
+            }
         }
         flag if flag.starts_with("--operator-secret-") => secret::run(command, args),
         _ => return None,

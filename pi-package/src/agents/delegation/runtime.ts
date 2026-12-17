@@ -11,6 +11,7 @@ import { reviewPages } from "../../interaction/review.ts";
 import { quotedField as quote } from "../../interaction/quote.ts";
 import { ScratchStore } from "../../scratch/store.ts";
 import { request } from "../../transport/request.ts";
+import { JsonlSessionClient } from "../../transport/session.ts";
 import { requireSecondary, type SecondaryDefinition } from "../definitions/definition.ts";
 import { loadGuidance } from "../guidance.ts";
 import { loadAgentDefinition } from "../definitions/store.ts";
@@ -380,11 +381,15 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 			try {
 				const savedRound = bound.session?.round;
 				const knowledge = bound.knowledge;
+				// Keep one lazy parser connection for this wait, not across
+				// assignments or operator interruptions. Each call keeps both
+				// live authority checks.
+				const checks = new JsonlSessionClient(ctx.cwd, {}, "Harmony JSON check", true);
 				const result = await current.wait(active, undefined, () => revalidate(),
 					async (index, file, checkSignal) => {
 						checkSignal.throwIfAborted();
 						await revalidate();
-						const receipt = await checkJsonSnapshot(ctx, index, file, checkSignal,
+						const receipt = await checkJsonSnapshot(checks, index, file, checkSignal,
 							current.intent.kind === "review" ? current.intent.candidate.id : undefined);
 						await revalidate();
 						return receipt;
@@ -392,7 +397,8 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 						const check = (): void => { dispatchSignal.throwIfAborted(); assertCurrent(); };
 						await claimSecondaryRound(ctx, home, savedRound, check);
 					} : knowledge ? dispatchSignal => current.hasDispatched()
-						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined);
+						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined)
+					.finally(() => checks.close(true));
 				assertCurrent();
 				if (result.kind === "awaiting_operator") {
 					if (!current.mayAsk) {

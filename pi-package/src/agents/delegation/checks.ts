@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { projectResource, type SecondaryAuthority } from "./authority.ts";
-import { request } from "../../transport/request.ts";
+import type { JsonlSessionClient } from "../../transport/session.ts";
 import type { EvidenceFile } from "./artifact.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 
@@ -37,9 +36,9 @@ export async function authorizeJsonChecks(authority: SecondaryAuthority, workspa
 	}
 }
 
-export async function checkJsonSnapshot(ctx: Pick<ExtensionContext, "cwd">, index: number, file: EvidenceFile,
+export async function checkJsonSnapshot(client: Pick<JsonlSessionClient, "request">, index: number, file: EvidenceFile,
 	signal: AbortSignal, candidateId?: string): Promise<CheckReceipt> {
-	const value = await request("checks.json_syntax", ctx.cwd, signal, { params: { text: file.text } });
+	const value = await client.request("checks.json_syntax", { text: file.text }, signal);
 	if (!Value.Check(Result, value)) throw new Error("Harmony returned an invalid JSON check receipt.");
 	return {
 		check: JSON_CHECK,

@@ -23,6 +23,12 @@ fn main() -> io::Result<()> {
     let command = args.next();
     match command.as_deref() {
         Some(flag) if flag == OsStr::new("--help") || flag == OsStr::new("-h") => {
+            if args.next().is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Help accepts no arguments.",
+                ));
+            }
             return show_help(FULL_HELP);
         }
         None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
@@ -32,6 +38,12 @@ fn main() -> io::Result<()> {
     }
     if let Some(result) = operator::dispatch(command.as_deref(), args) {
         return result;
+    }
+    if command.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Unknown option. Run harmony --help.",
+        ));
     }
     serve_tools()
 }

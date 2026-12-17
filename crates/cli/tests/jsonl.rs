@@ -403,3 +403,66 @@ fn websearch_uses_separate_operator_keys_without_exposing_them_to_tools() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn unknown_or_extra_arguments_never_start_a_server_or_echo_input() {
+    for args in [
+        &["--unknown-fixture"][..],
+        &["--help", "fixture"],
+        &["--operator-goals", "fixture"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .env_clear()
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("fixture"));
+    }
+}
+
+#[test]
+fn no_argument_and_check_routes_validate_parameters_and_keep_the_stream_open() {
+    use serde_json::json;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for (id, op, params) in [
+        ("cap", "capabilities", json!({"extra":true})),
+        ("not-empty", "status", json!([])),
+        (
+            "positional",
+            "checks.json_syntax",
+            json!(["private-test-marker"]),
+        ),
+        ("valid", "checks.json_syntax", json!({"text":"{}"})),
+        ("invalid", "checks.json_syntax", json!({"text":"["})),
+        ("empty", "status", json!({})),
+    ] {
+        writeln!(
+            input,
+            "{}",
+            json!({"id":id,"version":1,"operation":op,"params":params})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("private-test-marker"));
+    let frames = responses(&output.stdout);
+    assert_eq!(frames.len(), 6);
+    for frame in &frames[..3] {
+        assert_eq!(frame["error"]["code"], "invalid_request");
+    }
+    assert_eq!(frames[3]["result"], json!({"status":"valid"}));
+    assert_eq!(frames[4]["result"], json!({"status":"invalid"}));
+    assert_eq!(frames[5]["result"]["ready"], true);
+}
