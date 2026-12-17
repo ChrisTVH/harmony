@@ -3,16 +3,21 @@ use super::super::{
     Effect, SecondaryLimits,
     actions::{ACTIONS, SECONDARY_ACTIONS, matches_action},
     pattern::glob,
+    rules::MAX_MATCH_WORK,
 };
 use super::{LocalPolicy, blocked};
 
+fn canonical_action(action: &str) -> &str {
+    if action == "subagent" {
+        "delegate"
+    } else {
+        action
+    }
+}
+
 impl LocalPolicy {
     pub fn effect(&self, action: &str, resources: &[impl AsRef<str>]) -> Effect {
-        let action = if action == "subagent" {
-            "delegate"
-        } else {
-            action
-        };
+        let action = canonical_action(action);
         let Some((_, baseline)) = ACTIONS.iter().find(|(name, _)| *name == action).copied() else {
             return Effect::Deny;
         };
@@ -62,6 +67,7 @@ impl LocalPolicy {
         resources: &[String],
         limits: &SecondaryLimits,
     ) -> Effect {
+        let action = canonical_action(action);
         if !self.is_named()
             || !SECONDARY_ACTIONS.contains(&action)
             || resources
@@ -84,7 +90,12 @@ impl LocalPolicy {
         }
         let profile = match &limits.profile {
             Some(name) => match this.profiles.get(name) {
-                Some(rules) => Some(rules),
+                Some(rules) => Some(
+                    rules
+                        .iter()
+                        .filter(|rule| matches_action(&rule.action, action))
+                        .collect::<Vec<_>>(),
+                ),
                 None => return Effect::Deny,
             },
             None => None,
@@ -92,16 +103,12 @@ impl LocalPolicy {
         let pattern_bytes: usize = limits
             .deny
             .iter()
+            .filter(|rule| rule.action == "*" || rule.action == action)
             .map(|rule| rule.resource.len())
-            .chain(
-                profile
-                    .into_iter()
-                    .flatten()
-                    .map(|rule| rule.resource.len()),
-            )
+            .chain(profile.iter().flatten().map(|rule| rule.resource.len()))
             .sum();
         let resource_bytes: usize = resources.iter().map(String::len).sum();
-        if pattern_bytes.saturating_mul(resource_bytes) > 8_000_000 {
+        if pattern_bytes.saturating_mul(resource_bytes) > MAX_MATCH_WORK {
             return Effect::Deny;
         }
         resources.iter().fold(primary, |effect, resource| {
@@ -110,10 +117,8 @@ impl LocalPolicy {
             }) {
                 return Effect::Deny;
             }
-            if let Some(rules) = profile {
-                let restrictions = rules.iter().filter(|rule| {
-                    matches_action(&rule.action, action) && glob(&rule.resource, resource)
-                });
+            if let Some(rules) = &profile {
+                let restrictions = rules.iter().filter(|rule| glob(&rule.resource, resource));
                 return effect.max(
                     restrictions
                         .map(|rule| rule.effect)
@@ -188,10 +193,10 @@ impl LocalPolicy {
     }
 
     fn evaluate(&self, action: &str, resources: &[impl AsRef<str>], baseline: Effect) -> Effect {
-        let effect = self.policy.evaluate(
+        let effect = self.policy.evaluate_validated(
             action,
             resources,
-            Some(&self.actor),
+            &self.actor,
             &self.session,
             if action == "secret.ssh.command" {
                 &[]

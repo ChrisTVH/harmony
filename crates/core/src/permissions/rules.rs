@@ -23,9 +23,16 @@ pub struct Policy {
     pub no_save: Vec<Rule>,
 }
 
+pub(super) const MAX_ACTIVE_RULES: usize = 256;
+pub(super) const MAX_MATCH_WORK: usize = 8_000_000;
+
 impl Policy {
+    pub(super) fn rule_count(&self) -> usize {
+        self.rules.len() + self.hard_deny.len() + self.force_ask.len() + self.no_save.len()
+    }
+
     pub fn valid(&self) -> bool {
-        self.rules.len() + self.hard_deny.len() + self.force_ask.len() + self.no_save.len() <= 128
+        self.rule_count() <= 128
             && self
                 .hard_deny
                 .iter()
@@ -56,6 +63,29 @@ impl Policy {
         let Some(actor) = actor_rules.filter(|_| self.valid()) else {
             return Effect::Deny;
         };
+        if self.rule_count() + actor.len() + session_rules.len() + saved.len() > MAX_ACTIVE_RULES
+            || !actor
+                .iter()
+                .chain(session_rules)
+                .chain(saved)
+                .all(valid_rule)
+        {
+            return Effect::Deny;
+        }
+        self.evaluate_validated(action, resources, actor, session_rules, saved, default)
+    }
+
+    /// LocalPolicy validates its immutable layers once at load. Check the
+    /// concrete request and matcher budget afresh for every evaluation.
+    pub(super) fn evaluate_validated(
+        &self,
+        action: &str,
+        resources: &[impl AsRef<str>],
+        actor: &[Rule],
+        session_rules: &[Rule],
+        saved: &[Rule],
+        default: Effect,
+    ) -> Effect {
         if action.is_empty()
             || action.len() > 128
             || action.chars().any(char::is_control)
@@ -67,49 +97,47 @@ impl Policy {
         {
             return Effect::Deny;
         }
-        // Bound aggregate matcher work as well as individual values.
-        let rules: Vec<_> = self
+        // Match each action pattern once. Unrelated rules never run a resource glob.
+        let applicable = |rule: &&Rule| matches_action(&rule.action, action);
+        let ordinary: Vec<_> = self
             .rules
             .iter()
-            .chain(&self.hard_deny)
-            .chain(&self.force_ask)
-            .chain(&self.no_save)
             .chain(actor)
             .chain(session_rules)
-            .chain(saved)
+            .filter(applicable)
             .collect();
-        let pattern_bytes: usize = rules
+        let hard_deny: Vec<_> = self.hard_deny.iter().filter(applicable).collect();
+        let force_ask: Vec<_> = self.force_ask.iter().filter(applicable).collect();
+        let no_save: Vec<_> = self.no_save.iter().filter(applicable).collect();
+        let saved: Vec<_> = saved.iter().filter(applicable).collect();
+        let pattern_bytes: usize = ordinary
             .iter()
-            .map(|r| r.resource.len() + r.action.len())
+            .chain(&hard_deny)
+            .chain(&force_ask)
+            .chain(&no_save)
+            .chain(&saved)
+            .map(|r| r.resource.len())
             .sum();
-        let input_bytes: usize = resources
-            .iter()
-            .map(|r| r.as_ref().len() + action.len())
-            .sum();
-        if rules.len() > 256 || pattern_bytes.saturating_mul(input_bytes) > 8_000_000 {
+        let input_bytes: usize = resources.iter().map(|r| r.as_ref().len()).sum();
+        if pattern_bytes.saturating_mul(input_bytes) > MAX_MATCH_WORK {
             return Effect::Deny;
         }
         resources
             .iter()
             .map(|resource| {
-                let matches = |rule: &Rule| {
-                    matches_action(&rule.action, action) && glob(&rule.resource, resource.as_ref())
-                };
-                if self.hard_deny.iter().any(matches) {
+                let matches = |rule: &&Rule| glob(&rule.resource, resource.as_ref());
+                if hard_deny.iter().any(matches) {
                     return Effect::Deny;
                 }
-                let effect = self
-                    .rules
+                let effect = ordinary
                     .iter()
-                    .chain(actor)
-                    .chain(session_rules)
                     .rfind(|rule| matches(rule))
                     .map_or(default, |rule| rule.effect);
-                if effect != Effect::Deny && self.force_ask.iter().any(matches) {
+                if effect != Effect::Deny && force_ask.iter().any(matches) {
                     return Effect::Ask;
                 }
                 if effect == Effect::Ask
-                    && !self.no_save.iter().any(matches)
+                    && !no_save.iter().any(matches)
                     && saved
                         .iter()
                         .any(|rule| rule.effect == Effect::Allow && matches(rule))

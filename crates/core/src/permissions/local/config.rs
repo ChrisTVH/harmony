@@ -1,5 +1,9 @@
 //! Trusted launcher inputs, profile loading and saved-grant binding.
-use super::super::{Effect, Policy, Rule, actions::known_pattern, rules::valid_rule};
+use super::super::{
+    Effect, Policy, Rule,
+    actions::known_pattern,
+    rules::{MAX_ACTIVE_RULES, valid_rule},
+};
 use super::{LocalPolicy, blocked};
 use serde::Deserialize;
 
@@ -105,7 +109,20 @@ impl LocalPolicy {
             );
         }
         config.validate_actions()?;
-        Self::from_launch(config).ok_or_else(invalid)
+        let policy = Self::from_launch(config).ok_or_else(invalid)?;
+        let count = policy.policy.rule_count()
+            + policy.actor.len()
+            + policy.session.len()
+            + policy.saved.len();
+        if count > MAX_ACTIVE_RULES {
+            let mut error = crate::Error::new(
+                "invalid_permission_policy",
+                "Too many active permission rules across the selected layers.",
+            );
+            error.data = Some(serde_json::json!({"active_rules":count,"limit":MAX_ACTIVE_RULES}));
+            return Err(error);
+        }
+        Ok(policy)
     }
 
     pub fn load_workspace(base: Option<&std::path::Path>) -> Result<Self, crate::Error> {

@@ -70,3 +70,29 @@ fn subagent_spelling_shares_delegation_priority_and_hard_denials() {
         );
     }
 }
+
+#[test]
+fn matching_budget_still_denies_excessive_applicable_work() {
+    let policy = Policy::default();
+    let actor = vec![rule(&"*".repeat(1024), Effect::Allow); 8];
+    let resources = ["a".repeat(1024)];
+    assert_eq!(
+        policy.evaluate("read", &resources, Some(&actor), &[], &[], Effect::Allow),
+        Effect::Deny
+    );
+    assert_eq!(
+        policy.evaluate("status", &resources, Some(&actor), &[], &[], Effect::Allow),
+        Effect::Allow
+    );
+    assert_eq!(
+        policy.evaluate(
+            "read",
+            &resources,
+            Some(&[rule("", Effect::Allow)]),
+            &[],
+            &[],
+            Effect::Allow
+        ),
+        Effect::Deny
+    );
+}

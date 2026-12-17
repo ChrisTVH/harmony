@@ -28,10 +28,15 @@ Omit optional fields instead of passing null.
 
 ## `permissions.primary`
 
-Takes no arguments and returns `profile` (a name or null) and `actions`
-(the policy action IDs that may be available). Scoped patterns are resolved
-only when the tool knows the actual resource. A request cannot select or
-change the profile.
+Without `params`, returns `profile` (a name or null) and `actions`
+(the policy action IDs that may be available). With `params: { "mcp_tools": [...] }`,
+checks up to 128 exact MCP tool names and returns the permitted names as
+`{ "mcp_allowed": [...] }`. The names must be no more than 128 ASCII bytes
+and can use letters, digits, underscores, and hyphens. They must start with
+`mcp__` or be one of `list_mcp_resources`, `list_mcp_resource_templates`,
+or `read_mcp_resource`. The result describes the current named launcher
+profile; it neither selects a profile nor grants a call. Pi checks the exact
+name again before invocation.
 
 ## `permissions.profile_exists`
 

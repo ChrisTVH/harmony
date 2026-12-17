@@ -48,7 +48,10 @@ An invalid action pattern reports its layer and zero-based index.
 
 Policy JSON is limited to 32 KiB. Global and managed layers together allow
 up to 128 rules; each profile, the session layer and saved grants have
-their own 128-entry cap. Profile names use lowercase ASCII letters,
+their own 128-entry cap. The active combination (global and managed rules,
+selected profile, session and applicable saved grants) must not exceed
+256 rules. A larger combination returns `invalid_permission_policy`.
+Profile names use lowercase ASCII letters,
 digits, hyphens or underscores, up to 48 bytes.
 
 ### Standing grants

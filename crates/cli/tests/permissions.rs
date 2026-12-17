@@ -108,6 +108,8 @@ fn action_handlers_enforce_normalized_scope_without_network_or_mutations() {
     std::fs::write(root.join("visible.txt"), "visible fixture").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
         .current_dir(root)
+        // Use the disposable fixture, not the operator's WebSearch key store.
+        .env("HOME", root)
         .env(
             "HARMONY_PERMISSION_RULES",
             r#"{"rules":[
@@ -793,4 +795,52 @@ fn ssh_policy_distinguishes_managed_review_from_ordinary_ask() {
         )["result"],
         json!({"effect":"deny"})
     );
+}
+
+#[test]
+fn configured_limit_counts_only_the_active_profile_and_rejects_excess_at_load() {
+    let allow = json!({"action":"status","resource":"backend","effect":"allow"});
+    let mut policy = json!({
+        "rules":vec![allow.clone();128],
+        "profile":"main",
+        "profiles":{"main":vec![allow.clone();128],"inactive":[allow.clone()]},
+    });
+    let status = json!({"id":"ok","version":1,"operation":"status"});
+    assert_eq!(
+        run_policy(&policy.to_string(), status.clone())["result"]["ready"],
+        true
+    );
+    policy["session"] = json!([allow]);
+    let failure = run_policy(&policy.to_string(), status);
+    assert_eq!(failure["error"]["code"], "invalid_permission_policy");
+    assert_eq!(
+        failure["error"]["data"],
+        json!({"active_rules":257,"limit":256})
+    );
+}
+
+#[test]
+fn delegated_alias_uses_canonical_denials_and_only_applicable_resource_patterns() {
+    let unrelated = json!({"action":"read","resource":"x".repeat(1024),"effect":"deny"});
+    let delegate = json!({"action":"delegate","resource":"*","effect":"ask"});
+    let mut worker = vec![unrelated.clone(); 8];
+    worker.push(delegate.clone());
+    let policy = json!({
+        "rules":vec![unrelated;8],
+        "profile":"main","profiles":{"main":[delegate],"worker":worker}
+    });
+    for action in ["delegate", "subagent"] {
+        for (resource, expected) in [("blocked".to_owned(), "deny"), ("a".repeat(1024), "ask")] {
+            let answer = run_policy(
+                &policy.to_string(),
+                json!({
+                    "id":"alias","version":1,"operation":"permissions.check",
+                    "params":{"action":action,"resources":[resource],"secondary":{
+                        "profile":"worker","deny":[{"action":"delegate","resource":"blocked"}]
+                    }}
+                }),
+            );
+            assert_eq!(answer["result"]["effect"], expected, "{answer}");
+        }
+    }
 }
