@@ -3,16 +3,20 @@ import { test } from "bun:test";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { permitsSessionApproval } from "../../../src/secret/approvals.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { permitsSessionApproval, SecretApprovals } from "../../../src/secret/approvals.ts";
 import { ApiKeyLease } from "../../../src/secret/http/api-lease.ts";
 import { brokerMatches, startBroker } from "../../../src/secret/broker.ts";
 import { requestSecretAuthority } from "../../../src/transport/request.ts";
 import { checkPolicy } from "../../../src/permissions/policy.ts";
 import { hasPolicyEnforcement } from "../../../src/permissions/schema.ts";
 import { harmonyBin } from "../../fixtures/paths.ts";
+import { fixtureModel } from "../../fixtures/pi.ts";
+import { handleHttp } from "../../../src/secret/http/http-handler.ts";
+import { httpRegistry } from "./http-fixtures.ts";
 
 test("Secret leases only native channels and revokes them by scope or authority", () => {
 	const lease = new ApiKeyLease();
@@ -102,3 +106,67 @@ test.skipIf(process.platform !== "linux")("Secret authority requires a matching 
 		}
 	}
 }, 20_000);
+
+test.skipIf(process.platform !== "linux")("Secret catalogue binds its authority and initial HTTP review queries policy once", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-secret-catalogue-"));
+	const broker = join(home, "broker");
+	const log = join(home, "checks");
+	const approved = [
+		"#!/bin/sh",
+		"read input",
+		"echo check >> '" + log.replaceAll("'", "'\\''") + "'",
+		`printf '%s\\n' '{"id":"harmony-pi","status":"ok","result":{"effect":"allow","fresh_review":true}}'`,
+	].join("\n") + "\n";
+	const keys = {
+		HARMONY_BIN: broker,
+		HARMONY_SECRET_BROKER_SHA256: createHash("sha256").update(approved).digest("hex"),
+		HARMONY_PERMISSION_RULES: '{"rules":[]}',
+		HARMONY_SECRET_API: "1",
+		HARMONY_SECRET_HTTP_PROFILES: httpRegistry,
+		HARMONY_TERMINAL_TRUSTED: "0",
+	};
+	const previous = Object.fromEntries(Object.keys(keys).map(key => [key, process.env[key]]));
+	let model = fixtureModel("selected", ["text"]);
+	let opened = 0;
+	const ctx = {
+		cwd: home, hasUI: true,
+		get model() { return model; },
+		sessionManager: { getLeafId: () => "leaf", getSessionId: () => "session" },
+		ui: { async custom() { opened++; return "cancel"; } },
+	} as unknown as ExtensionContext;
+	const declined = new WeakSet<object>();
+	const approvals = new SecretApprovals();
+	const leases = new WeakMap<object, ApiKeyLease>();
+	const catalogue = () => handleHttp(ctx, { consumer: "api-catalog" }, undefined, declined, approvals, leases);
+	const checks = async () => (await readFile(log, "utf8")).trim().split("\n").length;
+	try {
+		await writeFile(broker, approved, { mode: 0o700 });
+		Object.assign(process.env, keys);
+		const good = await catalogue();
+		assert.equal(good.details.status, "api-catalog");
+		assert.match(good.content[0].text, /"id":"text-service"/);
+		assert.doesNotMatch(good.content[0].text, /translate\.example|fixture-user/);
+		const first = await checks();
+		assert.equal(first, 3);
+
+		const pending = catalogue();
+		model = fixtureModel("another", ["text"]);
+		const withheld = await pending;
+		assert.equal(withheld.details.status, "unavailable");
+		assert.doesNotMatch(withheld.content[0].text, /text-service|one-shot-service/);
+		assert.equal(await checks(), first + 1);
+
+		const initial = await checks();
+		const response = await handleHttp(ctx, {
+			consumer: "api-request", apiTarget: "text-service", apiBody: '{"text":["Hello"],"target_lang":"ES"}',
+		}, undefined, declined, approvals, leases);
+		assert.equal(response.details.status, "declined");
+		assert.equal(opened, 1);
+		assert.equal(await checks(), initial + 1);
+	} finally {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key]; else process.env[key] = value;
+		}
+		await rm(home, { recursive: true, force: true });
+	}
+});

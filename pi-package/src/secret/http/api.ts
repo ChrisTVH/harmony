@@ -7,7 +7,6 @@ import { reviewSecret } from "../review.ts";
 import { reviewScopedSecret, type SecretApprovals } from "../approvals.ts";
 import { openApiPipe, type ApiPipe } from "./api-pipe.ts";
 import { automaticReview, policyDecision } from "../../permissions/policy.ts";
-import { checkPolicy } from "../../interaction/lifecycle.ts";
 import { enterSecret } from "../dialog.ts";
 
 import { apiBindings, apiResource, type ApiScalar, validBody, type ApiBinding } from "./api-target.ts";
@@ -71,11 +70,16 @@ export async function useApi(ctx: ExtensionContext, binding: ApiBinding, json: s
 		lease.forget();
 		return false;
 	};
-	const authorized = async (): Promise<boolean> => !signal.aborted && current() && apiEnabled() &&
-		brokerCurrent() && process.env.HARMONY_SECRET_HTTP_PROFILES === registry && process.env.HARMONY_PERMISSION_RULES === rules &&
-		await checkPolicy(ctx, "secret.api", [resource], signal) !== "deny" &&
-		!signal.aborted && current() && brokerCurrent() && process.env.HARMONY_SECRET_HTTP_PROFILES === registry && process.env.HARMONY_PERMISSION_RULES === rules;
-	if (!await authorized()) {
+	const localCurrent = (): boolean => !signal.aborted && current() && apiEnabled() && brokerCurrent() &&
+		process.env.HARMONY_SECRET_HTTP_PROFILES === registry && process.env.HARMONY_PERMISSION_RULES === rules;
+	const authorization = async () => {
+		if (!localCurrent()) return;
+		const decision = await policyDecision(ctx, "secret.api", [resource], signal);
+		if (decision.effect !== "deny" && localCurrent()) return decision;
+	};
+	const authorized = async (): Promise<boolean> => (await authorization()) !== undefined;
+	const decision = await authorization();
+	if (!decision) {
 		lease.forget();
 		return { status: "policy-denied", text: "API request denied before asking for a key." };
 	}
@@ -89,8 +93,6 @@ export async function useApi(ctx: ExtensionContext, binding: ApiBinding, json: s
 	const reuse = remembered !== undefined;
 	const basic = "kind" in binding.auth ? binding.auth : undefined;
 	const live = lease.fence(reuse ? scope : undefined);
-	const decision = await policyDecision(ctx, "secret.api", [resource], signal);
-	if (decision.effect === "deny") return { status: "policy-denied", text: "API request denied before sending." };
 	const forced = batch?.forceReview || (decision.fresh_review === true || (decision.effect === "ask" && decision.fresh_review !== false));
 	const approvalScope = httpApprovalScope(binding, body, batch?.profileScope);
 	const scopeDescription = binding.sessionVariableFields?.length ?

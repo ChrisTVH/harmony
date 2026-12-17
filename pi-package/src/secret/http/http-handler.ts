@@ -2,6 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { modelIdentity, sameDestination } from "../../interaction/delivery.ts";
 import { checkPolicy, interact } from "../../interaction/lifecycle.ts";
 import type { SecretApprovals } from "../approvals.ts";
+import { brokerMatches, brokerTarget } from "../broker.ts";
 import { result, type SecretResult } from "../outcome.ts";
 import type { SecretInput } from "../contract.ts";
 import { API_BODY_BYTES, API_BATCH_STEPS, API_BATCH_BYTES } from "./api-limits.ts";
@@ -15,15 +16,43 @@ export async function handleHttp(ctx: ExtensionContext, params: SecretInput, sig
 	const manager = ctx.sessionManager;
 	if (params.consumer === "api-catalog") {
 		if (Object.keys(params).length !== 1 || !apiEnabled()) return result({ status: "rejected" });
-		const profiles = [];
-		for (const binding of apiBindings().values()) {
-			if (await checkPolicy(ctx, "secret.api", [apiResource(binding)], signal) !== "deny") {
-				profiles.push({ id: binding.id, label: binding.label, operation: binding.operation,
-					method: binding.method, fields: binding.fields, output: binding.output.name,
-					credential: "kind" in binding.auth ? "password" : "api-key", lifetime: binding.credentialLifetime ?? "session" });
-			}
+		const cwd = ctx.cwd;
+		const session = manager.getSessionId();
+		const leaf = manager.getLeafId();
+		const model = modelIdentity(ctx.model);
+		const rules = process.env.HARMONY_PERMISSION_RULES;
+		const registry = process.env.HARMONY_SECRET_HTTP_PROFILES;
+		const withheld = (): SecretResult => ({
+			content: [{ type: "text", text: "No current API profile catalogue was available." }],
+			details: { status: "unavailable" },
+		});
+		if (!model || signal?.aborted || ctx.signal?.aborted) return withheld();
+		try {
+			return await interact(ctx, signal, async active => {
+				const broker = brokerTarget();
+				const current = (): boolean => !active.aborted && ctx.sessionManager === manager && ctx.cwd === cwd &&
+					manager.getSessionId() === session && manager.getLeafId() === leaf && sameDestination(ctx.model, model) &&
+					process.env.HARMONY_SECRET_API === "1" && process.env.HARMONY_PERMISSION_RULES === rules &&
+					process.env.HARMONY_SECRET_HTTP_PROFILES === registry && brokerMatches(broker);
+				const profiles = [];
+				for (const binding of apiBindings(registry).values()) {
+					if (!current()) return withheld();
+					const effect = await checkPolicy({ cwd }, "secret.api", [apiResource(binding)], active);
+					if (!current()) return withheld();
+					if (effect !== "deny") {
+						profiles.push({ id: binding.id, label: binding.label, operation: binding.operation,
+							method: binding.method, fields: binding.fields, output: binding.output.name,
+							credential: "kind" in binding.auth ? "password" : "api-key", lifetime: binding.credentialLifetime ?? "session" });
+					}
+				}
+				if (!current()) return withheld();
+				return { content: [{ type: "text", text: JSON.stringify({ profiles, limits: {
+					bodyBytes: API_BODY_BYTES, batchSteps: API_BATCH_STEPS, batchBytes: API_BATCH_BYTES,
+				} }) }], details: { status: "api-catalog" } };
+			}) ?? withheld();
+		} catch {
+			return withheld();
 		}
-		return { content: [{ type: "text", text: JSON.stringify({ profiles, limits: { bodyBytes: API_BODY_BYTES, batchSteps: API_BATCH_STEPS, batchBytes: API_BATCH_BYTES } }) }], details: { status: "api-catalog" } };
 	}
 	if (params.consumer === "api-request" || params.consumer === "api-batch") {
 		const { apiTarget, apiBody } = params;
