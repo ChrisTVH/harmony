@@ -185,6 +185,7 @@ Unknown fields are rejected.
 | `model` | string | yes | Model name sent to the configured endpoint; 1–128 characters. |
 | `url` | string | yes | HTTP route at `127.0.0.1` with an explicit port, ending in `/chat/completions`. No username, password, query or fragment. |
 | `files` | array<string> | yes | Up to four distinct exact project-relative paths eligible for reviewed snapshots; may be empty. |
+| `patch_syntax` | boolean | no | Advertise one grammar-only Patch Syntax check when the root and child policy allow `patch.syntax` on `patch`. Report-only assignments, no Knowledge or secondary delegation. Defaults to false. |
 | `secondary` | object | no | Optional leaf with its own `id`, `profile`, `model` and `url`. Its ID, profile and route must be distinct from the child's. |
 
 For example, a trusted launcher can supply this descriptor for a local
@@ -199,8 +200,26 @@ follow, or stop assignments. The operator can stop one with
 `/harmony primary stop <job-id>`. Switching the session, Pi branch or model
 closes the coordinator. Only a bounded, transient report reaches the
 originating root, once. No assignment resumes automatically after reopening.
-Without a configured secondary the child is tool-free. A trusted launcher
-can configure one named secondary on a separate loopback route. Each child assignment can request it once
+A report-only child is tool-free unless `patch_syntax` is enabled and
+both the root and child policies allow it. The opening review names this
+capability. The child may send one bounded patch text to the same Rust
+grammar parser used by direct secondaries. Invalid or over-budget input
+returns a bounded diagnostic, not a grant to try again. After the receipt,
+the final provider request has no tools. Harmony checks the project, profiles,
+recipient, and permission before parsing and before sending the receipt
+or delivering a report. It does not inspect patch targets, check
+applicability, or grant any edit or shell authority.
+
+[OpenCode 2.5.1 checks the selected agent and parent-owned session when
+launching a subagent](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/subagent.ts#L98-L125).
+Its [Patch tool authorizes the exact edit targets before file
+changes](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/patch.ts#L196-L216).
+Harmony is narrower here: the child-primary route exposes grammar
+validation, never OpenCode-style live editing. Its ancestor remains a
+ceiling rather than handing the branch a new independent policy.
+
+A trusted launcher can configure one named secondary on a separate
+loopback route. Each child assignment can request it once
 with a bounded text task:
 no snapshots, provider credentials, session state, or other context are
 copied. The operator reviews the exact outgoing task and, separately, the

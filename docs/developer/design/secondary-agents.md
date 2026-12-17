@@ -254,13 +254,17 @@ This is not an exactly-once guarantee for external effects.
     the report delivery guard retains only the resource key for its
     authorization check. The snapshot is never persisted as a tool
     receipt or reprojected on resume.
-13. **Pending:** Add remaining scoped handlers. Do not expose additional
+13. **Implemented:** Report-only child primaries can opt into one grammar
+    check through the shared Patch Syntax contract and Rust parser. They
+    must satisfy the ancestor and child policy; this does not grant
+    Patch, project access, or tools to a pyramidal leaf. See
+    [Primary orchestration](primary-orchestration.md).
+14. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
-pyramidal routes keep their restrictions until they move to the common
-registry. A child persists full approved text turns within the 32-round
+pyramidal routes keep their restrictions outside explicitly enabled handlers. A child persists full approved text turns within the 32-round
 journal limit. Profiles without scoped data or effects restore a bounded
 recent window to the model.
 Automatic family purge and background execution remain out of scope.

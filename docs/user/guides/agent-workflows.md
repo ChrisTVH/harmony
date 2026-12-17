@@ -30,6 +30,12 @@ transfers. A child receives the approved inputs, not the root's
 conversation, credentials, saved approvals, or personal Memory. No job
 resumes on its own after reopening.
 
+For a report-only reviewer, set `"patch_syntax": true` in the child launch
+descriptor and allow `patch.syntax` on `patch` in both profiles. The child
+can check one patch's grammar, then return a report. It cannot read the
+patch targets, verify applicability, or apply the patch. This pilot is not
+combined with Knowledge or a delegated secondary.
+
 - [Agent configuration](../reference/agents.md)
 - [Pyramidal launch contract and limits](../../developer/design/primary-orchestration.md)
 
