@@ -12,6 +12,7 @@ import { Type } from "typebox";
 import { checked } from "../../fixtures/pi.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
+import { decodeResponse, encodeRequest } from "../../../src/transport/frame.ts";
 import { readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
 
 const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Unknown()),
@@ -19,7 +20,7 @@ const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Un
 const Content = Type.Object({ content: Type.String() });
 const Ready = Type.Object({ status: Type.Literal("ready"), job_id: Type.String(), session_id: Type.String() });
 
-async function reuseSavedSecondary(direct: boolean): Promise<void> {
+async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge"): Promise<void> {
 	assert.ok(piCli);
 	const sandbox = await mkdtemp(join(tmpdir(), "harmony-reusable-secondary-"));
 	const home = join(sandbox, "home");
@@ -27,7 +28,18 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	const sessions = join(home, ".pi", "harmony", "sessions");
 	const cwd = join(sandbox, "project");
 	const secret = "DEDICATED-FIXTURE-TOKEN";
-	const report = "PRIOR-WORKER-REPORT";
+	const evidence = "SYNTHETIC-SCOPED-CONTENT";
+	const report = "PRIOR-WORKER-REPORT" + (scoped ? " " + evidence : "");
+	const definition = "---\nrole: secondary\nname: Worker\ndescription: Test secondary.\n" +
+		(direct ? 'deny: [{"action":"patch.syntax","resource":"patch"}]\n' : "") + "---\nSummarize.";
+	let revision = "";
+	const policy = JSON.stringify({ profile: "primary", profiles: { primary: [
+		{ action: "delegate", resource: "*", effect: "ask" },
+		{ action: "read", resource: "note.txt", effect: "allow" },
+		{ action: "patch.syntax", resource: "patch", effect: "allow" },
+		{ action: "knowledge.read", resource: "note:fixture", effect: "allow" },
+		{ action: "knowledge.write", resource: "note:fixture", effect: "allow" },
+	] } });
 	const task = "FIRST-SAVED-TASK";
 	const followUp = "Follow-up";
 	const third = "Third child prompt";
@@ -36,14 +48,20 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	const lease = "writer.0123456789";
 	const leaseDir = join(sessions, ".retention-writers");
 	let cutWorker: (() => void) | undefined;
-	const assignment = (text: string) => direct ? { prompt: text } : { task: text, files: ["note.txt"] };
+	const assignment = (text: string) => direct ? {
+		prompt: text, ...(scoped === "knowledge" && (text === task || mode === "scoped-stale" || mode === "scoped-write") ? {
+			knowledge: { read: ["note:fixture"], revisions: [{ resource: "note:fixture", revision: mode === "scoped-stale" ? "0".repeat(32) : revision }],
+				...(mode === "scoped-write" ? { write: ["note:fixture"] } : {}) },
+		} : {}),
+	} : { task: text, files: ["note.txt"] };
 	let phase = 0;
-	let mode: "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "repeat-with-recovery" | "recover" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
+	let mode: "scoped-stale" | "scoped-write" | "scoped-revoked" | "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "repeat-with-recovery" | "recover" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
 	let id = "";
 	let calls = 0;
 	let approvals = 0;
 	let visibleRounds = 3;
 	let scratchTurn = 0;
+	let reviews = 0;
 	const scratchPath = "/tmp/harmony/worker.txt";
 	const scratchMarker = "PRIVATE-SCRATCH-FIXTURE-BYTES";
 	let sawReview = false;
@@ -62,6 +80,31 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 					assert.ok(cutWorker);
 					cutWorker();
 					return void res.destroy();
+				}
+				if (scoped) {
+					const requested = scoped === "read" ? "harmony_read" : "read_project_knowledge";
+					const available = (JSON.parse(raw).tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+					let choice: object;
+					if (scratchTurn++ === 0) {
+						calls++;
+						assert.doesNotMatch(raw, /PRIOR-WORKER-REPORT|SYNTHETIC-SCOPED-CONTENT|PARENT-ONLY-FIXTURE/u);
+						assert.deepEqual(body.messages.slice(1), [{ role: "user", content: mode === "create" ? task : followUp }]);
+						assert.ok(mode === "create" || mode === "reuse");
+						if (mode === "create") {
+							assert.ok(available.includes(requested));
+							assert.ok(!available.includes("write_project_knowledge"));
+							choice = { finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{
+								id: "scoped-receipt", type: "function", function: { name: requested,
+									arguments: JSON.stringify(scoped === "read" ? { path: "note.txt" } : { resource: "note:fixture" }) },
+							}] } };
+						} else choice = { finish_reason: "stop", message: { role: "assistant", content: "FOLLOWUP-WITHOUT-EVIDENCE" } };
+					} else {
+						assert.equal(mode, "create");
+						assert.match(checked(Content, body.messages.at(-1)).content, new RegExp(evidence));
+						choice = { finish_reason: "stop", message: { role: "assistant", content: report } };
+					}
+					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [choice] }));
+					return;
 				}
 				if (scratchTurn === 0) {
 					assert.equal(calls++, approvals - 1);
@@ -132,7 +175,7 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				id = ready.session_id;
 				next = { action: mode === "cancel-before-wait" ? "cancel" : "wait", job_id: ready.job_id };
 			} else {
-				assert.match(previous, mode === "create" || mode === "reuse" || mode === "reuse-again" || mode === "recover" ? /PRIOR-WORKER-REPORT/u :
+				assert.match(previous, scoped && mode === "reuse" ? /FOLLOWUP-WITHOUT-EVIDENCE/u : mode === "create" || mode === "reuse" || mode === "reuse-again" || mode === "recover" ? /PRIOR-WORKER-REPORT/u :
 					mode === "cancel-before-wait" ? /cancelled/u : /operation refused/u);
 			}
 			phase++;
@@ -150,10 +193,25 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 		await Promise.all([mkdir(agents, { recursive: true }), mkdir(sessions, { mode: 0o700, recursive: true }), mkdir(cwd)]);
 		await mkdir(leaseDir, { mode: 0o700 });
 		await Promise.all(["gate", lease].map(name => writeFile(join(leaseDir, name), "", { mode: 0o600 })));
-		await writeFile(join(cwd, "note.txt"), "ORIGINAL-SNAPSHOT-BYTES");
-		for (const agent of ["worker", "other"]) {
-			await writeFile(join(agents, agent + ".md"), "---\nrole: secondary\nname: Worker\ndescription: Test secondary.\n" +
-				(direct ? 'deny: [{"action":"patch.syntax","resource":"patch"}]\n' : "") + "---\nSummarize.");
+		await writeFile(join(cwd, "note.txt"), scoped ? evidence : "ORIGINAL-SNAPSHOT-BYTES");
+		for (const agent of ["worker", "other"]) await writeFile(join(agents, agent + ".md"), definition);
+		if (scoped === "knowledge") {
+			const env: NodeJS.ProcessEnv = { HOME: home, PATH: process.env.PATH,
+				HARMONY_READ_ROOT: cwd, HARMONY_PERMISSION_RULES: policy, HARMONY_PROJECT_KNOWLEDGE: "1",
+				HARMONY_ORCHESTRATION_ENABLED: "1" };
+			const backend = async (args: string[], input: string) => {
+				const call = Bun.spawn([harmonyBin, ...args], { cwd, env, stdin: new Blob([input]), stdout: "pipe" });
+				const [code, reply] = await Promise.all([call.exited, new Response(call.stdout).text()]);
+				assert.equal(code, 0);
+				return reply.trim();
+			};
+			const scope = decodeResponse(Buffer.from(await backend([], encodeRequest("test", "permissions.delegation_scope", undefined, true, "Knowledge"))), "test");
+			assert.equal(scope.status, "ok");
+			env.HARMONY_KNOWLEDGE_SCOPE = JSON.stringify(scope.result);
+			const reply = JSON.parse(await backend(["--operator-knowledge"], JSON.stringify({ tool: "notepad",
+				params: { action: "create", id: "fixture", draft: { title: "Synthetic note", body: evidence } } })));
+			assert.match(reply.ok?.revision ?? "", /^[a-f0-9]{32}$/u, JSON.stringify(reply));
+			revision = reply.ok.revision;
 		}
 		await new Promise<void>(done => provider.listen(0, "127.0.0.1", done));
 		const address = provider.address();
@@ -177,14 +235,16 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1", HARMONY_FIXTURE_SWITCH_RECIPIENT: direct ? "1" : "0", HARMONY_FIXTURE_CHILD_BROWSER: direct ? "1" : "0",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
 					HARMONY_SECONDARY_ENDPOINT: origin + (selected === "wrong-destination" ? "/wrong-worker/chat/completions" : "/worker/chat/completions"), HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
-					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true, ...(direct ? { live_read: true } : {}) }))),
-					HARMONY_PERMISSION_RULES: '{"profile":"primary","profiles":{"primary":[{"action":"delegate","resource":"*","effect":"ask"},{"action":"read","resource":"note.txt","effect":"allow"},{"action":"patch.syntax","resource":"patch","effect":"allow"}]}}',
+					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true,
+						...(scoped === "read" ? { live_read: true } : {}), ...(scoped === "knowledge" ? { saved_knowledge: true } : {}) }))),
+					...(scoped === "knowledge" ? { HARMONY_PROJECT_KNOWLEDGE: "1", HARMONY_ORCHESTRATION_ENABLED: "1" } : {}),
+					HARMONY_PERMISSION_RULES: policy,
 				},
 			});
 			const closed = once(child, "close");
 			let cut = false;
 			cutWorker = () => { cut = true; child.kill("SIGKILL"); };
-			const watchdog = setTimeout(() => child.kill("SIGKILL"), 25_000);
+			const watchdog = setTimeout(() => child.kill("SIGKILL"), scoped === "read" ? 110_000 : 55_000);
 			const lines = createInterface({ input: child.stdout });
 			const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
 			const before = calls;
@@ -223,7 +283,8 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 					}
 					if (event?.type === "agent_settled" && selected !== "inspect") { settled = true; break; }
 					if (event?.type !== "extension_ui_request") continue;
-					assert.equal(event.method, "select");
+					if (scoped === "knowledge" && event.method === "notify" && line.includes("Harmony permissive mode is active.")) continue;
+					assert.equal(event.method, "select", line);
 					if (selected === "inspect") {
 						const actions = event.options ?? [];
 						if (inspected === 0 || inspected === 3) {
@@ -244,7 +305,14 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 						continue;
 					}
 					const value = event.options?.at(-1);
-					assert.ok(value === "Next page" || value === "Approve this delegation");
+					assert.ok(value === "Next page" || value === "Approve this delegation" || value === "Share this exact text", line);
+					if (value === "Share this exact text") {
+						assert.equal(scoped, "read");
+						assert.match(line, new RegExp(evidence));
+						reviews++;
+						await Bun.sleep(25_300);
+					}
+					if (scoped && selected !== "create") assert.doesNotMatch(line, new RegExp(evidence));
 					if ((selected === "reuse" || selected === "reuse-again") && line.includes(report)) sawReview = true;
 					if (value === "Approve this delegation" && selected !== "cancel-before-wait") approvals++;
 					send({ type: "extension_ui_response", id: event.id, value });
@@ -261,7 +329,7 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 					assert.equal(phase, 2);
 					return;
 				}
-				assert.ok(settled, `Pi did not settle the ${selected} fixture (phase ${phase}, picker screens ${inspected}).`);
+				assert.ok(settled, `Pi did not settle the ${selected} fixture (phase ${phase}, worker requests ${calls}, file reviews ${reviews}, picker screens ${inspected}).`);
 				if (selected === "inspect") {
 					assert.equal(inspected, 4);
 					assert.equal(phase, 0);
@@ -280,6 +348,31 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 		const file = (await readdir(sessions)).find(name => name.endsWith(".jsonl"));
 		assert.ok(file && id);
 		const primary = join(sessions, file);
+		if (scoped) {
+			const file = join(agents, "worker.md");
+			// A changed definition cannot reopen the already-authenticated child.
+			await writeFile(file, definition.replace('"patch.syntax","resource":"patch"',
+				scoped === "read" ? '"read","resource":"note.txt"' : '"knowledge.read","resource":"note:fixture"'));
+			await launch("scoped-revoked", primary);
+			assert.equal(calls, 1);
+			await writeFile(file, definition);
+			if (scoped === "knowledge") {
+				await launch("scoped-stale", primary);
+				await launch("scoped-write", primary);
+				assert.equal(calls, 1);
+				assert.equal(approvals, 1);
+			}
+			await writeFile(join(cwd, "note.txt"), "REPLACED-SYNTHETIC-FILE");
+			await launch("reuse", primary);
+			assert.equal(calls, 2);
+			assert.equal(reviews, scoped === "read" ? 1 : 0);
+			const identity = { id, cwd, parentSession: primary, provider: "worker-fixture", model: "primary", thinking: "high" };
+			const journal = await readChildJournal(home, identity, 2, "completed");
+			assert.deepEqual(journal.messages.map(message => message.content), [task, report, followUp, "FOLLOWUP-WITHOUT-EVIDENCE"]);
+			assert.doesNotMatch(JSON.stringify(journal), /tool_calls|scoped-receipt/u);
+			assert.doesNotMatch(await readFile(primary, "utf8"), new RegExp(evidence));
+			return;
+		}
 		await launch("wrong-agent", primary);
 		await launch("foreign");
 		await launch("wrong-destination", primary);
@@ -357,6 +450,11 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 }
 
 test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary with a new approval after reopening",
-	() => reuseSavedSecondary(false), 120_000);
+	() => reuseSavedSecondary(false), 180_000);
 test.skipIf(!piCli || process.platform !== "linux")("Pi reopens a snapshot-free secondary and sends a new direct prompt to its existing session",
-	() => reuseSavedSecondary(true), 120_000);
+	() => reuseSavedSecondary(true), 240_000);
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi reads a reviewed live file in a saved child without replaying evidence across restarts",
+	() => reuseSavedSecondary(true, "read"), 170_000);
+test.skipIf(!piCli || process.platform !== "linux")("Pi reads pinned project Knowledge in a saved child without replaying evidence across restarts",
+	() => reuseSavedSecondary(true, "knowledge"), 120_000);

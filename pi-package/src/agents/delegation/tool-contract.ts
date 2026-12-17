@@ -66,11 +66,11 @@ export function parseSecondaryInput(input: unknown): Static<typeof Catalog> | (S
 		if (message.trim() && !message.includes("\0") && Buffer.byteLength(message) <= 2048 &&
 			(input.recover_interrupted !== true || (input.prompt !== undefined && input.session_id !== undefined && input.ephemeral !== true)) &&
 			(input.ephemeral !== true || (input.prompt !== undefined && input.session_title === undefined && input.session_id === undefined)) &&
-			(input.prompt === undefined || (input.files === undefined && input.knowledge === undefined &&
+			(input.prompt === undefined || (input.files === undefined &&
 				input.proposal_targets === undefined && input.candidate_id === undefined &&
 				input.json_check_snapshots === undefined && input.json_read_snapshots === undefined))) {
 			return { ...input, task: message };
 		}
 	}
-	throw new Error("Start requires a plain prompt or a legacy task, not both. Snapshot, proposal and Knowledge inputs use task.");
+	throw new Error("Start requires a plain prompt or a legacy task, not both. Snapshots and proposals use task; saved read-only Knowledge uses prompt.");
 }

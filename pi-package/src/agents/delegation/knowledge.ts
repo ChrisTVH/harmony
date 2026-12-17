@@ -43,8 +43,12 @@ export interface AssignedKnowledge {
 
 export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, workspace: DelegationWorkspace,
 	definition: Pick<AgentDefinition, "id" | "permission_profile" | "deny">, policy: SecondaryAuthority,
-	transport: Transport = projectRequest, ancestry?: { owner: string; role: NonNullable<DelegatedKnowledge["branch_role"]>; ancestor?: DelegatedKnowledge["ancestor"] },
+	transport: Transport = projectRequest, scope?:
+		{ savedChild: true } |
+		{ owner: string; role: NonNullable<DelegatedKnowledge["branch_role"]>; ancestor?: DelegatedKnowledge["ancestor"] },
 ): AssignedKnowledge {
+	const savedChild = scope !== undefined && "savedChild" in scope;
+	const ancestry = scope && "owner" in scope ? scope : undefined;
 	const read = Object.freeze([...input.read]);
 	const write = Object.freeze([...(input.write ?? [])]);
 	const pins = Object.freeze((input.revisions ?? []).map(pin => Object.freeze({ ...pin })));
@@ -57,6 +61,9 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 	if (expectedPins.size !== pins.length || pins.some(pin => !read.includes(pin.resource))) {
 		throw new Error("Knowledge revisions must bind distinct assigned read records.");
 	}
+	if (savedChild && (write.length || expectedPins.size !== read.length)) {
+		throw new Error("Saved child Knowledge requires a pinned revision for every assigned record, without writes.");
+	}
 	const scoped = { ...launch, delegation: { agent: ancestry?.owner ?? definition.id,
 		limits: { profile: definition.permission_profile, deny: definition.deny ?? [] },
 		...(ancestry && { branch_role: ancestry.role, ancestor: ancestry.ancestor }), read, write } };
@@ -66,7 +73,8 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 		const { tool, id } = locator(resource);
 		const result = await transport(scoped, workspace, tool, { action: "show", id, ...(version && { version }) }, signal);
 		if (!Value.Check(ReadResult, result) || result.summary.id !== id ||
-			(tool === "plan" && (result.version !== (version ?? "latest") || !result.document_revision))) {
+			(tool === "plan" && (result.version !== (version ?? "latest") || !result.document_revision ||
+				(savedChild && result.document_revision !== expectedPins.get(resource))))) {
 			throw new Error("The Knowledge response did not match the assigned record or document view.");
 		}
 		return result;
@@ -156,7 +164,9 @@ export function assignedKnowledge(input: KnowledgeAssignment, launch: Launch, wo
 			try {
 				if (call.kind === "knowledge-read") {
 					if (!read.includes(resource)) return { status: "not_assigned" };
-					if (family !== "plan" && call.args.version !== undefined) return { status: "invalid_version" };
+					if ((family !== "plan" && call.args.version !== undefined) || (savedChild && call.args.version === "approved")) {
+						return { status: "invalid_version" };
+					}
 					const result = await open(resource, signal, call.args.version);
 					const pinned = expectedPins.get(resource);
 					if (pinned && pinned !== result.summary.revision) return { status: "stale_read" };

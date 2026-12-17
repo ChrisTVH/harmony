@@ -10,7 +10,7 @@ import { assignedKnowledge } from "../../../src/agents/delegation/knowledge.ts";
 import { SecondaryJob } from "../../../src/agents/delegation/job.ts";
 import { parseReply, type ToolCall } from "../../../src/agents/delegation/provider.ts";
 
-import { reviewedLiveRead } from "../../../src/agents/delegation/live-read.ts";
+import { reviewedLiveRead, verifyLiveReadReceipts } from "../../../src/agents/delegation/live-read.ts";
 import { HarmonyError } from "../../../src/transport/frame.ts";
 
 import { parseSecondaryInput } from "../../../src/agents/delegation/tool-contract.ts";
@@ -385,6 +385,33 @@ test("a worker cannot receive a mismatched Knowledge record or plan view", async
 	assert.equal("kind" in approved && approved.version, "approved");
 });
 
+test("saved child Knowledge accepts only the pinned latest plan document", async () => {
+	const plan = "plan:assigned";
+	const input = { read: [plan], revisions: [{ resource: plan, revision }] };
+	let document = revision;
+	let opens = 0;
+	const knowledge = assignedKnowledge(input, launch, workspace, definition, permit, async () => {
+		opens++;
+		return { summary: { id: "assigned", revision, title: "Fixture" }, version: "latest",
+			document_revision: document, draft: { title: "Fixture", body: "Pinned plan text" } };
+	}, { savedChild: true });
+	const signal = new AbortController().signal;
+	const approved = await knowledge.execute({ kind: "knowledge-read", args: { resource: plan, version: "approved" } }, signal);
+	assert.deepEqual(approved, { status: "invalid_version" });
+	assert.equal(opens, 0, "Alternate plan views must not be opened by this grant.");
+	await knowledge.verifyPins(signal);
+	const latest = await knowledge.execute({ kind: "knowledge-read", args: { resource: plan, version: "latest" } }, signal);
+	assert.ok("kind" in latest);
+	document = "f".repeat(32);
+	await assert.rejects(knowledge.verifyPins(signal), /document view/);
+	const changed = await knowledge.execute({ kind: "knowledge-read", args: { resource: plan } }, signal);
+	assert.ok("status" in changed && changed.status === "unavailable");
+	for (const unsafe of [{ read: [plan] }, { ...input, write: [plan] }]) {
+		assert.throws(() => assignedKnowledge(unsafe, launch, workspace, definition, permit, undefined,
+			{ savedChild: true }), /pinned revision for every assigned record, without writes/);
+	}
+});
+
 test("a report requires one batch receipt for all reads and the approved baseline", async () => {
 	const plan = "plan:assigned";
 	const baseline = "a".repeat(32);
@@ -538,7 +565,7 @@ test("secondary syntax checks accept multiline patches and recover from exceeded
 
 test("reviewed live read returns bounded resource errors without approving or disclosing content", async () => {
 	const path = "note.txt";
-	const disclosed = new Set<string>();
+	const disclosed = new Map<string, string>();
 	const declined = new Set<string>();
 	const context = { cwd: "/fixture" } as Parameters<typeof reviewedLiveRead>[0];
 	const makeRead = (error: Error) => reviewedLiveRead(context, {
@@ -555,4 +582,49 @@ test("reviewed live read returns bounded resource errors without approving or di
 	await assert.rejects(makeRead(new HarmonyError("fixture", "permission_denied", "not exposed"))(path, signal), /permission_denied/);
 	assert.equal(disclosed.size, 0);
 	assert.equal(declined.size, 0);
+});
+
+test("an approved file receipt requires both the original identity and content", async () => {
+	const path = "note.txt";
+	const context = { cwd: "/fixture" } as Parameters<typeof reviewedLiveRead>[0];
+	const scope = {
+		agent: "reader", recipient: "fixture", paths: [path], workspace,
+		policy: { ...permit, limits: { deny: [] } },
+	};
+	const disclosed = new Map<string, string>();
+	const signal = new AbortController().signal;
+	let frame = { path, text: "Original reviewed text", identity: ["1", "2"] };
+	const backend = async () => frame;
+	const read = reviewedLiveRead(context, scope, async () => {}, disclosed, new Set(), backend);
+	await read(path, signal, async () => "once");
+	assert.equal(disclosed.size, 1);
+	await verifyLiveReadReceipts(scope, disclosed, signal, backend);
+	frame = { ...frame, identity: ["1", "3"] };
+	await assert.rejects(verifyLiveReadReceipts(scope, disclosed, signal, backend), /live read evidence changed/);
+	frame = { ...frame, identity: ["1", "2"], text: "New contents" };
+	await assert.rejects(verifyLiveReadReceipts(scope, disclosed, signal, backend), /live read evidence changed/);
+});
+
+test("cancellation during a paused Read review never dispatches a second provider call", async () => {
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read a file", [], false,
+		undefined, workspace, [], undefined, undefined, undefined, undefined, undefined, true);
+	const stop = new AbortController();
+	let opened!: () => void;
+	const entered = new Promise<void>(resolve => { opened = resolve; });
+	let calls = 0;
+	const pending = job.wait(stop.signal, async () => {
+		calls++;
+		return { kind: "live-read", path: "note.txt", call: testCall("read", "harmony_read", { path: "note.txt" }) };
+	}, undefined, undefined, undefined, { read: async (_path, _signal, review) => {
+		await review(signal => new Promise(resolve => {
+			signal.addEventListener("abort", () => resolve(undefined), { once: true });
+			opened();
+		}));
+		return { status: "not_approved" };
+	} });
+	await entered;
+	stop.abort();
+	await assert.rejects(pending, /cancelled or exceeded/);
+	assert.equal(calls, 1);
+	assert.equal(job.isRunning(), false);
 });

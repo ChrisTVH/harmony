@@ -14,6 +14,7 @@ const Profile = Type.Object({
 	id: AgentId,
 	files: PathList,
 	live_read: Type.Optional(Type.Boolean()),
+	saved_knowledge: Type.Optional(Type.Boolean()),
 	list_directories: Type.Optional(PathList),
 	search_directories: Type.Optional(PathList),
 	question: Type.Boolean(),
@@ -42,13 +43,14 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
+	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
 } {
 	const profile = selection.profiles.find(candidate => candidate.id === id);
 	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
 		(!capability || (capability.kind === "review" ? profile.review === true :
 			capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
 		return { id: profile.id, question: profile.question,
+			...(profile.saved_knowledge === true ? { savedKnowledge: true as const } : {}),
 			...(profile.live_read === true && profile.files.length ? { livePaths: profile.files } : {}),
 			...(profile.list_directories?.length ? { listDirectories: profile.list_directories } : {}),
 			...(profile.search_directories?.length ? { searchDirectories: profile.search_directories } : {}),

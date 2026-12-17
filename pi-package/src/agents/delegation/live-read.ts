@@ -1,11 +1,13 @@
+import { createHash } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { reviewChoice } from "../../interaction/review.ts";
 import { quotedField } from "../../interaction/quote.ts";
 import { HarmonyError, request } from "../../transport/request.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 import { authorizeSecondaryInputs, type ScopedSecondaryAuthority } from "./authority.ts";
+import type { ReviewRead } from "./job.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 
 const Frame = Type.Object({
@@ -25,29 +27,53 @@ const unavailable = (error: unknown): object | undefined => {
 	}
 };
 
-export function reviewedLiveRead(ctx: ExtensionContext, scope: {
+type LiveReadScope = {
 	agent: string; recipient: string; paths: readonly string[]; policy: ScopedSecondaryAuthority; workspace: DelegationWorkspace;
-}, verify: () => Promise<void>, disclosed: Set<string>, declined: Set<string>, readBackend = request) {
+};
+
+export type LiveReadReceipts = Map<string, string>;
+
+function fingerprint(frame: Static<typeof Frame>): string {
+	return createHash("sha256").update(JSON.stringify([frame.identity, frame.text])).digest("hex");
+}
+
+async function liveReadFrame(scope: LiveReadScope, path: string, signal: AbortSignal, readBackend: typeof request) {
+	const result = await readBackend("read.delegated", scope.workspace.cwd, signal, {
+		params: { path, agent: scope.agent, bind_identity: true, secondary: scope.policy.limits },
+	});
+	if (!Value.Check(Frame, result) || result.path !== path || Buffer.byteLength(result.text) > 4096) {
+		throw new Error("The live read did not match its scope.");
+	}
+	return result;
+}
+
+export async function verifyLiveReadReceipts(scope: LiveReadScope, disclosed: LiveReadReceipts, signal: AbortSignal,
+	readBackend = request): Promise<void> {
+	for (const [path, receipt] of disclosed) {
+		signal.throwIfAborted();
+		if (fingerprint(await liveReadFrame(scope, path, signal, readBackend)) !== receipt) {
+			throw new Error("Secondary live read evidence changed. Approve a new assignment.");
+		}
+	}
+	signal.throwIfAborted();
+}
+
+export function reviewedLiveRead(ctx: ExtensionContext, scope: LiveReadScope,
+	verify: () => Promise<void>, disclosed: LiveReadReceipts, declined: Set<string>, readBackend = request) {
 	const paths = new Set(scope.paths);
-	return async (path: string, signal: AbortSignal): Promise<object> => {
+	return async (path: string, signal: AbortSignal, review: ReviewRead = open => open(signal)): Promise<object> => {
 		if (!exactSecondaryPath(path) || !paths.has(path)) return { status: "not_permitted" };
 		if (declined.has(path)) return { status: "not_approved" };
-		const check = async () => {
-			signal.throwIfAborted();
+		if (disclosed.has(path)) return { status: "already_shared" };
+		const check = async (active = signal) => {
+			active.throwIfAborted();
 			await verify();
-			await authorizeSecondaryInputs(scope.policy, scope.workspace, [path], signal);
+			await authorizeSecondaryInputs(scope.policy, scope.workspace, [path], active);
 			await verify();
-			signal.throwIfAborted();
+			active.throwIfAborted();
 		};
-		const read = async () => {
-			const result = await readBackend("read.delegated", ctx.cwd, signal, {
-				params: { path, agent: scope.agent, bind_identity: true, secondary: scope.policy.limits },
-			});
-			if (!Value.Check(Frame, result) || result.path !== path || Buffer.byteLength(result.text) > 4096) {
-				throw new Error("The live read did not match its scope.");
-			}
-			return result;
-		};
+		const read = () => liveReadFrame(scope, path, signal, readBackend);
+
 		await check();
 		let candidate: Awaited<ReturnType<typeof read>>;
 		try { candidate = await read(); }
@@ -58,12 +84,12 @@ export function reviewedLiveRead(ctx: ExtensionContext, scope: {
 			throw error;
 		}
 		await check();
-		const accepted = await reviewChoice(ctx, "Share this project file with the secondary?", [
+		const accepted = await review(operator => reviewChoice(ctx, "Share this project file with the secondary?", [
 			"Recipient: " + quotedField(scope.recipient),
 			"Project: " + quotedField(scope.workspace.root),
 			"Path: " + quotedField(path),
 			"Exact text (JSON-escaped): " + quotedField(candidate.text),
-		].join("\n"), "Share this exact text", signal, check);
+		].join("\n"), "Share this exact text", operator, check));
 		await check();
 		if (accepted !== "once") {
 			declined.add(path);
@@ -80,7 +106,7 @@ export function reviewedLiveRead(ctx: ExtensionContext, scope: {
 		if (candidate.text !== actual.text || candidate.identity.some((id, index) => id !== actual.identity[index])) {
 			return { status: "file_changed" };
 		}
-		disclosed.add(path);
+		disclosed.set(path, fingerprint(actual));
 		return { kind: "untrusted_file_data", path, text: actual.text };
 	};
 }
