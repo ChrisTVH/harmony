@@ -15,10 +15,17 @@ use std::{
     time::Duration,
 };
 
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
 const TICK: Duration = Duration::from_millis(10);
 
 type Result = std::result::Result<Value, Error>;
-type Message = (Call, mpsc::SyncSender<Result>);
+enum Message {
+    Request(Call, mpsc::SyncSender<Result>),
+    Shutdown {
+        signalled: mpsc::SyncSender<()>,
+        done: mpsc::SyncSender<()>,
+    },
+}
 
 pub(super) struct Supervisor {
     sender: Option<mpsc::SyncSender<Message>>,
@@ -36,8 +43,15 @@ impl Supervisor {
                 loop {
                     state.tick();
                     match receiver.recv_timeout(TICK) {
-                        Ok((call, reply)) => {
+                        Ok(Message::Request(call, reply)) => {
                             let _ = reply.send(state.handle(call));
+                        }
+                        Ok(Message::Shutdown { signalled, done }) => {
+                            state.cancel_all();
+                            let _ = signalled.send(());
+                            drop(state);
+                            let _ = done.send(());
+                            return;
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -84,19 +98,36 @@ impl Supervisor {
                 "Terminal supervisor is not available.",
             )
         };
+        let starts_command = matches!(call, Call::Exec(_) | Call::ExecPrepared(_));
         self.sender
             .as_ref()
             .ok_or_else(unavailable)?
-            .send((call, send))
+            .send(Message::Request(call, send))
             .map_err(|_| unavailable())?;
-        receive.recv().map_err(|_| unavailable())?
+        // Once queued, a missing reply no longer proves the process never ran.
+        receive.recv().map_err(|_| {
+            if starts_command {
+                unknown_result()
+            } else {
+                unavailable()
+            }
+        })?
     }
 }
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
-        self.sender.take();
-        if let Some(worker) = self.worker.take() {
+        let (Some(sender), Some(worker)) = (self.sender.take(), self.worker.take()) else {
+            return;
+        };
+        let (signalled, confirmed) = mpsc::sync_channel(1);
+        let (done, stopped) = mpsc::sync_channel(1);
+        // Wait for the worker to signal every group before the caller can exit.
+        // Only the subsequent reap is bounded on the caller's side.
+        if sender.send(Message::Shutdown { signalled, done }).is_err()
+            || confirmed.recv().is_err()
+            || stopped.recv_timeout(SHUTDOWN_GRACE).is_ok()
+        {
             let _ = worker.join();
         }
     }
@@ -104,4 +135,35 @@ impl Drop for Supervisor {
 
 fn invalid(message: &'static str) -> Error {
     Error::new("invalid_request", message)
+}
+
+fn unknown_result() -> Error {
+    Error::new(
+        "terminal_result_unknown",
+        "Terminal did not confirm the command outcome. Do not retry automatically.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_reply_is_not_a_failure_to_send() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let supervisor = Supervisor {
+            sender: Some(sender),
+            worker: None,
+        };
+        let listener = thread::spawn(move || drop(receiver.recv().unwrap()));
+        let invoke = || {
+            supervisor.invoke(
+                crate::EXEC_PREPARED.operation,
+                Some(serde_json::json!({"ticket":"fixture"})),
+            )
+        };
+        assert_eq!(invoke().unwrap_err().code, "terminal_result_unknown");
+        listener.join().unwrap();
+        assert_eq!(invoke().unwrap_err().code, "terminal_unavailable");
+    }
 }

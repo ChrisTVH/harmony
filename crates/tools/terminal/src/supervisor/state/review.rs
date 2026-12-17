@@ -3,7 +3,7 @@ use super::super::{Result, TICK, request::Exec};
 use super::{State, invalid, stale, wait};
 use crate::{
     isolation::{SCRATCH_PATH, Selection, Snapshot, TMPFS_BYTES},
-    process::{Process, Shell},
+    process::{Process, Shell, SpawnFailure},
     workdir::{WorkingDir, Workspace},
 };
 use harmony_core::Error;
@@ -29,17 +29,15 @@ pub(super) struct Prepared {
 
 impl State {
     pub(super) fn validated(&mut self, request: Exec) -> std::result::Result<Prepared, Error> {
-        if let Some(directory) = &request.external_dir {
-            if self
+        if request.external_dir.is_some()
+            && self
                 .selection
                 .as_ref()
                 .is_none_or(|selection| selection.files().next().is_some())
-            {
-                return Err(invalid(
-                    "External copies require an empty isolated workspace profile.",
-                ));
-            }
-            Self::check_external(directory, &request.command, &self.root)?;
+        {
+            return Err(invalid(
+                "External copies require an empty isolated workspace profile.",
+            ));
         }
         let wait = wait(request.wait_ms)?;
         let timeout = request.timeout_ms.unwrap_or(120_000);
@@ -64,28 +62,28 @@ impl State {
                 "Scratch inputs require isolated Terminal and an exact command review.",
             ));
         }
-        let (cwd, snapshot) = if let Some(selection) = self.selection.clone() {
-            let root = Arc::clone(&self.root);
-            let command = request.command.clone();
-            let shell = request.shell;
-            self.with_isolation_deadline(move || {
-                harmony_core::permissions::LocalPolicy::load()?.reviewed_terminal_command(&command, true)?;
-                let cwd = Self::resolve_workdir(&root, &workdir, shell)?;
-                Self::validate_isolated_reads(&root, &selection)?;
-                let snapshot = selection.snapshot(&root, scratch).map_err(|_| Error::new(
-                    "terminal_isolation_unavailable",
-                    "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
-                ))?;
-                Ok((cwd, Some(snapshot)))
-            })?
-        } else {
+        let selection = self.selection.clone();
+        let root = Arc::clone(&self.root);
+        let command = request.command.clone();
+        let external = request.external_dir.clone();
+        let shell = request.shell;
+        let (cwd, snapshot) = self.with_review_deadline(move || {
+            if let Some(directory) = external {
+                Self::check_external(&directory, &command, &root)?;
+            }
             harmony_core::permissions::LocalPolicy::load()?
-                .reviewed_terminal_command(&request.command, false)?;
-            (
-                Self::resolve_workdir(&self.root, &workdir, request.shell)?,
-                None,
-            )
-        };
+                .reviewed_terminal_command(&command, selection.is_some())?;
+            let cwd = Self::resolve_workdir(&root, &workdir, shell)?;
+            let Some(selection) = selection else {
+                return Ok((cwd, None));
+            };
+            Self::validate_isolated_reads(&root, &selection)?;
+            let snapshot = selection.snapshot(&root, scratch).map_err(|_| Error::new(
+                "terminal_isolation_unavailable",
+                "Bubblewrap or the approved file snapshot is unavailable. Terminal did not start.",
+            ))?;
+            Ok((cwd, Some(snapshot)))
+        })?;
         Ok(Prepared {
             external_dir: request.external_dir,
             command: request.command,
@@ -113,7 +111,7 @@ impl State {
         root.resolve(workdir).map_err(|_| invalid("Working directory must be accessible inside the opted-in workspace without symlinks."))
     }
 
-    fn with_isolation_deadline<T: Send + 'static>(
+    fn with_review_deadline<T: Send + 'static>(
         &mut self,
         task: impl FnOnce() -> std::result::Result<T, Error> + Send + 'static,
     ) -> std::result::Result<T, Error> {
@@ -123,11 +121,11 @@ impl State {
         outcome.map_err(|error| match error.kind() {
             io::ErrorKind::TimedOut => Error::new(
                 "terminal_snapshot_timeout",
-                "Preparing the isolated file snapshot timed out. Terminal did not start.",
+                "Checking the terminal workspace or snapshot timed out. Terminal did not start.",
             ),
             io::ErrorKind::WouldBlock => Error::new(
                 "terminal_snapshot_busy",
-                "The previous file snapshot is still stopping. Terminal did not start.",
+                "The previous workspace or snapshot check is still stopping. Terminal did not start.",
             ),
             _ => Error::new(
                 "terminal_isolation_unavailable",
@@ -180,7 +178,7 @@ impl State {
                 "The command review exceeds the response size limit.",
             ));
         }
-        self.prepared.insert(ticket, review);
+        self.prepared.insert(ticket, Arc::new(review));
         Ok(response)
     }
 
@@ -226,49 +224,43 @@ impl State {
         policy.reviewed_terminal_command(command, true)
     }
 
-    pub(super) fn start(
-        &mut self,
-        review: Prepared,
-    ) -> std::result::Result<(String, Duration), Error> {
-        if review.external_dir.is_some() && self.selection.is_none() {
-            return Err(invalid("External copies require an isolated workspace."));
-        }
-        let review = if let Some(selection) = self.selection.clone() {
-            let root = Arc::clone(&self.root);
-            self.with_isolation_deadline(move || {
-                if let Some(directory) = &review.external_dir {
-                    Self::check_external(directory, &review.command, &root)?;
-                } else {
-                    harmony_core::permissions::LocalPolicy::load()?
-                        .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+    // The worker can only inspect a pinned review, never start a process.
+    // A check keeps the ticket; execution consumes it before verification.
+    pub(super) fn verify(&mut self, review: Arc<Prepared>) -> std::result::Result<(), Error> {
+        let root = Arc::clone(&self.root);
+        let selection = self.selection.clone();
+        self.with_review_deadline(move || {
+            if let Some(directory) = &review.external_dir {
+                if selection.is_none() {
+                    return Err(invalid("External copies require an isolated workspace."));
                 }
+                Self::check_external(directory, &review.command, &root)?;
+            } else {
+                harmony_core::permissions::LocalPolicy::load()?
+                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+            }
+            if let Some(selection) = selection {
                 Self::validate_isolated_reads(&root, &selection)?;
-                if !root.still_current(&review.cwd) {
-                    return Err(stale());
-                }
-                Ok(review)
-            })?
-        } else {
-            harmony_core::permissions::LocalPolicy::load()?
-                .reviewed_terminal_command(&review.command, false)?;
-            if !self.root.still_current(&review.cwd) {
+            }
+            if !root.still_current(&review.cwd) {
                 return Err(stale());
             }
-            review
-        };
-        if self
-            .sessions
-            .values()
-            .filter(|p| p.finished.is_none())
-            .count()
-            >= MAX_PROCESSES
-            || self.sessions.len() >= MAX_RETAINED
-        {
-            return Err(Error::new(
-                "terminal_session_limit",
-                "Too many terminal sessions; close a running session or wait for retained results to expire.",
-            ));
-        }
+            Ok(())
+        })
+    }
+
+    pub(super) fn start(
+        &mut self,
+        review: Arc<Prepared>,
+    ) -> std::result::Result<(String, Duration), Error> {
+        self.verify(Arc::clone(&review))?;
+        check_capacity(
+            self.sessions.len(),
+            self.sessions
+                .values()
+                .filter(|p| p.finished.is_none())
+                .count(),
+        )?;
         let mut process = Process::spawn(
             &review.command,
             review.shell,
@@ -278,11 +270,12 @@ impl State {
             review.tty,
             review.capture_stdout,
         )
-        .map_err(|_| {
-            Error::new(
+        .map_err(|failure| match failure {
+            SpawnFailure::BeforeStart => Error::new(
                 "terminal_spawn_failed",
                 "The local shell or PTY could not be started.",
-            )
+            ),
+            SpawnFailure::AfterStart => super::super::unknown_result(),
         })?;
         self.next += 1;
         let id = format!("{}-{}", self.prefix, self.next);
@@ -291,5 +284,42 @@ impl State {
         }
         self.sessions.insert(id.clone(), process);
         Ok((id, review.wait))
+    }
+}
+
+fn check_capacity(total: usize, active: usize) -> std::result::Result<(), Error> {
+    if total >= MAX_RETAINED {
+        return Err(Error::new(
+            "terminal_session_limit",
+            "All 32 session slots are occupied. Wait for completed results to expire 60 seconds after completion.",
+        ));
+    }
+    if active >= MAX_PROCESSES {
+        return Err(Error::new(
+            "terminal_session_limit",
+            "Eight commands are active. Wait for a command to finish or stop an active one.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_capacity_takes_priority_over_stopping_a_live_command() {
+        assert!(check_capacity(MAX_RETAINED - 1, MAX_PROCESSES - 1).is_ok());
+        let active = check_capacity(MAX_PROCESSES, MAX_PROCESSES).unwrap_err();
+        let retained = check_capacity(MAX_RETAINED, 0).unwrap_err();
+        assert_eq!(active.code, "terminal_session_limit");
+        assert_eq!(retained.code, active.code);
+        assert_ne!(active.message, retained.message);
+        assert_eq!(
+            check_capacity(MAX_RETAINED, MAX_PROCESSES)
+                .unwrap_err()
+                .message,
+            retained.message
+        );
     }
 }

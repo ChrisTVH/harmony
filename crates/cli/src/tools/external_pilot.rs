@@ -183,14 +183,13 @@ impl ExternalPilot {
         let terminal = harmony_terminal::Terminal::external_copy_profile(&plan.project)?;
         let prepared = terminal.prepare_external_copies(&command, &plan.root, copies)?;
         check_scope(&plan.project, &plan.root, plan.identity)?;
-        let result = terminal.exec_external_prepared(field(&prepared, "ticket")?)?;
-        let state = field(&result, "state")?;
-        if !matches!(state, "exited" | "timed_out" | "cancelled") {
-            return Err(Error::new(
-                "external_result_unknown",
-                "The isolated command did not return a final state. Do not retry automatically.",
-            ));
-        }
+        let result = terminal
+            .exec_external_prepared(field(&prepared, "ticket")?)
+            .map_err(external_terminal_error)?;
+        let state = result["state"]
+            .as_str()
+            .filter(|state| matches!(*state, "exited" | "timed_out" | "cancelled"))
+            .ok_or_else(unknown_terminal_result)?;
         check_scope(&plan.project, &plan.root, plan.identity).map_err(|_| {
             Error::new(
                 "external_result_withheld",
@@ -264,7 +263,12 @@ fn scope(flag: &str) -> Result<(PathBuf, CheckedDirectory), Error> {
             "This external pilot operation requires explicit operator opt-in.",
         ));
     }
-    let (project, _) = project_read_scope().ok_or_else(stale)?;
+    let (project, _) = project_read_scope().ok_or_else(|| {
+        Error::new(
+            "workspace_required",
+            "Launch inside the designated project with HARMONY_READ_ROOT set to its directory.",
+        )
+    })?;
     let directory = checked_directory(&project)?;
     Ok((project, directory))
 }
@@ -312,4 +316,36 @@ fn uncertain() -> Error {
         "external_result_unknown",
         "The external patch result could not be confirmed. Verify the file before retrying.",
     )
+}
+
+fn unknown_terminal_result() -> Error {
+    Error::new(
+        "external_result_unknown",
+        "The isolated command did not return a final state. Do not retry automatically.",
+    )
+}
+
+fn external_terminal_error(error: Error) -> Error {
+    if error.code == "terminal_result_unknown" {
+        unknown_terminal_result()
+    } else {
+        error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_uncertain_starts_are_mapped_to_the_external_stop_signal() {
+        for (inner, outer) in [
+            ("terminal_result_unknown", "external_result_unknown"),
+            ("terminal_unavailable", "terminal_unavailable"),
+            ("terminal_stale_review", "terminal_stale_review"),
+            ("permission_denied", "permission_denied"),
+        ] {
+            assert_eq!(external_terminal_error(Error::new(inner, "")).code, outer);
+        }
+    }
 }

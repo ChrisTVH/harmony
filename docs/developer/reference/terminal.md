@@ -60,9 +60,11 @@ and the ordered `isolation.files` list. Newer backends also return
 The byte limit is for the command's private `/tmp`, not the host mount.
 Older backends may omit this informational field. Pi refuses the isolated profile on
 backends that do not advertise it or return the exact reviewed file list.
-Snapshot preparation has a separate two-second deadline. If a timed-out
-filesystem operation is still stopping, another snapshot cannot start.
-Monitoring and deadlines for running processes continue during preparation.
+Workspace preparation, checking a pending ticket and final verification each
+have a two-second deadline. A timed-out filesystem check blocks another check
+until its worker stops, but does not interrupt monitoring of running commands.
+Checking a ticket does not consume it. Starting a reviewed command does,
+even if final verification fails.
 
 The review names the physical model that receives the output. Terminal
 output is delivered once to that recipient and is not stored in reusable
@@ -111,13 +113,16 @@ Pi can save a ready capture solely to the reviewed, new scratch path.
 
 Responses give the session ID, state, exit code or signal, plus output when
 the policy allows observation. Poll while `more_output` is true even after
-exit. Pages consume up to 8 KiB of output; the backend keeps up to 64 KiB
-unread per process and reports dropped bytes. Invalid UTF-8 is replaced in
+exit. A partial UTF-8 character alone does not set this flag; poll a running
+command after waiting for more bytes or completion. Pages consume up to
+8 KiB of output; the backend keeps up to 64 KiB unread per process and
+reports dropped bytes. Invalid UTF-8 is replaced in
 displayed output. A cancellation allowed without observation returns status only.
 
 One connection supports eight running commands and retains up to 32
-sessions, with completed entries expiring after 60 seconds. Cancellation,
-timeout and normal disconnect signal the command's process group. In trusted
+sessions, with completed entries expiring after 60 seconds. When all 32 slots
+are occupied, stopping another command will not release a slot immediately.
+Cancellation, timeout and disconnect signal the command's process group. In trusted
 mode a descendant that starts a new group or session is outside this cleanup.
 In isolated mode the private PID namespace and Bubblewrap's parent-death
 handling also clean up descendants in separate sessions. There is no PTY resize, global
@@ -126,3 +131,12 @@ to one second for graceful backend shutdown. A new explicit command can
 open a fresh connection only after the prior backend exits; it still needs
 approval. Existing sessions cannot be resumed and no command is replayed.
 Inspect the effect before retrying a command whose outcome is unknown. See [Pi setup](../../user/guides/setup.md) for launch options.
+
+## External copies
+
+Unlike an ordinary session, `external.terminal_run` returns one final result
+without a session ID. When observation is permitted, `more_output` or a
+nonzero `dropped_bytes` indicates truncation. There is no next page.
+If the supervisor loses the reply after accepting a start, the external
+operation reports `external_result_unknown` rather than a pre-start rejection.
+Stop the turn and do not retry automatically.

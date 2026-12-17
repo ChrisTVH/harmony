@@ -31,7 +31,7 @@ pub(super) struct State {
     prefix: String,
     next: u64,
     sessions: BTreeMap<String, Process>,
-    prepared: BTreeMap<String, Prepared>,
+    prepared: BTreeMap<String, Arc<Prepared>>,
 }
 
 impl State {
@@ -68,19 +68,12 @@ impl State {
                 return Ok(json!({"discarded": self.prepared.remove(&ticket.ticket).is_some()}));
             }
             Call::CheckPrepared(ticket) => {
-                let review = self.prepared.get(&ticket.ticket).ok_or_else(stale)?;
-                if let Some(directory) = &review.external_dir {
-                    Self::check_external(directory, &review.command, &self.root)?;
-                } else {
-                    harmony_core::permissions::LocalPolicy::load()?
-                        .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
-                }
-                if let Some(selection) = &self.selection {
-                    Self::validate_isolated_reads(&self.root, selection)?;
-                }
-                if !self.root.still_current(&review.cwd) {
-                    return Err(stale());
-                }
+                let review = self
+                    .prepared
+                    .get(&ticket.ticket)
+                    .cloned()
+                    .ok_or_else(stale)?;
+                self.verify(review)?;
                 return Ok(json!({"checked": true}));
             }
             Call::ExecPrepared(ticket) => {
@@ -106,7 +99,7 @@ impl State {
                     ));
                 }
                 // Direct protocol clients are responsible for operator consent.
-                let review = self.validated(request)?;
+                let review = Arc::new(self.validated(request)?);
                 let (id, wait) = self.start(review)?;
                 (id, wait, 0, 0, "none")
             }
@@ -134,7 +127,14 @@ impl State {
             }
             Call::Input(request) => self.input(request)?,
         };
-        let can_observe = harmony_core::permissions::LocalPolicy::load()?
+        let can_observe = harmony_core::permissions::LocalPolicy::load()
+            .map_err(|error| {
+                if external {
+                    super::unknown_result()
+                } else {
+                    error
+                }
+            })?
             .unprompted("terminal.observe", &[id.as_str()])
             .is_ok();
         let until = if external || (wait_without_output && !can_observe) {
@@ -148,11 +148,9 @@ impl State {
             if session.finished.is_some() || Instant::now() >= until {
                 if external && session.finished.is_none() {
                     session.finish("timed_out");
-                    self.sessions.remove(&id);
-                    return Err(Error::new(
-                        "terminal_timeout",
-                        "The isolated external command exceeded its deadline.",
-                    ));
+                    // External profiles expose no session handle. Keep the leader
+                    // private and monitored until the supervisor reaps it.
+                    return Err(super::unknown_result());
                 }
                 let mut result = if can_observe {
                     session.snapshot(&id, accepted, before, input_status)
@@ -212,17 +210,27 @@ impl State {
     }
 }
 
-impl Drop for State {
-    fn drop(&mut self) {
+impl State {
+    pub(super) fn cancel_all(&mut self) {
         for process in self.sessions.values_mut() {
             process.finish("cancelled");
         }
-        // Give ordinary children time to be reaped without letting kernel I/O
-        // stalls hold up the session shutdown indefinitely.
-        let until = Instant::now() + Duration::from_millis(250);
-        while self.sessions.values().any(|p| p.finished.is_none()) && Instant::now() < until {
-            self.tick();
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.cancel_all();
+        // Supervisor::drop bounds the caller's wait. The worker still owns
+        // any late leaders and can reap them when kernel I/O finally returns.
+        self.prepared.clear();
+        loop {
+            self.sessions.retain(|_, p| p.finished.is_none());
+            if self.sessions.is_empty() {
+                break;
+            }
             thread::sleep(TICK);
+            self.tick();
         }
     }
 }

@@ -268,3 +268,30 @@ fn external_terminal_uses_only_sealed_copies_and_never_writes_back() {
         "before\n"
     );
 }
+
+#[test]
+fn initial_external_review_requires_a_workspace_not_a_new_ticket() {
+    let fixture = Fixture::new();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .env_clear()
+        .env("HOME", &fixture.home)
+        .env("HARMONY_EXTERNAL_DIRECTORY_PILOT", "1")
+        .env("HARMONY_EXTERNAL_TERMINAL", "1")
+        .env("HARMONY_EXTERNAL_PATCH_TRUSTED", "1")
+        .current_dir(&fixture.project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut host = Connection {
+        input: child.stdin.take(),
+        output: BufReader::new(child.stdout.take().unwrap()),
+        child,
+    };
+    for op in ["external.terminal_prepare", "external.patch_prepare"] {
+        assert_eq!(
+            host.call(op, json!({}))["error"]["code"],
+            "workspace_required"
+        );
+    }
+}

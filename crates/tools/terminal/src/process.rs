@@ -58,6 +58,17 @@ impl Write for Input {
     }
 }
 
+pub(super) enum SpawnFailure {
+    BeforeStart,
+    AfterStart,
+}
+
+impl From<io::Error> for SpawnFailure {
+    fn from(_: io::Error) -> Self {
+        Self::BeforeStart
+    }
+}
+
 pub(super) struct Process {
     child: Child,
     inputs: Option<Input>,
@@ -85,7 +96,7 @@ impl Process {
         timeout: Duration,
         tty: bool,
         capture_stdout: bool,
-    ) -> io::Result<Self> {
+    ) -> Result<Self, SpawnFailure> {
         let (mut builder, pass) = match snapshot {
             Some(snapshot) => {
                 let (mut builder, pass) = snapshot.command(cwd, tty);
@@ -173,13 +184,14 @@ impl Process {
                 let input = child.stdin.take().expect("piped stdin");
                 let out = child.stdout.take().expect("piped stdout");
                 let err = child.stderr.take().expect("piped stderr");
-                if let Err(error) = nonblocking(&input)
+                if nonblocking(&input)
                     .and_then(|()| nonblocking(&out))
                     .and_then(|()| nonblocking(&err))
+                    .is_err()
                 {
                     signal_group(&child);
                     let _ = child.wait();
-                    return Err(error);
+                    return Err(SpawnFailure::AfterStart);
                 }
                 (
                     Input::Pipe(input),
@@ -233,12 +245,13 @@ impl Process {
     }
 
     fn reap_if_exited(&mut self) {
-        // waitid does not reap. Only call the blocking wait on a known-dead
-        // leader so one stalled process cannot stop all terminal sessions.
-        if !leader_exited(&self.child) {
-            return;
-        }
-        self.exit = self.child.wait().ok();
+        // The group has already been signalled. Reap without blocking
+        // other sessions, even during shutdown.
+        self.exit = match self.child.try_wait() {
+            Ok(Some(status)) => Some(status),
+            Err(error) if error.raw_os_error() == Some(libc::ECHILD) => None,
+            _ => return,
+        };
         self.finished = Some(Instant::now());
         self.drain(128);
         if let Some(capture) = &mut self.capture
@@ -444,7 +457,7 @@ impl Process {
             "exit_code": self.exit.as_ref().and_then(ExitStatus::code),
             "signal": self.exit.as_ref().and_then(ExitStatusExt::signal),
             "output": String::from_utf8_lossy(&output),
-            "more_output": !self.buffered.is_empty(),
+            "more_output": has_output(&mut self.buffered, self.finished.is_some()),
             "dropped_bytes": std::mem::take(&mut self.dropped),
             "bytes_written": written,
             "input_status": status,
@@ -453,6 +466,19 @@ impl Process {
             "discarded_input_bytes": self.discarded_input,
         })
     }
+}
+
+// A trailing fragment of a Unicode scalar needs another read, not another
+// page. At EOF it becomes deliverable with the usual lossy decoding.
+fn has_output(bytes: &mut VecDeque<u8>, finished: bool) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    if finished || bytes.len() > 3 {
+        return true;
+    }
+    !matches!(std::str::from_utf8(bytes.make_contiguous()), Err(error)
+        if error.valid_up_to() == 0 && error.error_len().is_none())
 }
 
 impl Drop for Process {
@@ -534,6 +560,21 @@ fn flush_once(queue: &mut VecDeque<u8>, writer: &mut impl Write) -> io::Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_output_needs_a_later_read_or_eof_not_an_immediate_poll() {
+        let mut bytes = VecDeque::new();
+        assert!(!has_output(&mut bytes, true));
+        for &byte in &"🦀".as_bytes()[..3] {
+            bytes.push_back(byte);
+            assert!(!has_output(&mut bytes, false));
+            assert!(has_output(&mut bytes, true));
+        }
+        bytes.push_back("🦀".as_bytes()[3]);
+        assert!(has_output(&mut bytes, false));
+        assert!(has_output(&mut VecDeque::from([0xff]), false));
+        assert!(has_output(&mut VecDeque::from([b'x', 0xf0]), false));
+    }
 
     struct ShortWriter(Vec<u8>);
     impl Write for ShortWriter {

@@ -64,6 +64,7 @@ impl Fixture {
             command.env("HARMONY_PERMISSION_RULES", policy);
         }
         let mut child = command
+            .env("HOME", &root)
             .env("HARMONY_TERMINAL_TRUSTED", if enabled { "1" } else { "0" })
             .env("HARMONY_TERMINAL_ROOT", &root)
             .env("HARMONY_TEST_SECRET", "do-not-inherit")
@@ -222,6 +223,11 @@ fn prepared_terminal_commands_run_once_in_the_reviewed_directory() {
     assert!(!child_dir.join("marker").exists());
     assert_eq!(review["cwd"], child_dir.to_str().unwrap());
     let ticket = &review["ticket"];
+    assert_eq!(
+        client.call("terminal.check_prepared", json!({"ticket":ticket})),
+        json!({"checked": true})
+    );
+    assert!(!child_dir.join("marker").exists());
     let done = client.call("terminal.exec_prepared", json!({"ticket":ticket}));
     assert_eq!(done["output"], format!("{}\n", child_dir.display()));
     assert_eq!(fs::read(child_dir.join("marker")).unwrap(), b"done");
@@ -590,4 +596,21 @@ fn stdout_capture_obeys_observation_denial_and_cancellation() {
         fixture.call("terminal.take_stdout", json!({"session_id":id})),
         json!({"session_id": id, "status":"unsuccessful"})
     );
+}
+
+#[test]
+fn incomplete_utf8_is_preserved_without_advertising_an_empty_page() {
+    let mut client = Fixture::new(true);
+    let first = client.exec(json!({
+        "command": r"printf 'ready\342'; read -r line; printf '\202\254'",
+        "wait_ms": 500,
+    }));
+    assert_eq!(first["state"], "running", "{first}");
+    assert_eq!(first["output"], "ready");
+    assert_eq!(first["more_output"], false);
+    let rest =
+        client.input(json!({"session_id":first["session_id"],"chars":"ok\n","wait_ms": 1000}));
+    assert_eq!(rest["state"], "exited", "{rest}");
+    assert_eq!(rest["output"], "€");
+    assert_eq!(rest["more_output"], false);
 }
