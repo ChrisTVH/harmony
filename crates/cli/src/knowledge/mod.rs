@@ -7,7 +7,7 @@ pub(crate) use cleanup::serve_maintenance;
 
 use harmony_core::{
     Error,
-    knowledge::{ProjectActor, ProjectOperation, record_visible},
+    knowledge::{ProjectActor, ProjectOperation},
     permissions::{Effect, LocalPolicy, SecondaryLimits},
 };
 use harmony_storage::{Key, Revision};
@@ -287,8 +287,15 @@ fn search(host: &Host, params: Value) -> Result<Value, Error> {
     }
     let Input::Search { query } = serde_json::from_value(params).map_err(|_| records::invalid())?;
     host.check("knowledge.read", "search")?;
+    // Only the primary can hold the search capability; delegation grants
+    // exact records only. Keep the live scope and preferences checks on both
+    // sides, but compile the launcher's immutable rules once per search.
+    if host.delegated.is_some() {
+        return Err(denied());
+    }
+    let policy = LocalPolicy::load()?.without_saved();
     let result = harmony_knowledge::search_scoped(&host.root, &query, |kind, id| {
-        record_visible(host.check("knowledge.read", &format!("{kind}:{id}")))
+        Ok(policy.effect("knowledge.read", &[format!("{kind}:{id}")]) == Effect::Allow)
     })?;
     host.check("knowledge.read", "search")?;
     Ok(result)

@@ -120,6 +120,64 @@ impl ProjectKnowledge {
         )
     }
 
+    /// Read a sorted, already-authorized note page inside its original snapshot.
+    /// Project one note at a time rather than retaining a whole page of bodies.
+    pub fn map_active_notes<T>(
+        &self,
+        page: &[IndexEntry],
+        mut project: impl FnMut(&Key, Record) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        if page.len() > 32 {
+            return Err(Error::Limit);
+        }
+        if page
+            .iter()
+            .any(|row| !row.key.as_str().starts_with("note-"))
+        {
+            return Err(Error::InvalidKey);
+        }
+        if page.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let [row] = page {
+            let note = self.get_active(&row.key)?.ok_or(Error::InvalidDatabase)?;
+            if note.revision != row.revision {
+                return Err(Error::InvalidDatabase);
+            }
+            return Ok(vec![project(&row.key, note)?]);
+        }
+        // Key's closed ASCII grammar excludes JSON delimiters.
+        let keys = page
+            .iter()
+            .map(|row| format!("\"{}\"", row.key.as_str()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let keys = format!("[{keys}]");
+        let params = [Param::Text(&keys)];
+        let mut stmt = self.0.statement(
+            c"SELECT key,value,revision FROM records WHERE domain='knowledge' AND project='' AND archived=0
+                AND key IN (SELECT value FROM json_each(?1)) ORDER BY key",
+            &params,
+        )?;
+        let mut projected = Vec::with_capacity(page.len());
+        for expected in page {
+            let row = stmt.step()?.ok_or(Error::InvalidDatabase)?;
+            if row.text(0, 64)? != expected.key.as_str()
+                || row.text(2, 32)? != expected.revision.as_str()
+            {
+                return Err(Error::InvalidDatabase);
+            }
+            projected.push(project(
+                &expected.key,
+                Record {
+                    revision: expected.revision.clone(),
+                    value: row.text(1, LIMIT)?,
+                },
+            )?);
+        }
+        Ok(projected)
+    }
+
     /// Check bounded active revisions, without opening any record bodies.
     /// For a guarded write, call this on the connection inside the same atomic transaction.
     pub fn verify_active_revisions(&self, guards: &[(Key, Revision)]) -> Result<()> {
@@ -142,6 +200,8 @@ impl ProjectKnowledge {
         Ok(())
     }
 
+    // '{' follows every valid Key byte in SQLite BINARY order; both bounds
+    // therefore use the (domain, project, key) index for an exact prefix.
     /// Scope a bounded page before applying its limit; never scan other families.
     pub fn list_active_family(
         &self,
@@ -155,7 +215,7 @@ impl ProjectKnowledge {
             Some(family),
             c"SELECT key,revision FROM records
             WHERE domain=?1 AND project=?2 AND key>?3 AND archived=0
-              AND substr(key,1,length(?5))=?5
+              AND key>=?5 AND key<(?5 || '{')
             ORDER BY key LIMIT ?4",
         )
     }
@@ -193,10 +253,10 @@ impl ProjectKnowledge {
 
     /// Identify references even from archived tasks, which may be restored.
     pub fn has_linked_plan_tasks(&self, slug: &str) -> Result<bool> {
+        self.validate_task_links()?;
         let params = [Param::Text(slug)];
         let mut stmt = self.0.statement(
-            c"SELECT 1 FROM records WHERE key GLOB 'task-*' AND CASE WHEN json_valid(value)
-              THEN json_extract(value,'$.content.plan')=?1 ELSE 0 END LIMIT 1",
+            c"SELECT 1 FROM records WHERE key GLOB 'task-*' AND json_extract(value,'$.content.plan')=?1 LIMIT 1",
             &params,
         )?;
         Ok(stmt.step()?.is_some())
@@ -284,7 +344,7 @@ impl ProjectKnowledge {
         let params = [Param::Text(prefix.as_str())];
         let mut stmt = self.0.statement(
             c"SELECT count(*) FROM records
-            WHERE archived=0 AND substr(key,1,length(?1))=?1",
+            WHERE domain='knowledge' AND project='' AND archived=0 AND key>=?1 AND key<(?1 || '{')",
             &params,
         )?;
         let count = stmt.step()?.ok_or(Error::InvalidDatabase)?.number(0);

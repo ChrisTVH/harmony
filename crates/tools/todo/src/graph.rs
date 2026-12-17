@@ -1,7 +1,7 @@
 //! Same-plan dependency checks. Call under the project writer transaction.
 use std::collections::BTreeSet;
 
-use harmony_core::Error;
+use harmony_core::{Error, knowledge::record_visible};
 use harmony_storage::{Error as StorageError, Key, ProjectKnowledge, Revision};
 
 use crate::model::{Access, CAPACITY, Draft, State, Stored, TaskId, storage_error};
@@ -46,17 +46,21 @@ pub(crate) fn prerequisites(
     db: &ProjectKnowledge,
     draft: &Draft,
     verify: &impl Fn(Access<'_>) -> Result<(), Error>,
-) -> harmony_storage::Result<bool> {
+) -> Result<bool, Error> {
     if let Some(plan) = &draft.plan
-        && (verify(Access::ReadPlan(plan)).is_err() || db.get_active(&plan.key()?)?.is_none())
+        && (!record_visible(verify(Access::ReadPlan(plan)))?
+            || db
+                .get_active(&plan.key().map_err(storage_error)?)
+                .map_err(storage_error)?
+                .is_none())
     {
         return Ok(false);
     }
     for id in &draft.dependencies {
-        if verify(Access::Read(id)).is_err() {
+        if !record_visible(verify(Access::Read(id)))? {
             return Ok(false);
         }
-        let Some(target) = get(db, id)? else {
+        let Some(target) = get(db, id).map_err(storage_error)? else {
             return Ok(false);
         };
         if target.task.content.state != State::Completed || target.task.content.plan != draft.plan {
@@ -117,7 +121,7 @@ pub(crate) fn validate(
     }
     if matches!(draft.state, State::InProgress | State::Completed)
         && (changed_links || before.is_none_or(|old| old.content.state != draft.state))
-        && !prerequisites(db, draft, verify).map_err(storage_error)?
+        && !prerequisites(db, draft, verify)?
     {
         return Err(blocked());
     }

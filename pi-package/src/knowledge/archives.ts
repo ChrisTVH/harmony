@@ -11,12 +11,13 @@ import { projectRequest, type Launch } from "./client.ts";
 import type { BindKnowledgeOperator } from "./cleanup.ts";
 
 const resource = /^(?:note|task|plan):[a-z0-9][a-z0-9-]{0,39}(?![\s\S])/u;
+const cursor = /^a[a-f0-9]{64}(?![\s\S])/u;
 const Resource = Type.String({ pattern: resource.source });
 const Date = Type.Union([Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?![\\s\\S])" }), Type.Null()]);
 const Revision = Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" });
 const Page = Type.Object({
 	items: Type.Array(Type.Object({ resource: Resource, archived_utc: Date }), { maxItems: 16 }),
-	next_after: Type.Union([Resource, Type.Null()]),
+	next_after: Type.Union([Resource, Type.String({ pattern: cursor.source }), Type.Null()]),
 });
 const Review = Type.Object({
 	preview: Type.Object({ resource: Resource, revision: Revision, title: Type.String({ minLength: 1, maxLength: 160 }),
@@ -80,7 +81,7 @@ export function archiveRoutes(launch: Launch, bind: BindKnowledgeOperator): Comm
 			const code = error instanceof HarmonyError ? error.code : undefined;
 			const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?
 				"Restore outcome is uncertain. Inspect the original project before retrying." :
-				code === "knowledge_stale" ? "The archive changed. Run restore again to review its current state." :
+				code === "knowledge_stale" ? (mode === "list" ? "The archive list changed. Restart /harmony knowledge archives." : "The archive changed. Run restore again to review its current state.") :
 				code === "knowledge_task_dependencies_changed" ? "A prerequisite is missing or no longer in the same plan. The task remains archived." :
 				code === "knowledge_linked_plan_inactive" ? "Restore the linked plan before restoring this task." :
 				code === "knowledge_limit" ? "The active record family is full. Nothing was restored." :
@@ -91,7 +92,7 @@ export function archiveRoutes(launch: Launch, bind: BindKnowledgeOperator): Comm
 	}
 	return [{
 		group: "knowledge", action: "archives", description: "List visible archived records in this project.",
-		argument: { usage: "[after-kind:id]", valid: value => resource.test(value) },
+		argument: { usage: "[after-kind:id|cursor]", valid: value => resource.test(value) || cursor.test(value) },
 		run: (ctx, id) => run(ctx, "list", id),
 	}, {
 		group: "knowledge", action: "restore", description: "Review and restore one exact archived record.",

@@ -2,6 +2,7 @@
 use crate::{error::storage_error, records::model::Id};
 use harmony_core::Error;
 use harmony_storage::{Key, ProjectKnowledge, SearchHit, SearchQuery};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -15,6 +16,42 @@ fn project(hits: Vec<SearchHit>) -> Result<Value, Error> {
                 Ok(json!({ "type": id.kind, "id": id.slug, "title": hit.title, "snippet": hit.snippet }))
             }).collect::<Result<Vec<_>, Error>>()?;
     Ok(json!({ "items": items }))
+}
+
+#[derive(Deserialize)]
+struct TaskHeader {
+    plan: Option<String>,
+}
+
+fn readable(
+    db: &ProjectKnowledge,
+    key: &Key,
+    kind: &str,
+    visible: &mut impl FnMut(&str, &str) -> Result<bool, Error>,
+) -> Result<bool, Error> {
+    let id = Id::from_key(key)?;
+    let allowed = visible(kind, &id.slug)?;
+    if kind != "task" {
+        return Ok(allowed);
+    }
+    // Use Todo's rule inside the FTS snapshot, before ranking or clipping.
+    let task = harmony_core::knowledge::visible_task(
+        allowed,
+        || {
+            let header = db
+                .active_handoff_header(key)
+                .map_err(storage_error)?
+                .ok_or_else(crate::error::unavailable)?;
+            serde_json::from_str::<TaskHeader>(&header.value)
+                .map_err(|_| crate::error::unavailable())
+        },
+        |task| task.plan.as_deref(),
+        |slug| {
+            crate::records::model::parse_resource(&format!("plan:{slug}"))?;
+            visible("plan", slug)
+        },
+    )?;
+    Ok(task.is_some())
 }
 
 /// Search only readable records; a denied key cannot consume a ranked result.
@@ -43,11 +80,7 @@ pub fn search_scoped(
                     let complete = rows.len() < 64;
                     after = rows.last().map(|row| row.key.clone());
                     for row in rows {
-                        let id = Id::from_key(&row.key).map_err(|err| {
-                            refusal = Some(err);
-                            harmony_storage::Error::InvalidKey
-                        })?;
-                        if visible(kind, &id.slug).map_err(|err| {
+                        if readable(&db, &row.key, kind, &mut visible).map_err(|err| {
                             refusal = Some(err);
                             harmony_storage::Error::UnsafeLocation
                         })? {

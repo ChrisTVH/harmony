@@ -12,7 +12,7 @@ fn candidate(
     db: &ProjectKnowledge,
     entry: ArchivedEntry,
     visible: &impl Fn(&str) -> bool,
-    isolated: bool,
+    references: Option<&std::collections::BTreeSet<String>>,
 ) -> harmony_storage::Result<Option<Candidate>> {
     let Some(label) = format_resource(&entry.key) else {
         return Ok(None);
@@ -30,14 +30,7 @@ fn candidate(
         return Ok(None);
     };
     let item = Id::from_key(&entry.key).map_err(|_| StorageError::InvalidDatabase)?;
-    let referenced = isolated
-        && match item.kind {
-            Kind::Note => false,
-            Kind::Task => db.has_task_dependents(&item.slug)?,
-            Kind::Plan => db.has_linked_plan_tasks(&item.slug)?,
-            Kind::Evidence => return Ok(None),
-        };
-    if referenced {
+    if references.is_some_and(|keys| keys.contains(entry.key.as_str())) {
         return Ok(None);
     }
     let baseline_revision = if item.kind == Kind::Plan {
@@ -95,7 +88,7 @@ fn group_member(
     }) else {
         return Ok(None);
     };
-    candidate(db, entry, visible, false)
+    candidate(db, entry, visible, None)
 }
 
 pub(super) fn evaluate(
@@ -113,7 +106,8 @@ pub(super) fn evaluate(
                 entry
                     .archived_at_unix
                     .is_some_and(|stamp| (from..=cutoff).contains(&stamp))
-            }) && let Some(item) = candidate(db, entry, visible, true)?
+            }) && let Some(item) =
+                candidate(db, entry, visible, Some(&db.referenced_knowledge_keys()?))?
             {
                 page.items.push(item);
             }
@@ -124,13 +118,14 @@ pub(super) fn evaluate(
         }
         Selection::Page { after } => *after,
     };
+    let references = db.referenced_knowledge_keys()?;
     let mut last_included = None;
     for _ in 0..SCAN_PAGES {
         let rows = db.dated_archives_page(cursor, cutoff, SCAN_PAGE)?;
         let complete = rows.len() < SCAN_PAGE;
         for (position, entry) in rows {
             cursor = Some(position);
-            let Some(item) = candidate(db, entry, visible, true)? else {
+            let Some(item) = candidate(db, entry, visible, Some(&references))? else {
                 continue;
             };
             if page.items.len() == PAGE {

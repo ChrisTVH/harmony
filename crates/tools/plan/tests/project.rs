@@ -214,6 +214,24 @@ fn progress_uses_only_active_linked_tasks_and_checks_scope_before_delivery() {
             ..Progress::default()
         }
     );
+    let filtered = Plan::new(
+        &f.home,
+        &f.project,
+        secondary("writer"),
+        |access: Access<'_>| {
+            if access == Access::ReadTask("writing") {
+                return Err(Error::new("knowledge_record_hidden", "Not visible."));
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(
+        filtered.progress(&id).ok().unwrap(),
+        Progress {
+            completed: 1,
+            ..Progress::default()
+        }
+    );
     let restricted = Plan::new(
         &f.home,
         &f.project,

@@ -21,17 +21,22 @@ const INDEX: &CStr = c"CREATE VIRTUAL TABLE knowledge_fts USING fts5(
     tokenize='unicode61 remove_diacritics 2')";
 
 pub(super) fn verify() -> Result<()> {
-    static FTS: OnceLock<bool> = OnceLock::new();
-    if *FTS.get_or_init(|| {
-        (|| {
-            let db = Connection::in_memory()?;
-            db.execute(c"CREATE VIRTUAL TABLE knowledge_fts USING fts5(title, tokenize='unicode61 remove_diacritics 2')")?;
-            secure_delete(&db)
-        })().is_ok()
-    }) {
-        Ok(())
-    } else {
-        Err(Error::MissingFts5)
+    static FTS: OnceLock<()> = OnceLock::new();
+    if FTS.get().is_some() {
+        return Ok(());
+    }
+    let db = Connection::in_memory()?;
+    db.execute(c"CREATE VIRTUAL TABLE knowledge_fts USING fts5(title, tokenize='unicode61 remove_diacritics 2')")
+        .map_err(fts_error)?;
+    secure_delete(&db)?;
+    let _ = FTS.set(());
+    Ok(())
+}
+
+fn fts_error(error: Error) -> Error {
+    match error {
+        Error::Sqlite(1) => Error::MissingFts5,
+        other => other,
     }
 }
 
@@ -45,13 +50,7 @@ pub(super) fn secure_delete(db: &Connection) -> Result<()> {
     // FTS5 secure-delete is distinct from the database PRAGMA; it removes old
     // term postings rather than merely marking them deleted. Requires 3.42+.
     db.execute(c"INSERT INTO knowledge_fts(knowledge_fts,rank) VALUES('secure-delete',1)")
-        .map_err(|error| {
-            if matches!(error, Error::Sqlite(1)) {
-                Error::MissingFts5
-            } else {
-                error
-            }
-        })
+        .map_err(fts_error)
 }
 
 type SchemaEntry = (String, String, String, String);

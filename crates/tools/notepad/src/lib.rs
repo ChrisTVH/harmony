@@ -4,5 +4,5 @@
 mod model;
 mod service;
 
-pub use model::{Access, Draft, Note, NoteId, Origin, Page, Summary, WriteReceipt};
+pub use model::{Access, Changes, Draft, Note, NoteId, Origin, Page, Summary, WriteReceipt};
 pub use service::Notepad;

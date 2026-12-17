@@ -448,12 +448,28 @@ pub(crate) fn serve_maintenance(
 fn list_archived(host: &Host, after: Option<&str>) -> Result<Value, Error> {
     host.check("knowledge.cleanup", "archive")?;
     let policy = LocalPolicy::load()?.without_saved();
+    let scope = review_token(host, "knowledge-archive-cursor", ())?;
     let page = restore::list(
         &host.home,
         &host.root,
         after,
         || host.check("knowledge.cleanup", "archive"),
         |resource| Ok(policy.effect("knowledge.read", &[resource]) == Effect::Allow),
+        |entry| {
+            use std::fmt::Write;
+            let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+            digest.update(scope.as_bytes());
+            digest.update(entry.key.as_str().as_bytes());
+            digest.update(entry.revision.as_str().as_bytes());
+            digest
+                .finish()
+                .as_ref()
+                .iter()
+                .fold(String::from("a"), |mut token, byte| {
+                    let _ = write!(token, "{byte:02x}");
+                    token
+                })
+        },
     )?;
     serde_json::to_value(page).map_err(|_| invalid())
 }

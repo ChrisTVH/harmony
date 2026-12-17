@@ -48,6 +48,32 @@ async function privateCall(environment: NodeJS.ProcessEnv, cwd: string, tool: st
 	return JSON.parse(await backend(environment, cwd, ["--operator-knowledge"], JSON.stringify({ tool, params })));
 }
 
+test("primary Knowledge edits notes by exact revision and pages Unicode plan text", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-windows-"));
+	try {
+		const home = join(dir, "home"), cwd = join(dir, "project");
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const environment = env(home, cwd);
+		environment.HARMONY_KNOWLEDGE_SCOPE = await scope(environment, cwd);
+		const note = (params: object) => privateCall(environment, cwd, "notepad", { id: "first", ...params });
+		const plan = (params: object) => privateCall(environment, cwd, "plan", { id: "first", ...params });
+		const draft = { title: "Fixture", body: "A🌿BC" };
+		const expected = (await note({ action: "create", draft })).ok.revision;
+		const edit = { action: "edit", expected, changes: { append: "D", replace: { before: "B", after: "b" } } };
+		assert.ok((await note(edit)).ok);
+		assert.equal((await note(edit)).error.code, "notepad_stale");
+		assert.equal((await note({ action: "show" })).ok.body, "A🌿bCD");
+		const document_revision = (await plan({ action: "create", draft })).ok.revision;
+		const first = (await plan({ action: "show", window: { offset: 0, limit: 2 } })).ok;
+		assert.equal(first.draft.body, "A🌿");
+		const window = { offset: first.window.next_offset, limit: 2, document_revision };
+		assert.equal((await plan({ action: "show", window })).ok.draft.body, "BC");
+		assert.ok((await plan({ action: "revise", expected: document_revision, draft: { ...draft, body: "New" } })).ok);
+		assert.equal((await plan({ action: "show", window })).error.code, "plan_stale");
+		assert.equal((await plan({ action: "show" })).ok.draft.body, "New");
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("Knowledge is private, denies substituted projects and unreviewed approval", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-backend-"));
 	try {

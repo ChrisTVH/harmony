@@ -54,6 +54,52 @@ pub struct Draft {
     pub body: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    title: Option<String>,
+    append: Option<String>,
+    replace: Option<Replacement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replacement {
+    before: String,
+    after: String,
+}
+
+impl Changes {
+    pub(crate) fn apply(self, note: Note) -> Result<Draft, Error> {
+        if self.title.is_none() && self.append.is_none() && self.replace.is_none() {
+            return Err(invalid());
+        }
+        let mut body = note.body;
+        if let Some(Replacement { before, after }) = self.replace {
+            if before.is_empty()
+                || body.find(&before).is_none()
+                || body.find(&before) != body.rfind(&before)
+            {
+                return Err(Error::new(
+                    "notepad_ambiguous",
+                    "Replace requires one unique, exact match. Read the current note and retry.",
+                ));
+            }
+            body = body.replacen(&before, &after, 1);
+        }
+        if let Some(append) = self.append {
+            if append.is_empty() {
+                return Err(invalid());
+            }
+            body.push_str(&append);
+        }
+        Ok(Draft {
+            title: self.title.unwrap_or(note.summary.title),
+            body,
+        })
+    }
+}
+
 impl Draft {
     pub(crate) fn validate(&self) -> Result<(), Error> {
         fn forbidden(ch: char) -> bool {

@@ -83,36 +83,33 @@ where
         let page = db
             .records()
             .snapshot(|| {
+                let mut items = Vec::with_capacity(limit);
+                let mut stop = |error| {
+                    refusal = Some(error);
+                    StorageError::UnsafeLocation
+                };
                 let rows = db.list_visible_family(&family, after.as_ref(), limit + 1, |key| {
                     let id = TaskId::from_key(key)?;
-                    let allowed = record_visible((self.verify)(Access::Read(&id)));
-                    let allowed = match allowed {
-                        Ok(true) => {
-                            let row = graph::get(&db, &id)?.ok_or(StorageError::InvalidDatabase)?;
-                            match row.task.content.plan {
-                                Some(plan) => {
-                                    record_visible((self.verify)(Access::ReadPlan(&plan)))
-                                }
-                                None => Ok(true),
-                            }
-                        }
-                        other => other,
+                    let row = harmony_core::knowledge::visible_task(
+                        record_visible((self.verify)(Access::Read(&id))).map_err(&mut stop)?,
+                        || {
+                            graph::get(&db, &id)
+                                .map_err(storage_error)?
+                                .ok_or_else(|| storage_error(StorageError::InvalidDatabase))
+                        },
+                        |row| row.task.content.plan.as_ref(),
+                        |plan| record_visible((self.verify)(Access::ReadPlan(plan))),
+                    )
+                    .map_err(&mut stop)?;
+                    let Some(row) = row else {
+                        return Ok(false);
                     };
-                    allowed.map_err(|error| {
-                        refusal = Some(error);
-                        StorageError::UnsafeLocation
-                    })
+                    if items.len() < limit {
+                        items.push(self.project_task(&db, id, row).map_err(&mut stop)?.summary);
+                    }
+                    Ok(true)
                 })?;
                 let has_more = rows.len() > limit;
-                let items = rows
-                    .into_iter()
-                    .take(limit)
-                    .map(|row| {
-                        let id = TaskId::from_key(&row.key)?;
-                        let task = self.load(&db, id)?.ok_or(StorageError::InvalidDatabase)?;
-                        Ok(task.summary)
-                    })
-                    .collect::<harmony_storage::Result<Vec<_>>>()?;
                 let next_after = if has_more {
                     items.last().map(|item| item.id.clone())
                 } else {
@@ -124,6 +121,9 @@ where
         self.authorize(Access::List)?;
         for item in &page.items {
             (self.verify)(Access::Read(&item.id))?;
+            if let Some(plan) = &item.plan {
+                (self.verify)(Access::ReadPlan(plan))?;
+            }
         }
         self.authorize(Access::List)?;
         Ok(page)
@@ -136,8 +136,11 @@ where
             .ok_or_else(missing)?;
         let task = db
             .records()
-            .snapshot(|| self.load(&db, id.clone()))
-            .map_err(storage_error)?;
+            .snapshot(
+                || Ok(graph::get(&db, id)?.map(|row| self.project_task(&db, id.clone(), row))),
+            )
+            .map_err(storage_error)?
+            .transpose()?;
         self.authorize(Access::Read(id))?;
         task.ok_or_else(missing)
     }
@@ -238,36 +241,37 @@ where
         Ok(receipt)
     }
 
-    fn load(&self, db: &ProjectKnowledge, id: TaskId) -> harmony_storage::Result<Option<Task>> {
-        graph::get(db, &id)?
-            .map(|row| {
-                let stored = row.task;
-                let ready = stored.origin.is_some()
-                    && stored.content.state == State::Pending
-                    && graph::prerequisites(db, &stored.content, &self.verify)?;
-                let Draft {
-                    title,
-                    body,
-                    state,
-                    dependencies,
-                    plan,
-                } = stored.content;
-                Ok(Task {
-                    summary: Summary {
-                        id,
-                        title,
-                        plan,
-                        state,
-                        ready,
-                        updated_utc: stored.updated_utc,
-                        terminal_since_unix: stored.terminal_since_unix,
-                        origin: stored.origin,
-                        revision: row.revision,
-                    },
-                    body,
-                    dependencies,
-                })
-            })
-            .transpose()
+    fn project_task(
+        &self,
+        db: &ProjectKnowledge,
+        id: TaskId,
+        row: graph::Record,
+    ) -> Result<Task, Error> {
+        let stored = row.task;
+        let ready = stored.origin.is_some()
+            && stored.content.state == State::Pending
+            && graph::prerequisites(db, &stored.content, &self.verify)?;
+        let Draft {
+            title,
+            body,
+            state,
+            dependencies,
+            plan,
+        } = stored.content;
+        Ok(Task {
+            summary: Summary {
+                id,
+                title,
+                plan,
+                state,
+                ready,
+                updated_utc: stored.updated_utc,
+                terminal_since_unix: stored.terminal_since_unix,
+                origin: stored.origin,
+                revision: row.revision,
+            },
+            body,
+            dependencies,
+        })
     }
 }

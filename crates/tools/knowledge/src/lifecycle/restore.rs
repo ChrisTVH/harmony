@@ -41,12 +41,21 @@ pub fn list(
     after: Option<&str>,
     verify: impl Fn() -> Result<(), Error>,
     mut visible: impl FnMut(&str) -> Result<bool, Error>,
+    token: impl Fn(&ArchivedEntry) -> String,
 ) -> Result<Page, Error> {
-    let mut cursor = after
-        .map(parse_resource)
-        .transpose()?
-        .map(|value| value.key())
-        .transpose()?;
+    let (mut cursor, resume) = match after {
+        Some(raw)
+            if raw.len() == 65
+                && raw.starts_with('a')
+                && raw[1..]
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) =>
+        {
+            (None, Some(raw))
+        }
+        Some(value) => (Some(parse_resource(value)?.key()?), None),
+        None => (None, None),
+    };
     allowed(home, &verify)?;
     let project = project_at(root).map_err(storage_error)?;
     let Some(db) = ProjectKnowledge::open_existing(root, true).map_err(storage_error)? else {
@@ -56,11 +65,37 @@ pub fn list(
     let page = db
         .records()
         .snapshot(|| {
+            if let Some(resume) = resume {
+                // Resolve only index metadata. Cap work independently of the
+                // current retention setting (lowering it preserves archives).
+                let mut matched = false;
+                for _ in 0..=10_000 / 64 {
+                    let rows = db.archived_page(cursor.as_ref(), 64)?;
+                    if let Some(entry) = rows.iter().find(|row| token(row) == resume) {
+                        cursor = Some(entry.key.clone());
+                        matched = true;
+                        break;
+                    }
+                    if rows.len() < 64 {
+                        return Err(StorageError::Conflict);
+                    }
+                    cursor = rows.last().map(|entry| entry.key.clone());
+                }
+                if !matched {
+                    return Err(StorageError::Conflict);
+                }
+            }
             let mut page = Page::default();
-            for _ in 0..(SCAN_LIMIT / 64) {
+            for index in 0..(SCAN_LIMIT / 64) {
                 let rows = db.archived_page(cursor.as_ref(), 64)?;
                 let complete = rows.len() < 64;
                 cursor = rows.last().map(|entry| entry.key.clone());
+                if !complete
+                    && index + 1 == SCAN_LIMIT / 64
+                    && !db.archived_page(cursor.as_ref(), 1)?.is_empty()
+                {
+                    page.next_after = rows.last().map(&token);
+                }
                 for entry in rows {
                     let Some(resource) = format_resource(&entry.key) else {
                         continue;

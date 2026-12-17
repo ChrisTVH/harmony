@@ -302,3 +302,38 @@ fn legacy_plan_removal_preserves_links_even_to_archived_tasks() {
             .is_some()
     );
 }
+
+#[test]
+fn search_authorizes_parent_plans_before_the_ranked_page() {
+    use harmony_storage::{Key, ProjectKnowledge};
+    let fixture = Fixture::new();
+    let project = fixture.0.join("a");
+    fs::create_dir(&project).unwrap();
+    let db = ProjectKnowledge::open(&project).unwrap();
+    for (key, plan) in (0..12)
+        .map(|n| (format!("task-a{n}"), "draft"))
+        .chain([("task-z".into(), "release")])
+    {
+        db.records()
+            .put(
+                &Key::parse(&key).unwrap(),
+                &json!({"content":{"title":"Review", "body":"orchard", "plan":plan}}).to_string(),
+                None,
+            )
+            .unwrap();
+    }
+    let found = harmony_knowledge::search_scoped(&project, "orchard", |kind, id| {
+        Ok(kind == "task" || (kind == "plan" && id == "release"))
+    })
+    .ok()
+    .unwrap();
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
+    assert_eq!(found["items"][0]["id"], "z");
+    let error = harmony_knowledge::search_scoped(&project, "orchard", |kind, _| {
+        if kind == "plan" {
+            return Err(harmony_core::Error::new("fixture_revoked", "revoked"));
+        }
+        Ok(true)
+    });
+    assert_eq!(error.err().unwrap().code, "fixture_revoked");
+}

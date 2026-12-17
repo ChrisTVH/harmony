@@ -216,7 +216,9 @@ where
                 .as_str()
                 .strip_prefix("task-")
                 .ok_or_else(|| storage_error(StorageError::InvalidKey))?;
-            (self.verify)(Access::ReadTask(slug))?;
+            if !record_visible((self.verify)(Access::ReadTask(slug)))? {
+                continue;
+            }
             let count = match state.as_str() {
                 "pending" => &mut progress.pending,
                 "in_progress" => &mut progress.in_progress,

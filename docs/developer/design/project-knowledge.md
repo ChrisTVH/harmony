@@ -110,8 +110,8 @@ presenting a review, not bypassing it. Record resources have the form
 `note:<id>`, `task:<id>`, or `plan:<id>`; list resources are
 `list:note`, `list:task`, and `list:plan`; the search gate is
 `search`. Exclude unreadable records before applying pagination and the FTS
-result cap; stop on project verification failure instead of treating it as
-an empty set. Use one direct Knowledge call per model turn step.
+result cap. A linked task requires access to both the task and its plan.
+Stop on project verification failure instead of treating it as an empty set. Use one direct Knowledge call per model turn step.
 Read results are validated again before dispatch, kept out of Pi's tool
 journal, and never used for background prompt-cache warming. An assistant
 reply can still quote what it read.
@@ -135,6 +135,16 @@ Only a primary can request approval; Pi displays the exact latest draft
 and sends approval bound to its revision only after the operator accepts.
 A Plan read labels the requested version and its `document_revision`
 separately from the current head in `summary`; edits use `summary.revision`.
+For a primary's paged `show`, pass `window: { offset: 0, limit: 512 }`
+(1–8,192 Unicode code points). Continue with `window.next_offset` as the
+offset and pin `window.document_revision` to the returned document revision.
+Omit the window for full text. Approval always reviews the full draft.
+
+A primary Notepad edit takes `expected` and either a full `draft` or
+`changes`. A partial edit requires read and write access, keeps omitted
+fields, and accepts a title, one unique exact `replace: { before, after }`,
+and an `append` string applied after replacement.
+
 The draft dispatcher cannot remove a plan with linked tasks, even if
 those tasks are archived.
 
@@ -375,8 +385,10 @@ record from active quota and FTS in the same transaction. Existing
 archives without a known timestamp remain undated after migration.
 Drafts with any active linked task stay active until the linked-plan
 closure workflow can review those tasks. Use `/harmony knowledge archives` to list visible archived IDs and UTC
-dates, or add the last visible ID as a continuation. The bounded listing
-never publishes bodies or hidden IDs. Use `/harmony knowledge restore
+dates. Pass the returned continuation unchanged, even on an empty page.
+After 1,024 scanned rows, this can be an opaque cursor instead of a visible
+ID. Restart the list if it goes stale. The listing never publishes bodies
+or hidden IDs. Use `/harmony knowledge restore
 <kind:id>` (for example, `plan:release`) to review and reactivate exactly
 one archived revision. Restore requires `knowledge.cleanup` on
 `restore`, read/write access to the record and read access to any linked

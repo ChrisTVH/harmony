@@ -285,3 +285,39 @@ fn limits_warn_at_160_without_eviction_and_legacy_origin_is_not_invented() {
         200
     );
 }
+
+#[test]
+fn batch_pages_keep_only_authorized_notes_in_order_and_recheck_delivery() {
+    let f = Fixture::new();
+    let project = f.project("project");
+    let host = Notepad::new(&f.0, &project, Origin::Operator, allow);
+    let ids: Vec<_> = (0..34).map(|n| id(&format!("item-{n:02}"))).collect();
+    let revisions: Vec<_> = ids
+        .iter()
+        .map(|name| host.create(name, note("Fixture")).ok().unwrap().revision)
+        .collect();
+    let filtered = Notepad::new(&f.0, &project, Origin::Operator, |access: Access<'_>| {
+        if matches!(access, Access::Read(note) if note == &ids[1]) {
+            return Err(Error::new("knowledge_record_hidden", "Fixture"));
+        }
+        Ok(())
+    });
+    let page = filtered.list(None, 32).ok().unwrap();
+    assert_eq!(page.items.len(), 32);
+    for (item, index) in page.items.iter().zip((0..33).filter(|&n| n != 1)) {
+        assert_eq!(item.id, ids[index]);
+        assert_eq!(item.revision, revisions[index]);
+    }
+    assert_eq!(page.next_after.as_ref(), Some(&ids[32]));
+    let tail = filtered.list(page.next_after.as_ref(), 32).ok().unwrap();
+    assert_eq!(tail.items[0].id, ids[33]);
+    assert!(tail.next_after.is_none());
+    let seen = Cell::new(false);
+    let revoked = Notepad::new(&f.0, &project, Origin::Operator, |access: Access<'_>| {
+        if matches!(access, Access::Read(note) if note == &ids[0]) && seen.replace(true) {
+            return Err(Error::new("revoked", "Fixture"));
+        }
+        Ok(())
+    });
+    assert_eq!(revoked.list(None, 10).err().unwrap().code, "revoked");
+}

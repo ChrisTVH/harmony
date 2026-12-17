@@ -184,7 +184,13 @@ fn review_at(
         Some(db) => db
             .records()
             .snapshot(|| evaluate(&db, &selection, now, days, &visible))
-            .map_err(storage_error)?,
+            .map_err(|err| match err {
+                StorageError::Limit if matches!(selection, Selection::Group { .. }) => Error::new(
+                    "knowledge_group_limit",
+                    "The plan exceeds the safe batch limit. Nothing was deleted.",
+                ),
+                other => storage_error(other),
+            })?,
         None => Page::empty(days),
     };
     check_window(home, &verify, days)?;
@@ -412,6 +418,46 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn damaged_relations_stop_preview_and_writer_revalidation() {
+        let root = std::env::temp_dir().join(format!(
+            "harmony-purge-links-{}-{}",
+            std::process::id(),
+            OffsetDateTime::now_utc().unix_timestamp_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let db = ProjectKnowledge::open(&root).unwrap();
+        let plan = Key::parse("plan-test").unwrap();
+        let revision = db
+            .records()
+            .put(
+                &plan,
+                r#"{"content":{"title":"Test","body":"Fixture"}}"#,
+                None,
+            )
+            .unwrap();
+        db.archive_at(&plan, &revision, 10).unwrap();
+        let reviewed = preview(&root, &root, None, || Ok(()), |_| true)
+            .ok()
+            .unwrap();
+        assert_eq!(reviewed.page.items.len(), 1);
+        let task = Key::parse("task-test").unwrap();
+        for invalid in [
+            r#"{"content":{"plan":23}}"#,
+            r#"{"content":{"dependencies":[null]}}"#,
+            r#"{"content":{"plan":"a","plan":"b"}}"#,
+            r#"{"content":{"dependencies":"task"}}"#,
+        ] {
+            let revision = db.records().put(&task, invalid, None).unwrap();
+            assert!(preview(&root, &root, None, || Ok(()), |_| true).is_err());
+            assert!(apply_reviewed(&root, &root, &reviewed, || Ok(()), |_| true).is_err());
+            assert!(db.get_archived(&plan).unwrap().is_some());
+            db.records().remove(&task, &revision).unwrap();
+        }
+        drop(db);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn sparse_pages_resume_without_exposing_a_hidden_record_id() {
         let root = std::env::temp_dir().join(format!(
             "harmony-purge-sparse-{}-{}",
@@ -458,6 +504,30 @@ mod tests {
         assert_eq!(next.page.items.len(), 1);
         assert_eq!(next.page.items[0].resource, "note:fixture-1024");
         assert!(next.page.next_after.is_none());
+        let list = |after: Option<&str>| {
+            crate::restore::list(
+                &root,
+                &root,
+                after,
+                || Ok(()),
+                |resource| Ok(resource == "note:fixture-999"),
+                |entry| format!("a{0}{0}", entry.revision.as_str()),
+            )
+        };
+        let first = serde_json::to_value(list(None).ok().unwrap()).unwrap();
+        assert_eq!(first["items"], json!([]));
+        let cursor = first["next_after"].as_str().unwrap();
+        assert!(!cursor.contains("fixture"));
+        let next = serde_json::to_value(list(Some(cursor)).ok().unwrap()).unwrap();
+        assert_eq!(next["items"][0]["resource"], "note:fixture-999");
+        assert!(next["next_after"].is_null());
+        assert_eq!(
+            list(Some(&format!("a{}", "0".repeat(64))))
+                .err()
+                .unwrap()
+                .code,
+            "knowledge_stale"
+        );
         drop(db);
         fs::remove_dir_all(root).unwrap();
     }

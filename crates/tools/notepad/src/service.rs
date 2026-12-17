@@ -90,16 +90,10 @@ where
                     })
                 })?;
                 let has_more = rows.len() > limit;
-                let items = rows
-                    .into_iter()
-                    .take(limit)
-                    .map(|row| {
-                        let id = NoteId::from_key(&row.key)
-                            .map_err(|_| StorageError::InvalidDatabase)?;
-                        let note = load(&db, &row.key, id)?.ok_or(StorageError::InvalidDatabase)?;
-                        Ok(note.summary)
-                    })
-                    .collect::<harmony_storage::Result<Vec<_>>>()?;
+                let items = db.map_active_notes(&rows[..rows.len().min(limit)], |key, row| {
+                    let id = NoteId::from_key(key).map_err(|_| StorageError::InvalidDatabase)?;
+                    Ok(project_note(id, row)?.summary)
+                })?;
                 let next_after = if has_more {
                     items.last().map(|item| item.id.clone())
                 } else {
@@ -138,6 +132,22 @@ where
         expected: &Revision,
     ) -> Result<WriteReceipt, Error> {
         self.save(id, draft, Some(expected))
+    }
+
+    /// A partial edit requires both read and write permission. The final CAS
+    /// protects the interval between reading the note and saving the edit.
+    pub fn change(
+        &self,
+        id: &NoteId,
+        changes: crate::Changes,
+        expected: &Revision,
+    ) -> Result<WriteReceipt, Error> {
+        self.authorize(Access::Edit(id))?;
+        let note = self.show(id)?;
+        if &note.summary.revision != expected {
+            return Err(storage_error(StorageError::Conflict));
+        }
+        self.edit(id, changes.apply(note)?, expected)
     }
 
     fn save(
@@ -220,18 +230,20 @@ fn family() -> Result<Key, Error> {
 
 fn load(db: &ProjectKnowledge, key: &Key, id: NoteId) -> harmony_storage::Result<Option<Note>> {
     db.get_active(key)?
-        .map(|row| {
-            let (Draft { title, body }, updated_utc, origin) = decode(&row.value)?;
-            Ok(Note {
-                summary: Summary {
-                    id,
-                    title,
-                    updated_utc,
-                    origin,
-                    revision: row.revision,
-                },
-                body,
-            })
-        })
+        .map(|row| project_note(id, row))
         .transpose()
+}
+
+fn project_note(id: NoteId, row: harmony_storage::Record) -> harmony_storage::Result<Note> {
+    let (Draft { title, body }, updated_utc, origin) = decode(&row.value)?;
+    Ok(Note {
+        summary: Summary {
+            id,
+            title,
+            updated_utc,
+            origin,
+            revision: row.revision,
+        },
+        body,
+    })
 }

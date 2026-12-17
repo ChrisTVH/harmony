@@ -352,6 +352,7 @@ export function cleanupRoute(launch: Launch, bind: BindKnowledgeOperator): Comma
 					const code = error instanceof HarmonyError ? error.code : undefined;
 					const message = error instanceof MutationOutcomeUnknown || code === "knowledge_outcome_unknown" ?
 						"Purge outcome is uncertain. Inspect the original project's archives before retrying." :
+						code === "knowledge_group_limit" ? "The plan exceeds the safe group purge limit. Nothing was deleted." :
 						code === "knowledge_stale" ? "The purge batch changed. Run the command again; nothing was deleted." :
 						"Knowledge purge unavailable. Check the project, backend and purge permission. Nothing was deleted.";
 					notifyOperator(ctx.ui, message, "warning");

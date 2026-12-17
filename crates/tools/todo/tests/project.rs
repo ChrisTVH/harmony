@@ -388,3 +388,48 @@ fn utf16_limits_quota_and_legacy_records_do_not_evict_live_tasks() {
         1_000
     );
 }
+
+#[test]
+fn readiness_only_treats_expected_invisibility_as_blocked() {
+    let f = Fixture::new();
+    seed_plan(&f.project, "release");
+    let todo = f.todo();
+    todo.create(&id("base"), task(Some("release"), &[], State::Completed))
+        .ok()
+        .unwrap();
+    let next = id("next");
+    let saved = todo
+        .create(&next, task(Some("release"), &["base"], State::Pending))
+        .ok()
+        .unwrap();
+    for code in ["knowledge_record_hidden", "fixture_revoked"] {
+        let restricted = Todo::new(
+            &f.home,
+            &f.project,
+            ProjectActor::Operator,
+            |access: Access<'_>| {
+                if matches!(access, Access::Read(id) if id.as_str() == "base") {
+                    return Err(Error::new(code, "Fixture"));
+                }
+                Ok(())
+            },
+        );
+        let show = restricted.show(&next);
+        let edit = restricted.edit(
+            &next,
+            task(Some("release"), &["base"], State::Completed),
+            &saved.revision,
+        );
+        if code == "knowledge_record_hidden" {
+            assert!(!show.ok().unwrap().summary.ready);
+            assert_eq!(edit.err().unwrap().code, "todo_blocked");
+        } else {
+            assert_eq!(show.err().unwrap().code, code);
+            assert_eq!(edit.err().unwrap().code, code);
+        }
+    }
+    assert_eq!(
+        todo.show(&next).ok().unwrap().summary.revision,
+        saved.revision
+    );
+}
