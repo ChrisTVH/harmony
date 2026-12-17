@@ -11,7 +11,20 @@ pub(super) fn content_type(header: &str) -> Result<&'static str, Error> {
             "Only UTF-8 text, Markdown and HTML source are supported.",
         )
     };
-    let mut parts = header.split(';');
+    // Commas are not field separators in a quoted parameter. Outside
+    // quotes they would make a singleton Content-Type ambiguous.
+    let (mut quoted, mut escaped, mut multiple) = (false, false, false);
+    let mut parts = header.split(|ch| {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => multiple = true,
+            ';' if !quoted => return true,
+            _ => {}
+        }
+        false
+    });
     let kind = match parts
         .next()
         .unwrap_or_default()
@@ -32,6 +45,9 @@ pub(super) fn content_type(header: &str) -> Result<&'static str, Error> {
         {
             return Err(unsupported());
         }
+    }
+    if quoted || multiple {
+        return Err(unsupported());
     }
     Ok(kind)
 }
@@ -107,6 +123,12 @@ mod tests {
         );
         assert!(content_type("text/html; charset=windows-1252").is_err());
         assert!(content_type("image/png").is_err());
+        assert!(content_type("text/html; lang=en, text/plain").is_err());
+        assert!(content_type(r#"text/html; title="one, two"#).is_err());
+        assert_eq!(
+            content_type(r#"text/html; title="one, \"two\"; three"; charset=UTF-8"#).ok(),
+            Some("text/html")
+        );
         assert!(Document::new("https://example.org/".into(), "text/plain", vec![0xff]).is_err());
     }
 

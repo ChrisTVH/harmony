@@ -162,11 +162,8 @@ impl Codex {
         )
         .await?;
         let response = receive(&mut reader, 2).await?;
-        if !eligible_account(&response) {
-            return Err(ErrorKind::CodexSubscriptionRequired.into());
-        }
         // Drop the server now. No thread or model request was created.
-        Ok(())
+        check_account(&response)
     }
 
     async fn run_luna(
@@ -289,6 +286,25 @@ fn has_no_global_instructions(directory: &Path) -> bool {
     })
 }
 
+fn check_account(payload: &Value) -> Result<(), SearchError> {
+    let account = payload["result"]
+        .get("account")
+        .ok_or(ErrorKind::InvalidProviderResponse)?;
+    if !account.is_null() {
+        let kind = account["type"]
+            .as_str()
+            .ok_or(ErrorKind::InvalidProviderResponse)?;
+        if kind == "chatgpt" && !account["planType"].is_string() {
+            return Err(ErrorKind::InvalidProviderResponse.into());
+        }
+    }
+    if eligible_account(payload) {
+        Ok(())
+    } else {
+        Err(ErrorKind::CodexSubscriptionRequired.into())
+    }
+}
+
 fn eligible_account(payload: &Value) -> bool {
     let account = &payload["result"]["account"];
     account["type"] == "chatgpt"
@@ -345,14 +361,17 @@ async fn frame(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Value, Search
     serde_json::from_slice(&bytes).map_err(|_| ErrorKind::InvalidProviderResponse.into())
 }
 
-async fn receive(reader: &mut BufReader<ChildStdout>, id: u64) -> Result<Value, SearchError> {
+async fn receive(reader: &mut (impl AsyncBufRead + Unpin), id: u64) -> Result<Value, SearchError> {
     for _ in 0..MAX_EVENTS {
         let value = frame(reader).await?;
         if value["id"].as_u64() == Some(id) {
-            if value.get("error").is_some() || value.get("result").is_none() {
-                return Err(ErrorKind::AuthenticationFailed.into());
-            }
-            return Ok(value);
+            return match (value.get("result"), value.get("error")) {
+                (Some(Value::Object(_)), None) => Ok(value),
+                (None, Some(error)) if error["code"].is_i64() && error["message"].is_string() => {
+                    Err(ErrorKind::CodexRpcError.into())
+                }
+                _ => Err(ErrorKind::InvalidProviderResponse.into()),
+            };
         }
     }
     Err(ErrorKind::InvalidProviderResponse.into())
@@ -496,6 +515,44 @@ impl Drop for PrivateDirectory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distinguishes_rpc_protocol_and_account_failures_without_echoing_details() {
+        let rt = Builder::new_current_thread().build().unwrap();
+        for (response, expected) in [
+            (
+                json!({"error":{"code":-32603,"message":"private"}}),
+                ErrorKind::CodexRpcError,
+            ),
+            (json!({"error":{}}), ErrorKind::InvalidProviderResponse),
+            (json!({"result":null}), ErrorKind::InvalidProviderResponse),
+            (json!({"result":{}}), ErrorKind::InvalidProviderResponse),
+            (
+                json!({"result":{"account":{"type":"chatgpt"}}}),
+                ErrorKind::InvalidProviderResponse,
+            ),
+            (
+                json!({"result":{"account":null}}),
+                ErrorKind::CodexSubscriptionRequired,
+            ),
+            (
+                json!({"result":{"account":{"type":"apiKey"}}}),
+                ErrorKind::CodexSubscriptionRequired,
+            ),
+        ] {
+            let mut response = response;
+            response["id"] = json!(2);
+            let wire = format!("{response}\n");
+            let failure = rt
+                .block_on(receive(&mut wire.as_bytes(), 2))
+                .and_then(|result| check_account(&result))
+                .unwrap_err();
+            assert_eq!(failure.kind, expected);
+            let public = harmony_core::Error::from(failure);
+            assert!(!public.message.contains("private"));
+            assert_eq!(public.data, None);
+        }
+    }
+
     #[test]
     fn admits_only_known_subscription_accounts() {
         for plan in ["plus", "pro", "business", "enterprise", "edu"] {

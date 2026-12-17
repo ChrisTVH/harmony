@@ -12,6 +12,7 @@ pub enum ErrorKind {
     QuotaExhausted,
     AuthenticationFailed,
     CodexSubscriptionRequired,
+    CodexRpcError,
     Timeout,
     TransportError,
     InvalidProviderResponse,
@@ -48,6 +49,10 @@ impl ErrorKind {
                 "codex_subscription_required",
                 "Sign in to local Codex using a supported paid ChatGPT plan. API-key and free accounts are not used.",
             ),
+            Self::CodexRpcError => (
+                "codex_rpc_error",
+                "The local Codex app server could not complete the account check.",
+            ),
             Self::Timeout => ("timeout", "Web search exceeded its time budget."),
             Self::TransportError => ("transport_error", "The search provider request failed."),
             Self::InvalidProviderResponse => (
@@ -56,7 +61,7 @@ impl ErrorKind {
             ),
             Self::ProvidersExhausted => (
                 "providers_exhausted",
-                "No eligible search provider remains.",
+                "No eligible search provider remains. Check websearch.providers before retrying.",
             ),
         }
     }

@@ -37,7 +37,10 @@ ranked hits, with `url` (up to 2,048 UTF-8 bytes), optional `title` (256),
 `snippet` (768), and `published_at` (UTC RFC 3339 or a date). Unsupported
 dates are omitted. The backend allows 12 seconds total, up to five seconds
 per attempt, and 256 KiB per HTTP body. Rate-limit errors can include
-`error.data.retry_after_seconds`. No response body or provider key is
+`error.data.retry_after_seconds`. In auto mode a single eligible direct
+provider's wait survives `providers_exhausted`, even when Codex was reviewed:
+a rate limit does not qualify for Codex fallback. Check `websearch.providers`
+for local eligibility before retrying. No response body or provider key is
 included in provider errors.
 
 ## Credentials and adapters
@@ -80,3 +83,7 @@ instruction budget. A model cannot explicitly select Codex to bypass
 the automatic order.
 Direct attempts keep their existing aggregate budget; Codex has up to 45
 seconds including its account check.
+
+An ineligible or signed-out account returns `codex_subscription_required`.
+A local JSON-RPC error returns `codex_rpc_error`; malformed replies return
+`invalid_provider_response`. Neither error includes account or server details.

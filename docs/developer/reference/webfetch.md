@@ -22,7 +22,7 @@ Fetch the approved URL once.
 | --- | --- | --- | --- | --- |
 | `url` | string | yes | — | Public HTTPS URL, up to 2,048 UTF-8 bytes. |
 | `complete` | boolean | no | `false` | Start a paged response instead of a single bounded preview. |
-| `format` | string | no | `markdown` | Prefer `text`, `markdown` or `html` in the Accept header. Rust returns the response body unchanged. |
+| `format` | string | no | `markdown` | Prefer `text`, `markdown` or `html` in the Accept header. Rust returns the source text without a leading UTF-8 BOM. |
 | `timeout` | integer | no | `30` | Network deadline in seconds, from 1 to 120. |
 | `report_redirect` | boolean | no | `false` | Report a redirect as `{url, redirect_url}` after validating the proposed HTTPS URL, without contacting it. |
 
@@ -37,7 +37,9 @@ validate and independently authorize its exact target before making a new reques
 ## `webfetch.next`
 
 Send the previous `next_offset` as the integer `offset` on the same
-connection. Offsets are zero-based UTF-8 byte positions. Stop at a null
+connection. Offsets are zero-based UTF-8 byte positions. Both offsets and
+`total_bytes` refer to the text after removal of one leading UTF-8 BOM.
+Stop at a null
 `next_offset`. Continuation reads the cached body without contacting the
 remote host. A new fetch replaces the cache.
 
@@ -50,7 +52,10 @@ against the original hostname. Harmony does not use configured proxies,
 follow redirects, or retry the request. These checks are not OS isolation.
 
 The backend deadline includes lookup and download. A document response must be
-HTTP 200 and uncompressed. Accepted UTF-8 content types are plain
+HTTP 200 and uncompressed, with one unambiguous Content-Type header.
+For non-200 responses other than redirects, `http_status` errors include
+only the numeric status in `error.data.http_status`, not remote messages,
+headers or body content. Accepted UTF-8 content types are plain
 text, Markdown, HTML, and XHTML. The download limit is 256 KiB; a wire page
 carries up to 36 KiB of JSON-encoded text.
 

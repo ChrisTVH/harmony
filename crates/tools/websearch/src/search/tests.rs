@@ -248,6 +248,33 @@ fn reviewed_providers_bound_dispatch_and_fallback() {
 }
 
 #[test]
+fn rate_limit_wait_belongs_to_a_sole_eligible_direct_provider() {
+    let limited = || {
+        Err(SearchError {
+            kind: ErrorKind::RateLimited,
+            retry_after_seconds: Some(23),
+        })
+    };
+    for (order, responses, expected) in [
+        ("codex,firecrawl", vec![limited()], Some(23)),
+        ("firecrawl", vec![limited()], Some(23)),
+        ("firecrawl,tinyfish,codex", vec![limited(), limited()], None),
+    ] {
+        let mut search = search_fixture("auto", Some(order), responses);
+        search.settings.fixture_allow_codex();
+        let failure = search
+            .query(Some(json!({
+                "query": "rust", "reviewed_providers": ["firecrawl", "tinyfish", "codex"]
+            })))
+            .err()
+            .unwrap();
+        assert_eq!(failure.kind, ErrorKind::ProvidersExhausted);
+        assert_eq!(failure.retry_after_seconds, expected);
+        assert!(!called(&search).contains(&ProviderId::Codex));
+    }
+}
+
+#[test]
 fn codex_is_last_only_after_direct_quota_exhaustion_and_exact_review() {
     let reviewed =
         || Some(json!({"query":"rust","reviewed_providers":["firecrawl","tinyfish","codex"]}));

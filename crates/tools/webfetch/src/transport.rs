@@ -127,10 +127,19 @@ async fn read_response(
         ));
     }
     if response.status() != reqwest::StatusCode::OK {
-        return Err(Error::new(
-            "http_status",
-            "The server did not return a full successful response.",
-        ));
+        let status = response.status().as_u16();
+        let message = match status {
+            404 => "HTTP 404: check the requested URL.",
+            429 => "HTTP 429: the server is rate limiting requests. Wait before retrying.",
+            401 | 403 => "The server denied access. Use a public URL.",
+            500..=599 => "The server could not complete the request. Try again later.",
+            _ => "The server did not return a full successful response.",
+        };
+        return Err(Error {
+            code: "http_status",
+            message,
+            data: Some(serde_json::json!({"http_status":status})),
+        });
     }
     for encoding in response.headers().get_all(header::CONTENT_ENCODING) {
         if !encoding.as_bytes().eq_ignore_ascii_case(b"identity") {
@@ -140,13 +149,14 @@ async fn read_response(
             ));
         }
     }
-    let kind = content::content_type(
-        response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|header| header.to_str().ok())
-            .unwrap_or(""),
-    )?;
+    let mut types = response.headers().get_all(header::CONTENT_TYPE).iter();
+    let kind = content::content_type(types.next().and_then(|v| v.to_str().ok()).unwrap_or(""))?;
+    if types.next().is_some() {
+        return Err(Error::new(
+            "unsupported_content",
+            "Expected exactly one Content-Type header.",
+        ));
+    }
     let too_large = || {
         Error::new(
             "fetch_too_large",
@@ -219,6 +229,28 @@ mod tests {
         });
         worker.join().unwrap();
         result
+    }
+
+    #[test]
+    fn reports_only_the_numeric_status_and_safe_guidance() {
+        for status in [404, 429, 503, 206] {
+            let reply = format!(
+                "HTTP/1.1 {status} Fixture\r\nX-Info: Private\r\nContent-Length: 7\r\n\r\nPrivate"
+            );
+            let error = fixture(reply.into_bytes(), false).err().unwrap();
+            assert_eq!(error.code, "http_status");
+            assert_eq!(error.data, Some(serde_json::json!({"http_status":status})));
+            assert!(!error.message.contains("Private") && !error.message.contains("Fixture"));
+        }
+    }
+
+    #[test]
+    fn rejects_multiple_media_type_fields() {
+        let reply = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
+        assert_eq!(
+            fixture(reply.to_vec(), false).err().unwrap().code,
+            "unsupported_content"
+        );
     }
 
     #[test]

@@ -173,12 +173,13 @@ mod tests {
         let doc = content::Document::new(
             "https://example.org/".into(),
             "text/html",
-            body.as_bytes().to_vec(),
+            format!("\u{feff}{body}").into_bytes(),
         )
         .ok()
         .unwrap();
         let mut fetcher = Fetcher::default();
         let mut page = fetcher.page(doc, 0);
+        assert_eq!(page["total_bytes"], body.len());
         let mut received = String::new();
         while let Some(offset) = page["next_offset"].as_u64() {
             received.push_str(page["text"].as_str().unwrap());

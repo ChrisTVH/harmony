@@ -118,17 +118,16 @@ impl<P: Provider> Search<P> {
             return Err(ErrorKind::ProviderNotAvailable.into());
         }
         let direct_deadline = deadline.min(Instant::now() + TOTAL_BUDGET);
-        let mut used_direct = false;
+        let mut direct_attempts = 0;
         let mut only_quota = true;
         for id in &candidates {
             let is_codex = *id == ProviderId::Codex;
-            if is_codex && automatic && (!used_direct || !only_quota) {
+            if is_codex && automatic && (direct_attempts == 0 || !only_quota) {
                 break;
             }
             let (attempt_deadline, limit) = if is_codex {
                 (deadline, CODEX_BUDGET)
             } else {
-                used_direct = true;
                 (direct_deadline, ATTEMPT_BUDGET)
             };
             let timeout = attempt_deadline
@@ -157,9 +156,14 @@ impl<P: Provider> Search<P> {
                         ) =>
                 {
                     only_quota &= error.kind == ErrorKind::QuotaExhausted;
-                    if candidates.len() == 1 {
-                        retry_after_seconds = error.retry_after_seconds;
-                    }
+                    // Codex is last and cannot receive a rate-limited query.
+                    // A single direct provider's wait still applies in that case.
+                    direct_attempts += 1;
+                    retry_after_seconds = if direct_attempts == 1 {
+                        error.retry_after_seconds
+                    } else {
+                        None
+                    };
                 }
                 Err(error) => return Err(error),
             }
