@@ -271,6 +271,26 @@ archive can finish at quota only by reusing its exact verified copy. Use
 `restore-family` or explicitly `purge-family` to free space. No family is
 permanently deleted by automatic cleanup.
 
+### Quarantine an abandoned child journal
+
+From a different saved session in the original project, run
+`/harmony sessions quarantine-orphan <child ID>`. The child ID is the
+directory name under `~/.pi/harmony/sessions/children/`. Pi asks before
+moving anything. It keeps recent or ambiguous journals, and those with a
+live primary, a protected archive, or a reference in a live transcript.
+Every journal segment must be at least seven days old, and incomplete
+filesystem scans or unrecognized live parent links block the operation.
+Close any Pi instance that bypasses the Harmony launcher before using this
+command; the writer lock only covers cooperating instances.
+
+On approval, the verified journal directory moves intact to
+`~/.pi/harmony/sessions/quarantined-children/<child ID>/`. No content goes
+to a model. The private quarantine holds up to 128 directories; nothing
+is evicted or purged automatically. Separate claims and checkpoints are
+left in place. If the original parent is recovered later, keep the
+quarantined directory as evidence; no child is automatically reattached
+or replayed.
+
 ### Child session lifecycle
 
 Direct child sessions use separate, per-turn Pi journal segments under

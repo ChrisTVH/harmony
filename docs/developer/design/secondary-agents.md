@@ -111,8 +111,17 @@ ordinary retention scan can nominate linked parents. Only one verified
 family from the current workspace is archived per pass, with the existing
 age and confirmation preferences. Every family member must meet the idle
 cutoff. A shared quota of 128 archives stops new family archives without
-evicting existing ones. Permanent family deletion is manual; orphan
-cleanup and interrupted-turn recovery remain separate.
+evicting existing ones. Permanent family deletion is manual.
+
+Unlike OpenCode's recursive removal by recorded parent ID, orphan handling
+has no delete step: the operator gives an exact child ID. Harmony validates
+the native journal and canonical parent path, checks that the parent and
+child have no live or archived custody in the standard session store, and
+checks live transcripts for references with a bounded scan. Both review and
+publication use the existing writer guard. The original old journal is
+moved atomically into private quarantine without replacing an existing
+destination or modifying checkpoints. Interrupted turns with a surviving
+parent remain a distinct recovery problem.
 
 ## Implementation slices
 
@@ -138,6 +147,6 @@ This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
 journal limit and restores only the bounded recent window to the model.
-Automatic family purge, orphan cleanup, and cancellation recovery are still pending. The backend currently
+Automatic family purge and cancellation recovery are still pending. The backend currently
 retains the selected primary profile as a ceiling; separating that
 ceiling from the primary's own overrides is part of the remaining work.
