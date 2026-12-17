@@ -68,3 +68,34 @@ test("masked input cannot submit while hidden and discards pasted text on cancel
 	assert.equal(await outcome, undefined);
 	component.dispose();
 });
+
+test("binary confirmation defaults to No and requires a visible, explicit Yes", async () => {
+	const { confirmYesNo } = await import("../../../src/tui/components/confirm-yes-no.ts");
+	for (const mode of ["default", "yes", "hidden", "escape", "disposed"]) {
+		const { promise, resolve } = Promise.withResolvers<boolean>();
+		let component!: { render(width: number): string[]; handleInput(value: string): void; dispose(): void };
+		const ui = {
+			custom(factory: (...args: unknown[]) => typeof component) {
+				component = factory({ terminal: { rows: 26 }, requestRender() {} }, { fg: (_: string, v: string) => v }, {
+					matches: (key: string, binding: string) =>
+						(key === "\r" && binding === "tui.select.confirm") || (key === "\x1b" && binding === "tui.select.cancel"),
+				}, resolve);
+				return promise;
+			},
+		} as unknown as Parameters<typeof confirmYesNo>[0];
+		const result = confirmYesNo(ui, "Delete fixture?", [{ label: "ID", value: "fake" }]);
+		const lines = component.render(mode === "hidden" ? 15 : 60).join("\n");
+		if (mode === "hidden") {
+			assert.match(lines, /Enlarge/);
+			component.handleInput("\x1b[C");
+			component.handleInput("\r");
+			component.handleInput("\x1b");
+		} else {
+			assert.match(lines, /\[ No \]/);
+			if (mode === "yes" || mode === "escape" || mode === "disposed") component.handleInput("\x1b[C");
+			if (mode === "disposed") component.dispose();
+			component.handleInput(mode === "escape" ? "\x1b" : "\r");
+		}
+		assert.equal(await result, mode === "yes");
+	}
+});

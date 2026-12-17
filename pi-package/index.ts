@@ -7,6 +7,7 @@ import authorizedSources from "./extensions/host/authorized-sources.ts";
 import codemode from "./extensions/host/codemode.ts";
 import discovery from "./extensions/tools/discovery.ts";
 import guidance from "./extensions/agents/guidance.ts";
+import { registerSessionDashboard } from "./extensions/host/session-dashboard.ts";
 import { registerSessionRetention } from "./extensions/host/session-retention.ts";
 import { registerInteraction } from "./extensions/host/interaction.ts";
 import { registerProjectKnowledge } from "./extensions/tools/knowledge.ts";
@@ -37,6 +38,7 @@ export default function (pi: ExtensionAPI): void {
 	registerHarmonyFooter(pi);
 	const preferences = registerPreferences(pi);
 	const retention = registerSessionRetention(pi);
+	const sessions = registerSessionDashboard(pi);
 	const broker = scriptBroker(pi);
 	const sources = authorizedSources(pi);
 	registerSkillCommand(pi);
@@ -62,5 +64,5 @@ export default function (pi: ExtensionAPI): void {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory, ...knowledge]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...sessions, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory, ...knowledge]);
 }

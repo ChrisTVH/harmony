@@ -7,8 +7,8 @@ import { Readable, Transform, Writable } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
 import { anchored } from "../agents/operator-files.ts";
 import type { SessionRetentionPreferences } from "../preferences/schema.ts";
-import { ARCHIVED, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, sameCopy, statOptional, transcriptChunks, withDirectories, type RetentionFile } from "./retention-files.ts";
+import { ARCHIVED, fileSink, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
+	removeIfUnchanged, restorableSessionHeader, sameCopy, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
 
 const DAY = 86_400_000;
 
@@ -44,7 +44,7 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 			}
 			if (name === active.filename || metadata.id === active.id || NAME.exec(name)?.[1] !== metadata.id ||
 				Number(info.mtimeMs) > now - policy.archive_after_days * DAY) continue;
-			if (info.size > BigInt(MAX_BYTES)) { protectedCount++; continue; }
+			if (info.size > BigInt(MAX_BYTES) || name.length > MAX_ARCHIVE_SOURCE_NAME || !restorableSessionHeader(metadata, name)) { protectedCount++; continue; }
 			old.push({ item: { name, source: name, identity: identity(info) }, size: Number(info.size) });
 		} catch { incomplete = true; }
 	}
@@ -82,7 +82,7 @@ export function planRetention(home: string, active: RetentionActive, policy: Ses
 	return withDirectories(home, false, (root, archived) => inspect(root, archived, active, policy, now));
 }
 
-async function usesReusableSecondary(root: FileHandle, item: RetentionFile, size: number): Promise<boolean> {
+export async function usesReusableSecondary(root: FileHandle, item: RetentionFile, size: number): Promise<boolean> {
 	const source = await open(anchored(root, item.name), OPEN_FLAGS);
 	try {
 		if (identity(await source.stat({ bigint: true })) !== item.identity) throw new Error("Session changed during scan.");
@@ -99,10 +99,12 @@ async function usesReusableSecondary(root: FileHandle, item: RetentionFile, size
 	} finally { await source.close(); }
 }
 
-async function archiveOne(root: FileHandle, archive: FileHandle, item: RetentionFile, current: () => boolean): Promise<boolean> {
+/** Caller holds the exclusive writer guard and revalidates the reviewed candidate. */
+export async function archiveOne(root: FileHandle, archive: FileHandle, item: RetentionFile, current: () => boolean): Promise<boolean> {
 	const source = await open(anchored(root, item.name), OPEN_FLAGS);
 	try {
 		if (identity(await source.stat({ bigint: true })) !== item.identity || !current()) return false;
+		if (item.name.length > MAX_ARCHIVE_SOURCE_NAME || !restorableSessionHeader(await transcriptHeader(source), item.name) || !current()) return false;
 		const temp = anchored(archive, ".archive-" + randomUUID());
 		const dest = await open(temp, "wx+", 0o600);
 		const digest = createHash("sha256");

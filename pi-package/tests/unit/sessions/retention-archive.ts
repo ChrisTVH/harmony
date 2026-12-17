@@ -22,7 +22,7 @@ test("archives exact bytes, protects active and forked histories, and purges onl
 	try {
 		await mkdir(root, { mode: 0o700, recursive: true });
 		const add = async (n: number, lastWrite: number, parentSession?: string, record = "") => {
-			const data = JSON.stringify({ type: "session", id: id(n), parentSession }) + "\n" + record;
+			const data = JSON.stringify({ type: "session", id: id(n), version: 3, cwd: "/project", parentSession }) + "\n" + record;
 			await writeFile(join(root, name(n)), data, { mode: 0o600 });
 			await utimes(join(root, name(n)), lastWrite / 1000, lastWrite / 1000);
 			return data;
@@ -64,7 +64,7 @@ test("keeps the original and blocks purge when interrupted after publishing a ve
 	const archived = join(root, "archived");
 	const source = join(root, name(1));
 	const now = Date.now();
-	const bytes = JSON.stringify({ type: "session", id: id(1) }) + "\n";
+	const bytes = JSON.stringify({ type: "session", id: id(1), version: 3, cwd: "/project" }) + "\n";
 	try {
 		await mkdir(root, { mode: 0o700, recursive: true });
 		await writeFile(source, bytes, { mode: 0o600 });

@@ -48,6 +48,7 @@ import "./unit/secondary/sessions.ts";
 import "./unit/sessions/retention.ts";
 import "./unit/sessions/retention-archive.ts";
 import "./unit/sessions/retention-restore.ts";
+import "./unit/sessions/session-delete.ts";
 import "./unit/secondary/artifact.ts";
 import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";

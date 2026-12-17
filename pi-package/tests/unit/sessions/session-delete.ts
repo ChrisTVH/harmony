@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { access, appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, sessionRemovalEligible, suggestSessionIds } from "../../../src/sessions/session-delete.ts";
+
+import { findRestoreCandidateById, restoreSession } from "../../../src/sessions/retention-restore.ts";
+
+test.skipIf(process.platform !== "linux")("manual session removal protects current, linked, foreign and changed files", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-delete-"));
+	const root = join(home, ".pi", "harmony", "sessions");
+	const cwd = join(home, "project");
+	try {
+		await mkdir(root, { recursive: true, mode: 0o700 });
+		const seed = async (id: string, more: object = {}, contents = "") => {
+			const path = join(root, "2026-12-16T00-00-00-000Z_" + id + ".jsonl");
+			const header = { type: "session", version: 3, id, cwd, ...more };
+			await writeFile(path, JSON.stringify(header) + "\n" + contents, { mode: 0o600 });
+			return path;
+		};
+		const open = await seed("open");
+		const other = await seed("other");
+		const stale = await seed("stale");
+		const foreign = await seed("foreign", { cwd: "/fake/other/project" });
+		const newer = await seed("newer", { version: 99 });
+		const parent = await seed("parent");
+		const child = await seed("child", { parentSession: parent });
+		const retained = await seed("retained", {}, '{"type":"custom","customType":"harmony-secondary-session"}\n');
+		const active = { id: "open", filename: basename(open) };
+		const { entries } = await listRemovableSessions(home, cwd, active);
+		assert.deepEqual(entries.map(item => item.id), ["open", "stale", "retained", "other"]);
+		const current = entries[0]!;
+		assert.equal(await deleteReviewedSession(home, cwd, current, active, () => true), false);
+		assert.equal(await sessionRemovalEligible(home, cwd, entries[2]!), false);
+		await appendFile(stale, "{}\n");
+		assert.equal(await deleteReviewedSession(home, cwd, entries[1]!, active, () => true), false);
+		assert.equal(await deleteReviewedSession(home, cwd, entries[3]!, active, () => false), false);
+		assert.equal(await deleteReviewedSession(home, cwd, entries[3]!, active, () => true), true);
+		await assert.rejects(access(other), { code: "ENOENT" });
+		await Promise.all([open, foreign, newer, parent, child, retained, stale].map(path => access(path)));
+		const replacement = { id: "replacement", filename: "replacement.jsonl" };
+		assert.equal(await deleteReviewedSession(home, cwd, current, replacement, () => true), true);
+		await assert.rejects(access(open), { code: "ENOENT" });
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+test.skipIf(process.platform !== "linux")("exact session IDs round-trip through archive and restore only in their project", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-session-actions-"));
+	const root = join(home, ".pi", "harmony", "sessions");
+	const cwd = join(home, "project");
+	const file = join(root, "2026-12-16T00-00-00-000Z_saved-exact.jsonl");
+	const active = { id: "elsewhere", filename: "elsewhere.jsonl" };
+	const current = () => true;
+	const raw = JSON.stringify({ type: "session", version: 3, id: "saved-exact", cwd }) + "\n";
+	try {
+		await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+		await writeFile(file, raw, { mode: 0o600 });
+		assert.equal(await findRemovableSession(home, cwd, "saved"), undefined);
+		assert.equal(await findRemovableSession(home, cwd, "../saved-exact"), undefined);
+		assert.equal(await findRemovableSession(home, "/other", "saved-exact"), undefined);
+		assert.deepEqual(await suggestSessionIds(home, cwd, "saved", active), ["saved-exact"]);
+		const selected = await findRemovableSession(home, cwd, "saved-exact");
+		assert.ok(selected);
+		assert.equal(await archiveReviewedSession(home, cwd, selected, { id: selected.id, filename: selected.name }, current), false);
+		assert.equal(await archiveReviewedSession(home, cwd, selected, active, current), true);
+		assert.equal(await findRemovableSession(home, cwd, selected.id), undefined);
+		assert.deepEqual(await suggestSessionIds(home, cwd, "saved", active), []);
+		const archive = await findRestoreCandidateById(home, selected.id);
+		assert.ok(archive);
+		assert.equal(await restoreSession(home, archive, active, current, "/other"), "invalid");
+		await assert.rejects(access(file), { code: "ENOENT" });
+		assert.deepEqual(await readdir(join(root, "archived")), [archive.name]);
+		assert.equal(await restoreSession(home, archive, active, current, cwd), "restored");
+		assert.equal(await readFile(file, "utf8"), raw);
+		assert.deepEqual(await readdir(join(root, "archived")), []);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});

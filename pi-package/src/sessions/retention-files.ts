@@ -1,11 +1,13 @@
 import { constants, lstatSync, unlinkSync, type BigIntStats } from "node:fs";
 import { lstat, mkdir, open, opendir, type FileHandle } from "node:fs/promises";
 import { Writable } from "node:stream";
+import { isAbsolute } from "node:path";
 import { anchored, withOperatorDirectory } from "../agents/operator-files.ts";
 import { SESSION_DIRECTORY } from "./retention-lock.ts";
 
 const MAX_ENTRIES = 2048;
 export const MAX_BYTES = 128 * 1024 * 1024;
+export const MAX_ARCHIVE_SOURCE_NAME = 255 - "0000000000000_.gz".length;
 export const NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\.jsonl(?![\s\S])/u;
 export const ARCHIVED = /^([1-9]\d{12})_(.+\.jsonl)\.gz(?![\s\S])/u;
 export const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -57,7 +59,15 @@ export async function transcriptHeader(file: FileHandle): Promise<{ id: string; 
 	return { id: data.id, parent: data.parentSession, version: data.version, cwd: data.cwd };
 }
 
-export async function header(dir: FileHandle, name: string, expected: BigIntStats): Promise<{ id: string; parent?: string }> {
+/** Archives must meet the same metadata contract on publication and restore. */
+export function restorableSessionHeader(data: Awaited<ReturnType<typeof transcriptHeader>>, source: string,
+	expectedCwd?: string): boolean {
+	return NAME.exec(source)?.[1] === data.id && data.parent === undefined &&
+		typeof data.version === "number" && Number.isInteger(data.version) && data.version >= 1 && data.version <= 3 &&
+		typeof data.cwd === "string" && isAbsolute(data.cwd) && (expectedCwd === undefined || data.cwd === expectedCwd);
+}
+
+export async function header(dir: FileHandle, name: string, expected: BigIntStats): Promise<Awaited<ReturnType<typeof transcriptHeader>>> {
 	const file = await open(anchored(dir, name), OPEN_FLAGS);
 	try {
 		if (identity(await file.stat({ bigint: true })) !== identity(expected)) throw new Error("Session changed during scan.");

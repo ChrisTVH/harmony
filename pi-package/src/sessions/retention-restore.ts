@@ -1,18 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { link, open, unlink, type FileHandle } from "node:fs/promises";
-import { isAbsolute } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { anchored } from "../agents/operator-files.ts";
 import type { RetentionActive } from "./retention-archive.ts";
 import { ARCHIVED, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, sameCopy, SessionFormatError, SessionSizeError, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
+	removeIfUnchanged, restorableSessionHeader, sameCopy, SessionFormatError, SessionSizeError, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
 
 const MAX_ARCHIVE_BYTES = MAX_BYTES + 1_048_576;
 const MAX_CHOICES = 16;
-const SUPPORTED_SESSION_VERSION = 3; // Match the supported Pi runtime.
 
 export type RestoreResult = "restored" | "conflict" | "changed" | "invalid" | "restore-unconfirmed" | "archive-unconfirmed";
 
@@ -31,6 +29,18 @@ async function restoreCandidate(dir: FileHandle, name: string): Promise<Retentio
 	const info = await statOptional(anchored(dir, name));
 	if (!info || !privateRegular(info) || (info.mode & 0o777n) !== 0o600n || info.size > BigInt(MAX_ARCHIVE_BYTES)) return;
 	return { name, source, identity: identity(info) };
+}
+
+/** Resolve an exact ID only. Ambiguous or unsafe archive copies are not selectable. */
+export async function findRestoreCandidateById(home: string, id: string): Promise<RetentionFile | undefined> {
+	return withDirectories(home, false, async (_root, archive) => {
+		if (!archive) return null;
+		const matches = (await names(archive, ".gz")).filter(name => {
+			const source = archiveSource(name);
+			return source !== undefined && NAME.exec(source)?.[1] === id;
+		});
+		return matches.length === 1 && matches[0] ? (await restoreCandidate(archive, matches[0])) ?? null : null;
+	}).then(item => item ?? undefined);
 }
 
 /** Metadata only. No archives are opened until a specific one is approved. */
@@ -66,13 +76,17 @@ async function conflicts(root: FileHandle, item: RetentionFile, active: Retentio
 }
 
 /** Call with the same exclusive launcher guard used for archive/purge. */
-export async function restoreSession(home: string, item: RetentionFile, active: RetentionActive, current: () => boolean): Promise<RestoreResult> {
+export async function restoreSession(home: string, item: RetentionFile, active: RetentionActive, current: () => boolean, expectedCwd?: string): Promise<RestoreResult> {
 	return withDirectories(home, false, async (root, archive) => {
 		if (!archive || !current()) return "changed";
 		const selected = await restoreCandidate(archive, item.name);
 		if (!selected || selected.identity !== item.identity || selected.source !== item.source) return "changed";
 		const id = NAME.exec(selected.source)?.[1];
 		if (!id || await conflicts(root, selected, active, id)) return "conflict";
+		if (expectedCwd !== undefined) {
+			const copies = (await names(archive, ".gz")).filter(name => NAME.exec(archiveSource(name) ?? "")?.[1] === id);
+			if (copies.length !== 1 || copies[0] !== selected.name) return "conflict";
+		}
 		if (!current()) return "changed";
 		const source = await open(anchored(archive, selected.name), OPEN_FLAGS);
 		try {
@@ -93,9 +107,7 @@ export async function restoreSession(home: string, item: RetentionFile, active: 
 						},
 					}), fileSink(dest));
 					const metadata = await transcriptHeader(dest);
-					if (metadata.id !== id || metadata.parent !== undefined || typeof metadata.version !== "number" ||
-						!Number.isInteger(metadata.version) || metadata.version < 1 || metadata.version > SUPPORTED_SESSION_VERSION ||
-						typeof metadata.cwd !== "string" || !isAbsolute(metadata.cwd)) return "invalid";
+					if (!restorableSessionHeader(metadata, selected.source, expectedCwd)) return "invalid";
 				} catch (error) {
 					if (!current()) return "changed";
 					const code = (error as NodeJS.ErrnoException).code;
