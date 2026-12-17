@@ -9,6 +9,12 @@ reviews only for eligible isolated commands. Named Harmony profiles permit only 
 - [Foreground and background](#foreground-and-background-in-pi)
 - [Output and history](#output-and-history)
 
+
+Use `harmony_terminal_status` for the state, exit code, or exit signal of an
+existing job. It does not consume output and can accompany workspace reads.
+Use `harmony_write_stdin` to collect output, send input, or cancel. Both retain
+the terminal's existing permission and session checks.
+
 ## Choose a profile
 
 | Setting | Default | Meaning |

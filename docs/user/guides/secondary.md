@@ -121,6 +121,11 @@ before dispatch. If the definition or effective settings change, approve a
 new job. Definitions without generation settings use the launcher model
 and provider defaults.
 
+A job response gives its `job_id` and `next_action`. Use `wait` when ready
+and `resume` when the secondary has a pending private question. If the
+operator dismisses that question, the response has `next_action: null`;
+do not reopen it without an operator request.
+
 ## Reuse a completed secondary
 
 To opt into local persistence, use `start` with an eligible `agent`,

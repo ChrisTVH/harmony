@@ -14,7 +14,7 @@ import { MAX_WAIT_MS, TerminalClient, WAIT_SLICE_MS } from "./client.ts";
 import { harnessPreferences, permissiveWorkspace, toolPreferences } from "../preferences/operator.ts";
 import { TerminalJobs } from "./jobs.ts";
 
-import { parseTerminalFiles, parseTerminalResult, supportsStdoutCapture, supportsTerminalJobs, supportsTerminalReview, type TerminalResult } from "./schema.ts";
+import { parseTerminalFiles, parseTerminalResult, parseTerminalStatus, supportsStdoutCapture, supportsTerminalJobs, supportsTerminalReview, type TerminalResult } from "./schema.ts";
 import { quotedField as quoted } from "../interaction/quote.ts";
 
 import { physicalDestination, recipientLabel, sameDestination, type Destination } from "../interaction/delivery.ts";
@@ -24,9 +24,11 @@ import { isTemporaryModelChange } from "../agents/primary/model-transition.ts";
 
 import type { ScratchAccess } from "../scratch/runtime.ts";
 import { positiveId, type CommandRoute } from "../commands/router.ts";
+import { TERMINAL_STATUS_TOOL } from "../interaction/workspace-query-group.ts";
 
 const EXEC = "harmony_exec_command";
 const INPUT = "harmony_write_stdin";
+
 const TicketChecked = Type.Object({ checked: Type.Literal(true) }, { additionalProperties: false });
 const ScratchPaths = Type.Array(Type.String({ minLength: 1, maxLength: 240 }), {
 	maxItems: 4, uniqueItems: true,
@@ -145,7 +147,7 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">, scr
 			"Run a command in the trusted local project after operator approval." :
 			"Run a command in an isolated Linux shell with a read-only snapshot of selected files, private temporary storage and no host network.") +
 			" If the initial wait expires, the same command keeps running in the background within its approved lifetime. " +
-			"Use harmony_write_stdin with its session ID to poll, send input or cancel.",
+			"Use harmony_terminal_status with its session ID to check progress without consuming output, or harmony_write_stdin to collect output, send input or cancel.",
 		parameters: Type.Object({
 			command: Type.String({ minLength: 1, maxLength: 8192, description: "Command passed to the selected shell." }),
 			shell: Type.Optional(Type.Union([Type.Literal("bash"), Type.Literal("sh")], { description: "Interpreter (default bash in Pi)." })),
@@ -326,11 +328,47 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">, scr
 		},
 	});
 
+	async function activeTerminal(ctx: ExtensionContext, signal?: AbortSignal) {
+		const connection = client;
+		const scopeEpoch = epoch;
+		if (!connection || connection.isClosed) throw new Error("No active Harmony terminal connection in this Pi branch. Previous session IDs cannot be resumed.");
+		const destination = physicalDestination(ctx.model);
+		if (!destination || !owner || !sameDestination(owner, destination)) {
+			if (destination && parked && sameDestination(destination, parked) && process.env.HARMONY_PERMISSION_RULES === clientPolicy) {
+				throw new Error(RESERVED_OUTPUT);
+			}
+			await retire(ctx, false);
+			throw new Error("This terminal belongs to a different model recipient.");
+		}
+		const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
+		const policy = clientPolicy;
+		const assertPolicy = scopedPolicy(ctx, connection, scopeEpoch, policy, assertCurrent);
+		assertPolicy();
+		return { connection, destination, assertPolicy };
+	}
+
+	const status = trackedTool({
+		name: TERMINAL_STATUS_TOOL,
+		label: "Harmony Terminal Status",
+		description: "Check an existing terminal job's state, exit code or signal without consuming output, sending input or cancelling it. One status check can be grouped with other read-only workspace queries.",
+		parameters: Type.Object({
+			sessionId: Type.String({ minLength: 1, maxLength: 128 }),
+		}, { additionalProperties: false }),
+		async execute(id, { sessionId }, signal, _onUpdate, ctx) {
+			const { connection, destination, assertPolicy } = await activeTerminal(ctx, signal);
+			assertPolicy();
+			const result = parseTerminalStatus(await connection.request("terminal.status",
+				{ session_id: sessionId }, signal, assertPolicy), sessionId);
+			assertPolicy();
+			return transientTerminal(ctx, TERMINAL_STATUS_TOOL, id, destination, result);
+		},
+	});
+
 	const input = trackedTool({
 		name: INPUT,
 		label: "Harmony Terminal Input",
 		executionMode: "sequential",
-		description: "Interact with a running Harmony command. Omit chars to poll; send chars (including newline when needed), close pipe input with eof, or stop it with cancel. Poll again if more_output is true. If bytes_accepted is nonzero, do not resend those bytes even while pending.",
+		description: "Interact with a running Harmony command. Use harmony_terminal_status for a state-only check. Omit chars here to collect output; send chars (including newline when needed), close pipe input with eof, or stop it with cancel. Poll again if more_output is true. If bytes_accepted is nonzero, do not resend those bytes even while pending.",
 		parameters: Type.Object({
 			sessionId: Type.String({ minLength: 1, maxLength: 128 }),
 			chars: Type.Optional(Type.String({ maxLength: 4096 })),
@@ -338,20 +376,7 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">, scr
 			waitMs: wait,
 		}),
 		async execute(id, params, signal, _onUpdate, ctx) {
-			const connection = client;
-			const scopeEpoch = epoch;
-			if (!connection || connection.isClosed) throw new Error("No active Harmony terminal connection in this Pi branch. Previous session IDs cannot be resumed.");
-			const destination = physicalDestination(ctx.model);
-			if (!destination || !owner || !sameDestination(owner, destination)) {
-				if (destination && parked && sameDestination(destination, parked) && process.env.HARMONY_PERMISSION_RULES === clientPolicy) {
-					throw new Error(RESERVED_OUTPUT);
-				}
-				await retire(ctx, false);
-				throw new Error("This terminal belongs to a different model recipient.");
-			}
-			const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
-			const policy = clientPolicy;
-			const assertPolicy = scopedPolicy(ctx, connection, scopeEpoch, policy, assertCurrent);
+			const { connection, destination, assertPolicy } = await activeTerminal(ctx, signal);
 			assertPolicy();
 			const chars = params.chars ?? "";
 			bytes(chars, 4096, "chars");
@@ -382,5 +407,5 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">, scr
 			else notifyOperator(ctx.ui, "No active Harmony terminal jobs in this session.", "info");
 		},
 	}];
-	return { retire, onModelSelect, exec, input, routes };
+	return { retire, onModelSelect, exec, input, status, routes };
 }

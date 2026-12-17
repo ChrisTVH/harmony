@@ -1,3 +1,4 @@
+import type { WorkspaceQueryGroup } from "../../src/interaction/workspace-query-group.ts";
 import type { ScratchQuery } from "../../src/scratch/runtime.ts";
 import { findScratch, grepScratch } from "../../src/scratch/query.ts";
 import { isScratchPath } from "../../src/scratch/route.ts";
@@ -8,8 +9,8 @@ import { continuationGrepArgs, FindInput, scheduleNested, schedulingDetached } f
 import { registerListing } from "../../src/discovery/listing.ts";
 import { discover } from "../../src/discovery/search.ts";
 
-export default function (pi: ExtensionAPI, scratch?: ScratchQuery): void {
-	registerListing(pi, scratch);
+export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup): void {
+	registerListing(pi, scratch, queries);
 	pi.registerTool({
 		name: "harmony_find",
 		label: "Find workspace files",

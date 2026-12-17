@@ -28,6 +28,7 @@ import websearch from "./extensions/tools/web/websearch.ts";
 import { scriptBroker } from "./src/codemode/broker.ts";
 import { registerHarmonyCommands, type CommandRoute } from "./src/commands/router.ts";
 import { registerPreferences } from "./src/preferences/operator.ts";
+import { workspaceQueryGroup } from "./src/interaction/workspace-query-group.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
 export default function (pi: ExtensionAPI): void {
@@ -40,18 +41,19 @@ export default function (pi: ExtensionAPI): void {
 	const sources = authorizedSources(pi);
 	registerSkillCommand(pi);
 	const scratchQuery: ScratchQuery = (...args) => scratch.query(...args);
-	discovery(broker.host, scratchQuery);
+	const queries = workspaceQueryGroup();
+	discovery(broker.host, scratchQuery, queries);
 	const goals = registerGoals(pi);
 	guidance(pi);
 	const memory = registerMemory(pi);
 	const code: CommandRoute[] = [];
-	const permissions = registerInteraction(pi, permits => code.push(...codemode(pi, permits, broker)));
+	const permissions = registerInteraction(pi, permits => code.push(...codemode(pi, permits, broker)), queries);
 	patch(broker.host, scratchQuery);
 	const plan = planCommands(pi);
 	const knowledge = registerProjectKnowledge(pi);
 	question(pi);
 	const ssh = registerSecret(pi);
-	read(broker.host, scratchQuery);
+	read(broker.host, scratchQuery, queries);
 	const scratch = registerScratch(pi);
 	secondary(pi);
 	status(broker.host);

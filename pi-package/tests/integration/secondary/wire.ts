@@ -162,11 +162,13 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 			let next: object | undefined;
 			switch (turn) {
 				case 0: next = { action: "start", agent: "reader", task: "Review the selected note", files: ["note.txt"] }; break;
-				case 1: activeJob = checked(Job, JSON.parse(previous)).job_id; next = { action: "wait", job_id: activeJob }; break;
+				case 1: activeJob = checked(Job, JSON.parse(previous)).job_id; assert.equal(JSON.parse(previous).next_action, "wait"); next = { action: "wait", job_id: activeJob }; break;
 				case 2: assert.equal(checked(Job, JSON.parse(previous)).status, "awaiting_operator");
+					assert.equal(JSON.parse(previous).next_action, "resume");
 					assert.equal(workerTurn, 2); assert.doesNotMatch(raw, /Which comparison/);
 					next = { action: "resume", job_id: activeJob }; break;
 				case 3: assert.equal(checked(Job, JSON.parse(previous)).status, "ready");
+					assert.equal(JSON.parse(previous).next_action, "wait");
 					next = { action: "wait", job_id: activeJob }; break;
 				case 4: assert.match(previous, /Secondary result: checked/);
 					next = { action: "start", agent: "triage", task: "Triage without files" }; break;

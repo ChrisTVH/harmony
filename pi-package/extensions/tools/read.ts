@@ -8,6 +8,8 @@ import { Type, type Static } from "typebox";
 import { codeModeEnabled, SCRIPT_READ } from "../../src/codemode/policy.ts";
 import { quotedReadField, readWithApproval } from "../../src/read/approval.ts";
 
+import { GROUP_READ_RETRY, type WorkspaceQueryGroup } from "../../src/interaction/workspace-query-group.ts";
+import { HarmonyError } from "../../src/transport/request.ts";
 import { JsonlSessionClient } from "../../src/transport/session.ts";
 import { parseTextPage, type TextPage } from "../../src/read/schema.ts";
 import { clearReadDelivery, hasLegacyReadContent, hasRestrictedDelivery, projectReadDelivery, readAuthority, readDeliveryFence, readDestination, recipientLabel, sameDestination, sanitizeReadError, transientRead } from "../../src/read/delivery.ts";
@@ -65,7 +67,7 @@ const TextParameters = Type.Object({
 }, { additionalProperties: false });
 
 async function executeTextRead(id: string, params: Static<typeof TextParameters>, signal: AbortSignal | undefined,
-	ctx: ExtensionContext, allowReview: boolean, scratch?: ScratchQuery): Promise<AgentToolResult<unknown>> {
+	ctx: ExtensionContext, allowReview: boolean, scratch?: ScratchQuery, grouped = false): Promise<AgentToolResult<unknown>> {
 	if (isScratchPath(params.path)) {
 		if (!allowReview || !scratch || !Value.Check(TextParameters, params)) throw new Error("Invalid private scratch read.");
 		return scratch(ctx, "harmony_read", id, signal,
@@ -88,7 +90,10 @@ async function executeTextRead(id: string, params: Static<typeof TextParameters>
 	let read;
 	try {
 		read = await readWithApproval(client, { ...input, view: "text" }, ctx, signal,
-			destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined, allowReview);
+			destination ? { label: () => recipientLabel(destination), assertCurrent, destination } : undefined, allowReview && !grouped);
+	} catch (error) {
+		if (grouped && error instanceof HarmonyError && error.code === "permission_required") throw new Error(GROUP_READ_RETRY);
+		throw error;
 	} finally {
 		await client.close(true);
 	}
@@ -107,7 +112,7 @@ async function executeTextRead(id: string, params: Static<typeof TextParameters>
 	return { content, details: { ...details, harmony_read_unreviewed: true } };
 }
 
-export default function (pi: ExtensionAPI, scratch?: ScratchQuery): void {
+export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup): void {
 	if (process.platform !== "linux") return;
 	pi.on("tool_result", event => sanitizeReadError({ ...event, role: "toolResult" }));
 	pi.on("context", async (event, ctx) => {
@@ -138,9 +143,9 @@ export default function (pi: ExtensionAPI, scratch?: ScratchQuery): void {
 		name: "harmony_read",
 		label: "Harmony Read",
 		executionMode: "sequential",
-		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely. A standalone call can also read private /tmp/harmony/ text; use line offset and limit only.",
+		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely. Group only workspace queries; retry alone when approval is needed. A standalone call can also read private /tmp/harmony/ text; use line offset and limit only.",
 		parameters: TextParameters,
-		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, true, scratch),
+		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, true, scratch, queries?.has(id)),
 	});
 	if (codeModeEnabled()) pi.registerTool({
 		name: SCRIPT_READ,

@@ -8,6 +8,7 @@ import { HarmonyError, request } from "../transport/request.ts";
 import { JsonlSessionClient } from "../transport/session.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination } from "../interaction/delivery.ts";
 import { quotedField } from "../interaction/quote.ts";
+import { GROUP_LIST_RETRY, type WorkspaceQueryGroup } from "../interaction/workspace-query-group.ts";
 import { stopTurn } from "../interaction/lifecycle.ts";
 import { decideStanding, saveStanding, standingEnabled } from "../permissions/operator.ts";
 import { permissive } from "../preferences/operator.ts";
@@ -24,7 +25,7 @@ const delivery = restrictedDelivery(MARKER, RECEIPT,
 	msg => msg.role === "toolResult" && msg.toolName === TOOL,
 	msg => !!msg.details && typeof msg.details === "object" && MARKER in msg.details);
 
-async function list(id: string, input: ListRequest, signal: AbortSignal | undefined, ctx: ExtensionContext, allowReview = true, scratch?: ScratchQuery): Promise<AgentToolResult<unknown>> {
+async function list(id: string, input: ListRequest, signal: AbortSignal | undefined, ctx: ExtensionContext, allowReview = true, scratch?: ScratchQuery, grouped = false): Promise<AgentToolResult<unknown>> {
 	if (isScratchPath(input.path)) {
 		if (!allowReview || !scratch || !Value.Check(ListParameters, input)) throw new Error("Invalid private scratch listing.");
 		const path = input.path;
@@ -35,7 +36,9 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 		const result = parseListing(await request("fs.list", ctx.cwd, signal, { id, params: input }), input);
 		return { content: [{ type: "text", text: renderDiscovery(result) }], details: result };
 	} catch (error) {
-		if (!(error instanceof HarmonyError) || error.code !== "permission_required" || !ctx.hasUI || !allowReview) throw error;
+		if (!(error instanceof HarmonyError) || error.code !== "permission_required") throw error;
+		if (grouped) throw new Error(GROUP_LIST_RETRY);
+		if (!ctx.hasUI || !allowReview) throw error;
 	}
 	const recipient = physicalDestination(ctx.model);
 	if (!recipient) throw new Error("An approved listing requires a verified model recipient.");
@@ -82,7 +85,7 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 	return staged;
 }
 
-export function registerListing(pi: ExtensionAPI, scratch?: ScratchQuery): void {
+export function registerListing(pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup): void {
 	pi.on("context", (event, ctx) => {
 		const messages = delivery.project(event.messages, ctx);
 		if (messages) return { messages };
@@ -100,7 +103,7 @@ export function registerListing(pi: ExtensionAPI, scratch?: ScratchQuery): void 
 		description: "List one directory without following links. Pass next_after as after for the next page. Call alone for virtual /tmp/harmony or if a review is required; approval covers only this page.",
 		parameters: ListParameters,
 		executionMode: "sequential",
-		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx, true, scratch),
+		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx, true, scratch, queries?.has(id)),
 	});
 	if (codeModeEnabled()) pi.registerTool({
 		name: SCRIPT_LIST,

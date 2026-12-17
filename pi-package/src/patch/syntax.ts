@@ -10,7 +10,7 @@ export function registerPatchSyntax(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "harmony_check_patch_syntax",
 		label: "Check Patch Syntax",
-		description: "Parse Begin Patch / End Patch text without opening project files. This does not check paths, matching context, permissions, or applicability. Nothing is applied.",
+		description: "Parse Begin Patch / End Patch text without opening project files. This does not check paths, matching context, permissions, or applicability. Nothing is applied. Can be grouped with workspace reads and searches.",
 		parameters: Type.Object({ patchText: Type.String() }, { additionalProperties: false }),
 		async execute(id, { patchText }, signal, _onUpdate, ctx) {
 			try {

@@ -95,7 +95,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					assert.doesNotMatch(raw, /PRIVATE-WORKER-ANSWER|WORKER-FINDING-ONLY/u);
 				}
 				if (step === 0) {
-					assert.deepEqual(tools, ["read_snapshot", "ask_operator"]);
+					assert.deepEqual(tools, ["scratch_files", "read_snapshot", "ask_operator"]);
 					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [{ finish_reason: "tool_calls", message: {
 						role: "assistant", content: null, tool_calls: [{ id: "fixture-question", type: "function", function: {
 							name: "ask_operator", arguments: JSON.stringify({ question: "Which fixture should I compare?" }),

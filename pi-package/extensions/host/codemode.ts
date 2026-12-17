@@ -1,3 +1,4 @@
+import { WEB_BATCH_GUIDANCE } from "../../src/codemode/effects/web/batch-guidance.ts";
 import { validateWebScriptSyntax } from "../../src/codemode/effects/web/web-script-syntax.ts";
 import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -73,6 +74,7 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 		promptGuidelines: [
 			"In harmony_execute, call tools.harmony_script_read for text and tools.harmony_script_list for directories. Never put the top-level harmony_read or harmony_ls inside the script.",
 			"api() only returns signatures. Use await tools.<name>(args) and return evidence. For parallel permission checks, use Promise.allSettled so allowed results survive a rejection.",
+			...(mediatedWebEnabled() ? [WEB_BATCH_GUIDANCE] : []),
 		],
 		defaultActive: true,
 		executionMode: "sequential",

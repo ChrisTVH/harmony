@@ -69,6 +69,11 @@ Pi history or workspace files. Luna may rephrase the search or open result
 pages. If Luna is unavailable, Harmony does not select another model.
 Code Mode does not expose this fallback.
 
+For two or three independent public lookups, use one
+[reviewed Code Mode batch](codemode.md#approve-a-fixed-batch). Do not group
+direct search and fetch calls in the same model response. Codex search and
+redirects keep their individual reviews.
+
 ## Review a search
 
 `harmony_websearch` shows the exact trimmed query and possible providers.

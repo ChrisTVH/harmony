@@ -11,6 +11,7 @@ import { registerPrimaryProfile } from "../../src/permissions/primary.ts";
 import { permissionCommands } from "../../src/permissions/operator.ts";
 import { hasPolicyEnforcement } from "../../src/permissions/schema.ts";
 import { request, requestSecretAuthority } from "../../src/transport/request.ts";
+import { TERMINAL_STATUS_TOOL, type WorkspaceQueryGroup } from "../../src/interaction/workspace-query-group.ts";
 import { cancelInteraction } from "../../src/interaction/lifecycle.ts";
 
 import { registerHarmonyCommands, type CommandRoute } from "../../src/commands/router.ts";
@@ -27,7 +28,7 @@ const guarded = new Set([
 	ORCHESTRATION_TOOL,
 	EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL,
 	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
-	"harmony_write_stdin", "harmony_websearch", "harmony_webfetch", "harmony_view",
+	"harmony_write_stdin", TERMINAL_STATUS_TOOL, "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);
 
 const requiresSolitaryCall = (name: string) => guarded.has(name) || (projectKnowledgeEnabled() && PROJECT_TOOLS.some(tool => tool === name)) ||
@@ -35,18 +36,20 @@ const requiresSolitaryCall = (name: string) => guarded.has(name) || (projectKnow
 
 /** Pi prepares a batch before executing it. Guarded calls must be solitary,
  * so an unrelated sibling cannot cause an effect before or after a denial. */
-export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (tool: string) => boolean) => void): CommandRoute[] {
+export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (tool: string) => boolean) => void,
+	queries?: WorkspaceQueryGroup): CommandRoute[] {
 	const primary = registerPrimaryProfile(pi);
 	usePolicy?.(primary.permits);
 	let mixed = new Set<string>();
 	let mixedSecret = false;
 	let checkedBinary: string | undefined;
-	pi.on("turn_start", () => { mixed = new Set(); mixedSecret = false; });
+	pi.on("turn_start", () => { mixed = new Set(); mixedSecret = false; queries?.clear(); });
 	pi.on("message_end", ({ message }) => {
 		if (message.role !== "assistant") return;
 		const tools = message.content.filter(part => part.type === "toolCall");
+		const localQueriesOnly = queries?.capture(tools) === true;
 		mixedSecret = tools.length > 1 && tools.some(tool => tool.name === SECRET_TOOL);
-		mixed = new Set(tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name) || isScratchReadCall(tool.name, tool.arguments) || isScratchPatchCall(tool.name, tool.arguments)) ? tools.map(tool => tool.id) : []);
+		mixed = new Set(!localQueriesOnly && tools.length > 1 && tools.some(tool => requiresSolitaryCall(tool.name) || isScratchReadCall(tool.name, tool.arguments) || isScratchPatchCall(tool.name, tool.arguments)) ? tools.map(tool => tool.id) : []);
 	});
 	pi.on("tool_call", async (event, ctx) => {
 		if (requiresScriptParent(event.toolName) && !isScriptChild(ctx.sessionManager, event.parentToolCallId)) {
@@ -86,9 +89,9 @@ export function registerInteraction(pi: ExtensionAPI, usePolicy?: (permits: (too
 			}
 		}
 	});
-	pi.on("session_shutdown", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); checkedBinary = undefined; });
+	pi.on("session_shutdown", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); queries?.clear(); checkedBinary = undefined; });
 	pi.on("model_select", (_event, ctx) => { cancelInteraction(ctx); });
-	pi.on("session_tree", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); });
+	pi.on("session_tree", (_event, ctx) => { cancelInteraction(ctx); mixed.clear(); queries?.clear(); });
 	return permissionCommands();
 }
 

@@ -55,6 +55,7 @@ const tools = new Map<string, ToolRequirement>([
 	["harmony_preview_patch", { all: ["patch.apply"] }],
 	["harmony_apply_patch", { all: ["patch.apply"] }],
 	["harmony_exec_command", { all: ["terminal.exec"], isolation: true }],
+	["harmony_terminal_status", { all: ["terminal.exec", "terminal.observe"], isolation: true }],
 	["harmony_write_stdin", { all: ["terminal.exec"], any: ["terminal.observe", "terminal.input", "terminal.cancel"], isolation: true }],
 	["harmony_websearch", { all: ["web.search"] }],
 	["harmony_webfetch", { all: ["web.fetch"] }],

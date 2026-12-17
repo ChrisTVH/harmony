@@ -1,3 +1,4 @@
+import { GROUP_READ_RETRY } from "../interaction/workspace-query-group.ts";
 import { SCRIPT_READ } from "../codemode/policy.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
@@ -31,7 +32,7 @@ const ImageTag = Type.Object({ type: Type.Literal("image") });
 
 const Diagnostic = Type.Object({
 	harmony_read_diagnostic: Type.Union([
-		Type.Literal("denied"), Type.Literal("approval_required"), Type.Literal("declined"), Type.Literal("failed"),
+		Type.Literal("denied"), Type.Literal("approval_required"), Type.Literal("group_review"), Type.Literal("declined"), Type.Literal("failed"),
 		Type.Literal("raster_unavailable"), Type.Literal("document_decoder_unavailable"),
 		Type.Literal("image_timeout"), Type.Literal("document_timeout"), Type.Literal("image_output_limit"),
 		Type.Literal("pdf_unavailable"), Type.Literal("pdf_timeout"), Type.Literal("pdf_output_limit"),
@@ -41,6 +42,7 @@ const Diagnostic = Type.Object({
 const diagnostics: Record<Static<typeof Diagnostic>["harmony_read_diagnostic"], string> = {
 	denied: "File access was denied by the local policy.",
 	approval_required: "File access requires an interactive operator approval.",
+	group_review: GROUP_READ_RETRY,
 	declined: "File read declined. No content was returned.",
 	failed: "Harmony could not complete the file read. No content was returned.",
 	raster_unavailable: "Raster preparation requires Bubblewrap and ImageMagick 7. No content was returned.",
@@ -68,6 +70,7 @@ export function sanitizeReadError(event: Transcript): SafeReadError | undefined 
 	const text = Value.Check(TextPart, part) ? part.text : undefined;
 	let code: Static<typeof Diagnostic>["harmony_read_diagnostic"] = "failed";
 	if (text === "permission_denied: Operation blocked by the local permission policy.") code = "denied";
+	else if (text === GROUP_READ_RETRY) code = "group_review";
 	else if (text === diagnostics.declined) code = "declined";
 	else if (text === "permission_required: This operation has no approval channel under the configured policy." ||
 		text === "permission_required: This read requires explicit operator approval.") code = "approval_required";

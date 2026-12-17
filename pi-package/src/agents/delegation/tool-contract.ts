@@ -46,6 +46,7 @@ export const PublicState = Type.Object({
 	job_id: JobId,
 	session_id: Type.Optional(SecondarySessionId),
 	status: Type.Union([Type.Literal("ready"), Type.Literal("awaiting_operator"), Type.Literal("cancelled")]),
+	next_action: Type.Optional(Type.Union([Type.Literal("wait"), Type.Literal("resume"), Type.Null()])),
 }, { additionalProperties: false });
 export const CandidateState = Type.Object({
 	job_id: JobId, status: Type.Literal("proposal_ready"), candidate_id: CandidateId,

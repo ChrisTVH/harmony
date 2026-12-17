@@ -16,6 +16,7 @@ export function registerTerminal(pi: ExtensionAPI, scratch?: ScratchAccess): Com
 	pi.on("agent_end", (_event, ctx) => terminalDelivery.clear(ctx));
 	pi.registerTool(terminal.exec);
 	pi.registerTool(terminal.input);
+	pi.registerTool(terminal.status);
 	return terminal.routes;
 }
 

@@ -9,7 +9,12 @@ resolve relative inputs from Pi's working directory and enforce the
 Ask Pi to list a directory, find files by glob, or search file contents.
 These use `harmony_ls`, `harmony_find` and `harmony_grep`, respectively.
 Only a nonrecursive listing can prompt for approval; it authorizes one
-page, not search, file contents or child access.
+page, not search, file contents or child access. The agent can group
+workspace listings, text reads, searches, and syntax-only patch checks in one step. A grouped call
+runs only if the backend permits it without operator review. If a file or
+page needs approval, retry only that call on its own; the other authorized
+queries do not need repeating. Private scratch, external access, and
+protected actions do not join these groups.
 
 For a text file, ask for the lines you need. For a PDF, request a page.
 With a vision model, Pi can show supported images and render PDF pages

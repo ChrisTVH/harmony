@@ -2,14 +2,14 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { restrictedDelivery, type Destination, type Transcript } from "../interaction/delivery.ts";
-import type { TerminalResult } from "./schema.ts";
+import type { TerminalResult, TerminalStatus } from "./schema.ts";
 
 export const RESERVED_OUTPUT = "Terminal output is reserved for the previously approved model.";
 export const POLICY_CHANGED = "The terminal policy changed. Request a new command.";
 
 const MARKER = "harmony_terminal_delivery";
 const WITHHELD = "[Harmony: terminal output was not retained for replay.]";
-const sources = new Set(["harmony_exec_command", "harmony_write_stdin"]);
+const sources = new Set(["harmony_exec_command", "harmony_write_stdin", "harmony_terminal_status"]);
 
 function isSource(message: Transcript): boolean {
 	return message.role === "toolResult" && message.toolName !== undefined && sources.has(message.toolName);
@@ -45,7 +45,7 @@ export function hasLegacyTerminalOutput(message: Transcript): boolean {
 export const terminalDelivery = restrictedDelivery(MARKER, WITHHELD, isSource, hasLegacyTerminalOutput);
 
 export function transientTerminal(ctx: ExtensionContext, name: string, id: string, destination: Destination,
-	result: TerminalResult, job?: number, artifact?: { path: string; status: string }): ReturnType<typeof terminalDelivery.stage> {
+	result: TerminalResult | TerminalStatus, job?: number, artifact?: { path: string; status: string }): ReturnType<typeof terminalDelivery.stage> {
 	const text = JSON.stringify({ ...result, ...(job !== undefined && { background_job: job }),
 		...(artifact && { scratch_artifact: artifact }) }).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
 		char.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join(""));

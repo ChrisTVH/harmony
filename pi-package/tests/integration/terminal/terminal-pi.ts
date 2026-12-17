@@ -46,7 +46,7 @@ export default function (pi: ExtensionAPI) {
 				console.log("Base Pi → Harmony: terminal disabled by default");
 				process.exit(0);
 			}
-			assert.deepEqual([...tools.keys()], ["harmony_exec_command", "harmony_write_stdin"]);
+			assert.deepEqual([...tools.keys()], ["harmony_exec_command", "harmony_write_stdin", "harmony_terminal_status"]);
 			let approve = false;
 			let stopWidget: (Component & { dispose?(): void }) | undefined;
 			const stopClick = (widget: Component | undefined, x: number, y: number, type: "press" | "click",
@@ -110,6 +110,11 @@ export default function (pi: ExtensionAPI) {
 			const paging = await exec({ command: "printf '%020000d' 0", waitMs: 300 });
 			const first = checked(OutputPage, paging.details);
 			assert.equal(first.more_output, true);
+			const beforeStatus = reviews.length;
+			const status = await terminalFixtureCall(tools, "harmony_terminal_status", "status", { sessionId: first.session_id }, operator);
+			assert.equal(checked(Session, status.details).session_id, first.session_id);
+			assert.deepEqual(Object.keys(status.details as object).sort(), ["exit_code", "session_id", "signal", "state"]);
+			assert.equal(reviews.length, beforeStatus);
 			let length = first.output.length;
 			let more: boolean = first.more_output;
 			while (more) {
