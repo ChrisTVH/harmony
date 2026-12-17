@@ -10,7 +10,7 @@ mandatory rules require review before sending.
 
 ## Enable search
 
-Harmony includes the same five direct search providers as OpenCode:
+Harmony supports five direct search providers:
 Exa, Firecrawl, Parallel, Tavily and TinyFish.
 
 Create the private template with `harmony --operator-init-websearch-keys`
@@ -86,7 +86,7 @@ Results are marked as untrusted evidence. See [permissions](../reference/permiss
 Launch with `HARMONY_WEBFETCH_ENABLED=1`, then ask Pi to read a specific
 public HTTPS URL. Review the canonical URL, including any query string.
 Do not include secrets: tool arguments can remain in history even if you
-cancel. OpenCode-style formats are `markdown` (default), `text` or
+cancel. Available formats are `markdown` (default), `text` or
 inert `html` source. In Markdown, links are evidence, not a request to
 open them. No scripts run and no embedded resources are loaded.
 

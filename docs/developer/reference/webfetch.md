@@ -65,7 +65,6 @@ An interactive Pi fetch may request a redirect hint. Each hop requires a
 new human review of the exact normalized destination, even in permissive
 mode. Cycles and more than ten hops are rejected. The network budget is
 shared across hops but excludes operator review. Code Mode keeps its
-approved URL fixed and does not request redirect hints. This differs from
-OpenCode's automatic redirect handling: Harmony permits only public HTTPS,
-uses a fresh review per hop, and does not retry. All delivered results
+approved URL fixed and does not request redirect hints. Harmony permits only public HTTPS, uses a fresh review per hop, and does not
+retry. All delivered results
 remain untrusted evidence.

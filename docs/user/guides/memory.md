@@ -1,6 +1,6 @@
 # Use local Memory in Pi
 
-Harmony's Memory pilot stores a small set of preferences you state
+Local Memory stores a small set of preferences you state
 explicitly. They live in the operator's private SQLite database at
 `~/.pi/harmony/storage/state.sqlite3`, outside the workspace. Memory
 is separate from the project Knowledge domain and the Secret broker.
@@ -163,7 +163,7 @@ contents are not copied into the Pi journal by the extension. A recipient
 that has already seen a preference may repeat it, and disabling Memory
 does not retract earlier model requests or replies.
 
-This is a structured pilot. It does not infer preferences from conversation,
+Memory does not infer preferences from conversation,
 store arbitrary free-text documents, or summarize such text. Do not paste a
 credential or sensitive detail into a Memory command. Local Memory is not
 a sandbox against code that you allow to run unrestricted as your Linux user.
@@ -187,7 +187,7 @@ persist it or index the conversation, credentials or tool output.
 ## Try a local project preference
 
 On Linux, launch Harmony with `HARMONY_MEMORY_PROJECT_PROBE=1 pi` from a
-project. This opt-in pilot supports `test-scope`, `review-order`, and `reference-order`:
+project. Project overrides support `test-scope`, `review-order`, and `reference-order`:
 
 ```text
 /harmony memory project-show

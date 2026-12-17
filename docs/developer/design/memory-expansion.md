@@ -1,20 +1,13 @@
-# Memory expansion: keep the admission boundary closed
+# Memory admission and project overrides
 
-Status: the bounded pilot is implemented and verified with disposable
-projects and providers. The opt-in launcher binds the project; the
-operator can review writes for `test-scope`, `review-order` and
-`reference-order`, opt in to each exact revision for relevant
-root-primary turns, or inspect a local derived summary. Existing project
-preferences upgrade in place on the first writable open. No free-form
-content, new capture source or import is enabled. Free-form admission is
-future work, not a condition of completing this pilot.
+Memory accepts only canonical preferences the operator states and reviews.
+Projects may override `test-scope`, `review-order` and `reference-order`
+without changing the global preferences. The launcher binds the project, and
+consent to share a project value covers one exact revision and recipient.
+Derived summaries stay local. Memory accepts neither arbitrary text nor
+conversation imports.
 
-The current pilot admits only canonical preferences that the operator
-stated and reviewed. Keep that property for the first expansion. Do not
-make a free-text field writable on the assumption that a model,
-classifier, redactor or human review can catch every prohibited detail.
-
-## Implemented scope: project-scoped typed preferences
+## Project-scoped typed preferences
 
 Allow the operator to use a supported preference, such as test scope or
 review order, for one registered project without changing the global
@@ -103,7 +96,7 @@ stages this command as a provider payload, indexes it or writes it to the Pi
 journal. The summary has no editable metadata or body. No model participates
 in production of this view.
 
-## Free-form text is a separate decision
+## Why Memory does not accept free text
 
 Do not add a generic document, summary, project name or tag field to
 Memory. Two documents can have the same format and size but represent
@@ -144,7 +137,7 @@ as part of that conversation even when Memory does not save it. Turning
 Memory off does not delete or recall messages already sent or stored by Pi
 or a provider.
 
-## Release gates
+## Verification
 
 Use synthetic HOME directories, projects, sessions and loopback providers.
 Check actual state and outgoing requests, not only a success message.
@@ -157,7 +150,7 @@ Check actual state and outgoing requests, not only a success message.
 | Storage and history | Inspect broker output, SQLite and sidecars, the Pi journal, and requests before and after compact, reload, reopen and forget. No raw draft, summary source or rejected text appears. Check ordinary user history separately; its retention is not a Memory guarantee. |
 | Failure | Disable Memory, substitute the project binding, and damage a scoped row with a synthetic marker. Fail closed without opening another scope or journaling the marker. |
 
-The current pilot regression covers the admission and history distinction.
+The regression covers the admission and history distinction.
 The launcher, storage and Pi fixtures verify identity separation, local
 review, rollback on revocation, separate scoped consent, relevance and
 revocation before provider dispatch. There is still no project index or

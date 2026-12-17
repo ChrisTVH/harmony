@@ -58,9 +58,8 @@ and [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint
 ## Codex subscription fallback
 
 The optional `codex` provider is not a REST key provider. The backend
-queries `account/read` on the local
-[Codex app server](https://learn.chatgpt.com/docs/app-server#auth-endpoints);
-only supported subscribed ChatGPT plans are admitted. It does not read
+queries `account/read` on the local Codex app server and admits only
+supported subscribed ChatGPT plans. It does not read
 `auth.json`, consume API-key environment variables, or use unpublished HTTP
 routes. It then launches an ephemeral noninteractive Luna turn in a
 private temporary directory with read-only sandboxing, no local command

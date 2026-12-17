@@ -9,27 +9,6 @@ denied action, or replace a mandatory approval.
 In Pi, use `/harmony preferences show` to see the effective values.
 Use `/harmony preferences reload` after editing the file.
 
-### Memory and Knowledge
-
-```toml
-[features]
-memory = true
-knowledge = true
-```
-
-Both switches default to `true`, including in older preference files that
-omit this section. Set either to `false` to stop that feature's reads and
-writes without deleting its data. Reloading with Memory disabled revokes
-the current Pi grant; turning it back on still requires fresh consent to
-share Memory with a model. Knowledge remains unavailable in Pi until its
-separate integration is wired. An invalid preference file leaves both
-features off until it is fixed.
-
-The changes apply to subsequent requests. Use `/harmony preferences validate` to check the
-file without applying it; diagnostics show the relevant known field or line
-without echoing values. Reload is read-only, and neither
-initialization nor loading opens SQLite.
-
 ## File format
 
 | Field | Type | Required | Default | Meaning |
@@ -41,6 +20,25 @@ or unsupported file switches to strict mode, disables approval and credential re
 and requires the extra SSH confirmations until corrected. Pi reports the
 failure without displaying file contents. Preferences are global and
 operator-owned; the file is not read from the project.
+
+## `[features]`
+
+Control access to the stored data without deleting it.
+
+| Field | Type | Required | Default | Meaning |
+| ----- | ---- | -------- | ------- | ------- |
+| `memory` | boolean | no | `true` | Allow local Memory operations. This is not consent to share Memory with a model. Disabling it revokes the current disclosure grant. |
+| `knowledge` | boolean | no | `true` | Allow project Knowledge operations. Pi also requires the [Knowledge launch configuration](../guides/knowledge.md#enable-knowledge). |
+
+```toml
+[features]
+memory = true
+knowledge = true
+```
+
+An invalid preferences file disables both features until corrected.
+Use `/harmony preferences validate` to check the file without applying it.
+Reload is read-only; neither initialization nor loading opens SQLite.
 
 ## `[approvals]`
 

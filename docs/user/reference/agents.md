@@ -140,7 +140,7 @@ selected secondary profile, and approval of the specific job all have
 to permit the operation. Existing primary approvals do not transfer.
 Secondaries cannot access live files, run Terminal, use Web tools, or
 delegate again. A proposal or textual review does not authorize a later
-write. The opt-in Project Knowledge pilot is separate: an operator can
+write. Project Knowledge is independently enabled: an operator can
 approve exact records for reading and authorize a subset for writing.
 Secondaries may create records or edit their own, but cannot approve,
 close, reject, or replace plans, and cannot use personal Memory. See [Project Knowledge](../../developer/design/project-knowledge.md)

@@ -1,14 +1,16 @@
 # Primary orchestration design
 
-**Status:** mode and branch policy designed (10a–10b). The 10c pilot is wired to Pi and Rust behind an explicit test gate.
-Normal mode is unchanged, and the pilot remains off by default.
+Normal mode is the default. Pyramidal mode allows the interactive root to
+coordinate bounded child assignments in a fresh, explicitly configured
+session. See [agent workflows](../../user/guides/agent-workflows.md) for the
+operator view.
 
 ## Modes
 
 | Mode | Enabled by | Root primary | Child primary | Secondary |
 | --- | --- | --- | --- | --- |
 | Normal (default) | Current Pi launch | Uses its own tools and may delegate to its configured secondaries | Not available | Works only on its assigned job |
-| Orchestrator (opt-in) | Operator selects a trusted launcher profile for a new root session | May request a named child primary and keep working after the operator approves that assignment | Runs in an independent session and may coordinate its own eligible secondaries | Remains a leaf; cannot open or control another session |
+| Pyramidal (opt-in) | Operator selects a trusted launcher profile for a new root session | May request a named child primary and keep working after the operator approves that assignment | Runs in an independent session and may coordinate its own eligible secondaries | Remains a leaf; cannot open or control another session |
 
 A primary definition describes a role; it does not choose the launch mode.
 A model reply, project file, saved goal, or secondary report cannot enable
@@ -18,25 +20,19 @@ with a normal-mode tool surface, not with a copy of the root's orchestrator
 authority. Switching modes requires a new root session; reopening does not
 upgrade a session or restart a job.
 
-## Target decision ownership
+## Decision ownership
 
 The root primary is accountable for the plan, delegated assignments,
-evaluation, retries and final integration. It should not ask the operator
-to make routine decisions for each child or secondary. The target is one
-operator approval for a bounded branch or batch with known recipients and
-inputs, then root-led decisions within that grant. Scope expansion, a new
-recipient, or a mandatory review still goes to the operator. The broker
-enforces the authorized scope and all live policies; the root cannot grant
+evaluation, retries, and final integration. Assignment, secondary dispatch,
+and report release have separate reviews. Scope expansion and a change of
+recipient require a new review. The permissive mode does not bypass these checks.
+The broker enforces the authorized scope and all live policies; the root cannot grant
 authority it does not have or pass standing approvals, credentials or
 private history to children. [Memory](../../user/guides/memory.md) is only
 available to the user-facing root primary; child primaries and secondaries
 receive neither its tool, index, nor statements through delegation.
 
-The pilot keeps separate review gates for assignment,
-secondary dispatch and report release. The general permissive preference
-does not bypass them. Normal mode remains unchanged.
-
-## First delivery
+## Hierarchy and limits
 
 Use one level of primary children. If the root is depth zero, a child
 primary is depth one and its secondary is depth two. The root may also
@@ -46,40 +42,22 @@ one child assignment, not every future request to that child.
 ```text
 Root primary (continues after dispatch)
 ├── Root's own secondary, if authorized
-├── Child primary A (independent session)
+├── Child assignment A (independent context)
 │   └── A's own secondary, if authorized
-└── Child primary B (independent session)
+└── Child assignment B (independent context)
     └── B's own secondary, if authorized
 ```
 
-Proposed hard ceilings for the first verification build:
+Each root session configures a single child route. Separate approved jobs use
+independent contexts for that route. The coordinator permits up to two live
+jobs and four admitted assignments; a pending review reserves a slot.
+The basic text-only path uses one child call, or at most three calls when
+the child invokes its configured secondary. The Knowledge path has its own
+bounded tool loop. Operator review does not spend a model call.
 
-- At most two live child primaries per root. Each primary may have one live
-  secondary, as today. A child waiting for the operator still occupies its
-  slot. Reject an excess request visibly; do not create a hidden backlog.
-- A child receives one assignment and may issue at most two secondary jobs
-  for it, sequentially. Limit the child subtree to 16 model calls in total,
-  counting calls made by its secondaries, and each secondary to its
-  existing six-call ceiling. A trusted profile may lower these ceilings.
-  These limits do not change ordinary normal-mode delegation.
-- Dispatch spends the budget before sending the request; cancellation and
-  an ambiguous response do not refund it. Closing a child does not refresh
-  the root's budget: cap admissions at four child assignments per root
-  session in the first in-memory prototype. Reopening that session
-  does not reset admission: orchestration requires a fresh root until
-  the budget ledger can be recovered safely. Reserve one subtree call
-  for the child's final report before allocating calls to a secondary.
-  Each worker reserves its own final call for a report without tools.
-  Never dispatch an extra call after reaching the applicable ceiling.
-
-The numbers are initial design choices, not observed performance. Test
-slot and budget enforcement independently of the models. Operator dialogs
-do not expire by a model-call count, and their time spent waiting does not
-consume model calls. Bound each provider request separately. The first
-child pilot exposes only read-only brokered operations and inert proposed
-changes. It does not enable live writes, arbitrary commands, network tools,
-or nested primary delegation. A later write mode needs a distinct approved
-contract and verified confinement; a non-overlap list is not confinement.
+The child cannot dispatch another primary. Apart from exact reviewed
+Knowledge grants, a branch cannot mutate project records or perform live
+effects. It does not receive shell, web, MCP, or external-directory tools.
 
 ## Host boundary
 
@@ -107,9 +85,8 @@ The existing [secondary adapter](../../user/guides/secondary.md) is a reference 
 leaf boundary, not a shortcut to turning secondaries into primaries. Keep
 host lifecycle and operator approval in Pi; keep resource-policy decisions
 at the backend boundary as described in [Architecture](architecture.md).
-The first prototype can use independent in-memory sessions. Durable
-secondary reuse and the common session layout are separate work; no
-existing transcript is moved for this design.
+Child assignments use fresh in-memory contexts; they do not reopen or move
+existing transcripts.
 
 ## Branch policy and disclosure contract
 
@@ -186,16 +163,36 @@ sent to the previously approved recipient.
 | Cancellation or revocation while the child or a descendant is running | No further operations or late report; no automatic replay on reopen. |
 | Valid assignment with two independent child branches | Distinct authority and transcripts; one bounded report per assignment to the originating root branch. |
 
-## Piloted execution
+## Launch and execution
 
 The Pi adapter is off by default. Its test gate requires a new root session,
 an interactive operator, a named policy, a verified project, an explicit
-Harmony binary and one launcher-configured child primary. The child route is
-IPv4 loopback only in this pilot, with no inherited credentials. Pi reviews
+Harmony binary and one launcher-configured child primary. The trusted
+launcher sets `HARMONY_ORCHESTRATOR_PILOT=1` and supplies the reviewed
+`HARMONY_ORCHESTRATOR_CHILD` descriptor; neither is a project instruction. The child route is IPv4 loopback only, with no inherited credentials. Pi reviews
 the task, endpoint, child instructions and exact text before dispatch. Rust
 resolves and authorizes snapshots; the adapter verifies the current bytes
 and file identity again before dispatch and before report delivery. A
 replacement with the same bytes is not the same approved file.
+
+The trusted launch descriptor is a JSON object of at most 4,096 bytes.
+Unknown fields are rejected.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | string | yes | Configured child agent ID, distinct from the root. |
+| `profile` | string | yes | Named launcher policy for the child. |
+| `model` | string | yes | Model name sent to the configured endpoint; 1–128 characters. |
+| `url` | string | yes | HTTP route at `127.0.0.1` with an explicit port, ending in `/chat/completions`. No username, password, query or fragment. |
+| `files` | array<string> | yes | Up to four distinct exact project-relative paths eligible for reviewed snapshots; may be empty. |
+| `secondary` | object | no | Optional leaf with its own `id`, `profile`, `model` and `url`. Its ID, profile and route must be distinct from the child's. |
+
+For example, a trusted launcher can supply this descriptor for a local
+reviewer with no eligible file snapshots:
+
+```json
+{"id":"release-reviewer","profile":"release-reviewer","model":"local-review","url":"http://127.0.0.1:8080/v1/chat/completions","files":[]}
+```
 
 The root can open an assignment and continue after approval; it can list,
 follow, or stop assignments. The operator can stop one with
@@ -203,14 +200,14 @@ follow, or stop assignments. The operator can stop one with
 closes the coordinator. Only a bounded, transient report reaches the
 originating root, once. No assignment resumes automatically after reopening.
 Without a configured secondary the child is tool-free. A trusted launcher
-can configure one named secondary on a separate loopback route. In this
-pilot each child assignment can request it once with a bounded text task:
+can configure one named secondary on a separate loopback route. Each child assignment can request it once
+with a bounded text task:
 no snapshots, provider credentials, session state, or other context are
 copied. The operator reviews the exact outgoing task and, separately, the
 exact secondary report before it goes back to the child. The root follows
 the job to surface pending reviews; waiting on the operator has no timer.
-Without a Knowledge grant the leaf has no tools. The child has only that request tool on its initial
-call, and its final call is tool-free. The nested path uses at most three
+Without a Knowledge grant the leaf has no tools. The child has only that
+request tool on its initial call, and its final call is tool-free. The nested path uses at most three
 model calls in the text-only path.
 
 When project Knowledge is also enabled, the root can add
@@ -249,7 +246,7 @@ and rechecks authority before sends. A report not projected to the pinned
 root destination is discarded and cannot be replayed. Revocation cannot
 retract bytes already sent to their approved recipient.
 
-## Verification and rollout
+## Verification
 
 The scoped pilot was verified in Pi with GPT-6 Luna as the real root and
 loopback fixtures playing the child and secondary roles. Luna opened

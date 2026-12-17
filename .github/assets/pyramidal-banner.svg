@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="500" viewBox="0 0 2000 500" role="img" aria-labelledby="title">
+  <title id="title">Pyramidal mode</title>
+  <defs>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.8" fill="#E0E0E0" opacity=".22"/></pattern>
+    <linearGradient id="fade"><stop stop-color="#1E181C"/><stop offset="1" stop-color="#C99BBF" stop-opacity=".13"/></linearGradient>
+  </defs>
+  <rect width="2000" height="500" fill="#1E181C"/>
+  <rect x="18" y="18" width="1964" height="464" rx="20" fill="url(#fade)" stroke="#C99BBF" stroke-opacity=".35" stroke-width="2"/>
+  <rect x="1130" y="43" width="803" height="414" rx="12" fill="url(#grid)"/>
+  <path d="M1120 66v368" stroke="#C99BBF" stroke-opacity=".28" stroke-width="2"/>
+  <g font-family="system-ui, DejaVu Sans, sans-serif">
+    <text x="110" y="135" fill="#C99BBF" font-size="33" font-weight="700" letter-spacing="7">HARMONY / AGENTS</text>
+    <text x="103" y="276" fill="#E0E0E0" font-size="132" font-weight="650" letter-spacing="-5">Pyramidal mode</text>
+    <text x="110" y="357" fill="#D0BFCF" font-size="41">Root leadership • Bounded branches</text>
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round"><path d="M1530 115v52m-194 48v-48h388v48m-388 64v59m388-59v59m-194-171v171" stroke="#C99BBF" stroke-opacity=".75" stroke-width="4" fill="none"/>
+    <circle cx="1530" cy="101" r="43" fill="#1E181C" stroke="#C99BBF" stroke-width="5"/><circle cx="1530" cy="101" r="10.75" fill="#C99BBF"/><circle cx="1336" cy="241" r="39" fill="#1E181C" stroke="#8F84C4" stroke-width="5"/><circle cx="1336" cy="241" r="9.75" fill="#8F84C4"/><circle cx="1724" cy="241" r="39" fill="#1E181C" stroke="#8F84C4" stroke-width="5"/><circle cx="1724" cy="241" r="9.75" fill="#8F84C4"/><circle cx="1336" cy="356" r="25" fill="#1E181C" stroke="#7FC0A9" stroke-width="5"/><circle cx="1336" cy="356" r="6.25" fill="#7FC0A9"/><circle cx="1530" cy="356" r="25" fill="#1E181C" stroke="#7FC0A9" stroke-width="5"/><circle cx="1530" cy="356" r="6.25" fill="#7FC0A9"/><circle cx="1724" cy="356" r="25" fill="#1E181C" stroke="#7FC0A9" stroke-width="5"/><circle cx="1724" cy="356" r="6.25" fill="#7FC0A9"/></g>
+  <path d="M110 419h32" stroke="#C99BBF" stroke-width="5" stroke-linecap="round"/>
+  <path d="M153 419h32" stroke="#8F84C4" stroke-width="5" stroke-linecap="round"/>
+  <path d="M196 419h32" stroke="#7FC0A9" stroke-width="5" stroke-linecap="round"/>
+</svg>

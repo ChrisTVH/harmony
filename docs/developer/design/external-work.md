@@ -1,14 +1,13 @@
 # Work outside the active workspace
 
-The completed pilot is opt-in and limited to the interactive primary.
+External access is opt-in and limited to the interactive primary.
 `HARMONY_EXTERNAL_DIRECTORY_PILOT=1` enables session-only directory consent
-for the existing [external reader and pilot operations](../../user/reference/permissions.md#skills-and-external-directories).
+for the existing [external reader, editor, and runner](../../user/reference/permissions.md#skills-and-external-directories).
 External Patch and isolated Terminal have separate launcher opt-ins. None
 widens existing read approvals or changes the active workspace.
 
 ## Decision: authorize the directory, then the operation
 
-Follow [OpenCode's directory and operation model](https://opencode.ai/docs/permissions/#directories).
 An external path stays external. Naming or approving its directory does not
 add a writable workspace root, change the active project, or grant every
 tool access. Do not require staging or a separate workspace to perform an
@@ -35,7 +34,7 @@ authorized edit in a trusted external directory.
    a changed request invalidate the review. Managed denials and mandatory
    reviews still apply in permissive mode.
 
-Unlike OpenCode's default policy, Harmony retains explicit opt-in and
+Harmony requires explicit opt-in and
 default deny for external access. Reuse must not silently broaden the
 reviewed directory to its parent or repository root. Directory and
 operation decisions are distinct in Storage and in the review screen.
@@ -87,14 +86,10 @@ process moving directories concurrently. Require a controlled directory
 for that profile, and keep direct writes disabled when the operator needs
 a stronger filesystem boundary. Do not treat a path rule as that boundary.
 
-Shell command inspection, if added for a trusted profile, is a policy aid,
-not a sandbox. A shell running directly as the host user has that user's
-OS permissions beyond its working directory. Disclose this separately and
-do not activate trusted execution from an isolated review, a saved directory
-rule, or a failure to analyze a command. A first trusted pilot, if pursued,
-should use explicitly allowed local development invocations and reject
-operations whose scope cannot be established. No network, credential or
-privilege approval is inferred from an external directory decision.
+A directory approval never authorizes execution directly as the host user.
+Shell inspection is not a sandbox. External Terminal does not fall back to
+a host shell and never infers network, credential, or privilege consent from
+a directory approval.
 
 ## Workspace-independent scratch space
 
@@ -167,7 +162,7 @@ lifecycle, not guessed usefulness or age, and does not remove inputs or
 outputs still marked in use. Saving an artifact past session teardown
 requires a separately authorized destination.
 
-## Responsibilities and rollout
+## Responsibilities
 
 - **Storage:** keep operator configuration separate from session consent.
   Any configured eligibility is not an approval. The new directory decision
@@ -181,9 +176,8 @@ requires a separately authorized destination.
   with the interactive primary only. Do not inherit authority into Code
   Mode, delegated agents, automations or reusable history.
 
-Implemented in order: the directory gate without changes to saved Read
-grants, direct single-file Patch, and isolated Terminal copies. Trusted
-external execution remains out of scope. The backend binds the effect and
+The directory gate does not modify saved Read grants. Direct external editing
+is single-file; external execution uses isolated copies only. The backend binds the effect and
 review to one connection; unrelated calls, malformed requests and rejection
 discard its pending ticket. Neither a valid ticket nor the directory
 metadata authorizes an operation on its own: a direct protocol client must

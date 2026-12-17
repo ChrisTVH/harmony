@@ -1,17 +1,42 @@
-# Set up Harmony in Pi
+# Install and verify Harmony
 
-The Pi package loads `pi-package/index.ts` and registers one operator command:
-`/harmony`. Press Tab after it to find a group, after the group to find an
-action, or after an action with an ID to see available values. For example,
-`/harmony terminal stop 2` stops job 2. Native Pi commands and model-facing
-Harmony tool names are unchanged. The previous hyphenated operator commands display
-migration guidance locally instead of sending their text to the model.
+## Build and install a local release
 
-Start with Pi's native tools still available. This guide assumes a locally
-installed Pi and a checkout of Harmony. Bun is needed for the web fetch HTML
-adapter and the Pi verification suite.
+Install Linux build tools (a C compiler and linker), Rustup with Rust
+stable, Bun, and Pi. Put `rustup`, `bun`, and `pi` on your `PATH`.
+For local storage, provide `libsqlite3.so.0` (Memory: 3.37+; Project
+Knowledge: 3.42+ with FTS5 enabled).
 
-## Check the binary and adapter
+From the Harmony checkout:
+
+```sh
+./tools/build.sh
+```
+
+The script uses the Rust and Bun lockfiles, registers the local Pi package,
+and installs the backend at `~/.local/bin/harmony` after registration
+succeeds. Keep the checkout in place; Pi loads the package from that path.
+Run the same command to update. It does not install the optional Harmony
+launcher or change an existing `HARMONY_BIN` override.
+
+## Verify your first launch
+
+In the project you want to use, open a new Pi process:
+
+```sh
+HARMONY_BIN="$HOME/.local/bin/harmony" pi
+```
+
+Ask Pi to run `harmony_status`. A ready response confirms the adapter can
+reach the local backend. Start with the native tools still available. For
+operator controls, type `/harmony ` and press Tab; after a group, press Tab
+again to list its actions.
+
+If Pi cannot reach the backend, check that the package is listed by
+`pi list` and the configured binary comes from the same checkout.
+Start a new Pi process after each update.
+
+## Debug an adapter locally
 
 Run from the Harmony checkout:
 
@@ -25,7 +50,7 @@ Ask Pi to run `harmony_status`. It reports that the local backend responds.
 This checks the adapter without enabling shell commands, patch writes, or
 outbound web tools. Exit Pi before proceeding.
 
-## Load the full package
+### Load the full package with a debug binary
 
 From the checkout, record its path and register the local package in Pi:
 
@@ -115,11 +140,12 @@ project file.
 | Review and apply patches | `HARMONY_APPLY_PATCH_TRUSTED=1` and an absolute `HARMONY_APPLY_PATCH_ROOT` | [Review a patch](workspace.md#review-and-apply-a-patch) |
 | Local commands | `HARMONY_TERMINAL_MODE=isolated` and an absolute `HARMONY_TERMINAL_ROOT` | [Terminal profiles](terminal-guide.md#choose-a-profile) |
 | Questions and branch plans | `HARMONY_ORCHESTRATION_ENABLED=1` | [Questions](../reference/question.md), [Session plan](../reference/plan.md) |
-| External Patch pilot | The external directory pilot plus `HARMONY_EXTERNAL_PATCH_TRUSTED=1`; separate permission for the preimage and the exact patch | [External access](../reference/permissions.md#skills-and-external-directories) |
-| External Terminal pilot | The external directory pilot plus `HARMONY_EXTERNAL_TERMINAL=1` and Bubblewrap; sealed copies only | [External access](../reference/permissions.md#skills-and-external-directories) |
+| External Patch | Session-scoped external directories plus `HARMONY_EXTERNAL_PATCH_TRUSTED=1`; separate permission for the preimage and the exact patch | [External access](../reference/permissions.md#skills-and-external-directories) |
+| External Terminal | Session-scoped external directories plus `HARMONY_EXTERNAL_TERMINAL=1` and Bubblewrap; sealed copies only | [External access](../reference/permissions.md#skills-and-external-directories) |
 | Local skills | `HARMONY_SKILLS_ENABLED=1`, a named profile, and a `skill` rule. Store skills in `~/.pi/harmony/agents/skills/<id>/SKILL.md` | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
 | External text | Separate `HARMONY_EXTERNAL_READ_ROOT`, a named profile, and external-directory and read rules. Opt in with `HARMONY_EXTERNAL_DIRECTORY_PILOT=1` for session-only directory consent. | [Local source policy](../reference/permissions.md#skills-and-external-directories) |
 | Private local goals | Explicit project root and named launcher policy on Linux | [Operator commands](persistent-goals.md) |
+| Project Knowledge | `HARMONY_PROJECT_KNOWLEDGE=1` and a verified project profile | [Use Knowledge](knowledge.md) |
 | Local Memory | Local binary with SQLite 3.37+; enable disclosure separately in each verified primary session | [Local Memory](memory.md) |
 
 When a protected operation requires review, Pi can wait without a countdown
@@ -132,6 +158,19 @@ Web, Patch, Terminal and delegation still require the configuration above.
 Under the default permissive mode, routine reviews can be skipped for eligible
 effects; managed or otherwise mandatory approvals stay in force. Choose the
 mode and tool exceptions in [preferences](../reference/preferences.md). Use `HARMONY_CODEMODE=0 pi` to turn Code Mode off.
+
+## Choose a skill
+
+Run `/skills` to open a selector, or type `/skills ` and press Tab to see
+names, origins, and descriptions. Pi still discovers native skills in
+`~/.agents/skills/` and the project's `.agents/skills/` under its own rules.
+Their automatic use is unchanged; the individual commands are hidden only
+from the root autocomplete menu.
+
+For a Harmony-specific skill, place its `SKILL.md` in
+`~/.pi/harmony/agents/skills/<id>/` and enable the Local skills capability
+above. Select it with `/skills harmony:<id>`. The selection does not bypass
+the skill policy or its review.
 
 ## Manage Pi MCP servers
 

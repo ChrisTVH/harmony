@@ -1,55 +1,33 @@
-# Project Knowledge: OpenChamber reference and Harmony rules
+# Project Knowledge design
 
-This is the source map and design for Knowledge. The opt-in Pi pilot
-supports native records, reviewed archival, plan closure and explicit
-operator-confirmed purge. OpenChamber
-was inspected at commit `85e99ca05249`. Paths in the source map are relative
-to that repository.
-
-## What OpenChamber does
-
-| Area | Observed rules | Source |
-| --- | --- | --- |
-| Ownership | Notes, todos, and plans belong to the project, not a session. Local records sit in a server-owned, identity-scoped `context.json` and `plans/`; checkouts of the same repository/subpath may share that identity. Notes/todos can opt into a repository JSON file and plans can be shared as Markdown. Agent memory is a separate store. | `packages/web/server/lib/project-context/DOCUMENTATION.md:8–29,87–132,217–243`; `packages/web/server/lib/project-identity/DOCUMENTATION.md:28–59` |
-| Notes | Short user-facing records with stable IDs and origin: manual, selection, or agent. A note may refer to a plan; chat-derived notes can point to their original message. An agent-created note is attributed to its calling session. | `packages/web/server/lib/project-context/contracts.ts:33–56`; `packages/web/server/lib/openchamber-control/project-knowledge.ts:139–157` |
-| Todos | Backlog or unfinished work, not the active turn's internal checklist. A dependency must join todos in the same plan; new missing targets, self-links, and cycles fail. Ready means unfinished with all remaining dependencies complete. Deleting a todo removes incoming links; deleting a plan unlinks its notes and todos rather than deleting them. | `packages/web/server/lib/agent-tool/knowledge-guidance.ts:1–5`; `packages/web/server/lib/openchamber-control/project-knowledge.ts:69–72`; `packages/web/server/lib/project-context/runtime.ts:61–91`; `packages/web/server/lib/project-context/DOCUMENTATION.md:176–208` |
-| Plans | Markdown starts with a title. Progress comes only from the `## Steps` checklist, not a second stored status. The agent saves and presents plans for review, and ticks steps as it implements them. Plan-to-session links are separate; listing returns summaries instead of plan bodies. | `packages/web/server/lib/openchamber-control/project-knowledge.ts:182–213`; `packages/web/server/lib/project-context/plan-progress.ts:19–36`; `packages/web/server/lib/project-context/DOCUMENTATION.md:153–174` |
-| Tool and writes | `openchamber_knowledge` has list, save, delete, and show. Calls resolve a project owner and check the setting. Lists can filter by kind, plan, or readiness; the agent is guided to list before creating. Notes/plans support conditional replacement with the previous text, but that token is optional. Todos patch named fields. The runtime serializes writes per store; neither agents nor callers choose storage filenames. | `packages/web/server/lib/openchamber-control/project-knowledge.ts:74–102,116–136,149–179,244–265`; `packages/web/server/lib/project-context/runtime.ts:161–205` |
-| Session context | Pins are explicit per-session attachments. Before sending, the server writes pinned context to session instructions separately from the user message; it survives compaction and revert. Optional failures do not block the send. | `packages/web/server/lib/session-knowledge/DOCUMENTATION.md:15–27,37–78,95–113` |
+Project Knowledge stores the project's notes, tasks, and plans independently
+of Pi sessions and personal Memory. For commands and examples, see
+[Use Project Knowledge](../../user/guides/knowledge.md).
 
 ## Contract for Harmony
 
-- **Storage:** one local SQLite database, proposed as `<verified-project>/.harmony/knowledge.sqlite3`. Keep the global Memory database separate. Resolve the project from the trusted launcher/session, not from a model-supplied path or Git remote. Sharing across checkouts or machines is not implicit.
+- **Storage:** one local SQLite database, `<verified-project>/.harmony/knowledge.sqlite3`. Keep the global Memory database separate. Resolve the project from the trusted launcher/session, not from a model-supplied path or Git remote. Sharing across checkouts or machines is not implicit.
 - **Git:** provision `.harmony/.gitignore` before opening a new database, using the explicit rule `/*` relative to that directory. It covers the database, any journals and sidecars, and the ignore file itself. Do not edit the project's root `.gitignore` or untrack pre-existing files automatically. Check for an already-tracked database; ignore rules cannot protect a file Git already tracks. Any shareable export is a separate, explicitly approved artifact, not the database. The workspace path policy also reserves `.harmony` from regular Read, Discovery and Patch access.
-- **Records:** use stable IDs and explicit origin. Start from notes, todos, and plans; the evidence record in Harmony's draft is a Harmony extension, not an OpenChamber type. Use project ownership and the independent Knowledge feature switch on all operations.
+- **Records:** retain stable IDs and explicit origin. Notes, todos, and plans share project ownership checks and the Knowledge switch.
 - **Write rules:** validate new links and the dependency graph inside a transaction. Update named fields only. Require a revision token for replacements and deletes; fail on a stale revision rather than silently overwriting it. Apply unlinking and dependency cleanup atomically.
 - **Read rules:** list bounded summaries before loading bodies. Attach only explicitly selected or pinned records to a session. Treat bodies as project data, not as system instructions. Keep personal preferences in Memory, durable shared rules in repository docs, and unfinished work in Knowledge.
-- **Not copied:** account sync, remote-based store coalescing, automatic moves into Git, and legacy-format migrations. The Knowledge draft now opens the verified project's local database, not the global Memory database.
+- **Scope:** each checkout has its own local store. No account sync, remote-based store sharing, or automatic Git export.
 
 The ignore rule was checked in a disposable Git repository: the database,
 WAL, SHM, rollback journal, and nested files stayed ignored while an ordinary
 project file remained visible.
 
-## Native authoring and execution flow
+## Records and limits
 
-The local `opencode-kit-next` reference is the checked-out content of
-`src/assets/skills/writing-plans/`, `executing-plans/`, and
-`subagent-driven-development/references/`. It provides workflow rules
-and Markdown templates, not a native Knowledge implementation to port.
-Use its separation between the approved plan, progress, and evidence:
-
-| Tool | Native responsibility | v1 reference limits |
+| Tool | Native responsibility | Active storage limits |
 | --- | --- | --- |
 | `crates/tools/notepad` | Project notes: decisions, rationale, short references, and handoff observations. Preserve operator/agent provenance; never infer personal preferences or auto-pin. | 3,000 UTF-16 units per note; 200 notes per project. |
 | `crates/tools/todo` | Persistent project backlog plus explicitly plan-linked execution tasks, with stable IDs and optional same-plan dependencies. Show ready/pending/completed state; the turn's private checklist is not silently promoted to the backlog. | 1,000 UTF-16 units per item; 500 items per project. |
 | `crates/tools/plan` | Project plan drafts, approved baselines, and explicit revisions. A plan describes outcome, constraints, stable task IDs and acceptance checks. Execution and review do not silently rewrite the approved plan. | 160 UTF-16 units for the title, 200,000 for the complete Markdown body, and at most 800,000 UTF-8 bytes for that body; 500 plans per project. |
 
-The counts and size ceilings follow the observed OpenChamber pilot limits
-for local records. Harmony rejects overflow rather than silently
-truncating. Limits for model-visible excerpts or transport are separate
-from the storage ceiling. Count UTF-16 units explicitly to match the
-reference's JavaScript string lengths, and enforce byte limits before
-serialization or database writes.
+Harmony rejects overflow rather than truncating or deleting another record.
+Transport and excerpt limits are separate. Text quotas use UTF-16 units;
+the backend also enforces byte limits before storage and transport.
 
 ### Full-text search
 
@@ -88,103 +66,44 @@ There is no indexing of Secret, tool output, transcripts, Memory, or
 Evidence as a source. Do not copy credentials or Secret-derived output
 into project notes, tasks or plans. Knowledge search is available from the
 Rust dispatcher; exposing it to Pi follows the verified project and role
-binding in K3.
+binding below.
 
-### Boundaries and work order
+## Storage and trust boundaries
 
-1. **K1 · Local repository.** `crates/storage/src/knowledge` owns the project
-   database, schema and file checks. The trusted tool supplies the verified
-   project and record policies. `crates/storage/src/memory` owns the global
-   operator database, and `preferences` owns TOML. The two databases share
-   only SQLite plumbing in `engine`; Memory retains its 8 KiB record ceiling.
-   Do not increase that global limit or introduce a v2 file or a migration
-   from the unreleased draft. Checks: isolation between projects, ignored
-   sidecars, refusal of foreign records, and exact-boundary plan saves. Rust tests cover those checks and concurrent revision conflicts. This storage slice exposes no Pi tools.
-2. **K2 · Domain tools.** Notepad, Todo, and Plan are separate Rust crates
-   calling Knowledge with typed commands. They never pick their own
-   database or accept a storage path from the model. The adapter lists
-   bounded summaries by default, opens bodies on demand, and uses checked
-   writes. Acceptance: reject stale writes, invalid dependencies and
-   oversized records; deleting a plan unlinks related items in one
-   transaction rather than deleting their content.
-   **Notepad slice:** `crates/tools/notepad` lists up to 32 active note
-   summaries, opens a body by stable ID, and creates or edits within the
-   same project SQLite store. The trusted host supplies the actor and
-   verifier, never the note request. A secondary edits only its own notes;
-   a primary or operator still needs the applicable authority. An update
-   preserves origin and checks authority, revision and quota as appropriate
-   in the write transaction. Draft-era notes without origin remain readable
-   but cannot be edited through Notepad; the draft dispatcher cannot replace
-   or delete native notes. The storage quota is 200 active notes with a
-   warning at 160. No delete, automatic archive, export, or Pi tool is exposed
-   by this slice.
+`crates/storage/src/knowledge` owns the schema and file checks. The trusted
+caller supplies project identity, actor and policy, never a model-supplied
+database path. Memory and Knowledge share SQLite plumbing, not rows or
+authority. Checked mutations keep revision, permissions and eligibility in
+the same transaction.
 
-   **Todo slice:** `crates/tools/todo` owns the persistent backlog. It
-   keeps stable IDs, immutable origin, up to 500 active tasks, and optional
-   links to an active plan. Dependency edges must stay inside the linked
-   plan; missing targets and cycles are rejected under the writer lock.
-   Readiness is derived from current active, completed prerequisites.
-   Cancellation or archive of a prerequisite leaves the dependent blocked.
-   The timestamp for entering a terminal state is retained on ordinary edits
-   and cleared on reopening. Draft-era tasks remain readable but are not
-   promoted to native tasks. Cleanup and the Pi adapter stay outside the Todo crate.
+Notepad owns notes and provenance. Todo owns task transitions and checks the
+same-plan dependency graph under the writer lock. Plan owns the latest draft
+and exact approved baseline. Publishing a baseline is reviewed; editing a
+draft does not rewrite it. Only the active head counts towards quota and
+enters normal lists and FTS. A plan archive hides both versions. Progress is
+derived from the linked tasks the current reader is allowed to see.
 
-   **Plan slice:** `crates/tools/plan` creates drafts, opens the latest
-   draft or the exact approved baseline, and lists up to 32 summaries
-   without loading Markdown into the caller. The host checks the project
-   and authority; only a normal-mode primary can approve, bound to the
-   reviewed revision. The author can propose a revision without changing
-   the approved text. Approval publishes the reviewed text and updates
-   the head in one transaction. Revisions and approvals reject stale
-   tokens; drafts without verified origin remain read-only. An identical
-   edit does not change the revision or reset the draft's activity clock.
-   Progress is computed from active, linked Todo states and returned only
-   if the host authorizes the contributing tasks.
+## Pi registration and delegated access
 
-   The latest plan and the approved baseline occupy separate internal
-   rows so both can reach the per-plan size limit. Only the active head
-   counts against the 500-plan quota or enters ordinary lists and FTS.
-   Archiving a head hides both versions from native reads. The lifecycle
-   slice must treat the baseline as part of its plan when purging;
-   Plan closure is reviewed; rejection and supersession are not exposed yet.
-3. **K3 · Native Pi integration.** Keep the branch-journal Plan as the
-   default until the project path passes integration, including delegated
-   access. No migration of old session plans.
-   - **K3.1 · Interactive primary pilot.** Launch a matching local backend
-     with `HARMONY_PROJECT_KNOWLEDGE=1 pi`. Its model tools are
-     `harmony_notepad`, `harmony_todo`, `harmony_plan`, and
-     `harmony_knowledge_search`. The pilot uses the existing named policy,
-     the launch project's directory identity, and the Knowledge preferences
-     switch. The project Plan replaces the branch tool only in this pilot.
-     Turn off the environment flag to use the unmodified branch tool.
-   - **K3.2 · Delegated sharing.** In the same opt-in pilot, a primary can
-     attach exact records to an unsaved analysis assignment using
-     `harmony_delegate start` with
-     `knowledge: { read: ["plan:release", "task:verify"], write: ["task:verify"] }`.
-     The operator reviews the project, worker destination and record scopes
-     before dispatch. Read takes up to eight exact `note:`, `task:` or `plan:`
-     resources. Write is optional and must be a subset of read. The primary
-     can use search to find the records; workers cannot browse outside the
-     assignment. Task links and prerequisites used by the worker must also
-     be in scope.
-     The worker receives a read tool with paged body text and, if requested
-     and allowed, a write tool for creating or editing its own records.
-     To edit, it must open the latest revision in the assignment; SQLite
-     still checks ownership and the expected revision atomically. Small
-     title, task state, exact unique text replacements and appends can
-     use `changes` without replacing the existing body. Full replacement
-     requires reading a complete short record. Live revisions are checked
-     before dispatching protected content or delivering a worker report.
-     On interruption, the operator sees any confirmed write receipts and
-     which dispatched writes have an unknown outcome. A named
-     secondary profile and agent denials can narrow the primary ceiling.
-     Neither saved grants nor plan approvals cross this boundary. The worker
-     cannot use personal Memory or Secret. The job does not save a worker
-     conversation, but its project edits persist. If an edit's outcome is
-     unknown, read the record before retrying. The session Plan remains the
-     default until the project pilot is enabled.
+Use `HARMONY_PROJECT_KNOWLEDGE=1` and a matching backend to register the
+project tools. The Knowledge preference and verified launch scope still
+apply. The session Plan is not migrated; it remains available in its
+ordinary launch configuration when project Knowledge is off.
 
-The pilot's private backend does not take project paths or actor roles
+A primary can attach exact resources to an unsaved analysis assignment:
+`knowledge: { read: ["plan:release", "task:verify"], write: ["task:verify"] }`.
+Read accepts up to eight exact resource IDs; write must be a subset. Review the
+project, worker destination and scopes. The worker cannot discover other
+records. Keep any required linked plan and prerequisites in the read scope.
+
+Edits require opening the latest assigned revision. Small field changes,
+unique text replacements and appends can use `changes`; full replacement
+requires a complete read of a short record. SQLite rechecks ownership and
+revision atomically. If delivery is interrupted, inspect the ID and revision
+before retrying an operation whose outcome is unknown. Saved grants, Secret,
+and personal Memory do not cross the assignment boundary.
+
+The private backend does not take project paths or actor roles
 from model parameters. Custom launcher profiles must explicitly permit
 `knowledge.read` and `knowledge.write`; `knowledge.approve` permits
 presenting a review, not bypassing it. Record resources have the form
@@ -327,7 +246,7 @@ operator requests cleanup. Check the current project evidence first.
 - **Do not guess.** When the evidence is insufficient, flag the entry for
   review rather than changing its meaning.
 
-Add acceptance cases to K2/K3: an old but still valid entry remains active;
+Regression coverage: an old but still valid entry remains active;
 an update preserves identity and rejects a stale revision; a retired pinned
 entry is absent from the next model request; and retiring an unfinished
 task cannot make dependants ready.
@@ -342,7 +261,7 @@ assigned write scope, but cannot make a plan approved.
 
 | Actor | Read | Write | Plan decisions | Archive maintenance |
 | --- | --- | --- | --- | --- |
-| Interactive primary, including the root in the pyramidal pilot | Project policy | Project policy and expected revision; may edit another owner's records without changing provenance | Exact revision and operator review | Separate policy and existing operator review |
+| Interactive primary, including the pyramidal root | Project policy | Project policy and expected revision; may edit another owner's records without changing provenance | Exact revision and operator review | Separate policy and existing operator review |
 | Direct secondary | Exact assigned IDs and effective policy | Exact assigned scope, own origin and expected revision; can create at an assigned unused ID | None | None |
 | Pyramidal child primary or named secondary with an exact grant | Assigned revisions only; no discovery | Assigned owned records only, or preassigned IDs for create | None | None |
 
@@ -385,7 +304,7 @@ must be checked inside the SQLite transaction. Losing a grant at any
 level revokes the descendant scope. A report does not itself authorize
 a write.
 
-**Bounded pilot:** with project Knowledge and the orchestration pilot both
+With project Knowledge and pyramidal orchestration both
 enabled, `harmony_primary_child` accepts an optional `knowledge` grant
 when opening a job. The root names exactly one recipient: `child` or
 `secondary`. It reviews exact read/write IDs and pinned revisions;
@@ -408,7 +327,7 @@ Without the grant, the previous text-only path is unchanged.
 
 ## Bounded summaries by role
 
-- **Interactive primary (including the root of the pilot):** start with
+- **Interactive primary (including the pyramidal root):** start with
   active, permission-filtered lists (10 items by default, 32 maximum) or
   search (up to 10 short matches). Lists include the record ID, title and
   head revision, plus status and linkage when appropriate and allowed.
@@ -447,7 +366,7 @@ the conversation.
 
 ## Archival, retention, and cleanup
 
-The opt-in Pi pilot provides `/harmony knowledge cleanup`. It previews
+The Pi integration provides `/harmony knowledge cleanup`. It previews
 due tasks and inactive, unapproved drafts, and applies the exact group
 only after operator review. The backend checks `knowledge.cleanup` on
 `archive` as well as per-record read/write policy. The archive itself
@@ -585,7 +504,7 @@ revisions. If anything relevant changed, invalidate the whole preview and
 show a new one; do not apply only part of the old plan. Apply the approved
 database changes in one transaction.
 
-Harmony has no background process. At interactive Pi startup the pilot
+Harmony has no background process. At interactive Pi startup the host
 checks the verified project once with the same bounded retention scanner.
 Set `HARMONY_KNOWLEDGE_STARTUP_ARCHIVE=1` at launch to opt in; an existing
 wildcard permission does not opt in. It applies reversible archival only

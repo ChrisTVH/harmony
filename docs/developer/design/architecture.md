@@ -61,7 +61,7 @@ The topic index remains a separate metadata view; opening or compacting a
 topic validates its current statements.
 
 Project-scoped preferences and free-form documents are separate decisions. See the
-[Memory expansion gates](memory-expansion.md).
+[Memory admission and project overrides](memory-expansion.md).
 
 ## Pi feature boundaries
 

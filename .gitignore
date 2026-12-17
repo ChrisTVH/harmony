@@ -10,3 +10,15 @@
 !/Cargo.lock
 
 /target/
+
+# Local release installer
+!/tools/build.sh
+
+# README artwork
+!/.github/assets/harmony-banner.svg
+
+# README section banners
+!/.github/assets/knowledge-banner.svg
+!/.github/assets/memory-banner.svg
+!/.github/assets/normal-banner.svg
+!/.github/assets/pyramidal-banner.svg

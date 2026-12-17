@@ -130,6 +130,4 @@ revisions, and permission grants are distinct.
    current evidence and explicit operator confirmation; record closure
    separately from the session plan.
 
-The separate [automation design](../../developer/design/automation-evaluation.md) does not
-depend on enabling this store to run tools. No scheduler is part of
-the first delivery.
+Saving or reopening a goal does not schedule work in the background.

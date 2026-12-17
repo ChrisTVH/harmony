@@ -102,14 +102,4 @@ First prove checked composition in the host. Then prove the single
 foreground reuse handle using the same tests. An interpreter-facing API,
 model selection beyond the configured catalogue, durable workers, and
 primary orchestration are separate decisions. The Pi tests establish the
-scoped behavior above, not complete OpenCode parity.
-
-## Reference comparison
-
-At OpenCode checkout `d98c6c183c`, `packages/core/src/codemode/agents.ts`
-separates a durable `agent()` start/wait/cancel path, `agent.start()`
-worker handles closed with the execution scope, and a tool-free `llm()`
-call. Its host validates structured answers and stops new work after a
-run-level usage limit. Harmony should adopt host-owned validation and
-lifecycle cleanup first, without taking on retry, resumption or arbitrary
-model routing.
+scoped behavior above.
