@@ -1,7 +1,7 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { hasSessionGutter, SESSION_GUTTER, sessionFooterContext } from "../components/session-chrome.ts";
-import { centerWelcomeLine } from "../components/welcome.ts";
+import { centerWelcomeLine, welcomeVersionRow } from "../components/welcome.ts";
 import type { SessionChromeHost } from "./welcome-banner.ts";
 import { formatFooterStats } from "../components/footer-colors.ts";
 
@@ -47,12 +47,14 @@ export function installColoredFooter(ui: ExtensionUIContext, agent: string, welc
 				let model: string | undefined;
 				const metrics = lines[1] === undefined ? [] : formatFooterStats(lines[1], width, theme,
 					moved ? value => { model = value; } : undefined);
-				return lines.flatMap((line, index) => {
+				const rows = lines.flatMap((line, index) => {
 					if (index === 1) return moved ? metrics.map(row => centerWelcomeLine(row, width)) : metrics;
 					if (moved && index === 0) return sessionFooterContext(theme, available, agent, model)
 						.map(row => centerWelcomeLine(row, width));
 					return [" ".repeat(gutter) + truncateToWidth(line, available, theme.fg("dim", "..."))];
 				});
+				const versions = chrome.compactWelcomeVersions?.();
+				return versions ? [...rows, welcomeVersionRow(theme, versions.harmony, versions.pi, width)] : rows;
 			},
 			invalidate: () => footer.invalidate(),
 			dispose() { if (chrome.readBranch === readBranch) chrome.readBranch = undefined; },

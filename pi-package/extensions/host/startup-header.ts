@@ -36,8 +36,13 @@ export function registerHarmonyStartupHeader(pi: ExtensionAPI, welcomeVisible: (
 			const header = harmonyStartupHeader(
 				theme, ctx.ui.getTheme(AQUARELLE) ?? theme, runtime.keys, runtime.version, verbose || quiet === false, inventory,
 			);
-			const pinned = pinStartupBanner(tui, theme, welcomeVisible, () => sessionActive, project, () => chrome.readBranch?.());
-			const hasProjectHeader = () => Boolean(sessionActive && pinned?.installed() && tui.terminal.rows >= 8 && !welcomeVisible());
+			const compact = () => chrome.compactWelcomeVersions?.() !== undefined;
+			const sessionLayout = () => sessionActive || compact();
+			const pinned = pinStartupBanner(tui, theme, welcomeVisible, sessionLayout, project, () => chrome.readBranch?.(), {
+				visible: () => !silent && compact(),
+				render: width => header.render(width, { showVersion: false, compactIntro: true }),
+			});
+			const hasProjectHeader = () => Boolean(sessionLayout() && pinned?.installed() && tui.terminal.rows >= 8 && !welcomeVisible());
 			chrome.hasProjectHeader = hasProjectHeader;
 			let unbind: (() => void) | undefined;
 			const display = {
@@ -48,9 +53,12 @@ export function registerHarmonyStartupHeader(pi: ExtensionAPI, welcomeVisible: (
 				},
 				render(width: number) {
 					unbind ??= bindWelcomeResources(tui, display, theme, welcomeVisible, () => ctx.ui.getToolsExpanded(),
-						() => sessionActive && !welcomeVisible(), pinned?.holdScrollPosition, silent);
+						() => sessionLayout() && !welcomeVisible(), pinned?.holdScrollPosition, silent);
 					if (!inventory) return [];
 					if (!welcomeVisible()) {
+						// Keep the intro pinned when possible; detailed inventory stays scrollable.
+						if (compact()) return header.renderCompactBody(width, Boolean(pinned?.installed() && tui.terminal.rows >= 12),
+							ctx.ui.getToolsExpanded());
 						if (hasProjectHeader() && !ctx.ui.getToolsExpanded()) return [];
 						return header.render(width);
 					}

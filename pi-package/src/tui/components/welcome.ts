@@ -35,3 +35,16 @@ export function welcomeDetails(theme: Colors, data: WelcomeContext, width: numbe
 	const rows = hints && visibleWidth(line) > width ? [identity, location, hints] : [identity, line];
 	return rows.map(row => centerWelcomeLine(truncateToWidth(row, width), columns));
 }
+
+/** Keep both versions on one row, reserving the established right inset for Pi. */
+export function welcomeVersionRow(theme: Colors, harmonyVersion: string, piVersion: string | undefined, columns: number): string {
+	if (columns < 1) return "";
+	const inset = columns >= 4 ? 2 : 0;
+	const width = columns - inset * 2;
+	const pi = piVersion ? truncateToWidth("Pi v" + label(piVersion), width) : "";
+	const leftWidth = Math.max(0, width - (pi ? visibleWidth(pi) + 2 : 0));
+	const harmony = "H " + label(harmonyVersion);
+	const left = leftWidth > 0 ? truncateToWidth(harmony, leftWidth) : "";
+	const padding = " ".repeat(Math.max(0, width - visibleWidth(left) - visibleWidth(pi)));
+	return " ".repeat(inset) + theme.fg("dim", left) + (pi ? padding + theme.fg("dim", pi) : "");
+}

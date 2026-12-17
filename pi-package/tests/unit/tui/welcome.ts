@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { centerWelcomeBlock, compactWelcomeResources, formatWelcomeNotice, renderNamedStartupResources } from "../../../src/tui/components/welcome-resources.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { insetWelcomeRows, welcomeDetails, welcomeGeometry } from "../../../src/tui/components/welcome.ts";
+import { insetWelcomeRows, welcomeDetails, welcomeGeometry, welcomeVersionRow } from "../../../src/tui/components/welcome.ts";
 import { welcomeBanner, welcomeBannerHeight } from "../../../src/tui/components/welcome-wordmark.ts";
 
-const theme = { fg: (_role: string, text: string) => text };
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { harmonyWelcomeVersion, parseHarmonyReleaseVersion } from "../../../src/tui/host/startup.ts";
+
+const theme = { fg: (_role: string, text: string) => text, bold: (text: string) => text };
 
 test("welcome balances a 75-column editor in a 115 × 35 window and falls back below its minimum", () => {
 	assert.deepEqual(welcomeGeometry(115, 35), { width: 75, left: 20 });
@@ -14,33 +19,44 @@ test("welcome balances a 75-column editor in a 115 × 35 window and falls back b
 	const banner = welcomeBanner(theme, 115, 35);
 	assert.equal(banner.length, welcomeBannerHeight(115, 35));
 	assert.ok(banner.every(row => visibleWidth(row) <= 115));
-	assert.match(banner.join("\n"), /[▀▄]/u);
+	assert.match(banner[1] ?? "", /█▄█/u);
 });
 
-test("Resonance paints all seven Aquarelle letter roles and aligns the wordmark", () => {
-	const roles = new Set<string>();
-	const branded = { fg: (role: string, text: string) => { roles.add(role); return text; } };
-	const rows = welcomeBanner(branded, 115, 35);
-	assert.deepEqual([...roles].sort(), ["accent", "border", "mdHeading", "mdLink", "success", "thinkingXhigh", "toolDiffAdded"]);
-	assert.ok(rows.slice(1).every(row => row.startsWith(" ".repeat(28)) && visibleWidth(row) <= 87));
-	// Keep the H bridge level and the last half-row of the y descender intact.
-	assert.deepEqual(rows.slice(1, 6).map(row => row.slice(28, 36)),
-		["██    ██", "██    ██", "████████", "██    ██", "▀█    █▀"]);
-	assert.match(rows[6]!, /^ {52}🬭{11} {17}▄▄█▀$/u);
-	assert.match(rows[7]!, /^ {49}🬋{16} {15}▀▀$/u);
-	assert.match(rows[8]!, /^ {52}🬂{11}$/u);
+test("Palette builds every letter on the compact H's two-row grid and keeps seven tones below", () => {
+	const paints: Array<[string, string]> = [];
+	const styled = { ...theme, fg: (role: string, text: string) => { paints.push([role, text]); return text; } };
+	const rows = welcomeBanner(styled, 115, 35);
+	const left = " ".repeat(42);
+	const top = "█▄█ ▄▀▄ █▀▀█ █▄ ▄█ █▀█ █▄ █ █ █";
+	const bottom = "█ █ █▀█ █▀▀▄ █ ▀ █ █▄█ █ ▀█  █ ";
+	assert.deepEqual(rows, ["", left + top, left + bottom, left + "▔".repeat(31)]);
+	assert.deepEqual(paints.slice(0, 2), [["text", top], ["text", bottom]]);
+	assert.match(top, /^█▄█ /u);
+	assert.match(bottom, /^█ █ /u);
+	assert.ok(rows.slice(1).every(row => visibleWidth(row) === 42 + 31));
+	assert.deepEqual(paints.slice(2).map(([role]) => role),
+		["accent", "border", "mdLink", "success", "toolDiffAdded", "thinkingXhigh", "mdHeading"]);
+	assert.ok(paints.slice(2).every(([, text]) => visibleWidth(text) >= 4));
 });
 
-test("narrow and short terminals use a centered tricolor H instead of cropping the wordmark", () => {
-	assert.deepEqual(welcomeGeometry(48, 35), { width: 44, left: 2 });
-	for (const [columns, height] of [[48, 35], [115, 23]] as const) {
-		const roles = new Set<string>();
-		const compact = welcomeBanner({ fg: (role, text) => { roles.add(role); return text; } }, columns, height);
-		assert.deepEqual(compact.map(row => row.trim()), ["", "█▄█", "█ █"]);
-		assert.deepEqual([...roles], ["accent", "border", "success"]);
-		assert.equal(compact[1]?.search(/\S/u), Math.floor((columns - 3) / 2));
-		assert.equal(compact.length, welcomeBannerHeight(columns, height));
+test("Palette uses readable plain text and the same colors when there is no room for the block title", () => {
+	for (const [columns, height] of [[34, 35], [115, 22], [25, 24], [7, 20], [3, 20]] as const) {
+		const banner = welcomeBanner(theme, columns, height);
+		const fits = columns >= 7;
+		assert.deepEqual(banner.map(row => row.trim()), fits ? ["", "harmony", "▔".repeat(7)] : ["", "h"]);
+		assert.equal(banner[1]?.search(/\S/u), Math.floor((columns - (fits ? 7 : 1)) / 2));
+		assert.ok(banner.every(row => visibleWidth(row) <= columns));
+		assert.equal(banner.length, welcomeBannerHeight(columns, height));
 	}
+});
+
+test("compact welcome uses real bold styling only on the small wordmark", () => {
+	const ansi = { ...theme, bold: (text: string) => "\x1b[1m" + text + "\x1b[22m" };
+	const banner = welcomeBanner(ansi, 115, 21);
+	const left = " ".repeat(54);
+	assert.deepEqual(banner, ["", left + "\x1b[1mharmony\x1b[22m", left + "▔".repeat(7)]);
+	assert.equal(visibleWidth(banner[1]!), visibleWidth(banner[2]!));
+	assert.ok(welcomeBanner(ansi, 115, 23).every(row => !row.includes("\x1b[1m")));
 });
 
 test("welcome metadata is display-only and cannot inject controls or widen the editor", () => {
@@ -105,4 +121,47 @@ test("welcome notices center in compact mode and share the editor margin when ex
 	const [warning, continuation] = formatWelcomeNotice(detail, frame, 115, 1, false);
 	assert.ok(warning?.startsWith(" ".repeat(frame.left) + "\x1b[33mWarning"));
 	assert.equal(continuation, " ".repeat(frame.left + 2) + "Details");
+});
+
+test("welcome uses H for Harmony on the left and keeps Pi aligned to the original right inset", () => {
+	const pi = "Pi v1.10.0";
+	const full = welcomeVersionRow(theme, "v26.12.203", "1.10.0", 115);
+	assert.ok(full.startsWith("  H v26.12.203"));
+	assert.ok(full.endsWith(pi));
+	assert.equal(visibleWidth(full), 113);
+	const narrow = welcomeVersionRow(theme, "v26.12.203", "1.10.0", 36);
+	assert.equal(narrow.trim(), "H v26.12.203" + " ".repeat(10) + pi);
+	assert.equal(visibleWidth(narrow), 34);
+	assert.equal(welcomeVersionRow(theme, "v1.2.3", undefined, 36), "  H v1.2.3");
+	assert.ok(visibleWidth(welcomeVersionRow(theme, "dev", "1.10.0", 8)) <= 8);
+});
+
+test("Harmony displays only the validated project release version, not a hash or placeholder", () => {
+	assert.equal(parseHarmonyReleaseVersion("26.12.203\n"), "v26.12.203");
+	assert.equal(parseHarmonyReleaseVersion("26.1.0"), "v26.1.0");
+	assert.equal(parseHarmonyReleaseVersion("26.01.5"), undefined);
+	assert.equal(parseHarmonyReleaseVersion("0.0.0"), undefined);
+	assert.equal(parseHarmonyReleaseVersion("71763995b3-dirty"), undefined);
+	assert.equal(parseHarmonyReleaseVersion("26.12.203\x1b[2J"), undefined);
+});
+
+test("a stamped package uses its own version inside an unrelated checkout", async () => {
+	const root = await mkdtemp(join(tmpdir(), "harmony-stamped-welcome-"));
+	try {
+		const pkg = join(root, "package");
+		await Promise.all([mkdir(join(root, ".git")), mkdir(join(root, "tools")), mkdir(pkg)]);
+		const manifest = join(pkg, "package.json");
+		await writeFile(manifest, JSON.stringify({ name: "harmony-pi", version: "26.12.17" }));
+		assert.equal(await harmonyWelcomeVersion(pkg), "v26.12.17");
+		const script = join(root, "tools", "release-version.sh");
+		await writeFile(script, "exit 1\n");
+		assert.equal(await harmonyWelcomeVersion(pkg), "v26.12.17");
+		await writeFile(script, "printf '26.12.203\\n'\n");
+		assert.equal(await harmonyWelcomeVersion(pkg), "v26.12.203");
+		await writeFile(script, "exit 1\n");
+		await writeFile(manifest, JSON.stringify({ name: "harmony-pi", version: "0.0.0" }));
+		assert.equal(await harmonyWelcomeVersion(pkg), "dev");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

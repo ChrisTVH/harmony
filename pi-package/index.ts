@@ -39,8 +39,8 @@ import { registerGoals } from "./src/goals/operator.ts";
 export default function (pi: ExtensionAPI): void {
 	registerHarmonyThemeDefault(pi);
 	registerHarmonySessionExit(pi);
-	const welcomeVisible = registerHarmonyWelcome(pi);
 	const sessionChrome: SessionChromeHost = {};
+	const welcomeVisible = registerHarmonyWelcome(pi, sessionChrome);
 	registerHarmonyStartupHeader(pi, welcomeVisible, sessionChrome);
 	registerHarmonyFooter(pi, welcomeVisible, sessionChrome);
 	registerHarmonyResultRenderers(pi);

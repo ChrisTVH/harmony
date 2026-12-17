@@ -7,6 +7,7 @@ import { welcomeBanner } from "../components/welcome-wordmark.ts";
 export interface SessionChromeHost {
 	readBranch?: () => string | null;
 	hasProjectHeader?: () => boolean;
+	compactWelcomeVersions?: () => { harmony: string; pi?: string } | undefined;
 }
 
 type Parent = Component & { children: Component[] };
@@ -16,7 +17,8 @@ const parent = (value: unknown): value is Parent => Boolean(value && typeof valu
 /** Only wrap Pi's recognized fullscreen transcript + dock root. Its original
  * ScrollView, focus, mouse routing and dock remain mounted below a fixed row. */
 export function pinStartupBanner(tui: TUI, theme: Theme, visible: () => boolean,
-	sessionActive: () => boolean, project: string, readBranch: () => string | null | undefined) {
+	sessionActive: () => boolean, project: string, readBranch: () => string | null | undefined,
+	compactIntro?: { visible: () => boolean; render: (columns: number) => string[] }) {
 	if (!isViewportTUI(tui)) return;
 	const host = tui as typeof tui & { readonly layoutRoot?: unknown };
 	const original = host.layoutRoot;
@@ -46,8 +48,14 @@ export function pinStartupBanner(tui: TUI, theme: Theme, visible: () => boolean,
 		shrink: 1,
 		minSize: index === 3 ? 3 : 0, // Keep Pi's editor minimum.
 	}))) : undefined;
+	const intro: Component | undefined = compactIntro && { render: compactIntro.render, invalidate() {} };
 	const root = new VStack([
 		{ component: insetDock ? inset(title) : title, basis: 1, shrink: 0, visible: size => size.height >= 8 && normal() },
+		...(intro && compactIntro ? [{
+			component: insetDock ? inset(intro) : intro,
+			basis: "auto" as const, shrink: 0,
+			visible: (size: { height: number }) => size.height >= 12 && compactIntro.visible(),
+		}] : []),
 		{ component: banner, basis: "auto", shrink: 0,
 			visible: size => visible() && Boolean(welcomeGeometry(size.width, size.height)) },
 		{ component: original, basis: 0, grow: 1, shrink: 1, minSize: 1, visible: () => !insetDock || !normal() },
