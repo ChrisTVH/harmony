@@ -6,6 +6,9 @@ const Uri = Type.String({ minLength: 1, maxLength: 384 });
 export const SecondaryMcpParameters = Type.Object({ server: ServerId, uri: Uri }, { additionalProperties: false });
 export const McpResource = Type.Object({ ...SecondaryMcpParameters.properties, port: Type.Integer({ minimum: 1024, maximum: 65535 }) }, { additionalProperties: false });
 export type McpResource = Static<typeof McpResource>;
+export type ApprovedMcpInput = Readonly<Static<typeof SecondaryMcpParameters> & {
+	read(signal: AbortSignal): Promise<string>;
+}>;
 
 export function secondaryMcpResource(server: string, uri: string): string | undefined {
 	if (!/^[a-z][a-z0-9_-]{0,31}$/u.test(server) ||

@@ -4,6 +4,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "bun:test";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { scopedSecondaryMcp } from "../../../src/agents/delegation/scoped-mcp.ts";
 import { runScenario, unavailable, waitForJob } from "./scenario.ts";
 
 const toolName = "harmony_read_mcp_resource";
@@ -137,3 +139,163 @@ for (const mode of ["decline-text", "revoked", "redirect"] as const) {
 			["initialize"] : ["initialize", "notifications/initialized", "resources/read"]);
 	}, mode === "redirect"), 80_000);
 }
+
+const codeRule = { action: "code.execute", resource: "secondary", effect: "ask" };
+const compositionPolicy = { ...policy, profiles: {
+	primary: [delegate], workspace: [permission, codeRule], worker: [delegate, permission, codeRule],
+} };
+const compositionProfiles = (port: number) => profiles(port).map(profile => ({ ...profile, code_mode: true }));
+const program = `
+	const catalog = ALL_TOOLS.map(tool => tool.name);
+	let unassignedRejected = false, limitReached = false;
+	try { await tools.harmony_read_mcp_resource({server: "manual", uri: "docs://manual/unassigned"}); }
+	catch { unassignedRejected = true; }
+	const snapshot = await tools.harmony_read_mcp_resource({server: "manual", uri: "docs://manual/start"});
+	try { await tools.harmony_read_mcp_resource({server: "manual", uri: "docs://manual/start"}); }
+	catch { limitReached = true; }
+	return {catalog, unassignedRejected, limitReached, wordCount: snapshot.split("_").length};
+`;
+const script = (id: number, code = program) => ({
+	finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{
+		id: "script-" + id, type: "function", function: { name: "harmony_execute", arguments: JSON.stringify({ code }) },
+	}] },
+});
+const mcpMethods = ["initialize", "notifications/initialized", "resources/read"];
+
+test.skipIf(unavailable)("secondary Code Mode uses the approved MCP snapshot without another request or later replay", () => withServer(async (port, calls) => {
+	let step = 0, session = "";
+	const followup = "Check which local script inputs are available now.";
+	const outcome = await runScenario({
+		profiles: compositionProfiles(port), policy: compositionPolicy, prepare, codeMode: true, mcp: {}, savedEffect: true,
+		workerChoice(raw) {
+			const body = JSON.parse(raw);
+			switch (step++) {
+				case 0: return call(step);
+				case 1:
+					assert.deepEqual(calls, mcpMethods);
+					assert.equal(JSON.parse(body.messages.at(-1).content).text, text);
+					return script(step);
+				case 2: {
+					assert.deepEqual(calls, mcpMethods);
+					const output = JSON.parse(body.messages.at(-1).content);
+					assert.equal(output.ok, true, output.text);
+					assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), {
+						catalog: [toolName], unassignedRejected: true, limitReached: true, wordCount: text.split("_").length,
+					});
+					return answer(report);
+				}
+				case 3:
+					assert.deepEqual(body.messages.slice(1), [{ role: "user", content: followup }]);
+					assert.doesNotMatch(raw, new RegExp(text + "|" + report));
+					return script(step, "return ALL_TOOLS.map(tool => tool.name);");
+				case 4: {
+					assert.doesNotMatch(raw, new RegExp(text + "|" + report));
+					const output = JSON.parse(body.messages.at(-1).content);
+					assert.equal(output.ok, true, output.text);
+					assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), []);
+					return answer("Followup had no earlier MCP snapshot.");
+				}
+				default: return assert.fail("Unexpected worker request.");
+			}
+		},
+		steps: [() => start, previous => {
+			session = JSON.parse(previous).session_id; assert.ok(session); return waitForJob(previous);
+		}, previous => {
+			assert.match(previous, new RegExp(report));
+			return { ...start, prompt: followup, session_id: session };
+		}, waitForJob, previous => { assert.match(previous, /no earlier MCP snapshot/u); }],
+	});
+	assert.equal(outcome.calls, 5);
+	assert.deepEqual(calls, mcpMethods);
+}), 100_000);
+
+test.skipIf(unavailable)("secondary Code Mode has no MCP input when text review is declined", () => withServer(async (port, calls) => {
+	let step = 0;
+	await runScenario({
+		profiles: compositionProfiles(port), policy: compositionPolicy, prepare, codeMode: true, mcp: { share: false },
+		workerChoice(raw) {
+			assert.doesNotMatch(raw, new RegExp(text));
+			const body = JSON.parse(raw);
+			if (step++ === 0) return call(step);
+			if (step === 2) {
+				assert.equal(JSON.parse(body.messages.at(-1).content).status, "mcp_text_not_approved");
+				return script(step, "return ALL_TOOLS.map(tool => tool.name);");
+			}
+			assert.equal(step, 3);
+			const output = JSON.parse(body.messages.at(-1).content);
+			assert.equal(output.ok, true);
+			assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), []);
+			return answer("No MCP input exposed.");
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, previous => {
+			assert.match(previous, /No MCP input exposed/u);
+		}],
+	});
+	assert.deepEqual(calls, mcpMethods);
+}), 80_000);
+
+test.skipIf(unavailable)("revoking the secondary during script review prevents reuse of the MCP snapshot", () => withServer(async (port, calls) => {
+	let step = 0, definitionPath = "";
+	await runScenario({
+		profiles: compositionProfiles(port), policy: compositionPolicy, codeMode: true, mcp: {},
+		async prepare(paths) {
+			definitionPath = join(paths.agents, "worker.md");
+			await prepare(paths);
+		},
+		beforeCodeApproval: () => writeFile(definitionPath, definition + "\nOperator withdrew this scope."),
+		workerChoice() {
+			if (step++ === 0) return call(step);
+			assert.equal(step, 2);
+			return script(step);
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, previous => {
+			assert.match(previous, /operation refused/u);
+			assert.doesNotMatch(previous, new RegExp(text));
+		}],
+	});
+	assert.equal(step, 2);
+	assert.deepEqual(calls, mcpMethods);
+}), 80_000);
+
+test.skipIf(unavailable)("discarding MCP script input clears the copy but retains the report authorization key", () => withServer(async (port, calls) => {
+	const scope = scopedSecondaryMcp([{ server, uri, port }], true);
+	const signal = new AbortController().signal;
+	assert.equal(scope.approvedForCode(), undefined);
+	await scope.read({} as ExtensionContext, "fixture", server, uri, signal, async () => {}, async () => "once");
+	const input = scope.approvedForCode();
+	assert.ok(input);
+	assert.equal(await input.read(signal), text);
+	scope.discardCodeInput();
+	assert.equal(scope.approvedForCode(), undefined);
+	await assert.rejects(input.read(signal), /discarded/u);
+	assert.equal(scope.hasDispatch(), true);
+	await assert.rejects(scope.verify(signal, async key => {
+		assert.equal(key, server + ":" + uri);
+		throw new Error("Scope revoked.");
+	}), /Scope revoked/u);
+	assert.deepEqual(calls, mcpMethods);
+}));
+
+test.skipIf(unavailable)("Pi withholds a staged MCP-derived script report after revocation", () => withServer(async (port, calls) => {
+	let step = 0;
+	const outcome = await runScenario({
+		profiles: compositionProfiles(port), policy: compositionPolicy, prepare, codeMode: true, mcp: {}, revokeAtDelivery: "worker.md",
+		workerChoice(raw) {
+			switch (step++) {
+				case 0: return call(step);
+				case 1: return script(step);
+				case 2:
+					assert.equal(JSON.parse(JSON.parse(raw).messages.at(-1).content).ok, true);
+					return answer(report);
+				default: return assert.fail("Unexpected worker turn.");
+			}
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, (previous, raw) => {
+			assert.match(previous, /not retained for replay/u);
+			assert.doesNotMatch(raw, new RegExp(report + "|" + text));
+		}],
+	});
+	assert.equal(outcome.calls, 3);
+	assert.doesNotMatch(outcome.journal, new RegExp(report + "|" + text));
+	assert.deepEqual(calls, mcpMethods);
+}), 80_000);

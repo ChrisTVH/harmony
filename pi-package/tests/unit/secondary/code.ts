@@ -24,10 +24,10 @@ async function enabled(fn: () => Promise<void>) {
 test.skipIf(process.platform !== "linux")("revocation inside Code Mode cannot be caught and turned into a result", () => enabled(async () => {
 	const scope = scopedSecondaryCode();
 	let reads = 0;
-	await assert.rejects(scope.run(context, "fixture", source, new AbortController().signal, permit, approve, {
+	await assert.rejects(scope.run(context, "fixture", source, new AbortController().signal, permit, approve, { files: {
 		paths: ["note.txt"],
 		async get() { reads++; throw new Error("The reviewed file changed."); },
-	}), /reviewed file changed|abort|cancel/i);
+	} }), /reviewed file changed|abort|cancel/i);
 	assert.equal(reads, 1);
 }));
 
@@ -36,7 +36,7 @@ test.skipIf(process.platform !== "linux")("cancelling a secondary script aborts 
 	const controller = new AbortController();
 	const nested = Promise.withResolvers<void>();
 	let reads = 0;
-	const result = scope.run(context, "fixture", source, controller.signal, permit, approve, {
+	const result = scope.run(context, "fixture", source, controller.signal, permit, approve, { files: {
 		paths: ["note.txt"],
 		get(_path, signal) {
 			reads++;
@@ -45,7 +45,7 @@ test.skipIf(process.platform !== "linux")("cancelling a secondary script aborts 
 				nested.resolve();
 			});
 		},
-	});
+	} });
 	const rejected = assert.rejects(result, /abort|cancel/i);
 	await Promise.race([nested.promise, result.then(() => assert.fail("The script must reach its nested read."))]);
 	controller.abort();
@@ -69,10 +69,10 @@ test.skipIf(process.platform !== "linux")("Code Mode revalidates after a worker 
 		const release = Promise.withResolvers<string>();
 		const controller = new AbortController();
 		const run = scopedSecondaryCode().run(context, "fixture",
-			'return await tools.harmony_read({path:"note.txt"});', controller.signal, permit, approve, {
+			'return await tools.harmony_read({path:"note.txt"});', controller.signal, permit, approve, { files: {
 				paths: ["note.txt"],
 				get() { entered.resolve(); return release.promise; },
-			});
+			} });
 		return { entered, release, controller, run };
 	});
 	const entered = Promise.all(blockers.map(blocker => Promise.race([
@@ -90,10 +90,10 @@ test.skipIf(process.platform !== "linux")("Code Mode revalidates after a worker 
 			'return await tools.harmony_read({path:"note.txt"});', controller.signal, async () => {
 				if (revoked) throw new Error("Code Mode scope revoked after slot reservation.");
 				if (++checks === 2) queued.resolve();
-			}, approve, {
+			}, approve, { files: {
 				paths: ["note.txt"],
 				async get() { nestedReads++; return "synthetic"; },
-			});
+			} });
 		const rejection = assert.rejects(waiting, /scope revoked after slot reservation/u);
 		await queued.promise;
 		// Let the approved request enter the worker queue before revoking it.
@@ -112,3 +112,25 @@ test.skipIf(process.platform !== "linux")("Code Mode revalidates after a worker 
 		await Promise.allSettled([...blockers.map(blocker => blocker.run), ...(waiting ? [waiting] : [])]);
 	}
 }), 15_000);
+
+test.skipIf(process.platform !== "linux")("MCP and file reads share one Code Mode input budget", () => enabled(async () => {
+	let files = 0, mcp = 0;
+	const scope = scopedSecondaryCode();
+	const result = await scope.run(context, "fixture", `
+		const file = await tools.harmony_read({path: "note.txt"});
+		const resource = await tools.harmony_read_mcp_resource({server: "manual", uri: "docs://manual/start"});
+		let thirdDenied = false;
+		try { await tools.harmony_read({path: "note.txt"}); }
+		catch { thirdDenied = true; }
+		return {file, resource, thirdDenied};
+	`, new AbortController().signal, permit, approve, {
+		files: { paths: ["note.txt"], async get() { files++; return "file fixture"; } },
+		mcp: { server: "manual", uri: "docs://manual/start", async read() { mcp++; return "MCP fixture"; } },
+	});
+	assert.equal(files, 1);
+	assert.equal(mcp, 1);
+	assert.ok("text" in result && typeof result.text === "string");
+	assert.deepEqual(JSON.parse(result.text.split("\n").at(-1)!), {
+		file: "file fixture", resource: "MCP fixture", thirdDenied: true,
+	});
+}));

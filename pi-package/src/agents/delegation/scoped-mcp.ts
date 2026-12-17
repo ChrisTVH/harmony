@@ -2,19 +2,35 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { quotedField } from "../../interaction/quote.ts";
 import { reviewChoice } from "../../interaction/review.ts";
 import type { ReviewRead } from "./job.ts";
-import { secondaryMcpResource, type McpResource } from "./mcp-contract.ts";
+import { secondaryMcpResource, type ApprovedMcpInput, type McpResource } from "./mcp-contract.ts";
 import { readSecondaryMcpResource } from "./mcp-resource-client.ts";
 
 type Check = (resource: string, signal: AbortSignal) => Promise<void>;
 
-export function scopedSecondaryMcp(resources: readonly McpResource[]) {
+export function scopedSecondaryMcp(resources: readonly McpResource[], keepCodeInput = false) {
 	const allowed = new Map(resources.map(resource => [
 		secondaryMcpResource(resource.server, resource.uri)!, Object.freeze({ ...resource }),
 	]));
 	let attempted = false;
 	let dispatched: string | undefined;
+	let shared: { key: string; text: string } | undefined;
 	return {
 		hasDispatch: () => dispatched !== undefined,
+		approvedForCode(): ApprovedMcpInput | undefined {
+			const key = shared?.key;
+			const resource = key && allowed.get(key);
+			if (!key || !resource) return;
+			const { server, uri } = resource;
+			return Object.freeze({ server, uri, async read(signal: AbortSignal) {
+				signal.throwIfAborted();
+				if (shared?.key !== key) throw new Error("The approved MCP snapshot was discarded.");
+				return shared.text;
+			} });
+		},
+		discardCodeInput() {
+			keepCodeInput = false;
+			shared = undefined;
+		},
 		hasDispatchFor: (key: string) => dispatched === key,
 		async verify(signal: AbortSignal, check: Check) {
 			if (dispatched !== undefined) await check(dispatched, signal);
@@ -56,6 +72,7 @@ export function scopedSecondaryMcp(resources: readonly McpResource[]) {
 			].join("\n"), "Share this exact MCP text", operator, current));
 			await current(signal);
 			if (share !== "once") return { status: "mcp_text_not_approved" };
+			if (keepCodeInput) shared = { key, text };
 			return { kind: "untrusted_mcp_resource", server, uri, text };
 		},
 	};

@@ -6,18 +6,28 @@ import { quotedField } from "../../interaction/quote.ts";
 import { reviewChoice } from "../../interaction/review.ts";
 import { SecondaryReadParameters } from "../tool-catalogue.ts";
 import { SECONDARY_CODE_BYTES } from "./code-contract.ts";
+import { SECONDARY_MCP_TOOL, SecondaryMcpParameters, type ApprovedMcpInput } from "./mcp-contract.ts";
 import type { ReviewRead } from "./job.ts";
 
-const MAX_READS = 2;
+const MAX_INPUT_CALLS = 2;
 const EXECUTION_MS = 5000;
 const OUTPUT_BYTES = 2048;
 const approvedRead = {
 	name: "harmony_read", description: "Read only the exact file text previously approved in this child assignment.",
 	parameters: SecondaryReadParameters,
 };
+const approvedMcpRead = {
+	name: SECONDARY_MCP_TOOL, description: "Return the exact MCP text already approved and shared in this assignment, without contacting the server.",
+	parameters: SecondaryMcpParameters,
+};
 interface ApprovedReads {
 	paths: readonly string[];
 	get(path: string, signal: AbortSignal): Promise<string>;
+}
+
+interface ApprovedInputs {
+	files?: ApprovedReads;
+	mcp?: ApprovedMcpInput;
 }
 
 export function scopedSecondaryCode() {
@@ -26,11 +36,14 @@ export function scopedSecondaryCode() {
 	return {
 		hasRun: () => ran,
 		async run(ctx: ExtensionContext, recipient: string, code: string, signal: AbortSignal,
-			check: (signal: AbortSignal) => Promise<void>, pause: ReviewRead, reads?: ApprovedReads): Promise<object> {
+			check: (signal: AbortSignal) => Promise<void>, pause: ReviewRead, inputs?: ApprovedInputs): Promise<object> {
 			if (reviewed) return { status: "code_already_requested" };
 			if (!code.trim() || Buffer.byteLength(code) > SECONDARY_CODE_BYTES ||
 				/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u.test(code) ||
 				/^[ \t]*\/\/[ \t]*@options[ \t]*:/mu.test(code)) return { status: "code_invalid_source" };
+			const reads = inputs?.files;
+			const mcp = inputs?.mcp;
+			const permitted = new Set(reads?.paths);
 			const current = async (active: AbortSignal) => {
 				active.throwIfAborted();
 				if (!codeModeEnabled()) throw new Error("Secondary Code Mode is disabled.");
@@ -45,30 +58,37 @@ export function scopedSecondaryCode() {
 				"Secondary and recipient: " + quotedField(recipient),
 				"Exact JavaScript (JSON-escaped): " + quotedField(code),
 				"Only these previously reviewed files are readable:",
-				...(reads?.paths.length ? reads.paths.map(path => quotedField(path)) : ["None."]),
-				"No live file access, network, shell, delegation, background state or continuation.",
+				...(permitted.size ? [...permitted].map(path => quotedField(path)) : ["None."]),
+				"Previously shared MCP snapshot: " + (mcp ? quotedField(mcp.server + ":" + mcp.uri) : "None."),
+				"No new files or MCP requests, network, shell, delegation, background state or continuation.",
 			].join("\n"), "Run this exact script", operator, current));
 			await current(signal);
 			if (accepted !== "once") return { status: "code_not_approved" };
 
 			const stop = new AbortController();
 			const active = AbortSignal.any([signal, stop.signal]);
-			const permitted = new Set(reads?.paths);
 			let calls = 0;
 			ran = true;
 			const result = await executeScript({
 				source: { code, timeoutMs: EXECUTION_MS, outputBytes: OUTPUT_BYTES, waitMs: EXECUTION_MS, background: false },
-				tools: permitted.size ? [approvedRead] : [], signal: active,
+				tools: [...(permitted.size ? [approvedRead] : []), ...(mcp ? [approvedMcpRead] : [])], signal: active,
 				beforeExecute: current,
 				async call(name, args, callbackSignal) {
-					if (++calls > MAX_READS || name !== approvedRead.name || !reads ||
-						!Value.Check(SecondaryReadParameters, args) || !permitted.has(args.path)) {
-						throw new Error("This snapshot is not available to the script.");
-					}
+					if (++calls > MAX_INPUT_CALLS) throw new Error("The script input limit was reached.");
+					let read: (active: AbortSignal) => Promise<string>;
+					if (name === approvedRead.name && reads &&
+						Value.Check(SecondaryReadParameters, args) && permitted.has(args.path)) {
+						const path = args.path;
+						read = signal => reads.get(path, signal);
+					} else if (name === approvedMcpRead.name && mcp && Value.Check(SecondaryMcpParameters, args) &&
+						args.server === mcp.server && args.uri === mcp.uri) {
+						// No request broker is available here: the reader only sees the approved in-memory copy.
+						read = signal => mcp.read(signal);
+					} else throw new Error("This snapshot is not available to the script.");
 					const nested = AbortSignal.any([active, callbackSignal]);
 					try {
 						await current(nested);
-						const text = await reads.get(args.path, nested);
+						const text = await read(nested);
 						await current(nested);
 						return { isError: false, result: { content: [{ type: "text", text }], details: {} } };
 					} catch (error) {
