@@ -217,12 +217,31 @@ processes under the same operator home; it is not a per-journal lock and
 does not cover base Pi started directly.
 
 Cancelling before `wait` does not claim a round. A claim is recorded
-immediately before the first worker call. After admission, an
-interruption or an incomplete checkpoint requires starting a new
-secondary session rather than retrying that round. Harmony syncs the
-primary checkpoint before publishing the private report; a checkpoint
-missing its private record cannot be resumed. Each child session is capped
-at 32 rounds. Child sessions are not archived or deleted individually.
+before the first worker call. A native result becomes reusable only after
+its private checkpoint is durable and the parent acknowledges it. Each
+child session is capped at 32 rounds. Child sessions are not archived or
+deleted individually.
+
+### Continue after an interruption
+
+From the original primary branch, use the same child ID and a **different**
+prompt. Set `recover_interrupted: true` on the delegation's `start` request
+and approve the new assignment. Harmony keeps the original worker pin and
+passes only previously acknowledged exchanges plus the new prompt. It
+does not treat the interrupted attempt as evidence, infer whether external
+effects occurred, or submit it again. If the new work depends on those
+effects, verify the external state first.
+
+Recovery requires the Harmony launcher's exclusive writer gate. Harmony
+preserves and verifies interrupted files privately under
+`~/.pi/harmony/sessions/interrupted-children/` before releasing the
+old claim. If the backup cannot be verified, the interrupted turn stays
+blocked. The interruption backup stays separate from family archives.
+One replacement attempt per round is supported. Old first-turn records
+without a verifiable scope and older dangling acknowledgments are kept but
+cannot be recovered in place. If a result was already acknowledged before
+Pi stopped, it stays in the child history; it is not delivered again
+automatically.
 
 ### Browse child sessions
 
@@ -300,8 +319,7 @@ link, not the full child history. Pi can also record the original prompt
 as an argument in the primary's delegation call. Use the same child ID to continue it
 after reopening the parent. The current pilot protects linked sessions
 from individual deletion and archival. Family retention is separate
-from ordinary session cleanup. Recovery after an interrupted admitted turn
-is not yet available. Reopening a session never dispatches work by itself.
+from ordinary session cleanup. Reopening a session never dispatches work by itself.
 A checkpoint created before native child journals can still use `task` with
 the original profile, recipient, and snapshot scope. It is not automatically
 imported. To start a native child, use a new `prompt` without that old ID.

@@ -120,8 +120,29 @@ child have no live or archived custody in the standard session store, and
 checks live transcripts for references with a bounded scan. Both review and
 publication use the existing writer guard. The original old journal is
 moved atomically into private quarantine without replacing an existing
-destination or modifying checkpoints. Interrupted turns with a surviving
-parent remain a distinct recovery problem.
+destination or modifying checkpoints.
+
+## Interrupted native rounds
+
+[OpenCode 2.5.1](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/session/execution.ts#L146-L184)
+retains an execution claim on server shutdown and can continue the
+interrupted work after restart. Its report delivery happens after
+settlement. Harmony also separates durable settlement from delivery, but
+never continues work automatically. The original primary can approve a
+different prompt on the same child ID with `recover_interrupted: true`.
+The last acknowledged projection is the only history eligible for model
+context. The initial admission seals its scope and originating branch;
+older first-turn markers without that seal cannot recover in place.
+
+The writer gate protects backup publication, releasing the old claim,
+and claiming the replacement. The backup is checksummed and synced, and
+its identity is rechecked before removing each original. A damaged backup
+does not release the interrupted claim. The interrupted bytes stay in a private sidecar,
+never become an acknowledged round, and are not added to the family
+archive. A native checkpoint is published before the parent authenticates
+it; an interruption before that acknowledgment cannot expose its result.
+An acknowledged report remains readable, not automatically delivered.
+This is not an exactly-once guarantee for external effects.
 
 ## Implementation slices
 
@@ -147,6 +168,6 @@ This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
 journal limit and restores only the bounded recent window to the model.
-Automatic family purge and cancellation recovery are still pending. The backend currently
+Automatic family purge and background execution remain out of scope. The backend currently
 retains the selected primary profile as a ceiling; separating that
 ceiling from the primary's own overrides is part of the remaining work.
