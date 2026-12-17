@@ -5,6 +5,12 @@ import { decodeResponse, encodeRequest, MAX_LINE_BYTES, responseError } from "./
 
 const EXIT_WAIT_MS = 1000;
 
+interface RequestOptions {
+	/** Mutations may be cancelled only before dispatch. */
+	lifecycle?: "mutation";
+	onDispatch?: () => void;
+}
+
 type Child = ChildProcessByStdio<Writable, Readable, null>;
 interface Pending {
 	id: string;
@@ -32,16 +38,17 @@ export class JsonlSessionClient {
 		return this.closed;
 	}
 
-	public request(operation: string, params: unknown, signal?: AbortSignal, authorize?: () => void): Promise<unknown> {
+	public request(operation: string, params: unknown, signal?: AbortSignal, authorize?: () => void, options: RequestOptions = {}): Promise<unknown> {
 		const result = this.tail.then(() => {
+			if (signal?.aborted) throw new DOMException(`${this.label} request cancelled before sending.`, "AbortError");
 			authorize?.();
-			return this.exchange(operation, params, signal);
+			return this.exchange(operation, params, signal, options);
 		});
 		this.tail = result.catch(() => {});
 		return result;
 	}
 
-	private exchange(operation: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+	private exchange(operation: string, params: unknown, signal: AbortSignal | undefined, options: RequestOptions): Promise<unknown> {
 		if (this.closed) throw new Error(`${this.label} connection closed.`);
 		if (signal?.aborted) throw new DOMException(`${this.label} request cancelled before sending.`, "AbortError");
 		const id = `session-${++this.counter}`;
@@ -52,7 +59,7 @@ export class JsonlSessionClient {
 			const timer = setTimeout(() => this.fail(`${this.label} response timed out.`), this.timeoutMs);
 			const pending: Pending = { id, timer, resolve, reject };
 			this.pending = pending;
-			if (this.abortInFlight && signal) {
+			if (this.abortInFlight && signal && options.lifecycle !== "mutation") {
 				const onAbort = (): void => {
 					this.fail(`${this.label} request cancelled.`);
 					child.kill("SIGKILL");
@@ -67,6 +74,7 @@ export class JsonlSessionClient {
 			child.stdin.write(frame, error => {
 				if (error) this.fail("Could not send the JSONL request.");
 			});
+			options.onDispatch?.();
 		});
 	}
 

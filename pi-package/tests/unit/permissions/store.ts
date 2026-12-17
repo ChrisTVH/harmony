@@ -74,3 +74,27 @@ test("operator storage refuses shared directories, symlinks, and invalid entries
 		assert.deepEqual(store.list(), []);
 	} finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test.skipIf(process.platform !== "linux")("concurrent permission saves cannot exceed the store limit", async () => {
+	const home = mkdtempSync(join(tmpdir(), "harmony-grants-capacity-"));
+	try {
+		const store = grantStore(home);
+		const key = (n: number) => n.toString(16).padStart(64, "0");
+		store.save(key(0), "Fixture");
+		const directory = join(home, ".pi", "harmony", "permissions");
+		for (let n = 1; n < 127; n++) {
+			writeFileSync(join(directory, key(n)), JSON.stringify({ key: key(n), label: "Fixture" }), { mode: 0o600 });
+		}
+		const source = new URL("../../../src/permissions/store.ts", import.meta.url).href;
+		const start = join(home, "start");
+		const workers = [127, 128].map(n => Bun.spawn([process.execPath, "-e", `
+			import { grantStore } from ${JSON.stringify(source)};
+			while (!(await Bun.file(${JSON.stringify(start)}).exists())) await Bun.sleep(5);
+			try { grantStore(${JSON.stringify(home)}).save(${JSON.stringify(key(n))}, "Concurrent fixture"); }
+			catch { process.exitCode = 1; }
+		`], { stdout: "ignore", stderr: "ignore" }));
+		writeFileSync(start, "");
+		assert.deepEqual((await Promise.all(workers.map(worker => worker.exited))).sort(), [0, 1]);
+		assert.equal(store.list().length, 128);
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});

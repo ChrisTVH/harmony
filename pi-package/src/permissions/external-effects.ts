@@ -147,9 +147,9 @@ export function registerExternalEffects(pi: ExtensionAPI, options: Options): voi
 				let result: unknown;
 				let dispatched = false;
 				try {
-					result = await client.request("external.patch_apply", { ticket: preview.ticket }, signal, () => {
-						approved.current();
-						dispatched = true;
+					result = await client.request("external.patch_apply", { ticket: preview.ticket }, signal, approved.current, {
+						lifecycle: "mutation",
+						onDispatch: () => { dispatched = true; },
 					});
 				} catch (error) {
 					if (!dispatched || (error instanceof HarmonyError &&

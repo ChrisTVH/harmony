@@ -123,3 +123,43 @@ while (!(await Bun.file("release").exists())) await Bun.sleep(10);
 		await rm(cwd, { recursive: true, force: true });
 	}
 });
+
+test("a reviewed mutation on an abortable stream can finish after it is sent", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "harmony-mutation-stream-"));
+	const previous = process.env.HARMONY_BIN;
+	const client = new JsonlSessionClient(cwd, {}, "Fixture", true);
+	try {
+		const binary = join(cwd, "fixture");
+		await writeFile(binary, `#!${process.execPath}
+import { createInterface } from "node:readline";
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, operation } = JSON.parse(line);
+  if (operation === "apply") {
+    await Bun.sleep(50);
+    await Bun.write("finished", "yes");
+  }
+  console.log(JSON.stringify({ id, status: "ok", result: operation }));
+}
+`, { mode: 0o700 });
+		process.env.HARMONY_BIN = binary;
+		const controller = new AbortController();
+		await expect(client.request("prepare", {})).resolves.toBe("prepare");
+		let dispatched = 0;
+		await expect(client.request("apply", {}, AbortSignal.abort(), undefined, {
+			lifecycle: "mutation", onDispatch: () => { dispatched++; },
+		})).rejects.toMatchObject({ name: "AbortError" });
+		expect(dispatched).toBe(0);
+		await expect(readFile(join(cwd, "finished"))).rejects.toMatchObject({ code: "ENOENT" });
+		const result = client.request("apply", {}, controller.signal, undefined, {
+			lifecycle: "mutation", onDispatch: () => { dispatched++; controller.abort(); },
+		});
+		await expect(result).resolves.toBe("apply");
+		expect(dispatched).toBe(1);
+		expect(await readFile(join(cwd, "finished"), "utf8")).toBe("yes");
+	} finally {
+		await client.close();
+		if (previous === undefined) delete process.env.HARMONY_BIN;
+		else process.env.HARMONY_BIN = previous;
+		await rm(cwd, { recursive: true, force: true });
+	}
+});
