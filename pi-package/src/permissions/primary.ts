@@ -49,8 +49,6 @@ const tools = new Map<string, ToolRequirement>([
 	[SCRIPT_LIST, { all: ["read", "discover"] }],
 	["harmony_terminal_status", { all: ["terminal.exec", "terminal.observe"], isolation: true }],
 	["harmony_write_stdin", { all: ["terminal.exec"], any: ["terminal.observe", "terminal.input", "terminal.cancel"], isolation: true }],
-	["harmony_websearch", { all: ["web.search"] }],
-	["harmony_webfetch", { all: ["web.fetch"] }],
 	["harmony_plan", { all: ["plan.read"] }],
 	["harmony_notepad", { all: ["knowledge.read"] }],
 	["harmony_todo", { all: ["knowledge.read"] }],

@@ -55,6 +55,8 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "delegate.check",
     "patch.syntax",
     "skill",
+    "web.fetch",
+    "web.search",
     "patch.apply",
     "terminal.exec",
     "terminal.observe",

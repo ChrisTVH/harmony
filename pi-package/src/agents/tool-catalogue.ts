@@ -5,6 +5,7 @@ import { PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL } from "../patch/syntax-con
 import { ScratchParameters } from "../scratch/operations.ts";
 import { SCRATCH_TOOL } from "../scratch/errors.ts";
 import { SKILL_TOOL, SkillParameters } from "../skills/contract.ts";
+import { SECONDARY_FETCH_TOOL, SECONDARY_SEARCH_TOOL, SecondaryFetchParameters, SecondarySearchParameters } from "./delegation/web-contract.ts";
 import { Type } from "typebox";
 import { FindParameters, GrepParameters } from "./delegation/search.ts";
 
@@ -28,6 +29,10 @@ export const SecondaryTerminal = Type.Object({
 }, { additionalProperties: false });
 
 const definitions = [
+	{ name: SECONDARY_FETCH_TOOL, actions: ["web.fetch"], gate: "webFetch", parameters: SecondaryFetchParameters,
+		description: "Request a reviewed read of an exact assigned public HTTPS URL. Redirects and links are never followed." },
+	{ name: SECONDARY_SEARCH_TOOL, actions: ["web.search"], gate: "webSearch", parameters: SecondarySearchParameters,
+		description: "Request a reviewed exact assigned search query. Only direct providers; no account-backed Codex fallback." },
 	{ name: SKILL_TOOL, actions: ["skill"], gate: "skill", parameters: SkillParameters,
 		description: "Request reviewed guidance from one exact assigned Harmony SKILL.md. No bundled files, scripts, or new permissions." },
 	{ name: "harmony_find", actions: ["read", "discover"], gate: "search", parameters: FindParameters,

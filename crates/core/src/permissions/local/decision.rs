@@ -101,7 +101,12 @@ impl LocalPolicy {
             || (!allow_separate_baseline
                 && matches!(
                     action,
-                    "skill" | "patch.apply" | "terminal.exec" | "terminal.observe"
+                    "skill"
+                        | "web.fetch"
+                        | "web.search"
+                        | "patch.apply"
+                        | "terminal.exec"
+                        | "terminal.observe"
                 ))
             || !SECONDARY_ACTIONS.contains(&action)
             || resources

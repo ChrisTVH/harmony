@@ -1286,3 +1286,44 @@ fn named_secondary_skill_is_exact_and_not_forwarded_to_child_primaries() {
         "deny"
     );
 }
+
+#[test]
+fn reviewed_web_scope_for_direct_secondaries_is_not_an_indirect_grant() {
+    let rules = json!({
+        "profile":"primary",
+        "secondary_baseline":"project",
+        "profiles":{
+            "primary":[{"action":"web.*","resource":"*","effect":"allow"}],
+            "project":[
+                {"action":"web.fetch","resource":"https://example.org/","effect":"ask"},
+                {"action":"web.search","resource":"public fixture query","effect":"ask"}
+            ],
+            "worker":[{"action":"web.*","resource":"*","effect":"allow"}]
+        }
+    });
+    let call = |action: &str, resource: &str, context: &str| {
+        let mut params = json!({"action":action,"resources":[resource]});
+        params[context] = json!({"profile":"worker"});
+        run_policy(
+            &rules.to_string(),
+            json!({"id":"web","version":1,"operation":"permissions.check","params":params}),
+        )["result"]["effect"]
+            .clone()
+    };
+    assert_eq!(
+        call("web.fetch", "https://example.org/", "secondary"),
+        "ask"
+    );
+    assert_eq!(
+        call("web.search", "public fixture query", "secondary"),
+        "ask"
+    );
+    assert_eq!(
+        call("web.fetch", "https://example.net/", "secondary"),
+        "deny"
+    );
+    assert_eq!(
+        call("web.search", "public fixture query", "primary_child"),
+        "deny"
+    );
+}

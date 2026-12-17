@@ -32,6 +32,7 @@ export interface Scenario {
 	effects?: true;
 	savedEffect?: true;
 	skills?: true;
+	web?: { backend(temp: string, agents: string): Promise<string>; approve?: boolean; beforeApproval?(): Promise<void> };
 	beforeSkillApproval?(): Promise<void>;
 	beforePatchApproval?(cwd: string): Promise<void>;
 	verify?(cwd: string, sessions: string): Promise<void>;
@@ -90,6 +91,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			await Promise.all(["gate", lease].map(name => writeFile(join(leaseDir, name), "", { mode: 0o600 })));
 		}
 		await scenario.prepare({ agents, cwd });
+		const backend = scenario.web ? await scenario.web.backend(temp, agents) : harmonyBin;
 		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
 		const address = provider.address();
 		assert.ok(address && typeof address === "object");
@@ -102,13 +104,14 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			"-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)), "--provider", "primary-fixture", "--model", "primary", ...(scenario.switchRecipient ? ["--thinking", "high"] : [])], {
 			cwd, stdio: ["pipe", "pipe", "inherit"],
 			env: {
-				HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
+				HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: backend,
 				HARMONY_READ_ROOT: project, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
 				HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: "secondary",
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions",
 				HARMONY_SECONDARY_PROFILES: JSON.stringify(scenario.profiles),
 				HARMONY_PERMISSION_RULES: JSON.stringify(scenario.policy),
 				...(scenario.savedEffect ? { HARMONY_RETENTION_LEASE: lease, HARMONY_FIXTURE_LEASE_FILE: join(leaseDir, lease) } : {}),
+				...(scenario.web ? { HARMONY_WEBFETCH_ENABLED: "1", HARMONY_WEBSEARCH_MODE: "auto" } : {}),
 				...(scenario.skills ? { HARMONY_SKILLS_ENABLED: "1" } : {}),
 				...(scenario.effects ? { HARMONY_APPLY_PATCH_ROOT: project, HARMONY_APPLY_PATCH_TRUSTED: "1",
 					HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_ROOT: project } : {}),
@@ -117,7 +120,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			},
 		});
 		const closed = once(child, "close");
-		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills ? 65_000 : 40_000);
+		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills || scenario.web ? 65_000 : 40_000);
 		const lines = createInterface({ input: child.stdout });
 		const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
 		try {
@@ -159,13 +162,16 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				if (scenario.effects && event.method === "notify" && (line.includes("Applied the reviewed secondary patch") || line.includes("The secondary patch is stale."))) continue;
 				assert.equal(event.method, "select", line);
 				assert.ok(event.id);
-				const option = event.options?.at(-1);
+				const last = event.options?.at(-1);
+				const option = last === "Send this exact web request" && scenario.web?.approve === false ? "Cancel" : last;
 				assert.ok(option === "Next page" || option === "Approve this delegation" ||
 					(scenario.effects && (option === "Run exactly this command" || option === "Apply this exact secondary patch")) ||
-					(scenario.skills && option === "Share this exact skill"), line);
+					(scenario.skills && option === "Share this exact skill") ||
+					(scenario.web && (option === "Send this exact web request" || option === "Cancel")), line);
 				if (option === "Approve this delegation") approvals++;
 				if (option === "Apply this exact secondary patch") await scenario.beforePatchApproval?.(cwd);
 				if (option === "Share this exact skill") await scenario.beforeSkillApproval?.();
+				if (option === "Send this exact web request") await scenario.web?.beforeApproval?.();
 				send({ type: "extension_ui_response", id: event.id, value: option });
 			}
 			if (failure) throw failure;
