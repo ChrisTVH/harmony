@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -16,7 +16,9 @@ const launcher = fileURLToPath(new URL("../../../launcher/pi", import.meta.url))
 const pkg = fileURLToPath(new URL("../../../", import.meta.url));
 const current = () => true;
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi operator archives, restores and purges an inactive child family through the writer gate", async () => {
+for (const declineStartup of [false, true]) test.skipIf(!piCli || process.platform !== "linux")(declineStartup
+	? "Pi preserves the family scan position when the startup review is declined"
+	: "Pi startup archives a settled family, then the operator can restore and purge it", async () => {
 	const temp = await mkdtemp(join(tmpdir(), "harmony-pi-family-"));
 	const home = join(temp, "home"), cwd = join(temp, "project");
 	const bin = join(home, ".bun", "bin"), agent = join(home, ".pi", "agent");
@@ -26,7 +28,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi operator archives, resto
 			mkdir(root, { recursive: true, mode: 0o700 })]);
 		await Promise.all([symlink(process.execPath, join(bin, "bun")), symlink(piCli!, join(bin, "pi")),
 			writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [pkg] })),
-			writeFile(join(root, "..", "preferences.toml"), "version = 1\n[session_retention]\nauto_cleanup = false\n", { mode: 0o600 })]);
+			writeFile(join(root, "..", "preferences.toml"), "version = 1\n[session_retention]\narchive_after_days = 1\nconfirm_auto_cleanup = true\n", { mode: 0o600 })]);
 
 		const parent = SessionManager.create(cwd, root);
 		parent.appendMessage({ role: "user", content: "Synthetic parent fixture", timestamp: Date.now() });
@@ -47,7 +49,21 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi operator archives, resto
 		const parentBefore = await readFile(parentPath);
 		const childBefore = await readFile(childPath);
 		const archived = join(root, "archived-families", parent.getSessionId() + ".family.gz");
+		const old = new Date(Date.now() - 3 * 86_400_000);
+		await Promise.all([parentPath, childPath, join(root, "children", round.sessionId, "1.admitted.jsonl"),
+			join(root, "secondary", round.sessionId + ".1.json"), join(root, "secondary", round.sessionId + ".1.claim")]
+			.map(file => utimes(file, old, old)));
 
+		// Force the bounded scan to offer a continuation. These foreign families
+		// are never eligible, but would otherwise move past the reviewed family.
+		for (let i = 0; i < 8; i++) {
+			const id = "foreign-" + i;
+			const path = join(root, "9999-12-31T00-00-00-000Z_" + id + ".jsonl");
+			const header = { type: "session", version: 3, id, cwd: join(temp, "foreign") };
+			const marker = { type: "custom", customType: "harmony-secondary-session" };
+			await writeFile(path, JSON.stringify(header) + "\n" + JSON.stringify(marker) + "\n", { mode: 0o600 });
+			await utimes(path, old, old);
+		}
 		const active = SessionManager.create(cwd, root);
 		active.appendMessage({ role: "user", content: "Separate active operator session", timestamp: Date.now() });
 		const activePath = active.getSessionFile();
@@ -81,10 +97,22 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi operator archives, resto
 			await until(event => event.method === "notify" && event.message === receipt);
 		}
 		try {
-			send({ type: "get_state", id: "before" });
-			const before = await until(event => event.type === "response" && event.id === "before");
-			assert.equal(before.data.sessionFile, activePath);
-			await command("archive-family", "Session family archived.");
+			const startup = await until(event => event.method === "confirm" && event.title === "Clean up Harmony sessions?");
+			assert.ok(startup.message.includes(parent.getSessionId()));
+			assert.match(startup.message, /No family will be permanently deleted/u);
+			assert.deepEqual(await readFile(parentPath), parentBefore);
+			assert.match(startup.message, /This pass is limited/u);
+			if (declineStartup) {
+				send({ type: "extension_ui_response", id: startup.id, confirmed: false });
+				send({ type: "get_state", id: "after-decline" });
+				await until(event => event.type === "response" && event.id === "after-decline");
+				await assert.rejects(stat(join(root, ".retention-scan")), { code: "ENOENT" });
+				send({ type: "prompt", id: "cleanup", message: "/harmony sessions cleanup" });
+				const manual = await until(event => event.method === "confirm" && event.title === "Clean up Harmony sessions?");
+				assert.ok(manual.message.includes(parent.getSessionId()));
+				send({ type: "extension_ui_response", id: manual.id, confirmed: true });
+			} else send({ type: "extension_ui_response", id: startup.id, confirmed: true });
+			await until(event => event.method === "notify" && event.message.includes("archived one verified family"));
 			const archiveBefore = await readFile(archived);
 			await assert.rejects(stat(parentPath), { code: "ENOENT" });
 			await assert.rejects(stat(childPath), { code: "ENOENT" });

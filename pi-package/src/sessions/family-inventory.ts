@@ -49,6 +49,7 @@ export interface FamilyInventoryFile {
 	readonly key: string;
 	readonly bytes: Buffer;
 	readonly identity: string;
+	readonly mtimeMs: number;
 }
 
 export interface FamilyInventory {
@@ -145,7 +146,7 @@ function fileAllowed(info: BigIntStats, privateMode: boolean, empty: boolean): b
 }
 
 async function exactRead(dir: FileHandle, name: string, limit: number, privateMode: boolean, empty: boolean):
-	Promise<{ bytes: Buffer; identity: string }> {
+	Promise<{ bytes: Buffer; identity: string; mtimeMs: number }> {
 	const path = anchored(dir, name);
 	const file = await open(path, OPEN_FLAGS);
 	try {
@@ -162,7 +163,7 @@ async function exactRead(dir: FileHandle, name: string, limit: number, privateMo
 		if (stamp !== identity(await file.stat({ bigint: true })) || stamp !== identity(await lstat(path, { bigint: true }))) {
 			return bad("member changed during the read");
 		}
-		return { bytes, identity: stamp };
+		return { bytes, identity: stamp, mtimeMs: Number(before.mtimeMs) };
 	} finally { await file.close(); }
 }
 

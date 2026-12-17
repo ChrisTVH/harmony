@@ -16,6 +16,8 @@ const ARCHIVE_DIRECTORY = [...SESSION_DIRECTORY, "archived-families"];
 const MAX_MEMBER = 32 * 1024 * 1024;
 const MAX_COMPRESSED = 48 * 1024 * 1024;
 const SUFFIX = ".family.gz";
+export const MAX_ARCHIVED_FAMILIES = 128;
+export class FamilyArchiveQuotaReached extends Error {}
 
 export interface FamilyReview {
 	readonly id: string; readonly cwd: string; readonly parentName: string;
@@ -204,6 +206,28 @@ async function stored(home: string, cwd: string, id: string, active: RetentionAc
 export async function reviewFamilyArchive(home: string, cwd: string, id: string, active: RetentionActive): Promise<FamilyReview | undefined> {
 	return (await original(home, cwd, id, active))?.review;
 }
+
+export async function reviewInactiveFamily(home: string, cwd: string, id: string, active: RetentionActive,
+	inactiveSince: number, quotaFull: boolean): Promise<{ review?: FamilyReview; blockedByQuota: boolean }> {
+	const candidate = await original(home, cwd, id, active);
+	if (!candidate || candidate.inventory.files.some(file => file.mtimeMs > inactiveSince)) return { blockedByQuota: false };
+	if (quotaFull) {
+		const copy = await scoped(home, ARCHIVE_DIRECTORY, false, async dir => {
+			const source = await bytesAt(dir, archiveName(id), MAX_COMPRESSED, true);
+			return source && sameBundle(candidate.bundle, await decodeFamilyBundle(source.bytes));
+		});
+		if (!copy) return { blockedByQuota: true };
+	}
+	return { review: candidate.review, blockedByQuota: false };
+}
+
+async function archiveCount(dir: FileHandle): Promise<number> {
+	return (await names(dir, SUFFIX)).length;
+}
+
+export async function familyArchiveAtQuota(home: string): Promise<boolean> {
+	return ((await scoped(home, ARCHIVE_DIRECTORY, false, archiveCount)) ?? 0) >= MAX_ARCHIVED_FAMILIES;
+}
 export async function reviewStoredFamily(home: string, cwd: string, id: string, active: RetentionActive,
 	resumeRestore = false): Promise<FamilyReview | undefined> {
 	return (await stored(home, cwd, id, active, resumeRestore))?.review;
@@ -274,11 +298,13 @@ export async function archiveFamily(home: string, review: FamilyReview, active: 
 	const before = current() ? await original(home, review.cwd, review.id, active) : undefined;
 	if (!before || !current() || !sameReview(review, before.review)) return "changed";
 	const { bundle } = before;
-	const bytes = await encodeFamilyBundle(bundle);
 	const name = archiveName(bundle.id);
 	const archived = await scoped(home, ARCHIVE_DIRECTORY, true, async dir => {
 		const existing = await bytesAt(dir, name, MAX_COMPRESSED, true);
-		if (!existing) await createPrivate(dir, name, bytes, current);
+		if (!existing) {
+			if (await archiveCount(dir) >= MAX_ARCHIVED_FAMILIES) throw new FamilyArchiveQuotaReached();
+			await createPrivate(dir, name, await encodeFamilyBundle(bundle), current);
+		}
 		const written = await bytesAt(dir, name, MAX_COMPRESSED, true);
 		if (!written || !sameBundle(bundle, await decodeFamilyBundle(written.bytes))) throw new Error("Family archive verification failed.");
 		// Also cover a verified archive reused after interruption during publication.

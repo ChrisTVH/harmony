@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -7,7 +7,9 @@ import { test } from "bun:test";
 import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
 import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/agents/delegation/sessions.ts";
 import { decodeFamilyBundle, encodeFamilyBundle } from "../../../src/sessions/family-bundle.ts";
-import { archiveFamily, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "../../../src/sessions/family-retention.ts";
+import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../../src/sessions/family-auto-retention.ts";
+import { defaultSnapshot } from "../../../src/preferences/schema.ts";
+import { archiveFamily, FamilyArchiveQuotaReached, MAX_ARCHIVED_FAMILIES, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "../../../src/sessions/family-retention.ts";
 
 const active = { id: "another-primary", filename: "unrelated.jsonl" };
 const current = () => true;
@@ -145,5 +147,54 @@ test.skipIf(process.platform !== "linux")("only restore can finish clearing an e
 		assert.equal((await stat(f.parentSession)).ino, before.ino);
 		assert.deepEqual(await readFile(f.parentSession), parent);
 		assert.deepEqual(await readFile(f.child), child);
+	} finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform !== "linux")("automatic family retention requires an idle whole family and never evicts quota entries", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-family-auto-"));
+	try {
+		const f = await fixture(home);
+		const now = Date.now();
+		const older = new Date(now - 2 * 86_400_000);
+		const policy = { ...defaultSnapshot.session_retention!, archive_after_days: 1 };
+		const candidates = [f.id];
+		const claims = join(f.root, "secondary");
+		const savedMembers = [f.parentSession, join(dirname(f.child), "1.admitted.jsonl"),
+			join(claims, f.identity.id + ".1.json"), join(claims, f.identity.id + ".1.claim")];
+		await Promise.all(savedMembers.map(path => utimes(path, older, older)));
+		assert.deepEqual(await planFamilyAutoRetention(home, f.cwd, active, policy, now, candidates, current), { quotaFull: false });
+		await utimes(f.child, older, older);
+		assert.equal((await planFamilyAutoRetention(home, home, active, policy, now, candidates, current)).archive, undefined);
+		const candidate = await planFamilyAutoRetention(home, f.cwd, active, policy, now, candidates, current);
+		assert.ok(candidate.archive);
+		await utimes(f.child, new Date(now), new Date(now));
+		assert.equal(await applyFamilyAutoRetention(home, active, candidate, current), "changed");
+		await utimes(f.child, older, older);
+		const refreshed = await planFamilyAutoRetention(home, f.cwd, active, policy, now, candidates, current);
+		assert.ok(refreshed.archive);
+
+		const archived = dirname(f.archive);
+		await mkdir(archived, { mode: 0o700 });
+		const slots = Array.from({ length: MAX_ARCHIVED_FAMILIES }, (_, i) => join(archived, "other-" + i + ".family.gz"));
+		await Promise.all(slots.map(path => writeFile(path, "untouched quota fixture", { mode: 0o600 })));
+		assert.deepEqual(await planFamilyAutoRetention(home, f.cwd, active, policy, now, candidates, current), { quotaFull: true });
+		assert.deepEqual(await planFamilyAutoRetention(home, home, active, policy, now, candidates, current), { quotaFull: false });
+		await assert.rejects(async () => applyFamilyAutoRetention(home, active, refreshed, current), FamilyArchiveQuotaReached);
+		assert.ok((await stat(f.parentSession)).isFile());
+		assert.equal(await readFile(slots[0]!, "utf8"), "untouched quota fixture");
+		await rm(slots[0]!);
+		assert.equal(await applyFamilyAutoRetention(home, active, refreshed, current), "done");
+		const archive = await readFile(f.archive);
+		const stored = await reviewStoredFamily(home, f.cwd, f.id, active, true);
+		assert.ok(stored);
+		assert.equal(await restoreFamily(home, stored, active, current), "done");
+		await writeFile(f.archive, archive, { mode: 0o600 }); // A previous archive published before removing originals.
+		await Promise.all([...savedMembers, f.child].map(path => utimes(path, older, older)));
+		const retry = await planFamilyAutoRetention(home, f.cwd, active, policy, now, candidates, current);
+		assert.ok(retry.archive);
+		assert.equal(retry.quotaFull, false);
+		assert.equal(await applyFamilyAutoRetention(home, active, retry, current), "done");
+		assert.deepEqual(await readFile(f.archive), archive);
+		assert.equal(await readFile(slots[1]!, "utf8"), "untouched quota fixture");
 	} finally { await rm(home, { recursive: true, force: true }); }
 });

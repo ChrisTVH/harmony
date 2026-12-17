@@ -15,6 +15,7 @@ import { SESSION_DIRECTORY } from "./retention-lock.ts";
 
 const DAY = 86_400_000;
 const MAX_ACTIONS = 16;
+const MAX_FAMILY_CANDIDATES = 8;
 const MAX_LINK_SCAN_BYTES = 256 * 1024 * 1024;
 const SECONDARY = "harmony-secondary-session";
 const CURSOR = ".retention-scan";
@@ -44,7 +45,7 @@ async function recordCursor(root: FileHandle, after: string | undefined): Promis
 	}
 }
 
-export interface RetentionPlan { archive: RetentionFile[]; purge: RetentionFile[]; more: boolean; protected: number; after?: string; next?: string; scanBytes: number }
+export interface RetentionPlan { archive: RetentionFile[]; purge: RetentionFile[]; familyCandidates: string[]; more: boolean; protected: number; after?: string; next?: string; scanBytes: number }
 export interface RetentionActive { id: string; filename: string }
 export interface CleanupResult { archived: number; deleted: number; skipped: number; stopped: boolean; auxiliaryPending?: number; scanPending?: boolean }
 
@@ -93,6 +94,7 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 	}
 	if (incomplete) throw new Error("Session references could not be verified.");
 	const archive: RetentionFile[] = [];
+	const familyCandidates: string[] = [];
 	let more = purge.length > MAX_ACTIONS;
 	let scannedBytes = 0;
 	let last: string | undefined;
@@ -100,17 +102,21 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 	for (const { item, size } of old) {
 		if (after !== undefined && item.name <= after) continue;
 		if (linked.has(item.name) || copies.has(item.name)) { protectedCount++; continue; }
-		if (archive.length >= MAX_ACTIONS || (scannedBytes > 0 && scannedBytes + size > scanBytes)) {
+		if (archive.length >= MAX_ACTIONS || familyCandidates.length >= MAX_FAMILY_CANDIDATES || (scannedBytes > 0 && scannedBytes + size > scanBytes)) {
 			more = true;
 			next = last;
 			break;
 		}
 		last = item.name;
 		scannedBytes += size;
-		if (await usesReusableSecondary(root, item, size)) { protectedCount++; continue; }
+		if (await usesReusableSecondary(root, item, size)) {
+			protectedCount++;
+			familyCandidates.push(NAME.exec(item.name)![1]!);
+			continue;
+		}
 		archive.push(item);
 	}
-	return { archive, purge: purge.slice(0, MAX_ACTIONS), more, protected: protectedCount, after, next, scanBytes };
+	return { archive, purge: purge.slice(0, MAX_ACTIONS), familyCandidates, more, protected: protectedCount, after, next, scanBytes };
 }
 
 /** Use the private scan cursor only when the caller holds the exclusive retention guard. */

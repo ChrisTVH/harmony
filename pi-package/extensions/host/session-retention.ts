@@ -3,6 +3,8 @@ import { basename, dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { readSessionRetentionPreferences } from "../../src/preferences/operator.ts";
+import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../src/sessions/family-auto-retention.ts";
+import { quotedField } from "../../src/interaction/quote.ts";
 import { previewRetention } from "../../src/sessions/retention.ts";
 import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../src/sessions/retention-archive.ts";
 import { SessionWritersBusy, withExclusiveRetention } from "../../src/sessions/retention-lock.ts";
@@ -22,17 +24,19 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 		const token = generation;
 		const owner = ctx.sessionManager;
 		const active = owner.getSessionId();
+		const cwd = ctx.cwd;
 		const file = owner.getSessionFile();
 		if (owner.getSessionDir() !== root || !file || dirname(file) !== root) {
 			if (!startup) notifyOperator(ctx.ui, "Session retention requires a saved session in Harmony's default directory.", "warning");
 			return;
 		}
-		const current = () => token === generation && owner.getSessionId() === active && owner.getSessionFile() === file;
+		const current = () => token === generation && !ctx.signal?.aborted && ctx.sessionManager === owner &&
+			owner.getSessionId() === active && owner.getSessionFile() === file && owner.getSessionDir() === root && ctx.cwd === cwd;
 		const exclude = { id: active, filename: basename(file) };
 		const now = Date.now();
 		running = true;
 		try {
-			const policy = await readSessionRetentionPreferences(ctx.cwd);
+			const policy = await readSessionRetentionPreferences(cwd);
 			if (!current()) return;
 			if (!policy) {
 				if (!startup) notifyOperator(ctx.ui, "Session retention requires valid preferences.", "warning");
@@ -46,17 +50,24 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 				notifyOperator(ctx.ui, `Session retention preview: ${count} inactive session(s). No sessions changed.`, "info");
 				return;
 			}
-			const plan = await withExclusiveRetention(home, async () => {
+			const review = await withExclusiveRetention(home, async () => {
 				if (!current()) return;
 				if (startup && !await previewRetention(home, exclude, policy, now, current)) return;
 				const planned = await planRetention(home, exclude, policy, now);
-				await advanceEmptyRetentionScan(home, planned, current);
-				return planned;
+				const families = await planFamilyAutoRetention(home, cwd, exclude, policy, now, planned.familyCandidates, current)
+					.catch(() => ({ archive: undefined, quotaFull: false, unavailable: true } as const));
+				if (!families.archive) await advanceEmptyRetentionScan(home, planned, current);
+				return { plan: planned, families };
 			});
-			if (!current() || !plan) return;
+			if (!current() || !review) return;
+			const { plan, families } = review;
+			const family = families.archive;
+			if ("unavailable" in families) notifyOperator(ctx.ui, "Family archive storage could not be verified; families were kept.", "warning");
+			if (families.quotaFull) notifyOperator(ctx.ui, "Family archive quota reached. No archives will be evicted to make space.", "warning");
 			const summary = `Archive ${plan.archive.length} inactive session(s); permanently delete ${plan.purge.length} expired archive(s).`
+				+ (family ? ` Archive one verified family: ${quotedField(family.id)} (${family.children} child session(s)). No family will be permanently deleted.` : "")
 				+ (plan.more ? " This pass is limited; run cleanup again for the rest." : "");
-			if (!plan.archive.length && !plan.purge.length) {
+			if (!plan.archive.length && !plan.purge.length && !family) {
 				if (!startup || plan.more) notifyOperator(ctx.ui, plan.more
 					? "No eligible sessions in this bounded scan. Remaining sessions were left unchanged."
 					: "No eligible sessions or archives. Linked or otherwise protected sessions are kept.", "info");
@@ -68,12 +79,24 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 					: confirmChoice(ctx.ui, "Clean up Harmony sessions?", summary, { signal: ctx.signal }))) return;
 			if (!current()) return;
 			const result = await withExclusiveRetention(home, async () => {
-				const fresh = await readSessionRetentionPreferences(ctx.cwd);
+				const fresh = await readSessionRetentionPreferences(cwd);
 				if (!current() || JSON.stringify(fresh) !== JSON.stringify(policy)) {
-					return { archived: 0, deleted: 0, skipped: 0, stopped: true, auxiliaryPending: undefined, scanPending: undefined };
+					return { archived: 0, deleted: 0, skipped: 0, stopped: true, auxiliaryPending: undefined, scanPending: undefined, familyResult: undefined };
 				}
-				return applyRetention(home, exclude, policy, now, plan, current);
+				const ordinary = await applyRetention(home, exclude, policy, now, plan, current);
+				if (ordinary.stopped || !current()) return { ...ordinary, familyResult: undefined };
+				let familyResult;
+				try { familyResult = await applyFamilyAutoRetention(home, exclude, families, current); }
+				catch { familyResult = "unverified" as const; }
+				if (familyResult === "done") {
+					try { await advanceEmptyRetentionScan(home, plan, current); }
+					catch { ordinary.scanPending = true; }
+				}
+				return { ...ordinary, familyResult };
 			});
+			if (!current()) return;
+			if (result.familyResult === "done") notifyOperator(ctx.ui, "Session cleanup archived one verified family. No family was permanently deleted.", "info");
+			else if (result.familyResult) notifyOperator(ctx.ui, "Family archival did not complete. Check its archive and live state before retrying.", "warning");
 			if (result.auxiliaryPending && current()) {
 				notifyOperator(ctx.ui, "Some Code Mode state could not be removed after the archives were permanently deleted.", "warning");
 			}

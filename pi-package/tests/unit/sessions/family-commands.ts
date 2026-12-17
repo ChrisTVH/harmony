@@ -17,7 +17,8 @@ function fixture() {
 	let insideLease = false;
 	const calls: string[] = [];
 	const notifications: string[] = [];
-	const verify = (name: string): Ops["reviewFamilyArchive"] => async (_home, requestedCwd, id, current) => {
+	const verify = (name: string) => async (_home: string, requestedCwd: string, id: string,
+		current: Parameters<Ops["reviewFamilyArchive"]>[3]) => {
 		assert.ok(insideLease);
 		assert.equal(_home, home);
 		assert.equal(requestedCwd, cwd);

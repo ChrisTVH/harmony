@@ -5,7 +5,7 @@ import type { CommandRoute } from "../commands/router.ts";
 import { quotedField } from "../interaction/quote.ts";
 import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
 import { confirmChoice, notifyOperator } from "../tui/host/operator.ts";
-import { archiveFamily, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "./family-retention.ts";
+import { archiveFamily, FamilyArchiveQuotaReached, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "./family-retention.ts";
 import { SESSION_ID_INPUT } from "./retention-files.ts";
 import { SessionWritersBusy, withExclusiveRetention } from "./retention-lock.ts";
 
@@ -89,7 +89,9 @@ export function createFamilyCommands(home = homedir(), ops = dependencies) {
 			if (!current()) return;
 			notifyOperator(ctx.ui, error instanceof SessionWritersBusy
 				? "Close other Harmony Pi windows before changing a session family."
-				: "The session-family operation could not be verified. Check its state before retrying.", "warning");
+				: error instanceof FamilyArchiveQuotaReached
+					? "The family archive quota is full. No archive was removed; restore or explicitly purge a family to free a slot."
+					: "The session-family operation could not be verified. Check its state before retrying.", "warning");
 		} finally {
 			controller.abort();
 			if (pending === controller) pending = undefined;
