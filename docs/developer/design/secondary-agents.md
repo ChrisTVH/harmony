@@ -1,6 +1,6 @@
 # Secondary agent sessions
 
-The target is a first-class child session in Harmony, not a parser for a
+A persistent direct secondary is a child session in Harmony, not a parser for a
 bundle of snapshots and not a saved copy of the last assignment. The
 primary chooses a specialist by ID and sends a plain-text prompt. A follow-up
 addresses the child session ID; Harmony opens that child's own history.
@@ -59,11 +59,34 @@ Harmony adopts those behaviors, not OpenCode's operator or credential model.
   and prove that a second parent cannot use the ID or receive its report.
   The current round checkpoint and latest exchange do not satisfy this test.
 
+## First implementation compared with OpenCode
+
+OpenCode stores `parentID` on the child and validates it before reusing the
+child's session ID. It prompts that child directly, without replaying the
+parent transcript. It can explicitly switch the child agent or model.
+Harmony adopts the identity and prompt behavior, but pins the same worker
+and thinking level for the child. To change that worker, create a new child.
+The current parent model is only the approved recipient of the current reply;
+changing it cannot change the worker or receive an in-flight reply.
+
+Harmony stores each turn as native Pi entries in its own private segment,
+rather than copying all earlier turns into every revision. Reopening
+reconstructs the linear journal and validates its digest against the
+parent's acknowledgment. The child's origin is sealed at the first
+admission and checked on all later rounds; a more recent checkpoint cannot
+make a fork eligible. On restart, the next approved round restores the child's
+recent complete exchanges (up to 24 KiB of serialized messages), while
+preserving earlier approved text in the journal. No primary transcript, raw tools, scratch data or credentials are
+copied. Reopening never redispatches an interrupted round. Until descendant
+archive, restore, and interrupted-turn recovery are implemented, retention
+preserves a linked parent rather than moving or deleting only the parent.
+
 ## Implementation slices
 
-1. **Implemented:** The existing delegate entry point sends a direct prompt
-   and can restore the previous approved exchange, without requiring snapshots.
-   A first-class child session and its full lifecycle are still pending.
+1. **Implemented:** A direct prompt from a saved primary creates a child
+   by default, with native Pi journal, pinned worker, and parent-owned
+   authorization. A new prompt with the same child ID continues its history.
+   Legacy snapshot checkpoints remain separate; no automatic migration.
 2. **Implemented:** `harmony_read` offers exact, reviewed text reads to
    ephemeral jobs. `harmony_check_patch_syntax` shares the primary's syntax
    contract without previewing or applying patches.
@@ -80,7 +103,9 @@ Harmony adopts those behaviors, not OpenCode's operator or credential model.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
-registry. A persistent child currently restores the last approved
-exchange, not a full transcript or tool buffers. The backend currently
+registry. A child persists full approved text turns within the 32-round
+journal limit and restores only the bounded recent window to the model.
+Child browsing, grouped retention and cancellation recovery are still
+pending. The backend currently
 retains the selected primary profile as a ceiling; separating that
 ceiling from the primary's own overrides is part of the remaining work.

@@ -1,6 +1,7 @@
 # Secondary agents
 
-Send a specialist a plain-text prompt and optionally save the assignment:
+Send a specialist a plain-text prompt. From a saved primary, this creates
+a child session with its own journal:
 
 ```json
 {"action":"start","agent":"reader","prompt":"Summarize the packaging changes.","session_title":"Packaging review"}
@@ -8,12 +9,12 @@ Send a specialist a plain-text prompt and optionally save the assignment:
 
 After approving the assignment, call `wait` with the returned `job_id`.
 For a follow-up, send another `start` with the same agent, a new `prompt`,
-and the returned `session_id`. Harmony restores the previous child exchange;
-the parent does not need to copy it. Only approved child context is sent, not
-the parent's transcript or any saved tool buffers. Omit `session_title` for
-an ephemeral job. This checkpoint can resume the last exchange; it is not
-yet a first-class Harmony child session with its own multi-turn history and
-session lifecycle.
+and the returned `session_id`. Harmony sends a bounded window of the child's
+approved exchanges, never the parent's transcript or any raw tool buffers.
+The child keeps its original worker model and thinking level. The current
+parent model is separately reviewed as the result recipient. Add
+`"ephemeral": true` for a temporary assignment; unsaved primary sessions
+also use temporary assignments unless you explicitly request persistence.
 
 Enable `live_read` on a launcher profile to let its **ephemeral direct jobs**
 request `harmony_read` for exact paths from `files`. Only permitted UTF-8
@@ -193,7 +194,7 @@ same ordered snapshot paths on a follow-up. Harmony verifies the read
 policy again, captures fresh bytes, and refuses to disclose the previous
 report if the evidence differs. Start a new session for changed evidence.
 
-Private records under `~/.pi/harmony/sessions/secondary/` store the task,
+Legacy records under `~/.pi/harmony/sessions/secondary/` store the task,
 report, title, dates and an evidence digest, not the snapshots or their
 tool responses. A report may quote approved material. Do not include
 secrets in saved work. Raw worker tokens are not stored. Harmony binds a reusable session to
@@ -222,6 +223,21 @@ secondary session rather than retrying that round. Harmony syncs the
 primary checkpoint before publishing the private report; a checkpoint
 missing its private record cannot be resumed. The first version caps
 each session at 32 rounds and does not delete or archive them automatically.
+
+### Child session lifecycle
+
+Direct child sessions use separate, per-turn Pi journal segments under
+`~/.pi/harmony/sessions/children/`. A child belongs to its originating
+primary session and originating branch, even after later turns. The primary's transcript records an opaque
+link, not the full child history. Pi can also record the original prompt
+as an argument in the primary's delegation call. Use the same child ID to continue it
+after reopening the parent. The current pilot protects linked sessions
+from individual deletion and archival; browsing children in the UI,
+family retention, and recovery after an interrupted admitted turn are
+not yet available. Reopening a session never dispatches work by itself.
+A checkpoint created before native child journals can still use `task` with
+the original profile, recipient, and snapshot scope. It is not automatically
+imported. To start a native child, use a new `prompt` without that old ID.
 
 ## Use a secondary
 
