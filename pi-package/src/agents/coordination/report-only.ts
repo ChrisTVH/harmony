@@ -1,6 +1,8 @@
-import { askVerifiedSecondary, type Message } from "../delegation/provider.ts";
+import { verifiedSecondaryFor, type Message, type VerifiedSecondaryProvider } from "../delegation/provider.ts";
 import type { Endpoint } from "../delegation/config.ts";
 import { patchSyntaxInputLimit } from "../../patch/syntax-receipt.ts";
+
+export const askReportOnly = verifiedSecondaryFor("pyramidal-report");
 
 export interface ReportPatchSyntax {
 	verify(signal: AbortSignal): Promise<boolean>;
@@ -9,7 +11,7 @@ export interface ReportPatchSyntax {
 
 /** A single verified report, optionally preceded by one bounded grammar check. */
 export async function runReportOnly(endpoint: Endpoint, messages: Message[], active: AbortSignal,
-	provider: typeof askVerifiedSecondary, patchSyntax?: ReportPatchSyntax): Promise<string> {
+	provider: VerifiedSecondaryProvider, patchSyntax?: ReportPatchSyntax): Promise<string> {
 	const verify = async () => {
 		active.throwIfAborted();
 		if (patchSyntax && !await patchSyntax.verify(active)) throw new DOMException("Report-only Patch Syntax was revoked.", "AbortError");

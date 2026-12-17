@@ -45,6 +45,7 @@ import "./unit/codemode/lexical.ts";
 import "./unit/codemode/continuation.ts";
 import "./unit/codemode/checkpoint-files.ts";
 import "./unit/secondary/job.ts";
+import "./unit/secondary/indirect-provider.ts";
 import "./unit/secondary/web.ts";
 import "./unit/secondary/code.ts";
 import "./unit/orchestration/coordinator.ts";

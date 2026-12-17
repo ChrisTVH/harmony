@@ -1397,3 +1397,91 @@ fn mcp_resource_reads_require_child_policy_and_do_not_grant_tool_calls() {
         "deny"
     );
 }
+
+#[test]
+fn direct_and_pyramidal_delegation_reject_root_only_actions_and_saved_grants() {
+    let here = std::env::current_dir().unwrap();
+    let policy = json!({
+        "profile":"primary",
+        "profiles":{
+            "primary":[{"action":"*","resource":"*","effect":"allow"},
+                       {"action":"read","resource":"fixture.txt","effect":"ask"}],
+            "worker":[{"action":"*","resource":"*","effect":"allow"}]
+        },
+        "saved":[{"project":here,"profile":"primary","action":"read","resource":"fixture.txt"}]
+    });
+    let check = |scope: Option<&str>, action: &str, resource: &str| {
+        let mut params = json!({"action":action,"resources":[resource]});
+        if let Some(scope) = scope {
+            params[scope] = json!({"profile":"worker","deny":[]});
+        }
+        run_policy(
+            &policy.to_string(),
+            json!({"id":"isolated","version":1,"operation":"permissions.check","params":params}),
+        )["result"]
+            .clone()
+    };
+    assert_eq!(
+        check(None, "read", "fixture.txt"),
+        json!({"effect":"allow"})
+    );
+    for scope in ["secondary", "primary_child"] {
+        assert_eq!(
+            check(Some(scope), "read", "fixture.txt"),
+            json!({"effect":"ask"})
+        );
+        for action in [
+            "secret.probe",
+            "secret.api",
+            "secret.ssh",
+            "secret.ssh.command",
+            "secret.sudo",
+            "knowledge.approve",
+            "knowledge.cleanup",
+            "mcp.call",
+        ] {
+            assert_eq!(
+                check(Some(scope), action, "fixture")["effect"],
+                "deny",
+                "{scope}: {action}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scoped_mcp_listing_checks_one_server_and_stays_out_of_pyramidal_routes() {
+    let rules = json!({
+        "profile":"primary",
+        "secondary_baseline":"project",
+        "profiles":{
+            "primary":[{"action":"mcp.call","resource":"*","effect":"allow"}],
+            "project":[{"action":"mcp.resource.list","resource":"manual","effect":"ask"}],
+            "worker":[{"action":"mcp.resource.list","resource":"*","effect":"allow"}]
+        }
+    });
+    let check = |scope: &str, resources: Value, deny: Value| {
+        let mut params = json!({"action":"mcp.resource.list","resources":resources});
+        params[scope] = json!({"profile":"worker","deny":deny});
+        run_policy(
+            &rules.to_string(),
+            json!({"id":"list","version":1,"operation":"permissions.check","params":params}),
+        )["result"]["effect"]
+            .clone()
+    };
+    assert_eq!(check("secondary", json!(["manual"]), json!([])), "ask");
+    assert_eq!(check("secondary", json!(["other"]), json!([])), "deny");
+    assert_eq!(
+        check("secondary", json!(["manual", "manual"]), json!([])),
+        "deny"
+    );
+    assert_eq!(check("primary_child", json!(["manual"]), json!([])), "deny");
+    assert_eq!(
+        check(
+            "secondary",
+            json!(["manual"]),
+            json!([{"action":"mcp.resource.list","resource":"manual"}])
+        ),
+        "deny"
+    );
+}

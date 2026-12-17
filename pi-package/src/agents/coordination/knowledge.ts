@@ -4,12 +4,13 @@ import type { SecondaryAuthority } from "../delegation/authority.ts";
 import type { Endpoint } from "../delegation/config.ts";
 import { assignedKnowledge, captureReadCheck, type ReadCheck } from "../delegation/knowledge.ts";
 import type { KnowledgeAssignment } from "../delegation/knowledge-contract.ts";
-import { askVerifiedSecondary, type Message } from "../delegation/provider.ts";
+import { verifiedSecondaryFor, type Message } from "../delegation/provider.ts";
 import type { DelegationWorkspace } from "../delegation/workspace.ts";
 import { projectRequest, type Launch } from "../../knowledge/client.ts";
 import { REPORT_BYTES, type ApprovalPreview } from "./coordinator.ts";
 import { revision } from "./project.ts";
 
+const askKnowledge = verifiedSecondaryFor("pyramidal-knowledge");
 const MAX_STEPS = 12;
 const MAX_WINDOWS = 16;
 const MAX_TRANSCRIPT_BYTES = 30_000;
@@ -107,7 +108,7 @@ export function branchKnowledge(grant: Grant): BranchKnowledge {
 				await verify(preview, signal);
 				if (Buffer.byteLength(JSON.stringify(messages)) > MAX_TRANSCRIPT_BYTES) throw new Error("Knowledge transcript limit.");
 				const final = step === MAX_STEPS - 1;
-				const reply = await askVerifiedSecondary(endpoint, messages, signal, {
+				const reply = await askKnowledge(endpoint, messages, signal, {
 					read: false, question: false,
 					...(!final && { knowledgeRead: true as const, ...(knowledge.write.length && !knowledge.hasUnreadPins() && { knowledgeWrite: true as const }) }),
 				});

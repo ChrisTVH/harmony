@@ -5,7 +5,7 @@ const DelegatedAction = Type.Union([
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"),
 	Type.Literal("delegate.check"), Type.Literal("patch.syntax"), Type.Literal("read"), Type.Literal("discover"), Type.Literal("question"),
 	Type.Literal("knowledge.read"), Type.Literal("knowledge.write"),
-	Type.Literal("code.execute"), Type.Literal("mcp.resource.read"), Type.Literal("skill"), Type.Literal("web.fetch"), Type.Literal("web.search"), Type.Literal("patch.apply"), Type.Literal("terminal.exec"), Type.Literal("terminal.observe"),
+	Type.Literal("code.execute"), Type.Literal("mcp.resource.read"), Type.Literal("mcp.resource.list"), Type.Literal("skill"), Type.Literal("web.fetch"), Type.Literal("web.search"), Type.Literal("patch.apply"), Type.Literal("terminal.exec"), Type.Literal("terminal.observe"),
 ]);
 export type DelegatedAction = Static<typeof DelegatedAction>;
 

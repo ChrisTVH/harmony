@@ -51,3 +51,40 @@ test.skipIf(unavailable)("Pi refuses secondary evidence denied by either policy 
 	assert.equal(result.approvals, 1);
 	assert.doesNotMatch(result.journal, /fixture denied by/);
 }, 45_000);
+
+test.skipIf(unavailable)("direct child uses only its separately configured bearer and does not receive root-only tools", async () => {
+	const bearer = "SYNTHETIC_DEDICATED_WORKER_BEARER";
+	let rootCredential: string | undefined;
+	await runScenario({
+		profiles: [{ id: "reader", files: [], question: false, permission_profile: "worker" }],
+		policy: { profile: "primary", profiles: {
+			primary: [{ action: "*", resource: "*", effect: "allow" }],
+			worker: [{ action: "*", resource: "*", effect: "allow" }],
+		} },
+		workerBearer: bearer,
+		inspectAuthorization(route, authorization) {
+			if (route === "primary") {
+				assert.ok(authorization);
+				rootCredential ??= authorization;
+				assert.equal(authorization, rootCredential);
+				assert.notEqual(authorization, "Bearer " + bearer);
+			} else {
+				assert.ok(rootCredential);
+				assert.equal(authorization, "Bearer " + bearer);
+				assert.notEqual(authorization, rootCredential);
+			}
+		},
+		prepare: ({ agents }) => writeFile(join(agents, "reader.md"),
+			"---\nrole: secondary\nname: Reader\ndescription: Read a task.\npermission_profile: worker\n---\nReturn a short report."),
+		worker(raw) {
+			assert.ok(rootCredential);
+			assert.ok(!raw.includes(bearer) && !raw.includes(rootCredential.replace(/^Bearer /u, "")));
+			const tools = JSON.parse(raw).tools as { function: { name: string } }[] | undefined;
+			assert.deepEqual(tools?.map(({ function: { name } }) => name) ?? [], ["harmony_check_patch_syntax", "scratch_files"]);
+			return "Synthetic isolated report.";
+		},
+		steps: [() => ({ action: "start", prompt: "Provide a report.", agent: "reader", ephemeral: true }), waitForJob, previous => {
+			assert.match(previous, /Synthetic isolated report/u);
+		}],
+	});
+}, 50_000);

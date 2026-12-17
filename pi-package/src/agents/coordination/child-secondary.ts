@@ -3,10 +3,10 @@ import { Value } from "typebox/value";
 import { recipientLabel } from "../../interaction/delivery.ts";
 import { quotedField as quote } from "../../interaction/quote.ts";
 import { secondaryEndpoint, type Endpoint } from "../delegation/config.ts";
-import { askVerifiedSecondary, requestBoundedCompletion, type Message } from "../delegation/provider.ts";
+import { requestBoundedCompletion, type Message } from "../delegation/provider.ts";
 import type { ApprovalPreview } from "./coordinator.ts";
 import type { BranchKnowledge } from "./knowledge.ts";
-import { runReportOnly, type ReportPatchSyntax } from "./report-only.ts";
+import { askReportOnly, runReportOnly, type ReportPatchSyntax } from "./report-only.ts";
 import type { WorkerConfig } from "./contract.ts";
 
 const Args = Type.Object({ task: Type.String({ minLength: 1, maxLength: 1024 }) }, { additionalProperties: false });
@@ -92,7 +92,7 @@ export async function runChildSecondary(endpoint: Endpoint, messages: Message[],
 			{ role: "user", content: JSON.stringify({ task: first.task }) },
 		];
 		const text = knowledge ? await knowledge.run(preview, worker, input, signal) :
-			await runReportOnly(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]), askVerifiedSecondary,
+			await runReportOnly(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]), askReportOnly,
 				branch.checkPatchSyntax ? { verify: async active => { await verify(active); return true; }, check: branch.checkPatchSyntax } : undefined);
 		await verify();
 		if (text.includes("\0") || Buffer.byteLength(text) > 4096) throw new Error("Invalid secondary report.");

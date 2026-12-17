@@ -13,10 +13,13 @@ import { authorizeSecondaryInputs, secondaryAuthority } from "../../../agents/de
 import { secondaryEndpoint, selectSecondary, type Selection } from "../../../agents/delegation/config.ts";
 import { sameSecondaryRun, secondaryRun, secondaryThinkingLabel, type SecondaryInheritance } from "../../../agents/delegation/generation.ts";
 import { SecondaryJob, type Intent, type Snapshot } from "../../../agents/delegation/job.ts";
-import { askVerifiedSecondary } from "../../../agents/delegation/provider.ts";
+import { verifiedSecondaryFor } from "../../../agents/delegation/provider.ts";
 import { delegationWorkspace, sameWorkspace } from "../../../agents/delegation/workspace.ts";
 import { request } from "../../../transport/request.ts";
 import type { SecondaryStep } from "./secondary-composition.ts";
+
+const askModel = verifiedSecondaryFor("code-model");
+const askWorker = verifiedSecondaryFor("code-worker");
 
 type Admit = (bytes: number) => void;
 export interface PreparedSecondaryStep {
@@ -122,7 +125,7 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 		async execute(task, active, authorizeRun, admit) {
 			await authorizeRun(active);
 			if (input.kind === "model") {
-				const reply = await askVerifiedSecondary(run.endpoint, [{ role: "user", content: task }], active,
+				const reply = await askModel(run.endpoint, [{ role: "user", content: task }], active,
 					{ read: false, question: false }, controls, admit);
 				if (reply.kind !== "answer") throw new Error("Expected a final text result.");
 				await authorizeRun(active);
@@ -133,7 +136,7 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 			try {
 				const result = await job.wait(active,
 					(endpoint, messages, signal, available, settings) =>
-						askVerifiedSecondary(endpoint, messages, signal, available, settings, admit),
+						askWorker(endpoint, messages, signal, available, settings, admit),
 					() => authorizeRun(active));
 				if (result.kind !== "completed") throw new Error("This pilot cannot ask operator questions.");
 				await authorizeRun(active);

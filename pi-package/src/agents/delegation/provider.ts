@@ -1,5 +1,5 @@
 import { SECONDARY_FETCH_TOOL, SECONDARY_SEARCH_TOOL, SecondaryFetchParameters, SecondarySearchParameters, type SecondaryWebAction } from "./web-contract.ts";
-import { SECONDARY_MCP_TOOL, SecondaryMcpParameters, secondaryMcpResource } from "./mcp-contract.ts";
+import { SECONDARY_MCP_LIST_TOOL, SECONDARY_MCP_TOOL, SecondaryMcpListParameters, SecondaryMcpParameters, secondaryMcpResource } from "./mcp-contract.ts";
 import { CODE_TOOL } from "../../codemode/policy.ts";
 import { SECONDARY_CODE_BYTES, SecondaryCodeParameters } from "./code-contract.ts";
 import { SKILL_TOOL, SkillParameters } from "../../skills/contract.ts";
@@ -23,7 +23,7 @@ const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" })
 	type: Type.Literal("function"), function: Type.Object({
 		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
 			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files"),
-			Type.Literal("harmony_preview_patch"), Type.Literal("harmony_apply_patch"), Type.Literal("harmony_exec_command"), Type.Literal(SKILL_TOOL), Type.Literal(SECONDARY_FETCH_TOOL), Type.Literal(SECONDARY_SEARCH_TOOL), Type.Literal(CODE_TOOL), Type.Literal(SECONDARY_MCP_TOOL)]),
+			Type.Literal("harmony_preview_patch"), Type.Literal("harmony_apply_patch"), Type.Literal("harmony_exec_command"), Type.Literal(SKILL_TOOL), Type.Literal(SECONDARY_FETCH_TOOL), Type.Literal(SECONDARY_SEARCH_TOOL), Type.Literal(CODE_TOOL), Type.Literal(SECONDARY_MCP_TOOL), Type.Literal(SECONDARY_MCP_LIST_TOOL)]),
 		arguments: Type.String({ maxLength: MAX_RESPONSE }),
 	}) });
 const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Type.Tuple([Type.Object({
@@ -50,7 +50,7 @@ const WorkerOnlyTools = [
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL | typeof SECONDARY_FETCH_TOOL | typeof SECONDARY_SEARCH_TOOL | typeof CODE_TOOL | typeof SECONDARY_MCP_TOOL; arguments: string };
+	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL | typeof SECONDARY_FETCH_TOOL | typeof SECONDARY_SEARCH_TOOL | typeof CODE_TOOL | typeof SECONDARY_MCP_TOOL | typeof SECONDARY_MCP_LIST_TOOL; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user" | "assistant"; content: string }
@@ -67,6 +67,7 @@ export type Reply =
 	| { kind: "patch-syntax"; call: ToolCall; patchText: string }
 	| { kind: "patch-syntax-limit"; call: ToolCall }
 	| { kind: "scoped-patch"; call: ToolCall; args: { patchText: string } | { revision: string } }
+	| { kind: "mcp-list"; call: ToolCall; server: string }
 	| { kind: "mcp-resource"; call: ToolCall; server: string; uri: string }
 	| { kind: "code"; call: ToolCall; code: string }
 	| { kind: "web"; call: ToolCall; action: SecondaryWebAction; resource: string }
@@ -110,6 +111,9 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 	if (bytes > (largerArgs ? MAX_SECONDARY_PATCH_ARGUMENT_BYTES : MAX_TOOL_ARGUMENT_BYTES)) throw new Error("Secondary tool arguments exceed their byte limit.");
 	const args: unknown = JSON.parse(call.function.arguments);
 	switch (call.function.name) {
+		case SECONDARY_MCP_LIST_TOOL:
+			if (Value.Check(SecondaryMcpListParameters, args)) return { kind: "mcp-list", call, server: args.server };
+			break;
 		case SECONDARY_MCP_TOOL:
 			if (Value.Check(SecondaryMcpParameters, args) && secondaryMcpResource(args.server, args.uri)) return { kind: "mcp-resource", call, ...args };
 			break;
@@ -189,20 +193,47 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 	return JSON.parse(text);
 }
 
-export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true; liveRead?: true; patchSyntax?: true; scopedPatch?: true; isolatedTerminal?: true; skill?: true; webFetch?: true; webSearch?: true; codeMode?: true; mcpResource?: true; list?: true; search?: true }
+export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true; liveRead?: true; patchSyntax?: true; scopedPatch?: true; isolatedTerminal?: true; skill?: true; webFetch?: true; webSearch?: true; codeMode?: true; mcpResource?: true; mcpList?: true; list?: true; search?: true }
 
 export function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
 	return requestSecondary(endpoint, messages, signal, available, controls, controls?.explicitModel !== undefined || controls?.thinking !== undefined);
 }
 
-export function askVerifiedSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
-	available: AvailableTools, controls?: SecondaryControls, admit?: (bytes: number) => void): Promise<Reply> {
-	return requestSecondary(endpoint, messages, signal, available, controls, true, admit);
+export type VerifiedSecondaryProvider = (endpoint: Endpoint, messages: Message[], signal: AbortSignal,
+	available: AvailableTools, controls?: SecondaryControls, admit?: (bytes: number) => void) => Promise<Reply>;
+
+// Direct jobs own their separately reviewed tool handlers. Indirect routes
+// have an independent ceiling even if a caller constructs broader flags.
+const indirectGates = {
+	"code-model": {},
+	"code-worker": { read: "read_snapshot" },
+	"pyramidal-report": { patchSyntax: PATCH_SYNTAX_TOOL },
+	"pyramidal-knowledge": { knowledgeRead: "read_project_knowledge", knowledgeWrite: "write_project_knowledge" },
+} as const satisfies Record<string, Partial<Record<keyof AvailableTools, string>>>;
+type IndirectRoute = keyof typeof indirectGates;
+
+export function verifiedSecondaryFor(route: IndirectRoute): VerifiedSecondaryProvider {
+	if (!Object.hasOwn(indirectGates, route)) throw new Error("Unknown indirect secondary route.");
+	const allowed: Readonly<Partial<Record<keyof AvailableTools, string>>> = indirectGates[route];
+	return async (endpoint, messages, signal, available, controls, admit) => {
+		signal.throwIfAborted();
+		const scoped: AvailableTools = { read: false, question: false };
+		const names = new Set<string>();
+		for (const [gate, enabled] of Object.entries(available)) {
+			if (enabled !== true) continue;
+			const name = Object.hasOwn(allowed, gate) ? allowed[gate as keyof AvailableTools] : undefined;
+			if (!name) throw new Error("A requested tool is outside this secondary route.");
+			names.add(name);
+			Object.assign(scoped, { [gate]: true });
+		}
+		return requestSecondary(endpoint, messages, signal, scoped, controls, true, admit, names);
+	};
 }
 
 async function requestSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
-	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void): Promise<Reply> {
+	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void,
+	exactNames?: ReadonlySet<string>): Promise<Reply> {
 	const tools = [...SharedTools.filter(({ gate }) => available[gate] === true).map(({ type, function: definition }) => ({ type, function: definition })), ...WorkerOnlyTools.filter(({ function: { name } }) => {
 		switch (name) {
 			case "read_snapshot": return available.read;
@@ -213,6 +244,9 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 			default: return false;
 		}
 	})];
+	if (exactNames && (tools.length !== exactNames.size || tools.some(tool => !exactNames.has(tool.function.name)))) {
+		throw new Error("The tool catalogue does not match this secondary route.");
+	}
 	const body = JSON.stringify({
 		model: endpoint.model, messages, ...(tools.length ? { tools, parallel_tool_calls: false } : {}), stream: false,
 		[controls?.tokenField ?? "max_tokens"]: 2048,

@@ -1,5 +1,5 @@
 import { request } from "node:http";
-import { secondaryMcpResource, type McpResource } from "./mcp-contract.ts";
+import { exactMcpServer, secondaryMcpResource, type McpResource } from "./mcp-contract.ts";
 
 const VERSION = "2025-03-26";
 const MAX_FRAME = 32 * 1024;
@@ -55,12 +55,12 @@ function result(value: unknown, id: number): Record<string, unknown> {
 	return value.result;
 }
 
+type McpResourceCall = { method: "resources/read"; params: { uri: string } } | { method: "resources/list" };
+type DispatchGuard = (active: AbortSignal) => Promise<void>;
+
 /** One bounded JSON-only, sessionless exchange with an operator-selected localhost server. */
-export async function readSecondaryMcpResource({ server, port, uri }: McpResource, signal: AbortSignal,
-	beforeDispatch: (active: AbortSignal) => Promise<void>): Promise<string> {
-	if (!Number.isInteger(port) || port < 1024 || port > 65535 || !secondaryMcpResource(server, uri)) {
-		throw new Error("Invalid secondary MCP resource route.");
-	}
+async function exchange(port: number, operation: McpResourceCall, signal: AbortSignal, beforeDispatch: DispatchGuard) {
+	if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid secondary MCP resource route.");
 	const active = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
 	const call = async (frame: object, notify = false) => {
 		await beforeDispatch(active);
@@ -75,13 +75,45 @@ export async function readSecondaryMcpResource({ server, port, uri }: McpResourc
 		throw new Error("MCP server does not support the scoped resource protocol.");
 	}
 	await call({ method: "notifications/initialized" }, true);
-	const read = result(await call({ id: 2, method: "resources/read", params: { uri } }), 2);
+	const response = result(await call({ id: 2, ...operation }), 2);
+	active.throwIfAborted();
+	return response;
+}
+
+export async function readSecondaryMcpResource({ server, port, uri }: McpResource, signal: AbortSignal,
+	beforeDispatch: DispatchGuard): Promise<string> {
+	if (!secondaryMcpResource(server, uri)) throw new Error("Invalid secondary MCP resource route.");
+	const read = await exchange(port, { method: "resources/read", params: { uri } }, signal, beforeDispatch);
 	const contents = Array.isArray(read.contents) && read.contents.length === 1 ? read.contents[0] : undefined;
 	if (!validRecord(contents) || contents.uri !== uri || "blob" in contents ||
 		(contents.mimeType !== undefined && (typeof contents.mimeType !== "string" || !UTF8_TEXT.test(contents.mimeType))) ||
 		typeof contents.text !== "string" || /[\uD800-\uDFFF]/u.test(contents.text) || Buffer.byteLength(contents.text) > MAX_TEXT) {
 		throw new Error("MCP did not return the assigned bounded text.");
 	}
-	active.throwIfAborted();
+	signal.throwIfAborted();
 	return contents.text;
+}
+
+/** Project the first page onto the exact launcher allowlist; no server fields or cursor leave this boundary. */
+export async function listSecondaryMcpResources(server: string, port: number, allowedUris: readonly string[],
+	signal: AbortSignal, beforeDispatch: DispatchGuard): Promise<string[]> {
+	if (!exactMcpServer(server) || !allowedUris.length || allowedUris.length > 8 ||
+		allowedUris.some(uri => !secondaryMcpResource(server, uri))) {
+		throw new Error("Invalid secondary MCP listings scope.");
+	}
+	const listed = await exchange(port, { method: "resources/list" }, signal, beforeDispatch);
+	if (!Array.isArray(listed.resources)) throw new Error("Invalid MCP resource list.");
+	const permitted = new Set(allowedUris);
+	const visible = new Set<string>();
+	const inconsistent = new Set<string>();
+	for (const entry of listed.resources) {
+		if (!validRecord(entry) || typeof entry.uri !== "string" || !permitted.has(entry.uri)) continue;
+		// An ambiguous record is not evidence that this URI is a text resource.
+		if (typeof entry.name !== "string" || !entry.name.trim() ||
+			(entry.mimeType !== undefined && (typeof entry.mimeType !== "string" || !UTF8_TEXT.test(entry.mimeType)))) {
+			inconsistent.add(entry.uri);
+		} else visible.add(entry.uri);
+	}
+	signal.throwIfAborted();
+	return [...permitted].filter(uri => visible.has(uri) && !inconsistent.has(uri));
 }

@@ -1,7 +1,7 @@
 import { recipientLabel } from "../../interaction/delivery.ts";
 import { secondaryEndpoint } from "../delegation/config.ts";
-import { runReportOnly } from "./report-only.ts";
-import { askVerifiedSecondary, type Message } from "../delegation/provider.ts";
+import { askReportOnly, runReportOnly } from "./report-only.ts";
+import type { Message, VerifiedSecondaryProvider } from "../delegation/provider.ts";
 import { runChildSecondary, type SecondaryBranch } from "./child-secondary.ts";
 import type { BranchKnowledge } from "./knowledge.ts";
 import type { ApprovalPreview, PrimaryChildHost } from "./coordinator.ts";
@@ -25,7 +25,7 @@ export interface ChildReportRunner {
 	run: PrimaryChildHost["run"];
 }
 
-export function childReportRunner(profile: ChildReportProfile, provider: typeof askVerifiedSecondary = askVerifiedSecondary, branch?: SecondaryBranch, knowledge?: BranchKnowledge,
+export function childReportRunner(profile: ChildReportProfile, provider: VerifiedSecondaryProvider = askReportOnly, branch?: SecondaryBranch, knowledge?: BranchKnowledge,
 	patchSyntax?: ChildPatchSyntax): ChildReportRunner {
 	if (patchSyntax && (branch || knowledge)) throw new Error("Child Patch Syntax is only available to report-only assignments.");
 	const endpoint = Object.freeze(secondaryEndpoint({

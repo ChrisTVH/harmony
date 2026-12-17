@@ -12,6 +12,7 @@ pub(super) const ACTIONS: &[(&str, Effect)] = &[
     ("skill", Effect::Deny),
     ("mcp.call", Effect::Deny),
     ("mcp.resource.read", Effect::Deny),
+    ("mcp.resource.list", Effect::Deny),
     ("external_directory", Effect::Deny),
     ("delegate.propose", Effect::Ask),
     ("delegate.review", Effect::Ask),
@@ -50,6 +51,15 @@ pub(super) fn matches_action(pattern: &str, action: &str) -> bool {
     glob(pattern, action) || (action == "delegate" && glob(pattern, "subagent"))
 }
 
+pub(super) fn secondary_mcp_server(server: &str) -> bool {
+    !server.is_empty()
+        && server.len() <= 32
+        && server.as_bytes()[0].is_ascii_lowercase()
+        && server.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
+}
+
 /// Exact resource keys for the dedicated secondary MCP text reader.
 pub(super) fn secondary_mcp_resource(key: &str) -> bool {
     let Some((server, uri)) = key.split_once(':') else {
@@ -62,12 +72,7 @@ pub(super) fn secondary_mcp_resource(key: &str) -> bool {
         return false;
     };
     let id_byte = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
-    !server.is_empty()
-        && server.len() <= 32
-        && server.as_bytes()[0].is_ascii_lowercase()
-        && server
-            .bytes()
-            .all(|byte| id_byte(byte) && !byte.is_ascii_uppercase())
+    secondary_mcp_server(server)
         && uri.len() <= 384
         && !authority.is_empty()
         && authority.bytes().all(id_byte)
@@ -85,6 +90,7 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "patch.syntax",
     "code.execute",
     "mcp.resource.read",
+    "mcp.resource.list",
     "skill",
     "web.fetch",
     "web.search",

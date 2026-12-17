@@ -42,6 +42,7 @@ export interface DirectTools {
 	read?: (path: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
 	checkPatchSyntax?: (patchText: string, signal: AbortSignal) => Promise<object>;
 	skill?: (id: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
+	mcpList?: (server: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
 	mcpResource?: (server: string, uri: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
 	code?: (source: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
 	web?: {
@@ -77,7 +78,7 @@ export class SecondaryJob {
 		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance, private readonly controls?: SecondaryControls, previous?: SecondaryContext, private readonly knowledge?: AssignedKnowledge,
 		private readonly scratch?: ScratchStore, private readonly direct = false,
 		childHistory: readonly { role: "user" | "assistant"; content: string }[] = [],
-		effects?: { codeMode?: true; mcpResources?: readonly { server: string; uri: string }[]; skills?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[] }) {
+		effects?: { codeMode?: true; mcpResources?: readonly { server: string; uri: string }[]; mcpListServers?: readonly string[]; skills?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[] }) {
 		this.remaining = secondaryStepBudget(controls?.maxSteps);
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
@@ -285,6 +286,7 @@ export class SecondaryJob {
 					...(canContinue && this.direct && directTools?.web?.fetch ? { webFetch: true } : {}),
 					...(canContinue && this.direct && directTools?.web?.search ? { webSearch: true } : {}),
 					...(canContinue && this.direct && directTools?.skill ? { skill: true } : {}),
+					...(canContinue && this.direct && directTools?.mcpList ? { mcpList: true } : {}),
 					...(canContinue && this.direct && directTools?.mcpResource ? { mcpResource: true } : {}),
 					...(canContinue && this.direct && directTools?.code ? { codeMode: true } : {}),
 					...(canContinue && this.direct && directTools?.scopedPatch ? { scopedPatch: true } : {}),
@@ -389,6 +391,14 @@ export class SecondaryJob {
 						throw new Error("Web is unavailable for this secondary.");
 					}
 					const receipt = await web.run(reply.action, reply.resource, active, reviewRead);
+					active.throwIfAborted();
+					await assertCurrent(active);
+					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(receipt) });
+					continue;
+				}
+				if (reply.kind === "mcp-list") {
+					if (!this.direct || !directTools?.mcpList) throw new Error("MCP listing is unavailable for this secondary.");
+					const receipt = await directTools.mcpList(reply.server, active, reviewRead);
 					active.throwIfAborted();
 					await assertCurrent(active);
 					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(receipt) });

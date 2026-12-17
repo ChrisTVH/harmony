@@ -50,6 +50,22 @@ async function withServer(run: (port: number, calls: string[]) => Promise<void>,
 					} }));
 					return;
 				case "notifications/initialized": res.writeHead(202).end(); return;
+				case "resources/list":
+					assert.equal(params, undefined);
+					res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+						jsonrpc, id, result: {
+							resources: [
+								{ uri: "docs://manual/not-assigned", name: "SYNTHETIC_PRIVATE_MCP_TITLE", mimeType: "text/plain" },
+								{ uri, name: "SYNTHETIC_PRIVATE_MCP_METADATA", mimeType: "text/plain; charset=utf-8" },
+								{ uri, name: "duplicate" },
+								{ uri: "docs://manual/binary", name: "binary", mimeType: "application/octet-stream" },
+								{ uri: "docs://manual/binary", name: "conflicting MIME hint", mimeType: "text/plain" },
+								{ uri: "docs://manual/malformed", mimeType: "text/plain" },
+							],
+							nextCursor: "SYNTHETIC_PRIVATE_MCP_CURSOR",
+						},
+					}));
+					return;
 				case "resources/read":
 					assert.deepEqual(params, { uri });
 					res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
@@ -299,3 +315,90 @@ test.skipIf(unavailable)("Pi withholds a staged MCP-derived script report after 
 	assert.doesNotMatch(outcome.journal, new RegExp(report + "|" + text));
 	assert.deepEqual(calls, mcpMethods);
 }), 80_000);
+
+const listTool = "harmony_list_mcp_resources";
+const listRule = { action: "mcp.resource.list", resource: server, effect: "ask" };
+const binaryRule = { ...permission, resource: server + ":docs://manual/binary" };
+const malformedRule = { ...permission, resource: server + ":docs://manual/malformed" };
+const listingPolicy = { ...policy, profiles: {
+	primary: [delegate], workspace: [permission, binaryRule, malformedRule, listRule], worker: [delegate, permission, binaryRule, malformedRule, listRule],
+} };
+const listProfiles = (port: number) => profiles(port).map(profile => ({ ...profile, mcp_list: true,
+	mcp_resources: [...profile.mcp_resources, { server, uri: "docs://manual/binary", port },
+		{ server, uri: "docs://manual/malformed", port }] }));
+const listCall = (id: number, hostname = server) => ({
+	finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{
+		id: "list-" + id, type: "function", function: { name: listTool, arguments: JSON.stringify({ server: hostname }) },
+	}] },
+});
+
+test.skipIf(unavailable)("a secondary lists only assigned text resource URIs and still needs a separate read review", () => withServer(async (port, calls) => {
+	let step = 0;
+	const outcome = await runScenario({
+		profiles: listProfiles(port), policy: listingPolicy, mcp: {}, prepare,
+		workerChoice(raw) {
+			assert.doesNotMatch(raw, /SYNTHETIC_PRIVATE_MCP|not-assigned/u);
+			const body = JSON.parse(raw);
+			switch (step++) {
+				case 0:
+					assert.ok(body.tools.some((entry: { function: { name: string } }) => entry.function.name === listTool));
+					return listCall(step, "unassigned");
+				case 1:
+					assert.deepEqual(calls, []);
+					assert.equal(JSON.parse(body.messages.at(-1).content).status, "mcp_server_not_assigned");
+					return listCall(step);
+				case 2:
+					assert.deepEqual(calls, ["initialize", "notifications/initialized", "resources/list"]);
+					assert.deepEqual(JSON.parse(body.messages.at(-1).content), {
+						kind: "untrusted_mcp_resource_listing", server, uris: [uri], scope: "first_page_only",
+					});
+					assert.doesNotMatch(raw, new RegExp(text));
+					return call(step);
+				case 3:
+					assert.equal(JSON.parse(body.messages.at(-1).content).text, text);
+					return answer(report);
+				default: return assert.fail("Unexpected worker turn.");
+			}
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, previous => { assert.match(previous, new RegExp(report)); }],
+	});
+	assert.equal(outcome.calls, 4);
+	assert.deepEqual(calls, ["initialize", "notifications/initialized", "resources/list", ...mcpMethods]);
+}), 90_000);
+
+test.skipIf(unavailable)("revoking an MCP listing at review prevents any request", () => withServer(async (port, calls) => {
+	let reviewed = false;
+	const outcome = await runScenario({
+		profiles: listProfiles(port), policy: listingPolicy, prepare,
+		mcp: { beforeList: async agents => {
+			reviewed = true;
+			await writeFile(join(agents, "worker.md"), definition + "\nOperator withdrew this scope.");
+		} },
+		workerChoice() { return listCall(1); },
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, previous => { assert.match(previous, /operation refused/u); }],
+	});
+	assert.equal(outcome.calls, 1);
+	assert.equal(reviewed, true);
+	assert.deepEqual(calls, []);
+}), 75_000);
+
+test.skipIf(unavailable)("a listing-derived report cannot be delivered after its authority is withdrawn", () => withServer(async (port, calls) => {
+	const listingReport = "SYNTHETIC_LISTING_DERIVED_REPORT";
+	let step = 0;
+	const outcome = await runScenario({
+		profiles: listProfiles(port), policy: listingPolicy, mcp: {}, prepare, revokeAtDelivery: "worker.md",
+		workerChoice(raw) {
+			if (step++ === 0) return listCall(step);
+			assert.equal(step, 2);
+			assert.deepEqual(JSON.parse(JSON.parse(raw).messages.at(-1).content).uris, [uri]);
+			return answer(listingReport);
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, (previous, raw) => {
+			assert.match(previous, /not retained for replay/u);
+			assert.doesNotMatch(raw, new RegExp(listingReport));
+		}],
+	});
+	assert.equal(outcome.calls, 2);
+	assert.doesNotMatch(outcome.journal, new RegExp(listingReport));
+	assert.deepEqual(calls, ["initialize", "notifications/initialized", "resources/list"]);
+}), 75_000);

@@ -29,11 +29,13 @@ export interface Scenario {
 	steps: readonly ((previous: string, raw: string) => object | void)[];
 	worker?: (raw: string) => string | Promise<string>;
 	workerChoice?: (raw: string) => object | Promise<object>;
+	workerBearer?: string;
+	inspectAuthorization?(route: "primary" | "worker", authorization: string | undefined): void;
 	effects?: true;
 	savedEffect?: true;
 	skills?: true;
 	codeMode?: true;
-	mcp?: { share?: false; beforeRead?(agents: string): Promise<void> };
+	mcp?: { share?: false; beforeList?(agents: string): Promise<void>; beforeRead?(agents: string): Promise<void> };
 	beforeCodeApproval?(cwd: string): Promise<void>;
 	web?: { backend(temp: string, agents: string): Promise<string>; approve?: boolean; beforeApproval?(): Promise<void> };
 	beforeSkillApproval?(): Promise<void>;
@@ -63,6 +65,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
 			const { model, messages } = checked(Request, JSON.parse(raw));
 			if (req.url === "/worker/chat/completions") {
+				scenario.inspectAuthorization?.("worker", req.headers.authorization);
 				calls++;
 				const choice = scenario.workerChoice ? await scenario.workerChoice(raw) : await (async () => {
 					assert.ok(scenario.worker, "Unexpected worker call");
@@ -74,6 +77,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
+			scenario.inspectAuthorization?.("primary", req.headers.authorization);
 			const step = scenario.steps[phase++];
 			assert.ok(step, "Unexpected primary call");
 			const freshTurn = phase === 1 || (scenario.switchRecipient && (phase === 3 || phase === 5));
@@ -111,6 +115,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				HARMONY_READ_ROOT: project, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
 				HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: "secondary",
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions",
+				...(scenario.workerBearer === undefined ? {} : { HARMONY_SECONDARY_TOKEN: scenario.workerBearer }),
 				HARMONY_SECONDARY_PROFILES: JSON.stringify(scenario.profiles),
 				HARMONY_PERMISSION_RULES: JSON.stringify(scenario.policy),
 				...(scenario.savedEffect ? { HARMONY_RETENTION_LEASE: lease, HARMONY_FIXTURE_LEASE_FILE: join(leaseDir, lease) } : {}),
@@ -174,10 +179,11 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 					(scenario.skills && option === "Share this exact skill") ||
 					(scenario.codeMode && (option === "Run this exact script" || option === "Share this exact text")) ||
 					(scenario.web && (option === "Send this exact web request" || option === "Cancel")) ||
-					(scenario.mcp && (option === "Read this MCP resource" || option === "Share this exact MCP text" || option === "Cancel")), line);
+					(scenario.mcp && (option === "List assigned MCP resources" || option === "Read this MCP resource" || option === "Share this exact MCP text" || option === "Cancel")), line);
 				if (option === "Approve this delegation") approvals++;
 				if (option === "Apply this exact secondary patch") await scenario.beforePatchApproval?.(cwd);
 				if (option === "Share this exact skill") await scenario.beforeSkillApproval?.();
+				if (option === "List assigned MCP resources") await scenario.mcp?.beforeList?.(agents);
 				if (option === "Read this MCP resource") await scenario.mcp?.beforeRead?.(agents);
 				if (option === "Run this exact script") await scenario.beforeCodeApproval?.(cwd);
 				if (option === "Send this exact web request") await scenario.web?.beforeApproval?.();
