@@ -10,6 +10,7 @@ import authorizedSources from "./extensions/host/authorized-sources.ts";
 import codemode from "./extensions/host/codemode.ts";
 import discovery from "./extensions/tools/discovery.ts";
 import guidance from "./extensions/agents/guidance.ts";
+import { registerHarmonySessionExit } from "./extensions/host/session-exit.ts";
 import { registerSessionDashboard } from "./extensions/host/session-dashboard.ts";
 import { registerSessionRetention } from "./extensions/host/session-retention.ts";
 import { registerInteraction } from "./extensions/host/interaction.ts";
@@ -37,6 +38,7 @@ import { registerGoals } from "./src/goals/operator.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerHarmonyThemeDefault(pi);
+	registerHarmonySessionExit(pi);
 	const welcomeVisible = registerHarmonyWelcome(pi);
 	const sessionChrome: SessionChromeHost = {};
 	registerHarmonyStartupHeader(pi, welcomeVisible, sessionChrome);

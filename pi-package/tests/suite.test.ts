@@ -9,6 +9,7 @@ import "./unit/tui/theme-default.ts";
 import "./unit/tui/startup-header.ts";
 import "./unit/tui/welcome.ts";
 import "./unit/tui/session-chrome.ts";
+import "./unit/tui/session-exit.ts";
 import "./unit/tui/turn-activity.ts";
 import "./unit/interaction/delivery.ts";
 import "./unit/knowledge/outbound.ts";

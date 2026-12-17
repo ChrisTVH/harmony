@@ -202,6 +202,17 @@ the whole transcript; mouse clicks only change the individual block.
 Use Pi's thinking visibility shortcut (`Ctrl+T` by default) to toggle all
 blocks from the keyboard.
 
+## Quit and resume a session
+
+In Harmony fullscreen mode, `/q` returns to the shell without printing the
+transcript by default. For a saved session, run the displayed command from
+the original project folder. With the standard launcher and session directory,
+`pi --continue` opens the latest session there, not necessarily the one you
+just closed. In MCP-only mode, use `pi --mcp-only --continue` instead.
+If Harmony cannot reproduce your launcher restrictions, it omits the shortcut.
+Reuse the same settings and restrictions when selecting the saved session.
+Pi's explicit **Fullscreen exit output** setting still takes precedence.
+
 ## Read the footer
 
 **Input**, **Output**, **Cache**, and **Cache written** count tokens across
