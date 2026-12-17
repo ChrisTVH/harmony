@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Container, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
 import { formatWelcomeNotice, renderNamedStartupResources } from "../components/welcome-resources.ts";
@@ -41,7 +42,11 @@ export function bindWelcomeResources(tui: TUI, header: Component, theme: Theme, 
 			const width = layout?.width ?? columns;
 			const rows = renderNamedStartupResources(lines, width, theme, isExpanded).flatMap(row =>
 				wrapTextWithAnsi(row.trimEnd(), width));
-			return layout ? insetWelcomeRows(rows, layout.left) : rows;
+			if (layout) return insetWelcomeRows(rows, layout.left);
+			// The resource region ends immediately before the transcript. Put the
+			// gap here so the welcome and spacing between messages stay unchanged.
+			if (groupTurns() && rows.length && stripVTControlCharacters(rows.at(-1)!).trim()) rows.push("");
+			return rows;
 		}
 		const rows = renderNamedStartupResources(lines, layout.width, theme, false, columns);
 		if (rows !== lines) return rows;

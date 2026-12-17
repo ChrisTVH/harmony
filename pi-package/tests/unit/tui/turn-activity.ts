@@ -111,10 +111,36 @@ function fixture(chat: Container) {
 	document.children = [headers, resources, chat];
 	const tui = { children: [document], mode: "fullscreen", terminal: { rows: 35 } } as unknown as TUI;
 	let expanded = false;
-	return { resources, setExpanded: (value: boolean) => { expanded = value; },
-		mount: (silent = false) => bindWelcomeResources(tui, header, plain as unknown as Theme, () => false,
-			() => expanded, () => true, undefined, silent) };
+	let welcome = false;
+	return { resources, document, setWelcome: (value: boolean) => { welcome = value; }, setExpanded: (value: boolean) => { expanded = value; },
+		mount: (silent = false) => bindWelcomeResources(tui, header, plain as unknown as Theme, () => welcome,
+			() => expanded, () => !welcome && chat.children.length > 0, undefined, silent) };
 }
+
+test("active session leaves one row between startup resources and the first prompt", () => {
+	const chat = new Container();
+	const { document, resources, setWelcome, setExpanded, mount } = fixture(chat);
+	resources.children = [line("[Extensions]"), line("  pi-package")];
+	const release = mount();
+	assert.ok(release);
+	assert.equal(resources.render(115).at(-1), "  pi-package", "no extra row before the session starts");
+	setWelcome(true);
+	for (const expanded of [false, true]) {
+		setExpanded(expanded);
+		assert.notEqual(resources.render(115).at(-1), "", "welcome layout stays unchanged");
+	}
+	setWelcome(false);
+	chat.children = [line("first prompt"), line("answer"), line("next prompt")];
+	for (const expanded of [false, true]) {
+		setExpanded(expanded);
+		assert.deepEqual(document.render(115).slice(-6), [
+			"[Extensions]", "  pi-package", "", "first prompt", "answer", "next prompt",
+		]);
+	}
+	resources.children = [];
+	assert.deepEqual(resources.render(115), []);
+	release();
+});
 
 test("silent startup keeps keyboard activity toggles independent of per-turn clicks", () => {
 	const chat = new Container();
