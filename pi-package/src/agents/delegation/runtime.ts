@@ -22,8 +22,8 @@ import { authorizeSecondaryEffect } from "./authorization.ts";
 import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "./workspace.ts";
 import { authorizeSecondaryInputs, secondaryAuthority, type SecondaryAuthority } from "./authority.ts";
 import { secondaryCatalog } from "./catalog.ts";
-import { sameSecondaryRun, secondaryRun } from "./generation.ts";
-import { verifySecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinding,
+import { sameSecondaryRun, secondaryRun, secondaryThinkingLabel, type SecondaryInheritance, type SecondaryRun } from "./generation.ts";
+import { verifySecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinder,
 	type SecondaryRound } from "./sessions.ts";
 import { parseSecondaryInput, Parameters, SECONDARY_TOOL as NAME } from "./tool-contract.ts";
 import { secondaryDelivery } from "./delivery.ts";
@@ -93,6 +93,21 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 		return closed;
 	}
 
+	function modelChanged(ctx: ExtensionContext, selectedModel: unknown, previousModel: unknown): Promise<void> | undefined {
+		const previous = physicalDestination(previousModel);
+		if (previous && sameDestination(selectedModel, previous)) return;
+		if (!sameLaunch() || !primary.check(ctx) || job?.isRunning()) return retire(ctx);
+		// Never project a pending result after switching recipients. Idle jobs retain
+		// their sealed worker and are accessible only to the original recipient.
+		generation++;
+		candidate = undefined;
+		delivery.clear(ctx);
+	}
+
+	function canCancelFromSession(ctx: ExtensionContext, expected: SecondaryJob): boolean {
+		return job === expected && ctx.sessionManager === expected.owner.manager && ctx.cwd === expected.owner.cwd;
+	}
+
 	function status(id: string, value: "ready" | "awaiting_operator" | "cancelled",
 		sessionId?: string, deferred = false): AgentToolResult {
 		const next_action = value === "ready" ? "wait" : value === "awaiting_operator" && !deferred ? "resume" : null;
@@ -125,6 +140,10 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 			if (!model) throw new Error("Delegation requires a verified physical primary model.");
 			const sessionId = ctx.sessionManager.getSessionId();
 			const owner: Owner = { manager: ctx.sessionManager, cwd: ctx.cwd, model };
+			const inheritance: SecondaryInheritance = { model: ctx.model, thinking: pi.getThinkingLevel() };
+			const launcher = () => secondaryEndpoint(process.env, true);
+			const resolve = (definition: SecondaryDefinition, inherited = inheritance) =>
+				secondaryRun(launcher(), definition.generation, ctx.modelRegistry, inherited);
 			const current = job;
 			const bound = jobAuthority;
 			const held = candidate;
@@ -179,13 +198,13 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 					assertCurrent();
 					if (!fence()) refuseScope();
 				};
-				const endpoint = secondaryEndpoint();
-				matchesWorker = () => sameSecondaryEndpoint(endpoint, secondaryEndpoint());
+				const endpoint = launcher();
+				matchesWorker = () => sameSecondaryEndpoint(endpoint, launcher());
 				await verifyWorkspace();
 				const catalog = await secondaryCatalog(ctx, selection, home, active, validate, (definition: SecondaryDefinition) => {
-					const approved = secondaryRun(endpoint, definition.generation, ctx.modelRegistry);
+					const approved = secondaryRun(endpoint, definition.generation, ctx.modelRegistry, inheritance);
 					return () => {
-						if (!sameSecondaryRun(approved, secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry))) {
+						if (!sameSecondaryRun(approved, resolve(definition))) {
 							refuseScope();
 						}
 					};
@@ -248,15 +267,50 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 					knowledge = assignedKnowledge(params.knowledge, { binary, home, root, rules, actor }, verified, definition, policy);
 				}
 				const guidance = await loadGuidance("secondary", home);
-				const execution = secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry);
+				const sessionBinder = async () => {
+					const bind = await secondarySessionBinder(ctx, home);
+					return (run: SecondaryRun) => bind({
+						workspace: verified, primary: model, selectedPrimary: actor,
+						rules, definition, guidance: guidance.revision, selection,
+						worker: { url: run.endpoint.url, model: run.endpoint.model, controls: run.controls },
+					}, run.endpoint.bearer);
+				};
+				let pinned = inheritance;
+				let execution: SecondaryRun;
+				let round: SecondaryRound | undefined;
+				if (params.session_id !== undefined && definition.generation?.thinking === undefined) {
+					// The prior effort is not in the checkpoint. Match only an exact
+					// authenticated scope with the same owner, worker route and definition.
+					const possible: Array<{ pinned: SecondaryInheritance; execution: SecondaryRun }> = [];
+					const levels = [inheritance.thinking, "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+					for (const thinking of new Set(levels)) {
+						const choice = { ...inheritance, thinking };
+						let run: SecondaryRun;
+						try { run = resolve(definition, choice); }
+						catch { continue; }
+						possible.push({ pinned: choice, execution: run });
+					}
+					if (!possible.length) resolve(definition);
+					const bind = await sessionBinder();
+					const options = new Map(possible.map(choice => [bind(choice.execution), choice]));
+					round = await prepareSecondaryRound(ctx, home, [...options.keys()], params.session_id, params.session_title);
+					const chosenRun = options.get(round.binding);
+					if (!chosenRun) throw new Error("Secondary session scope could not be verified.");
+					({ pinned, execution } = chosenRun);
+				} else {
+					try { execution = resolve(definition); }
+					catch (error) {
+						if (error instanceof Error && ctx.hasUI) notifyOperator(ctx.ui, error.message, "warning");
+						throw error;
+					}
+					if (durable) {
+						const bind = await sessionBinder();
+						round = await prepareSecondaryRound(ctx, home, bind(execution), params.session_id, params.session_title);
+					}
+				}
 				const candidateWorker = intent.kind === "review" ? held?.matchesWorker : undefined;
 				const matchesApprovedWorker = (): boolean => (candidateWorker?.() ?? true) &&
-					sameSecondaryRun(execution, secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry));
-				const round = durable ? await prepareSecondaryRound(ctx, home, await secondarySessionBinding(ctx, home, {
-					workspace: verified, primary: model, selectedPrimary: process.env.HARMONY_PRIMARY_AGENT,
-					rules, definition, guidance: guidance.revision, selection,
-					worker: { url: execution.endpoint.url, model: execution.endpoint.model, controls: execution.controls },
-				}, execution.endpoint.bearer), params.session_id, params.session_title) : undefined;
+					sameSecondaryRun(execution, resolve(definition, pinned));
 				const scope = { policy, paths, jsonPaths, guidanceRevision: guidance.revision, matchesWorker: matchesApprovedWorker,
 					...(round ? { session: { round, task: params.task } } : {}), knowledge,
 				};
@@ -291,13 +345,12 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 					...(definition.permission_profile ? ["Permission profile: " + quote(definition.permission_profile)] : []),
 					"Operator questions: " + (mayAsk ? "one allowed" : "not allowed"),
 					"Destination: " + quote(endpoint.label + " / " + endpoint.model),
-					"Model source: " + (controls.explicitModel ? quote(controls.explicitModel) : "trusted launcher default"),
+					"Model source: " + (controls.explicitModel ? quote(controls.explicitModel) : "inherited from the approved primary model"),
 					"Maximum model calls: " + controls.maxSteps,
 					...(pinnedReads ? [`At least ${pinnedReads} pinned read(s) plus a final answer; ${stepsAfterPins} other call(s) available.`] : []),
 					"Temperature: " + (controls.temperature ?? "provider default"),
 					"Top P: " + (controls.topP ?? "provider default"),
-					"Thinking: " + (definition.generation?.thinking === undefined ? "provider default" :
-						quote(definition.generation.thinking) + (controls.reasoningEffort ? " (wire value " + quote(controls.reasoningEffort) + ")" : "")),
+					"Thinking: " + secondaryThinkingLabel(controls, definition.generation?.thinking === undefined),
 					...(guidance.layers.length ? ["Harmony guidance sent to this destination:", ...guidance.layers.map(layer =>
 						layer.file + " (JSON-escaped): " + quote(layer.content))] : []),
 					"Primary result recipient: " + quote(recipientLabel(model)),
@@ -474,5 +527,18 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 			}
 		},
 	} satisfies ToolDefinition<typeof Parameters>;
-	return { tool, retire, delivery, outbound, current: (ctx: ExtensionContext) => sameLaunch() && primary.check(ctx) };
+	return {
+		tool, retire, modelChanged, delivery, outbound,
+		current: (ctx: ExtensionContext) => sameLaunch() && primary.check(ctx),
+		cancellation(ctx: ExtensionContext): (() => Promise<boolean>) | undefined {
+			const expected = job;
+			const epoch = generation;
+			if (!expected || !canCancelFromSession(ctx, expected)) return;
+			return async () => {
+				if (generation !== epoch || !canCancelFromSession(ctx, expected)) return false;
+				await retire(ctx);
+				return true;
+			};
+		},
+	};
 }

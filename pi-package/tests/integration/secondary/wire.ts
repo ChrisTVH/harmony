@@ -80,7 +80,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				assert.ok(raw.indexOf("SHARED-WORKER-GUIDANCE-FIXTURE") < raw.indexOf("SECONDARY-WORKER-GUIDANCE-FIXTURE"));
 				assert.doesNotMatch(raw, /PRIMARY-ONLY-GUIDANCE-FIXTURE/);
 				const turn = workerTurn++;
-				assert.equal(body.model, turn < 3 ? "precise" : turn >= 5 ? "reasoning" : "secondary");
+				assert.equal(body.model, turn < 3 ? "precise" : turn >= 5 ? "reasoning" : "primary");
 				assert.equal(body.temperature, turn < 3 ? 0 : undefined);
 				assert.equal(body.top_p, turn < 3 ? 0.75 : undefined);
 				assert.equal(body.reasoning_effort, turn >= 5 ? "max" : undefined);

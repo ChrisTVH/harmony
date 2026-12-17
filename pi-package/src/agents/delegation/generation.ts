@@ -1,9 +1,11 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { physicalDestination, sameDestination } from "../../interaction/delivery.ts";
+import { quotedField } from "../../interaction/quote.ts";
 import type { GenerationOptions } from "../definitions/generation-fields.ts";
-import { isSecondaryModelId, sameSecondaryEndpoint, type Endpoint } from "./config.ts";
+import { isSecondaryModelId, sameSecondaryEndpoint, type Endpoint, type SecondaryRoute } from "./config.ts";
 
 export const SECONDARY_STEP_LIMIT = 6;
 const Effort = /^[a-z][a-z0-9_-]{0,31}$/u;
@@ -26,10 +28,12 @@ export interface SecondaryControls {
 	reasoningEffort?: string;
 	tokenField?: "max_tokens" | "max_completion_tokens";
 	explicitModel?: string;
+	thinking?: ThinkingLevel;
+	modelProvider?: string;
 }
 
 export interface SecondaryRun {
-	launcher: Endpoint;
+	launcher: SecondaryRoute;
 	endpoint: Endpoint;
 	controls: SecondaryControls;
 }
@@ -53,7 +57,7 @@ function assertDirectRouting(model: Model): void {
 	}
 }
 
-function matchesRoute(model: Model, endpoint: Endpoint): boolean {
+function matchesRoute(model: Model, endpoint: SecondaryRoute): boolean {
 	if (model.api !== "openai-completions" || !isSecondaryModelId(model.id)) return false;
 	try {
 		const url = new URL(model.baseUrl);
@@ -70,21 +74,41 @@ export function secondaryStepBudget(value = SECONDARY_STEP_LIMIT): number {
 	return value;
 }
 
-export function secondaryRun(endpoint: Endpoint, settings: GenerationOptions | undefined, registry: Registry): SecondaryRun {
+type ThinkingLevel = ReturnType<ExtensionAPI["getThinkingLevel"]>;
+
+export interface SecondaryInheritance {
+	model: ExtensionContext["model"];
+	thinking: ThinkingLevel;
+}
+
+export function secondaryRun(endpoint: SecondaryRoute, settings: GenerationOptions | undefined, registry: Registry,
+	inheritance?: SecondaryInheritance): SecondaryRun {
 	const controls: SecondaryControls = { maxSteps: secondaryStepBudget(settings?.max_steps) };
 	const requested = settings?.model;
 	const sampling = settings?.temperature !== undefined || settings?.top_p !== undefined;
-	const launcherMatches = requested === undefined ?
+	const launcherMatches = requested === undefined && inheritance === undefined ?
 		registry.getAll().filter(candidate => candidate.id === endpoint.model && matchesRoute(candidate, endpoint)) : [];
 	if (requested === undefined) for (const model of launcherMatches) assertDirectRouting(model);
-	if (requested === undefined && !sampling && settings?.thinking === undefined) {
-		return { launcher: endpoint, endpoint, controls };
+	if (requested === undefined && !inheritance && !sampling && settings?.thinking === undefined && endpoint.model) {
+		return { launcher: endpoint, endpoint: { ...endpoint, model: endpoint.model }, controls };
 	}
 
 	let model: Model | undefined;
 	if (requested !== undefined) {
 		const split = requested.indexOf("/");
 		model = registry.find(requested.slice(0, split), requested.slice(split + 1));
+	} else if (inheritance) {
+		const active = physicalDestination(inheritance.model);
+		const registered = active && registry.find(active.provider, active.id);
+		if (!active || !registered || !sameDestination(registered, active)) {
+			throw new Error("Secondary model inheritance requires the exact active primary model in Pi's registry.");
+		}
+		if (matchesRoute(registered, endpoint)) model = registered;
+		else {
+			const compatible = registry.getAll().filter(candidate => candidate.id === active.id && matchesRoute(candidate, endpoint));
+			if (compatible.length === 1) model = compatible[0];
+		}
+		if (!model) throw new Error("Register exactly one Chat Completions entry for the active model on the dedicated secondary endpoint, or set model in the secondary definition.");
 	} else {
 		if (launcherMatches.length === 1) model = launcherMatches[0];
 	}
@@ -102,13 +126,15 @@ export function secondaryRun(endpoint: Endpoint, settings: GenerationOptions | u
 	const tokenField = compat.maxTokensField ?? (official ? "max_completion_tokens" : undefined);
 	if (tokenField !== undefined) controls.tokenField = tokenField;
 	if (requested !== undefined) controls.explicitModel = requested;
+	if (inheritance) controls.modelProvider = model.provider;
 	if (sampling) {
 		if (model.reasoning) throw new Error("Explicit secondary sampling requires a non-reasoning Chat Completions model.");
 		if (settings?.temperature !== undefined) controls.temperature = settings.temperature;
 		if (settings?.top_p !== undefined) controls.topP = settings.top_p;
 	}
-	const thinking = settings?.thinking;
+	const thinking = settings?.thinking ?? inheritance?.thinking;
 	if (thinking !== undefined) {
+		if (inheritance) controls.thinking = thinking;
 		if (!getSupportedThinkingLevels(model).includes(thinking)) throw new Error("The secondary model does not support the requested thinking level.");
 		if (model.reasoning) {
 			const flat = (compat.thinkingFormat === "openai" && compat.supportsReasoningEffort === true) ||
@@ -126,9 +152,16 @@ export function secondaryRun(endpoint: Endpoint, settings: GenerationOptions | u
 	return { launcher: endpoint, endpoint: { ...endpoint, model: model.id }, controls };
 }
 
+export function secondaryThinkingLabel(controls: SecondaryControls, inherited: boolean): string {
+	if (controls.thinking === undefined) return "provider default";
+	return quotedField(controls.thinking) + (inherited ? " (inherited)" : " (declared)") +
+		(controls.reasoningEffort ? " (wire value " + quotedField(controls.reasoningEffort) + ")" : "");
+}
+
 export function sameSecondaryRun(a: SecondaryRun, b: SecondaryRun): boolean {
 	return sameSecondaryEndpoint(a.launcher, b.launcher) && sameSecondaryEndpoint(a.endpoint, b.endpoint) &&
 		a.controls.maxSteps === b.controls.maxSteps && a.controls.temperature === b.controls.temperature &&
 		a.controls.topP === b.controls.topP && a.controls.reasoningEffort === b.controls.reasoningEffort &&
-		a.controls.tokenField === b.controls.tokenField && a.controls.explicitModel === b.controls.explicitModel;
+		a.controls.tokenField === b.controls.tokenField && a.controls.explicitModel === b.controls.explicitModel &&
+		a.controls.thinking === b.controls.thinking && a.controls.modelProvider === b.controls.modelProvider;
 }

@@ -100,3 +100,50 @@ test.skipIf(unavailable)("Pi discards a worker report if the approved guidance c
 	assert.equal(result.approvals, 1);
 	assert.doesNotMatch(result.journal, new RegExp(report + "|" + original));
 }, 45_000);
+
+
+test.skipIf(unavailable)("Pi keeps an idle secondary's inherited effort private and pinned across recipient switches", async () => {
+	let pending: ReturnType<typeof waitForJob> | undefined;
+	const result = await runScenario({
+		profiles, policy, switchRecipient: true,
+		async prepare({ agents }) { await writeFile(join(agents, "reader.md"), definition); },
+		worker(raw) {
+			assert.deepEqual({
+				model: JSON.parse(raw).model, effort: JSON.parse(raw).reasoning_effort,
+			}, { model: "primary", effort: "max" });
+			return report;
+		},
+		steps: [
+			() => start,
+			(previous) => { pending = waitForJob(previous); },
+			(_previous, raw) => { assert.match(raw, /"model":"alternate"/); return pending; },
+			(previous, raw) => {
+				assert.match(previous, /secondary operation refused/);
+				assert.doesNotMatch(raw, new RegExp(report));
+			},
+			(_previous, raw) => { assert.match(raw, /"model":"primary"/); return pending; },
+			(previous) => { assert.match(previous, new RegExp(report)); },
+		],
+	});
+	assert.equal(result.calls, 1);
+	assert.equal(result.approvals, 1);
+	assert.doesNotMatch(result.journal, new RegExp(report));
+}, 45_000);
+
+test.skipIf(unavailable)("Pi lets the operator discard a parked secondary without changing back to its primary model", async () => {
+	let pending: ReturnType<typeof waitForJob> | undefined;
+	const result = await runScenario({
+		profiles, policy, switchRecipient: true, cancelAsOperator: true,
+		async prepare({ agents }) { await writeFile(join(agents, "reader.md"), definition); },
+		steps: [
+			() => start,
+			(previous) => { pending = waitForJob(previous); },
+			(_previous, raw) => { assert.match(raw, /"model":"alternate"/); return pending; },
+			(previous) => { assert.match(previous, /secondary operation refused/); },
+			(_previous, raw) => { assert.match(raw, /"model":"primary"/); return pending; },
+			(previous) => { assert.match(previous, /secondary operation refused/); },
+		],
+	});
+	assert.equal(result.calls, 0);
+	assert.equal(result.approvals, 1);
+}, 45_000);

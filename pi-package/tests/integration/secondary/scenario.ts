@@ -29,6 +29,8 @@ export interface Scenario {
 	steps: readonly ((previous: string, raw: string) => object | void)[];
 	worker?: (raw: string) => string | Promise<string>;
 	revokeAtDelivery?: string;
+	switchRecipient?: true;
+	cancelAsOperator?: true;
 }
 
 export async function runScenario(scenario: Scenario): Promise<{ approvals: number; calls: number; journal: string }> {
@@ -52,13 +54,14 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				assert.ok(scenario.worker, "Unexpected worker call");
 				const content = await scenario.worker(raw);
 				res.writeHead(200, { "Content-Type": "application/json" })
-					.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content } }] }));
+					.end(JSON.stringify({ model, choices: [{ finish_reason: "stop", message: { role: "assistant", content } }] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
 			const step = scenario.steps[phase++];
 			assert.ok(step, "Unexpected primary call");
-			const next = step(phase === 1 ? "" : checked(Content, messages.at(-1)).content, raw);
+			const freshTurn = phase === 1 || (scenario.switchRecipient && (phase === 3 || phase === 5));
+			const next = step(freshTurn ? "" : checked(Content, messages.at(-1)).content, raw);
 			const frame = (delta: object, finish_reason: string | null): string =>
 				"data: " + JSON.stringify({ id: "primary", object: "chat.completion.chunk", created: 1,
 					model, choices: [{ index: 0, delta, finish_reason }] }) + "\n\n";
@@ -77,7 +80,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 		const origin = "http://127.0.0.1:" + address.port;
 		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
 			"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
-			"-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)), "--provider", "primary-fixture", "--model", "primary"], {
+			"-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)), "--provider", "primary-fixture", "--model", "primary", ...(scenario.switchRecipient ? ["--thinking", "high"] : [])], {
 			cwd, stdio: ["pipe", "pipe", "inherit"],
 			env: {
 				HOME: home, PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
@@ -86,6 +89,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions",
 				HARMONY_SECONDARY_PROFILES: JSON.stringify(scenario.profiles),
 				HARMONY_PERMISSION_RULES: JSON.stringify(scenario.policy),
+				...(scenario.switchRecipient ? { HARMONY_FIXTURE_SWITCH_RECIPIENT: "1" } : {}),
 				...(scenario.revokeAtDelivery ? { HARMONY_FIXTURE_REVOKE_AT_DELIVERY: join(agents, scenario.revokeAtDelivery) } : {}),
 			},
 		});
@@ -96,10 +100,39 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 		try {
 			send({ type: "prompt", id: "fixture", message: "Run the offline policy scenario." });
 			let done = false;
+			let settled = 0;
+			let cancelPrompts = 0;
+			let cancelled = false;
+			const cancel = (id: string) => send({ type: "prompt", id, message: "/harmony secondary cancel" });
+			const prompt = () => send({ type: "prompt", message: "Continue the offline scenario." });
+			const select = (modelId: string) => send({ type: "set_model", provider: "primary-fixture", modelId, id: modelId });
 			for await (const line of lines) {
 				const event = parseRpcEvent(line);
-				if (event?.type === "agent_settled") { done = true; break; }
+				if (event?.type === "agent_settled") {
+					settled++;
+					if (!scenario.switchRecipient || settled === 3) { done = true; break; }
+					if (settled === 2 && scenario.cancelAsOperator) cancel("decline-cancel");
+					else select(settled === 1 ? "alternate" : "primary");
+				}
+				if (scenario.switchRecipient && event?.type === "response") {
+					assert.equal(event.success, true);
+					if (event.id === "alternate" || event.id === "effort") prompt();
+					if (event.id === "primary") send({ type: "set_thinking_level", level: "low", id: "effort" });
+					if (event.id === "decline-cancel") cancel("approve-cancel");
+					if (event.id === "approve-cancel") select("primary");
+				}
 				if (event?.type !== "extension_ui_request") continue;
+				if (event.method === "notify" && scenario.cancelAsOperator) {
+					assert.match(line, /Secondary assignment cancelled\./u);
+					cancelled = true;
+					continue;
+				}
+				if (event.method === "confirm" && scenario.cancelAsOperator) {
+					assert.match(line, /Cancel secondary assignment/u);
+					assert.doesNotMatch(line, /Provide an isolated report/u);
+					send({ type: "extension_ui_response", id: event.id, confirmed: ++cancelPrompts === 2 });
+					continue;
+				}
 				assert.equal(event.method, "select");
 				assert.ok(event.id);
 				const option = event.options?.at(-1);
@@ -110,6 +143,8 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			if (failure) throw failure;
 			assert.ok(done, `Pi did not settle (primary requests: ${phase}; worker requests: ${calls}; approvals: ${approvals})`);
 			assert.equal(phase, scenario.steps.length);
+			assert.equal(cancelPrompts, scenario.cancelAsOperator ? 2 : 0);
+			assert.equal(cancelled, scenario.cancelAsOperator === true);
 		} finally {
 			clearTimeout(limit);
 			lines.close();

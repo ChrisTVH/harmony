@@ -174,6 +174,8 @@ export class SecondaryJob {
 		signal.throwIfAborted();
 	}
 
+	public isRunning(): boolean { return this.phase.kind === "running"; }
+
 	public close(): Promise<void> {
 		this.cancelled.abort();
 		this.phase = { kind: "closed" };

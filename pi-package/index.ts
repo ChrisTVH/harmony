@@ -65,12 +65,12 @@ export default function (pi: ExtensionAPI): void {
 	const ssh = registerSecret(pi);
 	read(broker.host, scratchQuery, queries);
 	const scratch = registerScratch(pi);
-	secondary(pi);
+	const delegation = secondary(pi);
 	status(broker.host);
 	const terminal = registerTerminal(pi, scratch);
 	const orchestration = registerOrchestration(pi);
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...sessions, ...plan, ...terminal, ...code, ...orchestration, ...ssh, ...memory, ...knowledge]);
+	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge]);
 }

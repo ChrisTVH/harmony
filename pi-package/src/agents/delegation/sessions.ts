@@ -43,6 +43,13 @@ function digest(value: unknown): string {
 
 export async function secondarySessionBinding(ctx: SessionContext, home: string, authority: unknown,
 	bearer: string | undefined): Promise<string> {
+	const bind = await secondarySessionBinder(ctx, home);
+	return bind(authority, bearer);
+}
+
+export async function secondarySessionBinder(ctx: SessionContext, home: string):
+	Promise<(authority: unknown, bearer: string | undefined) => string> {
+	const session = ctx.sessionManager.getSessionId();
 	const file = ctx.sessionManager.getSessionFile();
 	if (!file) throw new Error("Reusable secondaries require a saved primary session.");
 	const key = await useDirectory(home, true, async dir => {
@@ -58,8 +65,11 @@ export async function secondarySessionBinding(ctx: SessionContext, home: string,
 		await dir.sync();
 		return Buffer.from(value, "hex");
 	});
-	return createHmac("sha256", key).update(JSON.stringify([ctx.sessionManager.getSessionId(), file, authority, bearer ?? null]))
-		.digest("hex");
+	if (ctx.sessionManager.getSessionId() !== session || ctx.sessionManager.getSessionFile() !== file) {
+		throw new Error("The primary session changed while binding a secondary.");
+	}
+	return (authority, bearer) => createHmac("sha256", key)
+		.update(JSON.stringify([session, file, authority, bearer ?? null])).digest("hex");
 }
 
 export function assertSecondaryRoundCurrent(ctx: SessionContext, round: Round): void {
@@ -115,7 +125,7 @@ async function writeOnce(dir: FileHandle, name: string, text: string, beforePubl
 	}
 }
 
-export async function prepareSecondaryRound(ctx: SessionContext, home: string, binding: string,
+export async function prepareSecondaryRound(ctx: SessionContext, home: string, binding: string | readonly string[],
 	id: string | undefined, requestedTitle: string | undefined): Promise<Round> {
 	if (requestedTitle !== undefined && (!requestedTitle.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(requestedTitle))) {
 		throw new Error("Invalid secondary session title.");
@@ -123,7 +133,7 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	await verifyJournalAsync(ctx.sessionManager, false);
 	const branchAnchor = ctx.sessionManager.getLeafId();
 	if (!branchAnchor) throw new Error("A reusable secondary requires an active primary branch.");
-	if (id === undefined && requestedTitle !== undefined) {
+	if (id === undefined && requestedTitle !== undefined && typeof binding === "string") {
 		return { sessionId: randomUUID(), number: 1, title: requestedTitle, createdAt: new Date().toISOString(),
 			binding, branchAnchor };
 	}
@@ -146,11 +156,14 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	if (text === undefined) throw new Error("Incomplete secondary checkpoint. Start a new session rather than retrying the round.");
 	const parsed: unknown = JSON.parse(text);
 	if (!Value.Check(Record, parsed) || parsed.session_id !== ack.session_id || parsed.round !== ack.round ||
-		parsed.binding !== binding || parsed.digest !== ack.digest) throw new Error("Secondary session no longer matches its approved scope.");
+		parsed.digest !== ack.digest ||
+		!(typeof binding === "string" ? parsed.binding === binding : binding.includes(parsed.binding))) {
+		throw new Error("Secondary session no longer matches its approved scope.");
+	}
 	const { digest: savedDigest, ...payload } = parsed;
 	if (savedDigest !== digest(payload)) throw new Error("Secondary session record does not match its checkpoint.");
 	return { sessionId: parsed.session_id, number: parsed.round + 1, title: requestedTitle ?? parsed.title,
-		createdAt: parsed.created_at, binding, branchAnchor: checkpoint.id,
+		createdAt: parsed.created_at, binding: parsed.binding, branchAnchor: checkpoint.id,
 		previous: { task: parsed.task, report: parsed.report }, previousEvidence: parsed.evidence };
 }
 

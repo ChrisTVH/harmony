@@ -83,3 +83,29 @@ test("secondary configuration rejects gateway provider restrictions before prepa
 	assert.equal(secondaryRun(endpoint, { model: "worker/plain" },
 		registry({ ...plain, compat: { openRouterRouting: {}, vercelGatewayRouting: {} } })).endpoint.model, "plain");
 });
+
+
+test("secondary inheritance preserves the exact active ID and dedicated credentials", () => {
+	const route = secondaryEndpoint({
+		HARMONY_SECONDARY_ENDPOINT: endpoint.url, HARMONY_SECONDARY_TOKEN: "dedicated",
+	}, true);
+	const active: Model<"openai-codex-responses"> = {
+		...reasoning, provider: "primary", api: "openai-codex-responses", baseUrl: "https://primary.example/route", compat: undefined,
+	};
+	const inherited = { model: active, thinking: "high" as const };
+	const catalogue = registry(active, reasoning, plain);
+	const run = secondaryRun(route, undefined, catalogue, inherited);
+	assert.equal(run.endpoint.url, endpoint.url);
+	assert.equal(run.endpoint.bearer, "dedicated");
+	assert.equal(run.endpoint.model, active.id);
+	assert.equal(run.controls.reasoningEffort, "max");
+	assert.equal(run.controls.thinking, "high");
+	assert.equal(secondaryRun(route, { thinking: "off" }, catalogue, inherited).controls.reasoningEffort, "none");
+	assert.equal(secondaryRun(route, { model: "worker/plain", thinking: "off" }, catalogue, inherited).endpoint.model, "plain");
+	assert.throws(() => secondaryRun(route, { model: "worker/plain" }, catalogue, inherited), /thinking level/);
+	assert.throws(() => secondaryRun(route, undefined, registry(active, plain), inherited), /Register exactly one/);
+	assert.throws(() => secondaryRun(route, undefined, registry(active, reasoning, { ...reasoning, provider: "ambiguous" }), inherited), /Register exactly one/);
+	assert.throws(() => secondaryRun(route, undefined, registry(reasoning), inherited), /exact active primary model/);
+	assert.ok(!sameSecondaryRun(run, secondaryRun(route, undefined, catalogue, { ...inherited, thinking: "off" })));
+	assert.ok(!sameSecondaryRun(run, secondaryRun(route, undefined, registry(active, { ...reasoning, provider: "replacement" }), inherited)));
+});

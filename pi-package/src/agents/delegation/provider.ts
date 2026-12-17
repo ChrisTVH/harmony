@@ -110,7 +110,7 @@ export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: 
 
 export function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
-	return requestSecondary(endpoint, messages, signal, available, controls, controls?.explicitModel !== undefined);
+	return requestSecondary(endpoint, messages, signal, available, controls, controls?.explicitModel !== undefined || controls?.thinking !== undefined);
 }
 
 export function askVerifiedSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,

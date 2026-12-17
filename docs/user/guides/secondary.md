@@ -22,7 +22,7 @@ retired if that directory identity changes. The capability is off by default.
 | HARMONY_SECONDARY_ENABLED | Set to 1 to register the tool. |
 | HARMONY_SECONDARY_PROFILES | JSON array of selectable profiles. Each entry declares an ID, exact permitted relative paths, and whether an operator question is allowed. |
 | HARMONY_SECONDARY_ENDPOINT | Trusted OpenAI-compatible chat completions URL supporting `parallel_tool_calls: false`, HTTPS or HTTP at literal 127.0.0.1. Redirects are not followed. |
-| HARMONY_SECONDARY_MODEL | Model ID for that endpoint. |
+| HARMONY_SECONDARY_MODEL | A fixed model ID for routes that explicitly use the launcher model. Direct secondary assignments use a Markdown model or inherit the active primary model. |
 | HARMONY_SECONDARY_TOKEN | Optional dedicated bearer token. Pi's login, configuration and provider credentials are not inherited. |
 
 For example, configure the named primary profile with these rules:
@@ -90,36 +90,47 @@ configuration does not enable the tool.
 ### Configure model and generation settings
 
 A secondary with a description may add these fields after any permission
-profile and denials. For example, these lines select a non-reasoning model
-and reserve two calls for tools and one for the final answer:
+profile and denials. For example, these lines select a configured
+reasoning model, set its effort explicitly, and reserve two calls for
+tools and one for the final answer:
 
 ```yaml
 model: worker-provider/reviewer
-temperature: 0.2
+thinking: high
 max_steps: 3
 ```
 
 | Setting | Behavior |
 | --- | --- |
-| `model` | Exact `provider/model` in Pi's registry, using the OpenAI Chat Completions adapter and the same endpoint as the launcher. Harmony sends the registered model ID to the dedicated endpoint. An explicit selection requires that the response report that exact ID; configure an exact ID rather than an alias that reports a different model. If omitted, use `HARMONY_SECONDARY_MODEL`. |
-| `thinking` | A level the registered model supports. For reasoning models, the transport supports only flat `reasoning_effort` (OpenAI's API, or a registry entry declaring OpenAI thinking format and reasoning-effort support). `off` for a reasoning model requires an explicit mapping. If omitted, the provider chooses. |
+| `model` | Exact `provider/model` in Pi's registry, using the OpenAI Chat Completions adapter and the same endpoint as the launcher. Harmony sends the registered model ID to the dedicated endpoint. The response must report the exact selected ID, not an unrelated alias. If omitted, inherit the primary's active model ID when the assignment starts and use its matching registry entry on the dedicated route. |
+| `thinking` | A level the registered model supports. For reasoning models, the transport supports only flat `reasoning_effort` (OpenAI's API, or a registry entry declaring OpenAI thinking format and reasoning-effort support). `off` for a reasoning model requires an explicit mapping. If omitted, inherit the primary's active thinking level independently of the model selection. |
 | `temperature`, `top_p` | Optional sampling on non-reasoning Chat Completions models only. Omitted fields are not sent. |
 | `max_steps` | Integer from 1 to 6. Omitting it keeps six calls per job, including calls before and after an operator answer. No tools are offered on the last call. |
 
-Without an explicit `model`, sampling or thinking requires a unique match
-for the launcher's model ID and endpoint in Pi's registry. The registry
-is used only for the model ID and compatibility metadata. Harmony never
-inherits the primary's endpoint, credentials, history, thinking setting,
-or sampling preferences. The launcher profile and snapshot permissions
-remain unchanged. Models with OpenRouter or Vercel AI Gateway routing
-restrictions are rejected before dispatch: the secondary transport
-cannot enforce their upstream provider selection.
+The registry supplies the model ID and compatibility metadata. If the
+primary uses a different transport, inheritance requires a unique
+registry entry for the **same model ID** on the dedicated secondary
+Chat Completions endpoint. The primary's credentials, endpoint, history,
+and sampling preferences are not copied. The independently configured
+secondary route and its permissions are still required. An unsupported
+model or reasoning level is refused before dispatch; specify a compatible
+model or thinking level in the secondary's Markdown. Models with
+gateway routing restrictions the secondary transport cannot enforce
+remain unavailable.
 
-Pi displays the effective destination, model, optional settings, and step
-limit before operator approval. An unsupported combination is refused
-before dispatch. If the definition or effective settings change, approve a
-new job. Definitions without generation settings use the launcher model
-and provider defaults.
+Pi shows the effective destination, model, settings, and step limit
+before approval. An approved worker keeps its model and reasoning level
+for that assignment; changing the primary model never changes the
+existing worker or authorizes sending its report to a different
+recipient. An idle direct job can be resumed from its original primary
+recipient; changing recipients interrupts a live call. There is one
+pending job per primary session. If the original model is unavailable, run
+`/harmony secondary cancel` to discard the pending assignment without
+reopening it or sharing its contents. A fresh assignment takes fresh
+defaults. If a saved job from an older Harmony release no longer matches
+its verified scope, start a new saved secondary instead of retrying the
+old checkpoint. The pyramidal pilot's explicitly pinned
+child and worker models are configured separately.
 
 A job response gives its `job_id` and `next_action`. Use `wait` when ready
 and `resume` when the secondary has a pending private question. If the
@@ -197,13 +208,15 @@ for the snapshot by index.
 
 One job per primary session, up to six secondary model calls and one
 operator question when authorized. Each wait has a bounded provider deadline;
-operator questions have no response countdown. No jobs or answers survive
-closing Pi or switching branch or primary model. If Pi observes a change
-to the launch scope or to the worker URL, model, or credential, it retires
-the job, including before another provider call. Restoring the old settings
-does not revive an invalidated job. This cannot retract data already sent. A result is untrusted evidence and
-is delivered once to the approved primary model, without keeping its text
-in reusable tool history. Start parameters still appear in that history:
+operator questions have no response countdown. No pending jobs or answers
+survive closing Pi or switching branches. Changing the primary model keeps
+an idle job private to its original recipient, but drops proposal candidates.
+If Pi observes a change to the launch scope or to the worker URL, model, or
+credential, it retires the job, including before another provider call.
+Restoring the old settings does not revive an invalidated job or retract
+data already sent. A result is untrusted evidence and is delivered once
+to the approved primary model, without keeping its text in reusable tool
+history. Start parameters still appear in that history:
 do not paste secrets into the task.
 
 ### Private temporary text

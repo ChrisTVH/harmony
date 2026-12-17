@@ -87,7 +87,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					assert.match(raw, /WORKER-ROLE-FIXTURE/u);
 				} else {
 					assert.equal(approvals, 2);
-					assert.equal(body.model, "launcher-default");
+					assert.equal(body.model, "tuned");
 					assert.equal(body.temperature, undefined);
 					assert.equal(body.top_p, undefined);
 					assert.equal(body.reasoning_effort, undefined);
@@ -136,7 +136,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 				case 1: {
 					const list = checked(Catalogue, JSON.parse(checked(Type.String(), previous)));
 					assert.deepEqual(list.agents.map(a => a.id).sort(), ["default-worker", "worker"]);
-					assert.equal(list.agents.find(a => a.id === "default-worker")?.description, "Use the launcher model.");
+					assert.equal(list.agents.find(a => a.id === "default-worker")?.description, "Use the active primary model.");
 					next = { action: "start", agent: "worker", task: "Test the Markdown denial", files: ["private.txt"] }; break;
 				}
 				case 2:
@@ -196,7 +196,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 			writeFile(join(agents, "coordinator.md"), coordinator("model: roles-primary/tuned\ntemperature: 0\ntop_p: 0.8\nmax_steps: 10\n")),
 			writeFile(join(agents, "other.md"), coordinator().replace("PRIMARY-ROLE-FIXTURE", "UNAPPROVED-PRIMARY")),
 			writeFile(join(agents, "worker.md"), worker),
-			writeFile(join(agents, "default-worker.md"), "---\nrole: secondary\nname: Default fixture\ndescription: Use the launcher model.\n---\nDEFAULT-ROLE-FIXTURE"),
+			writeFile(join(agents, "default-worker.md"), "---\nrole: secondary\nname: Default fixture\ndescription: Use the active primary model.\n---\nDEFAULT-ROLE-FIXTURE"),
 			writeFile(join(agents, "blocked.md"), worker.replace("WORKER-ROLE-FIXTURE", "BLOCKED-ROLE-FIXTURE")),
 			writeFile(join(agents, "..", "AGENTS.md"), "SHARED-ROLES-FIXTURE"),
 			writeFile(join(cwd, "note.txt"), sealedText),

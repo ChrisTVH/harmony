@@ -14,7 +14,7 @@ export default function (pi: ExtensionAPI): void {
 	});
 	pi.registerProvider("roles-worker", {
 		baseUrl: origin + "/worker", apiKey: "fixture-registry-only-key", api: "openai-completions",
-		models: [{ ...base, id: "precise", name: "Configured worker" }],
+		models: [{ ...base, id: "precise", name: "Configured worker" }, { ...base, id: "tuned", name: "Inherited worker" }],
 	});
 	harmony(pi);
 	if (process.env.HARMONY_FIXTURE_BLOCK_NESTED_STATUS === "1") pi.on("tool_call", event => {

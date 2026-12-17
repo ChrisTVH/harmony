@@ -48,29 +48,34 @@ export function selectSecondary(selection: Selection, id: string | undefined, re
 	throw new Error("The secondary profile or requested files are not allowed.");
 }
 
-export interface Endpoint {
+export interface SecondaryRoute {
 	url: string;
-	model: string;
+	model?: string;
 	label: string;
 	bearer?: string;
 }
 
-export function secondaryEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoint {
+export interface Endpoint extends SecondaryRoute { model: string }
+
+export function secondaryEndpoint(env?: NodeJS.ProcessEnv): Endpoint;
+export function secondaryEndpoint(env: NodeJS.ProcessEnv, allowUnsetModel: true): SecondaryRoute;
+export function secondaryEndpoint(env: NodeJS.ProcessEnv = process.env, allowUnsetModel = false): SecondaryRoute {
 	const endpoint = env.HARMONY_SECONDARY_ENDPOINT;
 	const model = env.HARMONY_SECONDARY_MODEL;
 	const bearer = env.HARMONY_SECONDARY_TOKEN;
-	if (!endpoint || endpoint.length > 1024 || !model || !isSecondaryModelId(model) ||
+	if (!endpoint || endpoint.length > 1024 || (!allowUnsetModel && !model) || (model !== undefined && !isSecondaryModelId(model)) ||
 		(bearer !== undefined && !/^[!-~]{1,4096}$/u.test(bearer))) {
-		throw new Error("Configure a dedicated secondary endpoint and model in the launcher.");
+		throw new Error(allowUnsetModel ? "Configure a valid dedicated secondary endpoint in the launcher." :
+			"Configure a dedicated secondary endpoint and model in the launcher.");
 	}
 	const url = new URL(endpoint);
 	if ((url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")) ||
 		url.username || url.password || url.search || url.hash || !url.pathname.endsWith("/chat/completions")) {
 		throw new Error("Use an HTTPS chat completions endpoint or an explicit IPv4 loopback endpoint.");
 	}
-	return { url: url.href, model, label: url.origin + url.pathname, ...(bearer ? { bearer } : {}) };
+	return { url: url.href, ...(model === undefined ? {} : { model }), label: url.origin + url.pathname, ...(bearer ? { bearer } : {}) };
 }
 
-export function sameSecondaryEndpoint(left: Endpoint, right: Endpoint): boolean {
+export function sameSecondaryEndpoint(left: SecondaryRoute, right: SecondaryRoute): boolean {
 	return left.url === right.url && left.model === right.model && left.bearer === right.bearer;
 }

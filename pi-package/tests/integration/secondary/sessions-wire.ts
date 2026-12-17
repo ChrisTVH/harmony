@@ -13,7 +13,8 @@ import { checked } from "../../fixtures/pi.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
 
-const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Unknown()) });
+const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Unknown()),
+	reasoning_effort: Type.Optional(Type.String()) });
 const Content = Type.Object({ content: Type.String() });
 const Ready = Type.Object({ status: Type.Literal("ready"), job_id: Type.String(), session_id: Type.String() });
 
@@ -44,6 +45,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 			assert.doesNotMatch(raw, /DEDICATED-FIXTURE-TOKEN/u);
 			if (req.url === "/worker/chat/completions") {
 				assert.equal(req.headers.authorization, "Bearer " + secret);
+				assert.equal(body.reasoning_effort, "max", "Saved assignment must retain the original high thinking level.");
 				if (scratchTurn === 0) {
 					assert.equal(calls++, approvals - 1);
 					assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
@@ -78,10 +80,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 					choice = { finish_reason: "stop", message: { role: "assistant", content: report } };
 				}
 				scratchTurn++;
-				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [choice] }));
+				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [choice] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
+			assert.equal(body.reasoning_effort, mode === "create" ? "max" : "low");
 			assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
 			const previous = phase > 0 ? checked(Content, body.messages.at(-1)).content : "";
 			let next: object | undefined;
@@ -129,13 +132,13 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 			const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
 				"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
 				...(primary ? ["--session", primary] : []), "-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)),
-				"--provider", "primary-fixture", "--model", "primary"], {
+				"--provider", "primary-fixture", "--model", "primary", "--thinking", selected === "create" ? "high" : "low"], {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: {
 					HOME: home, HARMONY_FIXTURE_SCRATCH_ROOT: join(home, "scratch"), PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
-					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
+					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
-					HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
+					HARMONY_SECONDARY_ENDPOINT: origin + (selected === "wrong-destination" ? "/wrong-worker/chat/completions" : "/worker/chat/completions"), HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
 					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true }))),
 					HARMONY_PERMISSION_RULES: '{"profile":"primary","profiles":{"primary":[{"action":"delegate","resource":"*","effect":"ask"},{"action":"read","resource":"note.txt","effect":"allow"}]}}',
 				},
