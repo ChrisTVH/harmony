@@ -195,6 +195,60 @@ HARMONY_MCP_ONLY=$mcp_only
 HARMONY_MCP_DEFAULT=0
 if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
     HARMONY_MCP_DEFAULT=1
+    default_rules=
+    patch_review=
+    if [ "$mcp_only" -eq 0 ] && [ "${HARMONY_FULL_TOOLSET-1}" = 1 ]; then
+        HARMONY_WEBFETCH_ENABLED=${HARMONY_WEBFETCH_ENABLED-1}
+        HARMONY_ORCHESTRATION_ENABLED=${HARMONY_ORCHESTRATION_ENABLED-1}
+        HARMONY_SKILLS_ENABLED=${HARMONY_SKILLS_ENABLED-1}
+        HARMONY_SECRET_LOCAL_SUDO=${HARMONY_SECRET_LOCAL_SUDO-1}
+        HARMONY_SECRET_API=${HARMONY_SECRET_API-1}
+        HARMONY_SECRET_SSH=${HARMONY_SECRET_SSH-1}
+        export HARMONY_WEBFETCH_ENABLED HARMONY_ORCHESTRATION_ENABLED HARMONY_SKILLS_ENABLED
+        export HARMONY_SECRET_LOCAL_SUDO HARMONY_SECRET_API HARMONY_SECRET_SSH
+
+        case "$HARMONY_READ_ROOT" in
+            /*)
+                if [ "$HARMONY_READ_ROOT" != / ] && [ -d "$HARMONY_READ_ROOT" ]; then
+                    HARMONY_PROJECT_KNOWLEDGE=${HARMONY_PROJECT_KNOWLEDGE-1}
+                    # Never introduce a trusted shell or implicitly mount project files.
+                    if [ "${HARMONY_TERMINAL_MODE+x}" != x ] && [ "${HARMONY_TERMINAL_TRUSTED+x}" != x ] &&
+                        [ "${HARMONY_TERMINAL_ROOT+x}" != x ] && [ "${HARMONY_TERMINAL_FILES+x}" != x ]; then
+                        HARMONY_TERMINAL_MODE=isolated
+                        HARMONY_TERMINAL_ROOT=$HARMONY_READ_ROOT
+                        HARMONY_TERMINAL_FILES='[]'
+                        export HARMONY_TERMINAL_MODE HARMONY_TERMINAL_ROOT HARMONY_TERMINAL_FILES
+                    fi
+                    if [ "${HARMONY_APPLY_PATCH_TRUSTED+x}" != x ] && [ "${HARMONY_APPLY_PATCH_ROOT+x}" != x ]; then
+                        HARMONY_APPLY_PATCH_TRUSTED=1
+                        HARMONY_APPLY_PATCH_ROOT=$HARMONY_READ_ROOT
+                        export HARMONY_APPLY_PATCH_TRUSTED HARMONY_APPLY_PATCH_ROOT
+                        # Expose the tool without granting unattended project writes.
+                        patch_review=',"force_ask":[{"action":"patch.apply","resource":"*","effect":"ask"}]'
+                    fi
+                fi
+                ;;
+        esac
+        export HARMONY_PROJECT_KNOWLEDGE
+
+        default_rules='
+            {"action":"skill","resource":"*","effect":"allow"},
+            {"action":"secret.sudo","resource":"local::process-list","effect":"ask"},
+            {"action":"secret.api","resource":"*","effect":"ask"},
+            {"action":"secret.ssh","resource":"*","effect":"ask"},'
+        # Use only operator-configured workers and endpoint; never copy Pi credentials.
+        if [ -n "${HARMONY_SECONDARY_ENDPOINT-}" ] && [ -n "${HARMONY_SECONDARY_PROFILES-}" ]; then
+            HARMONY_SECONDARY_ENABLED=${HARMONY_SECONDARY_ENABLED-1}
+            export HARMONY_SECONDARY_ENABLED
+            if [ "$HARMONY_SECONDARY_ENABLED" = 1 ]; then
+                default_rules="$default_rules"'
+            {"action":"delegate","resource":"*","effect":"ask"},
+            {"action":"delegate.propose","resource":"*","effect":"ask"},
+            {"action":"delegate.review","resource":"*","effect":"ask"},
+            {"action":"delegate.check","resource":"*","effect":"ask"},'
+            fi
+        fi
+    fi
     knowledge_rules=
     if [ "${HARMONY_PROJECT_KNOWLEDGE-}" = 1 ]; then
         knowledge_rules='
@@ -213,14 +267,14 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
             {"action":"patch.apply","resource":"*","effect":"ask"},
             {"action":"question","resource":"operator","effect":"allow"},
             {"action":"plan.read","resource":"branch","effect":"allow"},
-            {"action":"plan.write","resource":"branch","effect":"allow"},'"${knowledge_rules}"'
+            {"action":"plan.write","resource":"branch","effect":"allow"},'"${knowledge_rules}${default_rules}"'
             {"action":"terminal.exec","resource":"*","effect":"ask"},
             {"action":"terminal.input","resource":"*","effect":"ask"},
             {"action":"terminal.observe","resource":"*","effect":"allow"},
             {"action":"terminal.cancel","resource":"*","effect":"allow"},
             {"action":"web.fetch","resource":"*","effect":"ask"},
             {"action":"web.search","resource":"*","effect":"ask"}
-        ]}}'
+        ]}'"${patch_review}"'}'
 fi
 export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
 export HARMONY_MCP_ONLY HARMONY_MCP_DEFAULT

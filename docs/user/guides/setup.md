@@ -125,10 +125,27 @@ still disables persistence. Existing sessions are not moved.
 
 Run `pi --native` to keep Pi's native tools and configured session storage.
 The registered package remains loaded: native mode changes the tool
-defaults and session storage, not installed packages. The Harmony
-launcher does not activate any secondaries. They require [operator configuration](secondary.md).
+defaults and session storage, not installed packages. With the built-in profile, the normal launcher exposes WebFetch,
+questions, skills, Memory and Secret. In a Git workspace it also enables
+Patch, Knowledge and isolated Terminal with no files mounted by default.
+When the launcher enables Patch for you, it always asks before applying a
+project patch, even in permissive mode. Explicit environment settings still take precedence; a custom permission
+profile or `--mcp-only` does not inherit these defaults.
 
-## Add only the capabilities you need
+Tools and permissions are separate. Memory still needs a session grant.
+Secret is primary-only and keeps its private forms and mandatory reviews.
+Secondary delegation is available once a dedicated endpoint and an
+[operator-selected set of secondary profiles](secondary.md) are configured.
+Secondary tools still follow the approved assignment. This launcher never
+passes a primary login or Secret access to a secondary.
+
+If an older transcript is bound to the previous built-in profile, use
+`HARMONY_FULL_TOOLSET=0 pi --continue` to reopen it with its original scope.
+The launcher does not rewrite a saved session or give it new authority.
+For sessions started with the full default toolset, resume with the same
+feature switches, or open a fresh session to change them.
+
+## Configure tools and additional capabilities
 
 Set these environment variables on the Pi launch, not in an untrusted
 project file.
@@ -154,7 +171,7 @@ RPC client that obtains real operator consent. A headless client must not
 stand in for the operator. See [permissions](../reference/permissions.md).
 
 The Harmony launcher enables [all Code Mode modes](codemode.md) by default.
-Web, Patch, Terminal and delegation still require the configuration above.
+Each effect still requires a compatible backend, the applicable permissions, and any configured destination or provider it needs.
 Under the default permissive mode, routine reviews can be skipped for eligible
 effects; managed or otherwise mandatory approvals stay in force. Choose the
 mode and tool exceptions in [preferences](../reference/preferences.md). Use `HARMONY_CODEMODE=0 pi` to turn Code Mode off.

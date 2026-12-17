@@ -106,6 +106,7 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 	const mode = process.env.HARMONY_TERMINAL_MODE;
 	const mcpOnly = process.env.HARMONY_MCP_ONLY;
 	const mcpDefault = process.env.HARMONY_MCP_DEFAULT;
+	const fullToolset = process.env.HARMONY_FULL_TOOLSET ?? "1";
 	const profile = launchProfile(rules);
 	const agent = process.env.HARMONY_PRIMARY_AGENT;
 	const root = process.env.HARMONY_READ_ROOT;
@@ -116,7 +117,7 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 	const sameLaunch = (): boolean => process.env.HARMONY_PERMISSION_RULES === rules &&
 		process.env.HARMONY_BIN === binary && process.env.HARMONY_TERMINAL_MODE === mode &&
 		process.env.HARMONY_PRIMARY_AGENT === agent && process.env.HARMONY_MCP_ONLY === mcpOnly &&
-		process.env.HARMONY_MCP_DEFAULT === mcpDefault;
+		process.env.HARMONY_MCP_DEFAULT === mcpDefault && (process.env.HARMONY_FULL_TOOLSET ?? "1") === fullToolset;
 	const isMcp = (tool: string, registered?: readonly ToolOrigin[]): boolean =>
 		mcpName(tool) &&
 		(registered ?? pi.getAllTools()).some(entry => entry.name === tool && isDirectNativeMcp(entry));
@@ -126,6 +127,11 @@ export function registerPrimaryProfile(pi: ExtensionAPI): PrimaryGuard {
 			return rules === undefined ? mcpOnly !== "1" : catalogue?.actions.includes("mcp.call") === true;
 		}
 		if (mcpOnly === "1") return false;
+		// Memory owns an independent operator grant and only accepts a direct
+		// primary call. Listing it under the built-in loadout never shares data.
+		if (tool === "harmony_memory" && mcpDefault === "1" && fullToolset === "1") {
+			return catalogue !== undefined;
+		}
 		return rules === undefined || (catalogue !== undefined && primaryToolAllowed(catalogue, tool, mode === "isolated"));
 	};
 

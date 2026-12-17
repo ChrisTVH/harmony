@@ -102,14 +102,34 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		const flags = ["HARMONY_CODEMODE", ...modes.map(mode => "HARMONY_CODEMODE_" + mode)];
 		const independent = ["HARMONY_WEBFETCH_ENABLED", "HARMONY_WEBSEARCH_MODE", "HARMONY_APPLY_PATCH_TRUSTED",
 			"HARMONY_TERMINAL_MODE", "HARMONY_SECONDARY_ENABLED"];
-		const report = [...flags, ...independent].map(name => `printf '%s\\000' "\${${name}-unset}"`).join("\n");
+		const report = [...flags, ...independent, "HARMONY_PERMISSION_RULES"].map(name => `printf '%s\\000' "\${${name}-unset}"`).join("\n");
 		await writeFile(join(bin, "bun"), '#!/bin/sh\n' + report + '\nfor arg do printf "%s\\000" "$arg"; done\n', { mode: 0o700 });
 		const launchWith = (env: NodeJS.ProcessEnv, ...args: string[]) => spawnSync("/bin/sh", [launcher, ...args],
 			{ cwd: home, env: { HOME: home, PATH: process.env.PATH, ...env }, encoding: "utf8" });
 		const launch = (...args: string[]) => launchWith({}, ...args);
 		const reported = (result: ReturnType<typeof launch>): string[] =>
 			result.stdout.split("\0").slice(0, flags.length + independent.length);
-		assert.deepEqual(reported(launch("--no-session")), [...flags.map(() => "1"), ...independent.map(() => "unset")]);
+		assert.deepEqual(reported(launch("--no-session")), [...flags.map(() => "1"), "1", ...independent.slice(1).map(() => "unset")]);
+		const versioned = launchWith({ HARMONY_READ_ROOT: home }, "--no-session");
+		assert.deepEqual(reported(versioned).slice(flags.length), ["1", "unset", "1", "isolated", "unset"]);
+		const rules = (result: ReturnType<typeof launch>): { force_ask?: unknown } =>
+			JSON.parse(result.stdout.split("\0")[flags.length + independent.length]!);
+		assert.deepEqual(rules(versioned).force_ask, [{ action: "patch.apply", resource: "*", effect: "ask" }]);
+		assert.equal(rules(launchWith({ HARMONY_READ_ROOT: home, HARMONY_APPLY_PATCH_ROOT: home,
+			HARMONY_APPLY_PATCH_TRUSTED: "1" }, "--no-session")).force_ask, undefined);
+		assert.equal(rules(launchWith({ HARMONY_READ_ROOT: home, HARMONY_FULL_TOOLSET: "0" }, "--no-session")).force_ask, undefined);
+		assert.deepEqual(reported(launchWith({ HARMONY_READ_ROOT: home, HARMONY_WEBFETCH_ENABLED: "0" }, "--no-session"))
+			.slice(flags.length), ["0", "unset", "1", "isolated", "unset"]);
+		assert.deepEqual(reported(launchWith({ HARMONY_READ_ROOT: home, HARMONY_TERMINAL_FILES: '["note.txt"]' }, "--no-session"))
+			.slice(flags.length), ["1", "unset", "1", "unset", "unset"]);
+		assert.ok(reported(launchWith({ HARMONY_READ_ROOT: home, HARMONY_FULL_TOOLSET: "0" }, "--no-session"))
+			.slice(flags.length).every(value => value === "unset"));
+		assert.ok(reported(launchWith({ HARMONY_READ_ROOT: home, HARMONY_PERMISSION_RULES: "{}" }, "--no-session"))
+			.slice(flags.length).every(value => value === "unset"));
+		assert.ok(reported(launch("--mcp-only", "--no-session")).slice(flags.length).every(value => value === "unset"));
+		const worker = launchWith({ HARMONY_READ_ROOT: home, HARMONY_SECONDARY_ENDPOINT: "https://worker.invalid/chat/completions",
+			HARMONY_SECONDARY_PROFILES: '[{"id":"reviewer","files":[],"question":false}]' }, "--no-session");
+		assert.equal(reported(worker).at(-1), "1");
 		assert.deepEqual(reported(launchWith({ HARMONY_CODEMODE: "0", HARMONY_CODEMODE_PATCH: "0" }, "--no-session"))
 			.slice(0, flags.length), flags.map(name => name === "HARMONY_CODEMODE" || name === "HARMONY_CODEMODE_PATCH" ? "0" : "1"));
 		assert.ok(reported(launch("--native")).every(value => value === "unset"));

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewPages } from "../../../src/interaction/review.ts";
 import type { InteractionContext } from "../../../src/interaction/lifecycle.ts";
-import { primaryScopeNotice } from "../../../src/permissions/primary-context.ts";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { primaryScope, primaryScopeNotice } from "../../../src/permissions/primary-context.ts";
 import { exactGrant } from "../../../src/permissions/store.ts";
 import { hasPolicyEnforcement, parsePolicyDecision } from "../../../src/permissions/schema.ts";
 
@@ -64,4 +65,38 @@ test("a cross-project resume explains how to reopen without broadening permissio
 		/ outside the launch project.*"\/workspace\/other\/subdir"/u);
 	assert.doesNotMatch(primaryScopeNotice("/workspace/current/subdir", "/workspace/current"), /outside/u);
 	assert.doesNotMatch(primaryScopeNotice("/workspace/current", "/workspace/current"), /outside/u);
+});
+
+test("a stock full-loadout session cannot reopen after a feature gate broadens", () => {
+	const flags = ["HARMONY_WEBFETCH_ENABLED", "HARMONY_SECRET_LOCAL_SUDO", "HARMONY_SECRET_API", "HARMONY_SECRET_SSH"] as const;
+	const keys = ["HARMONY_MCP_DEFAULT", "HARMONY_MCP_ONLY", "HARMONY_FULL_TOOLSET", ...flags] as const;
+	const previous = keys.map(key => process.env[key]);
+	let branch: unknown[] = [];
+	const pi = { appendEntry(customType: string, data: unknown) {
+		branch.push({ type: "custom", customType, data });
+	} } as unknown as ExtensionAPI;
+	const ctx = { cwd: "/project", sessionManager: { getBranch: () => branch } } as unknown as ExtensionContext;
+	try {
+		process.env.HARMONY_MCP_DEFAULT = "1";
+		process.env.HARMONY_MCP_ONLY = "0";
+		process.env.HARMONY_FULL_TOOLSET = "1";
+		for (const flag of flags) {
+			branch = [];
+			process.env[flag] = "0";
+			const bound = primaryScope(pi, "harmony", "fixture");
+			assert.equal(bound.check(ctx, true), true);
+			process.env[flag] = "1";
+			assert.equal(bound.check(ctx), false);
+			assert.equal(primaryScope(pi, "harmony", "fixture").check(ctx, true), false);
+			assert.equal(branch.length, 1);
+			process.env[flag] = "0";
+			assert.equal(primaryScope(pi, "harmony", "fixture").check(ctx), true);
+		}
+	} finally {
+		keys.forEach((key, index) => {
+			const value = previous[index];
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		});
+	}
 });

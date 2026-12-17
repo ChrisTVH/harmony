@@ -31,6 +31,19 @@ export function primaryScopeNotice(cwd: string, root: string | undefined): strin
 	return "Resume from the original project with its original Harmony profile, or start a new Pi session.";
 }
 
+const fullLoadoutFlags = [
+	"HARMONY_WEBFETCH_ENABLED", "HARMONY_ORCHESTRATION_ENABLED", "HARMONY_SKILLS_ENABLED",
+	"HARMONY_SECRET_LOCAL_SUDO", "HARMONY_SECRET_API", "HARMONY_SECRET_SSH",
+	"HARMONY_PROJECT_KNOWLEDGE", "HARMONY_SECONDARY_ENABLED",
+] as const;
+
+/** Legacy launcher sessions had no capability marker; do not rebind them. */
+function builtInLoadout(): unknown[] {
+	return process.env.HARMONY_MCP_DEFAULT === "1" && process.env.HARMONY_MCP_ONLY === "0" &&
+		(process.env.HARMONY_FULL_TOOLSET ?? "1") === "1" ?
+		[{ name: "harmony-full-loadout-v1", values: fullLoadoutFlags.map(name => process.env[name] === "1") }] : [];
+}
+
 export interface PrimaryScope {
 	check(ctx: ExtensionContext, bindFresh?: boolean): boolean;
 }
@@ -47,6 +60,7 @@ export function primaryScope(pi: ExtensionAPI, profile: string | null | undefine
 		return [
 			...(externalRoot ? [{ name: "HARMONY_EXTERNAL_READ_ROOT", value: externalRoot }] : []),
 			...(skillsRoot ? [{ name: "harmony_skill_directory", value: skillsRoot }] : []),
+			...builtInLoadout(),
 		];
 	};
 	const agent = process.env.HARMONY_PRIMARY_AGENT;
