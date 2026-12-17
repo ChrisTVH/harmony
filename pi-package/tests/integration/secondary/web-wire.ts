@@ -103,6 +103,7 @@ process.stdout.write(JSON.stringify({id,status:"ok",result}) + "\\n", () => proc
 				return binary;
 			},
 		},
+		async changeProvider() { await writeFile(routing, "tavily"); },
 		async outbound() { return (await readFile(log, "utf8")).trim().split("\n").filter(Boolean); },
 	};
 }
@@ -215,3 +216,87 @@ test.skipIf(unavailable)("secondary Web withholds evidence if its search provide
 	});
 	assert.equal(result.calls, 1);
 }, 70_000);
+
+const codeTool = "harmony_execute";
+const webInputTool = "harmony_read_web_evidence";
+const codeRule = rule("code.execute", "secondary", "ask");
+const compositionPolicy = { ...policy, profiles: {
+	primary: [delegate, ...net, codeRule], baseline: [...net, codeRule], worker: [delegate, ...net, codeRule],
+} };
+const compositionProfiles = profiles.map(profile => ({ ...profile, code_mode: true }));
+const program = `
+	const names = ALL_TOOLS.map(tool => tool.name);
+	const page = await tools.harmony_read_web_evidence({action:"web.fetch", resource:${JSON.stringify(url)}});
+	const search = await tools.harmony_read_web_evidence({action:"web.search", resource:${JSON.stringify(query)}});
+	let thirdDenied = false;
+	try { await tools.harmony_read_web_evidence({action:"web.fetch", resource:${JSON.stringify(url)}}); }
+	catch { thirdDenied = true; }
+	return { names, first: page.split("_").at(-1), second: search.split("_").at(-1), thirdDenied };
+`;
+
+test.skipIf(unavailable)("Code Mode uses only previously shared Web text and loses it on resume", async () => {
+	const fixture = harness("success");
+	let step = 0, child = "";
+	const result = await runScenario({
+		profiles: compositionProfiles, policy: compositionPolicy, savedEffect: true, codeMode: true,
+		prepare: fixture.prepare, web: fixture.web,
+		workerChoice(raw) {
+			const body = JSON.parse(raw);
+			assert.doesNotMatch(raw, /SYNTHETIC_SCRIPT_NOT_FOR_WORKER/u);
+			switch (step++) {
+				case 0: return call(step, fetchTool, { url });
+				case 1: return call(step, searchTool, { query });
+				case 2: return call(step, codeTool, { code: program });
+				case 3: {
+					const output = JSON.parse(body.messages.at(-1).content);
+					assert.equal(output.ok, true, output.text);
+					assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), {
+						names: [webInputTool], first: "PAGE", second: "RESULTS", thirdDenied: true,
+					});
+					return answer(report);
+				}
+				case 4:
+					assert.deepEqual(body.messages.slice(1), [{ role: "user", content: subsequent }]);
+					return call(step, codeTool, { code: "return ALL_TOOLS.map(tool => tool.name);" });
+				case 5: {
+					assert.doesNotMatch(raw, /SYNTHETIC_WEB_(?:PAGE|RESULTS|REPORT)/u);
+					const output = JSON.parse(body.messages.at(-1).content);
+					assert.equal(output.ok, true);
+					assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), []);
+					return answer("No Web evidence was carried over.");
+				}
+				default: return assert.fail("Unexpected worker turn.");
+			}
+		},
+		steps: [() => start, previous => { child = JSON.parse(previous).session_id; assert.ok(child); return waitForJob(previous); },
+			previous => { assert.match(previous, /SYNTHETIC_WEB_REPORT/u); return { ...start, session_id: child, prompt: subsequent }; },
+			waitForJob, previous => { assert.match(previous, /No Web evidence was carried over/u); }],
+		async verify(_cwd, sessions) {
+			assert.deepEqual(await fixture.outbound(), ["fetch", "search"]);
+			const journal = await readFile(join(sessions, "children", child, "1.completed.jsonl"), "utf8");
+			assert.doesNotMatch(journal, /untrusted_code_result|untrusted_web_search|SYNTHETIC_WEB_RESULTS|harmony_read_web_evidence/u);
+		},
+	});
+	assert.equal(result.calls, 6);
+}, 105_000);
+
+test.skipIf(unavailable)("a changed search provider prevents approved Web text from reaching Code Mode", async () => {
+	const fixture = harness("success");
+	let step = 0, reviewed = false;
+	await runScenario({
+		profiles: compositionProfiles, policy: compositionPolicy, codeMode: true, prepare: fixture.prepare, web: fixture.web,
+		beforeCodeApproval: async () => { reviewed = true; await fixture.changeProvider(); },
+		workerChoice() {
+			if (step++ === 0) return call(step, searchTool, { query });
+			assert.equal(step, 2);
+			return call(step, codeTool, { code: "return ALL_TOOLS.map(tool => tool.name);" });
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, previous => {
+			assert.match(previous, /operation refused/u);
+			assert.doesNotMatch(previous, new RegExp(searchMarker));
+		}],
+		verify: async () => { assert.deepEqual(await fixture.outbound(), ["search"]); },
+	});
+	assert.equal(reviewed, true);
+	assert.equal(step, 2);
+}, 85_000);

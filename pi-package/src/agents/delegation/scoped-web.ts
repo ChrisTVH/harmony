@@ -11,7 +11,7 @@ import { prepareFetch, prepareSearch } from "../../web/request-plan.ts";
 import { parseSearchResult } from "../../web/search/schema.ts";
 import { visibleWebField } from "../../web/shared/evidence.ts";
 import type { ReviewRead } from "./job.ts";
-import { secondaryWebResource, type SecondaryWebAction } from "./web-contract.ts";
+import { secondaryWebResource, type ApprovedWebInput, type SecondaryWebAction } from "./web-contract.ts";
 
 const MAX_REVIEWS = 2;
 const DIRECT_PROVIDERS = new Set(["exa", "firecrawl", "parallel", "tavily", "tinyfish"]);
@@ -34,13 +34,14 @@ function bounded(text: string): { text: string; truncated: boolean } {
 	};
 }
 
-export function scopedSecondaryWeb(urls: readonly string[], queries: readonly string[], invokeBackend = request) {
+export function scopedSecondaryWeb(urls: readonly string[], queries: readonly string[], invokeBackend = request, keepCodeInputs = false) {
 	const binary = process.env.HARMONY_BIN;
 	if (!binary || !isAbsolute(binary)) return;
 	const currentBinary = pinBackend(binary);
 	const resources = { "web.fetch": new Set(urls), "web.search": new Set(queries) };
 	const reviewed = new Set<string>();
 	const dispatched: Resource[] = [];
+	const shared = new Map<string, string>();
 	const settings = () => JSON.stringify([
 		process.env.HARMONY_WEBSEARCH_MODE, process.env.HARMONY_WEBSEARCH_ORDER,
 		process.env.HARMONY_WEBSEARCH_ALLOW_TINYFISH_COST,
@@ -69,6 +70,22 @@ export function scopedSecondaryWeb(urls: readonly string[], queries: readonly st
 
 	return {
 		hasDispatch: () => dispatched.length > 0,
+		approvedForCode(): readonly ApprovedWebInput[] {
+			return dispatched.flatMap(({ action, resource }) => {
+				const key = JSON.stringify([action, resource]);
+				if (!shared.has(key)) return [];
+				return [Object.freeze({ action, resource, async read(signal: AbortSignal) {
+					assertCurrent(action, resource, signal);
+					const text = shared.get(key);
+					if (text === undefined) throw new Error("The approved Web evidence was discarded.");
+					return text;
+				} })];
+			});
+		},
+		discardCodeInputs() {
+			keepCodeInputs = false;
+			shared.clear();
+		},
 		async verify(signal: AbortSignal, verify: Verify) {
 			for (const { action, resource } of dispatched) await check(action, resource, signal, verify);
 		},
@@ -90,11 +107,16 @@ export function scopedSecondaryWeb(urls: readonly string[], queries: readonly st
 			const resource = secondaryWebResource(action, text);
 			if (!resource || !resources[action].has(resource)) return { status: "web_not_assigned" };
 			const key = JSON.stringify([action, resource]);
-			if (reviewed.has(key)) return { status: "web_already_requested" };
-			if (reviewed.size >= MAX_REVIEWS) return { status: "web_review_limit" };
+			const unavailable = () => reviewed.has(key) ? { status: "web_already_requested" } :
+				reviewed.size >= MAX_REVIEWS ? { status: "web_review_limit" } : undefined;
+			const prior = unavailable();
+			if (prior) return prior;
 			const active = (signal: AbortSignal) => check(action, resource, signal, verify);
 			const invoke = broker(ctx, action, resource);
 			await active(signal);
+			// Reserve within the same synchronous step as the final budget check.
+			const concurrent = unavailable();
+			if (concurrent) return concurrent;
 			reviewed.add(key);
 			const plan = await (action === "web.fetch"
 				? prepareFetch(resource, "secondary-web", "/", signal, invoke)
@@ -138,6 +160,7 @@ export function scopedSecondaryWeb(urls: readonly string[], queries: readonly st
 				const page = parseFetchPage(reply, resource, 0);
 				const plain = readableText(page.content_type, page.text);
 				const result = bounded(plain.text.split("\n").map(line => visibleWebField(line) ?? "").join("\n"));
+				if (keepCodeInputs) shared.set(key, result.text);
 				return { kind: "untrusted_web_fetch", url: resource, text: result.text,
 					truncated: result.truncated || plain.truncated === true || page.next_offset !== null };
 			}
@@ -157,7 +180,9 @@ export function scopedSecondaryWeb(urls: readonly string[], queries: readonly st
 			// own independently assigned Fetch resource and review.
 			const body = result.results.map(hit => [hit.url, visibleWebField(hit.title), visibleWebField(hit.snippet)]
 				.filter(Boolean).join("\n")).join("\n\n");
-			return { kind: "untrusted_web_search", provider: result.provider, ...bounded(body) };
+			const evidence = bounded(body);
+			if (keepCodeInputs) shared.set(key, evidence.text);
+			return { kind: "untrusted_web_search", provider: result.provider, ...evidence };
 		},
 	};
 }
