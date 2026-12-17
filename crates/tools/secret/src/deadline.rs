@@ -22,6 +22,10 @@ impl DeadlineFile {
         Ok(Self { file, ends })
     }
 
+    pub(super) fn set_deadline(&mut self, ends: Instant) {
+        self.ends = ends;
+    }
+
     fn ready(&self, events: libc::c_short) -> io::Result<()> {
         loop {
             let now = Instant::now();

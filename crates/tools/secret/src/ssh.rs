@@ -1,16 +1,19 @@
 mod exec;
+use crate::deadline::DeadlineFile;
 
 use std::{
     ffi::{c_char, c_int, c_long, c_uint, c_void},
     hint::black_box,
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
-    os::fd::AsRawFd,
+    os::fd::{AsFd, AsRawFd},
     ptr::NonNull,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+const APPROVAL_LIMIT: Duration = Duration::from_secs(600);
+const SESSION_LIMIT: Duration = Duration::from_secs(30 * 60);
 const TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_PASSWORD_BYTES: usize = 512;
 const SHA256_HOST_KEY: c_int = 3;
@@ -190,18 +193,18 @@ fn use_after_pin(
                 Ok(0) => break,
                 Ok(size) => length += size,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return false,
+                Err(error) => return Err(error),
             }
         }
         let password = &bytes[..length];
-        length > 0
+        Ok(length > 0
             && length <= MAX_PASSWORD_BYTES
             && std::str::from_utf8(password).is_ok_and(|s| !s.chars().any(char::is_control))
-            && authenticate(password)
+            && authenticate(password))
     })();
     bytes.fill(0);
     black_box(&mut bytes);
-    Ok(if result {
+    Ok(if result? {
         Outcome::Verified
     } else {
         Outcome::Rejected
@@ -220,9 +223,7 @@ fn request_host_approval(
     writeln!(output, "host-key:{encoded}")?;
     output.flush()?;
     let mut response = [0; 65];
-    if input.read_exact(&mut response).is_err() {
-        return Ok(false);
-    }
+    input.read_exact(&mut response)?;
     Ok(response[64] == b'\n' && &response[..64] == encoded.as_bytes())
 }
 
@@ -264,10 +265,13 @@ impl SessionAccess {
 
 fn authenticate(
     target: Target,
-    input: impl Read,
     out: impl Write,
     commands: Option<(&[String], SessionAccess)>,
 ) -> io::Result<Outcome> {
+    crate::protect_credentials()?;
+    // Avoid StdinLock read-ahead: only the exact frame enters the password buffer.
+    let stdin = std::fs::File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let mut input = DeadlineFile::new(stdin, Instant::now() + APPROVAL_LIMIT)?;
     let Ok(_exclusive) = LIBSSH_RUNTIME.lock() else {
         return Ok(Outcome::Unavailable);
     };
@@ -318,7 +322,6 @@ fn authenticate(
         digest.copy_from_slice(std::slice::from_raw_parts(fingerprint, 32));
         digest
     };
-    let mut input = input;
     let mut out = out;
     let matches = if let Some(expected) = target.host_key {
         fingerprint == expected
@@ -344,11 +347,12 @@ fn authenticate(
         }
         out.write_all(b"ready\n")?;
         out.flush()?;
-        if !authenticate_frame(&mut input, verify) {
+        if !authenticate_frame(&mut input, verify)? {
             return Ok(Outcome::Rejected);
         }
         out.write_all(b"session-ready\n")?;
         out.flush()?;
+        input.set_deadline(Instant::now() + SESSION_LIMIT);
         execution.serve(raw, commands, access, input, out)?;
         Ok(Outcome::Verified)
     } else {
@@ -356,19 +360,21 @@ fn authenticate(
     }
 }
 
-fn authenticate_frame(mut input: impl Read, verify: impl FnOnce(&[u8]) -> bool) -> bool {
+fn authenticate_frame(
+    mut input: impl Read,
+    verify: impl FnOnce(&[u8]) -> bool,
+) -> io::Result<bool> {
     let mut header = [0; 2];
-    if input.read_exact(&mut header).is_err() {
-        return false;
-    }
+    input.read_exact(&mut header)?;
     let len = usize::from(u16::from_be_bytes(header));
     if !(1..=MAX_PASSWORD_BYTES).contains(&len) {
-        return false;
+        return Ok(false);
     }
     let mut buffer = [0; MAX_PASSWORD_BYTES];
-    let result = input.read_exact(&mut buffer[..len]).is_ok()
-        && std::str::from_utf8(&buffer[..len]).is_ok_and(|s| !s.chars().any(char::is_control))
-        && verify(&buffer[..len]);
+    let result = input.read_exact(&mut buffer[..len]).map(|()| {
+        std::str::from_utf8(&buffer[..len]).is_ok_and(|s| !s.chars().any(char::is_control))
+            && verify(&buffer[..len])
+    });
     buffer.fill(0);
     black_box(&mut buffer);
     result
@@ -380,7 +386,6 @@ pub fn command_session(
     pin: &str,
     commands: &[String],
     access: SessionAccess,
-    input: impl Read,
     mut out: impl Write,
 ) -> io::Result<()> {
     let Some(target) = parse(endpoint, user, pin).filter(|_| {
@@ -389,7 +394,7 @@ pub fn command_session(
     }) else {
         return out.write_all(b"unavailable\n");
     };
-    let outcome = authenticate(target, input, &mut out, Some((commands, access)))?;
+    let outcome = authenticate(target, &mut out, Some((commands, access)))?;
     if !matches!(outcome, Outcome::Verified) {
         out.write_all(outcome.response())?;
     }
@@ -397,17 +402,11 @@ pub fn command_session(
 }
 
 /// Authentication only: no command, session channel, forwarding or retry.
-pub fn check(
-    endpoint: &str,
-    user: &str,
-    pin: &str,
-    input: impl Read,
-    mut out: impl Write,
-) -> io::Result<()> {
+pub fn check(endpoint: &str, user: &str, pin: &str, mut out: impl Write) -> io::Result<()> {
     let Some(target) = parse(endpoint, user, pin) else {
         return out.write_all(b"unavailable\n");
     };
-    let result = authenticate(target, input, &mut out, None)?;
+    let result = authenticate(target, &mut out, None)?;
     out.write_all(result.response())?;
     out.flush()
 }
@@ -477,12 +476,38 @@ mod tests {
     #[test]
     fn session_password_frame_leaves_operation_bytes_for_the_command_reader() {
         let mut input = b"\0\x03abc\x01\x02".as_slice();
-        assert!(authenticate_frame(&mut input, |value| value == b"abc"));
+        assert!(authenticate_frame(&mut input, |value| value == b"abc").unwrap());
         assert_eq!(input, b"\x01\x02");
-        assert!(!authenticate_frame(
-            b"\xff\xffpassword".as_slice(),
-            |_| panic!("oversized")
-        ));
+        assert!(
+            !authenticate_frame(b"\xff\xffpassword".as_slice(), |_| panic!("oversized")).unwrap()
+        );
+    }
+
+    #[test]
+    fn private_input_timeout_is_not_a_rejected_credential() {
+        struct Expired;
+        impl Read for Expired {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+        let partial = b"\x00\x03a".as_slice().chain(Expired);
+        assert_eq!(
+            authenticate_frame(partial, |_| panic!("unexpected verification"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(
+            matches!(use_after_pin(true, Expired, io::sink(), |_| panic!("unexpected verification")),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut)
+        );
+        assert_eq!(
+            request_host_approval(&[0; 32], Expired, io::sink())
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::TimedOut
+        );
     }
 
     #[test]

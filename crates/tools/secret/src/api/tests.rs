@@ -257,7 +257,7 @@ fn transports_have_distinct_methods_authentication_and_projected_fields() {
             &launch,
             body,
             KEY.as_bytes(),
-            true,
+            &super::transport::client(true).unwrap(),
         ));
         assert_eq!(answer, Some(expected));
         server.join().unwrap();

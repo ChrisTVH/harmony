@@ -74,3 +74,14 @@ pub mod local_sudo;
 
 #[cfg(target_os = "linux")]
 mod deadline;
+
+/// These native brokers run in dedicated processes, never in the tool server.
+#[cfg(target_os = "linux")]
+fn protect_credentials() -> io::Result<()> {
+    let zero: libc::c_ulong = 0;
+    // SAFETY: PR_SET_DUMPABLE accepts this scalar and no pointers.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}

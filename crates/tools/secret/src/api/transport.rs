@@ -7,24 +7,9 @@ use reqwest::{Client, Method, Url, header, redirect::Policy};
 use serde_json::{Value, json};
 use std::{hint::black_box, time::Duration};
 
-pub(super) async fn send(
-    url: Url,
-    method: Method,
-    name: header::HeaderName,
-    binding: &Binding,
-    body: Value,
-    key: &[u8],
-    loopback_fixture: bool,
-) -> Option<Value> {
-    let allow_plain = cfg!(test)
-        && loopback_fixture
-        && url.scheme() == "http"
-        && url.host_str() == Some("127.0.0.1");
-    let credential = binding.auth.credential(key);
-    let mut authorization = header::HeaderValue::from_bytes(&credential.0).ok()?;
-    authorization.set_sensitive(true);
-    let client = Client::builder()
-        .https_only(!allow_plain)
+pub(super) fn client(loopback_fixture: bool) -> Option<Client> {
+    Client::builder()
+        .https_only(!(cfg!(test) && loopback_fixture))
         .no_proxy()
         .http1_only()
         .redirect(Policy::none())
@@ -35,7 +20,26 @@ pub(super) async fn send(
         .no_deflate()
         .no_zstd()
         .build()
-        .ok()?;
+        .ok()
+}
+
+pub(super) async fn send(
+    url: Url,
+    method: Method,
+    name: header::HeaderName,
+    binding: &Binding,
+    body: Value,
+    key: &[u8],
+    client: &Client,
+) -> Option<Value> {
+    if url.scheme() != "https"
+        && !(cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+    {
+        return None;
+    }
+    let credential = binding.auth.credential(key);
+    let mut authorization = header::HeaderValue::from_bytes(&credential.0).ok()?;
+    authorization.set_sensitive(true);
     let mut req = client
         .request(method.clone(), url)
         .header(name, authorization)

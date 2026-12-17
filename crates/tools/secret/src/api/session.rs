@@ -22,11 +22,7 @@ struct Request {
 }
 
 pub fn run(launch_binding: &str) -> io::Result<()> {
-    let zero: libc::c_ulong = 0;
-    // SAFETY: this dedicated process disables dumps before accepting any credential.
-    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    crate::protect_credentials()?;
     let ends = Instant::now() + Duration::from_secs(600);
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
@@ -34,6 +30,10 @@ pub fn run(launch_binding: &str) -> io::Result<()> {
         .enable_all()
         .build()
     else {
+        return Ok(());
+    };
+    // Keep the pool private to this one binding. Credentials are per-request only.
+    let Some(client) = super::transport::client(false) else {
         return Ok(());
     };
     let mut output = DeadlineFile::new(output, ends)?;
@@ -48,13 +48,14 @@ pub fn run(launch_binding: &str) -> io::Result<()> {
             runtime.block_on(async {
                 tokio::time::timeout(
                     remaining,
-                    send(url, method, header, binding, body, key, false),
+                    send(url, method, header, binding, body, key, &client),
                 )
                 .await
                 .ok()?
             })
         },
     );
+    drop(client);
     runtime.shutdown_background();
     match result {
         Err(error)

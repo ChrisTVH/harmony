@@ -16,13 +16,19 @@ const REAP_LIMIT: Duration = Duration::from_millis(750);
 const CHECK_INTERVAL: Duration = Duration::from_millis(20);
 const PROMPT: &str = "Harmony-local-sudo-authentication:";
 
+struct Preview {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
 enum Diagnostic {
-    Output(Vec<u8>),
+    Output(Preview),
     Unavailable,
     CleanupUnconfirmed,
 }
 
 pub fn process_list() -> io::Result<()> {
+    crate::protect_credentials()?;
     let stdin = io::stdin();
     let control = stdin.as_fd();
     let ends = Instant::now() + RUN_LIMIT;
@@ -55,7 +61,10 @@ fn submit(mut input: impl Read, run: impl FnOnce(&[u8]) -> Diagnostic) -> Value 
         if std::str::from_utf8(password).map_or(true, |text| text.chars().any(char::is_control)) {
             return None;
         }
-        let out = match run(password) {
+        let Preview {
+            bytes: out,
+            truncated,
+        } = match run(password) {
             Diagnostic::Output(out) => out,
             Diagnostic::Unavailable => return None,
             Diagnostic::CleanupUnconfirmed => return Some(json!({"status":"cleanup-unconfirmed"})),
@@ -69,7 +78,9 @@ fn submit(mut input: impl Read, run: impl FnOnce(&[u8]) -> Diagnostic) -> Value 
             .collect();
         let mut lines = safe.lines();
         let shown = lines.by_ref().take(40).collect::<Vec<_>>().join("\n");
-        Some(json!({"status":"local-processes","output":shown,"truncated":lines.next().is_some()}))
+        Some(
+            json!({"status":"local-processes","output":shown,"truncated":truncated || lines.next().is_some()}),
+        )
     })();
     bytes.fill(0);
     black_box(&mut bytes);
@@ -178,16 +189,21 @@ fn on_abort(child: &mut Child) -> Diagnostic {
     }
 }
 
-fn bounded_preview(mut input: impl Read) -> Option<Vec<u8>> {
+fn bounded_preview(mut input: impl Read) -> Option<Preview> {
     const LIMIT: usize = 8192;
     let mut preview = Vec::new();
+    let mut truncated = false;
     let mut block = [0; 2048];
     loop {
         let count = input.read(&mut block).ok()?;
         if count == 0 {
-            return Some(preview);
+            return Some(Preview {
+                bytes: preview,
+                truncated,
+            });
         }
         let keep = count.min(LIMIT.saturating_sub(preview.len()));
+        truncated |= keep != count;
         preview.extend_from_slice(&block[..keep]);
     }
 }
@@ -239,16 +255,30 @@ mod tests {
         let raw = b"synthetic-local-password";
         let result = submit(frame(raw).as_slice(), |value| {
             assert_eq!(value, raw);
-            Diagnostic::Output(b"PID PPID EUSER STAT COMMAND\n1 0 root Ss init\n".to_vec())
+            Diagnostic::Output(
+                bounded_preview(b"PID PPID EUSER STAT COMMAND\n1 0 root Ss init\n".as_slice())
+                    .unwrap(),
+            )
         });
         assert_eq!(result["status"], "local-processes");
         assert!(!result.to_string().contains("synthetic-local-password"));
         assert_eq!(
             submit(frame(raw).as_slice(), |value| Diagnostic::Output(
-                value.to_vec()
+                bounded_preview(value).unwrap()
             ))["status"],
             "unavailable"
         );
+    }
+
+    #[test]
+    fn byte_limit_reports_truncation_independently_of_line_count() {
+        for (count, truncated) in [(8192, false), (8193, true)] {
+            let result = submit(frame(b"synthetic").as_slice(), |_| {
+                Diagnostic::Output(bounded_preview(vec![b'x'; count].as_slice()).unwrap())
+            });
+            assert_eq!(result["truncated"], truncated);
+            assert_eq!(result["output"].as_str().unwrap().len(), 8192);
+        }
     }
 
     #[test]

@@ -59,20 +59,13 @@ pub(super) fn run(command: &OsStr, mut args: impl Iterator<Item = OsString>) -> 
                 &fingerprint,
                 &commands,
                 access,
-                io::stdin().lock(),
                 io::stdout().lock(),
             );
         }
         if args.next().is_some() {
             return Err(invalid());
         }
-        return harmony_secret::ssh::check(
-            &endpoint,
-            &user,
-            &fingerprint,
-            io::stdin().lock(),
-            io::stdout().lock(),
-        );
+        return harmony_secret::ssh::check(&endpoint, &user, &fingerprint, io::stdout().lock());
     }
     if command == "--operator-secret-probe" {
         if args.next().is_some() {
