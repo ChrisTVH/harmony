@@ -26,6 +26,7 @@ check before you enable tools that write, run commands, or send data.
 
 ## Look up configuration
 
+- [Themes](guides/setup.md#choose-a-theme)
 - [Skill selection](guides/setup.md#choose-a-skill) and [MCP servers](guides/setup.md#manage-pi-mcp-servers)
 
 - [Preferences](reference/preferences.md) and [permission actions](reference/permissions.md)

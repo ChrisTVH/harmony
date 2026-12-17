@@ -12,6 +12,9 @@
   "pi": {
     "extensions": [
       "./index.ts"
+    ],
+    "themes": [
+      "./src/tui/themes/aquarelle-cymbidum.json"
     ]
   },
   "scripts": {

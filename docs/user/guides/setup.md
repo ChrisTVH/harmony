@@ -159,6 +159,37 @@ Under the default permissive mode, routine reviews can be skipped for eligible
 effects; managed or otherwise mandatory approvals stay in force. Choose the
 mode and tool exceptions in [preferences](../reference/preferences.md). Use `HARMONY_CODEMODE=0 pi` to turn Code Mode off.
 
+## Choose a theme
+
+**Aquarelle Cymbidum** is the default when you start Harmony through its
+launcher and Pi has no explicit theme selection. This default does not
+change your saved settings. Base Pi and `pi --native` keep their own
+selection. The Harmony launcher also displays an Aquarelle **H** with the
+real Pi version and your configured startup shortcuts. Pi’s silent startup
+setting still hides the header. **Global Guidance** lists the names of the
+Harmony instruction layers separately from Pi’s native **Context** listing.
+**Agents** lists valid installed definitions with primaries first and the
+selected primary marked. An installed secondary still needs permission and an
+eligible delegation profile before it can run.
+
+To override the default, use **Theme** in `/settings`; choose `system`
+for the terminal-adaptive theme. Pi also respects an explicit project
+theme or `--use-theme` for a single launch. If a newly installed theme
+is not listed, restart Pi.
+
+The palette covers Pi messages, Markdown, diffs, the editor borders, and
+Harmony dialogs. Pi uses your terminal's background for the main canvas;
+set the terminal background to `#1e181c` for the full Aquarelle palette.
+
+## Read the footer
+
+**Input**, **Output**, **Cache**, and **Cache written** count tokens across
+the session. The cache hit percentage is the share of the latest request
+served from cache. **Est.** is Pi's estimated equivalent cost, not a charge
+confirmation; **(sub)** marks a subscription-backed model. **Context**
+shows estimated use of the current model's window; **(auto)** means
+automatic context compaction is enabled.
+
 ## Choose a skill
 
 Run `/skills` to open a selector, or type `/skills ` and press Tab to see

@@ -1,6 +1,7 @@
 !/package.json
 !/tsconfig.json
 !/src/tui/README.md
+!/src/tui/themes/aquarelle-cymbidum.json
 !/bun.lock
 !/patches/*.patch
 !/assets/agents/harmony.md

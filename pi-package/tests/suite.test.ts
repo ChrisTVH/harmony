@@ -2,6 +2,9 @@
 import "./unit/commands/router.ts";
 import "./unit/interaction/review.ts";
 import "./unit/tui/components.ts";
+import "./unit/tui/footer-colors.ts";
+import "./unit/tui/theme-default.ts";
+import "./unit/tui/startup-header.ts";
 import "./unit/interaction/delivery.ts";
 import "./unit/knowledge/outbound.ts";
 import "./unit/permissions/schema.ts";
@@ -19,6 +22,7 @@ import "./unit/terminal/schema.ts";
 import "./unit/terminal/artifact.ts";
 import "./unit/scratch/store.ts";
 import "./unit/agents/definition.ts";
+import "./unit/agents/inventory.ts";
 import "./unit/agents/store.ts";
 import "./unit/agents/guidance.ts";
 import "./unit/codemode/source.ts";
