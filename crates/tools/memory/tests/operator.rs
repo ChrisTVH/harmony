@@ -703,19 +703,20 @@ fn operator_can_remove_invalid_rows_without_disclosing_values_or_overwriting_a_c
         )
         .unwrap();
     let review = home.request(json!({"action":"inspect_damaged","slot":"language"}));
-    assert_eq!(review, json!({"ok":{"revisions":[damaged.as_str()]}}));
-    let latest = records
+    let token = review["ok"]["revisions"][0].as_str().unwrap();
+    assert_ne!(token, damaged.as_str());
+    assert_eq!(review, json!({"ok":{"revisions":[token]}}));
+    records
         .put(&key, "different invalid content", Some(&damaged))
         .unwrap();
     assert_eq!(
-        home.request(
-            json!({"action":"forget_damaged","slot":"language","expected":[damaged.as_str()]})
-        )["error"],
+        home.request(json!({"action":"forget_damaged","slot":"language","expected":[token]}))["error"],
         "conflict"
     );
+    let latest = home.request(json!({"action":"inspect_damaged","slot":"language"}));
     assert_eq!(
         home.request(
-            json!({"action":"forget_damaged","slot":"language","expected":[latest.as_str()]})
+            json!({"action":"forget_damaged","slot":"language","expected":latest["ok"]["revisions"]})
         )["ok"]["forgotten"],
         true
     );
@@ -1298,6 +1299,22 @@ fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
         .unwrap();
     assert_eq!(inspect(&wrong)["error"], "unavailable");
     assert_eq!(summary(&wrong), json!({"error":"unavailable"}));
+    let review = call(
+        &wrong,
+        json!({"action":"inspect_damaged","slot":"test-scope"}),
+        &|| true,
+    );
+    let tokens = &review["ok"]["revisions"];
+    assert_eq!(tokens.as_array().unwrap().len(), 1);
+    assert_eq!(review, json!({"ok":{"revisions":tokens}}));
+    let remove = json!({"action":"forget_damaged","slot":"test-scope","expected":tokens});
+    assert_eq!(call(&a, remove.clone(), &|| true)["error"], "conflict");
+    assert_eq!(
+        call(&wrong, remove.clone(), &|| false)["error"],
+        "project_unavailable"
+    );
+    assert_eq!(call(&wrong, remove, &|| true)["ok"]["forgotten"], true);
+    assert_eq!(inspect(&wrong)["ok"]["override"], Value::Null);
     drop(store);
     assert_eq!(
         call(&a, json!({"action":"forget","expected":revision}), &|| true)["ok"]["forgotten"],
@@ -1316,4 +1333,95 @@ fn project_override_is_private_revision_bound_and_falls_back_only_on_absence() {
         fs::metadata(state).unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+#[test]
+fn capture_review_reads_only_requested_slots_in_one_snapshot() {
+    let home = Home::new();
+    let request = json!({"action":"inspect_many","slots":["detail","language"]});
+    assert_eq!(home.request(request.clone()), json!({"ok":{"entries":[]}}));
+    for (slot, value) in [
+        ("language", "es"),
+        ("test-scope", "full-suite"),
+        ("detail", "brief"),
+    ] {
+        assert_eq!(
+            home.request(json!({"action":"set","slot":slot,"value":value}))["ok"]["unchanged"],
+            false
+        );
+    }
+    let result = home.request(request);
+    let rows = result["ok"]["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, slot) in rows.iter().zip(["detail", "language"]) {
+        assert_eq!(
+            row,
+            &home.request(json!({"action":"inspect","slot":slot}))["ok"]["entry"]
+        );
+    }
+    for slots in [json!([]), json!(["detail", "detail"]), json!(["unknown"])] {
+        assert!(home.request(json!({"action":"inspect_many","slots":slots}))["error"].is_string());
+    }
+}
+
+#[test]
+fn recovering_one_of_two_invalid_slots_withholds_the_index_and_keeps_good_facts() {
+    let home = Home::new();
+    for (slot, value) in [
+        ("test-scope", "full-suite"),
+        ("review-order", "blocking-first"),
+        ("reference-order", "local-first"),
+        ("writing-format", "bullets"),
+    ] {
+        assert_eq!(
+            home.request(json!({"action":"set","slot":slot,"value":value}))["ok"]["unchanged"],
+            false
+        );
+    }
+    let db = MemoryStore::open(&home.0.join(".pi/harmony")).unwrap();
+    let records = db.memory();
+    let good = home.request(json!({"action":"inspect","slot":"reference-order"}));
+    let writing = home.request(json!({"action":"topic","topic":"writing"}));
+    for slot in ["test-scope", "review-order"] {
+        let key = Key::parse(&format!("sealed-{slot}")).unwrap();
+        let rev = records.get(&key).unwrap().unwrap().revision;
+        records
+            .put(&key, "bound-invalid-fixture", Some(&rev))
+            .unwrap();
+    }
+    for slot in ["test-scope", "review-order"] {
+        let review = home.request(json!({"action":"inspect_damaged","slot":slot}));
+        let tokens = &review["ok"]["revisions"];
+        assert_eq!(tokens.as_array().unwrap().len(), 1);
+        assert!(!review.to_string().contains("bound-invalid-fixture"));
+        let receipt =
+            home.request(json!({"action":"forget_damaged","slot":slot,"expected":tokens}));
+        assert_eq!(receipt, json!({"ok":{"forgotten":true}}));
+        let snapshot = home.request(json!({"action":"snapshot"}));
+        assert!(!snapshot.to_string().contains(tokens[0].as_str().unwrap()));
+        assert!(!snapshot.to_string().contains("bound-invalid-fixture"));
+        if slot == "test-scope" {
+            assert!(
+                records
+                    .get(&Key::parse("index-workflow").unwrap())
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                home.request(json!({"action":"topic","topic":"workflow"}))["error"],
+                "unavailable"
+            );
+        }
+        assert_eq!(
+            home.request(json!({"action":"topic","topic":"writing"})),
+            writing
+        );
+        assert_eq!(
+            home.request(json!({"action":"inspect","slot":"reference-order"})),
+            good
+        );
+    }
+    let current = home.request(json!({"action":"topic","topic":"workflow"}));
+    assert_eq!(current["ok"]["entries"], json!([good["ok"]["entry"]]));
+    assert!(current["ok"]["document"].is_object());
 }

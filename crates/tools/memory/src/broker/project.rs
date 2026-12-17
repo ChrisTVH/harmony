@@ -60,6 +60,13 @@ enum Request {
         slot: ProjectSlot,
         expected: String,
     },
+    InspectDamaged {
+        slot: ProjectSlot,
+    },
+    ForgetDamaged {
+        slot: ProjectSlot,
+        expected: Vec<String>,
+    },
     Verify {
         checks: Vec<Check>,
     },
@@ -205,6 +212,27 @@ fn dispatch(
                 check()
             })?;
             Ok(json!({"verified": true}))
+        }
+        Request::InspectDamaged { slot } => {
+            let store = open(home, false, true)?.ok_or(Error::Conflict)?;
+            let records = store.preferences(project)?;
+            let result = records.snapshot(|| {
+                check()?;
+                super::recovery::review(&records, Some(project), slot.into())
+            })?;
+            check()?;
+            Ok(result)
+        }
+        Request::ForgetDamaged { slot, expected } => {
+            let expected = super::recovery::parse(&expected)?;
+            let store = open(home, false, false)?.ok_or(Error::Conflict)?;
+            let records = store.preferences(project)?;
+            records.atomic(|| {
+                check()?;
+                provenance::damaged(&records, Some(project), slot.into(), Some(&expected))?;
+                check()?;
+                Ok(json!({ "forgotten": true }))
+            })
         }
         Request::Forget { slot, expected } => {
             let expected = Revision::parse(&expected)?;

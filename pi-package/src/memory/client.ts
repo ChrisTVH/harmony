@@ -62,6 +62,7 @@ const SearchResult = Type.Object({ items: Type.Array(Type.Object({
 	snippet: Type.String({ minLength: 1, maxLength: 480, pattern: "^[^\\x00-\\x1f\\x7f]+$" }),
 }, closed), { maxItems: 5 }), degraded: Type.Optional(Type.Literal(true)) }, closed);
 const Inspect = Type.Object({ entry: Type.Union([EntrySchema, Type.Null()]) }, closed);
+const InspectionBatch = Type.Object({ entries: Type.Array(EntrySchema, { maxItems: 8 }) }, closed);
 const Updated = Type.Object({ unchanged: Type.Boolean() }, closed);
 const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
 type Entry = Static<typeof EntrySchema>;
@@ -196,6 +197,17 @@ export class MemoryClient {
 		const result = await this.request({ action: "inspect", slot }, signal);
 		if (!Value.Check(Inspect, result)) throw new Error("Invalid Memory preference.");
 		return result.entry ? verified([result.entry], [slot])[0] ?? null : null;
+	}
+	async inspectMany(slots: readonly Slot[], signal?: AbortSignal): Promise<Map<Slot, Entry>> {
+		if (!slots.length) return new Map();
+		if (slots.length > 8 || new Set(slots).size !== slots.length) throw new Error("Invalid Memory capture slots.");
+		if (slots.length === 1) {
+			const entry = await this.inspect(slots[0]!, signal);
+			return entry ? new Map([[entry.slot, entry]]) : new Map();
+		}
+		const result = await this.request({ action: "inspect_many", slots }, signal);
+		if (!Value.Check(InspectionBatch, result)) throw new Error("Invalid Memory capture response.");
+		return new Map(verified(result.entries, slots).map(entry => [entry.slot, entry]));
 	}
 	async inspectDamaged(slot: Slot, signal?: AbortSignal): Promise<string[]> {
 		const result = await this.request({ action: "inspect_damaged", slot }, signal);

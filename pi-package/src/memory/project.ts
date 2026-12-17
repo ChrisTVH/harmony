@@ -36,6 +36,9 @@ const Summary = Type.Object({
 		updated_utc: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }),
 	}, closed), { maxItems: projectSlots.length }),
 }, closed);
+const Recovery = Type.Object({
+	revisions: Type.Array(Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" }), { minItems: 1, maxItems: 1 }),
+}, closed);
 const Verified = Type.Object({ verified: Type.Literal(true) }, closed);
 const Saved = Type.Object({ saved: Type.Literal(true) }, closed);
 const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
@@ -129,8 +132,19 @@ export function projectMemoryRoutes(access: ProjectMemoryAccess,
 				}
 				const [slot, value] = (argument ?? defaultProjectSlot).split("=");
 				if (!slot || !isProjectSlot(slot) || (action === "set" && (!argument || !values.includes(argument) || value === undefined))) return;
-				const state = await access.inspect(ctx, slot);
-				if (!current()) return;
+				const state = await access.inspect(ctx, slot).catch(async (error: unknown) => {
+					if (action !== "forget" || !current()) throw error;
+					const review = await request({ action: "inspect_damaged", slot });
+					if (!current()) return;
+					if (!Value.Check(Recovery, review)) throw error;
+					if (await reviewChoice(ctx, "Remove this invalid project preference?",
+						`${label}\nField: ${slot}. The value could not be verified and was withheld. Global Memory will not change.`,
+						"Remove invalid project preference", ctx.signal) !== "once" || !current()) return;
+					const receipt = await request({ action: "forget_damaged", slot, expected: review.revisions });
+					if (!Value.Check(Forgotten, receipt)) throw new Error("Invalid project Memory receipt.");
+					if (current()) notifyOperator(ctx.ui, "Invalid project preference removed. Global Memory was not changed.", "info");
+				});
+				if (!state || !current()) return;
 				if (action === "show") {
 					const summary = state.override ? `[stated] ${slot} = ${state.override.value} · ${state.override.updated_utc} UTC` :
 						`No project override. Global default: ${state.global_default ?? "(not set)"}`;

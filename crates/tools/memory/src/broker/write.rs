@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use time::OffsetDateTime;
 
-const MAX_CAPTURE: usize = 8;
+pub(super) const MAX_CAPTURE: usize = 8;
 
 pub(super) fn capture(
     home: &Path,
@@ -127,7 +127,7 @@ pub(super) fn compact(home: &Path) -> harmony_storage::Result<Value> {
     records.atomic(|| {
         let mut updated = 0;
         for topic in Topic::ALL {
-            updated += usize::from(documents::refresh(&records, topic, None)?);
+            updated += usize::from(documents::repair_index(&records, topic, None)?);
         }
         Ok(json!({ "updated": updated }))
     })

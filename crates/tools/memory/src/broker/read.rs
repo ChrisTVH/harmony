@@ -67,8 +67,9 @@ pub(super) fn search(
     topics: Option<Vec<Topic>>,
 ) -> harmony_storage::Result<Value> {
     let search = SearchQuery::parse(&query)?;
-    verify_fts5()?;
     let Some(db) = db(home, Open::Read)? else {
+        // The actual ephemeral index already checks FTS5 when a store exists.
+        verify_fts5()?;
         return Ok(json!({ "items": [] }));
     };
     let records = db.memory();
@@ -166,4 +167,24 @@ pub(super) fn inspect(home: &Path, slot: Slot) -> harmony_storage::Result<Value>
         None => None,
     };
     Ok(json!({ "entry": entry }))
+}
+
+/// Read only the requested capture slots, together, without opening unrelated topics.
+pub(super) fn inspect_many(home: &Path, slots: Vec<Slot>) -> harmony_storage::Result<Value> {
+    if !(1..=super::write::MAX_CAPTURE).contains(&slots.len())
+        || slots
+            .iter()
+            .enumerate()
+            .any(|(i, slot)| slots[..i].contains(slot))
+    {
+        return Err(Error::Limit);
+    }
+    let entries = match db(home, Open::Read)? {
+        Some(db) => {
+            let records = db.memory();
+            records.snapshot(|| entries(&records, &slots))?
+        }
+        None => Vec::new(),
+    };
+    Ok(json!({ "entries": entries }))
 }

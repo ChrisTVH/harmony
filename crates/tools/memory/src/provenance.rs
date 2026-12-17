@@ -193,38 +193,41 @@ pub(crate) fn remove_scoped(
     records.remove(&key, expected)
 }
 
-/// Report only revisions for an invalid slot; its contents remain withheld.
-pub(crate) fn damaged(records: &Records<'_>, slot: Slot) -> Result<Vec<(Key, Revision)>> {
-    match load(records, slot) {
+/// Return only opaque review tokens for an invalid slot. The writer repeats
+/// the same inspection under its transaction before removing the exact rows.
+pub(crate) fn damaged(
+    records: &Records<'_>,
+    scope: Option<&str>,
+    slot: Slot,
+    expected: Option<&[Revision]>,
+) -> Result<Vec<Revision>> {
+    match load_scoped(records, scope, slot) {
+        Ok(_) if expected.is_some() => return Err(Error::Conflict),
         Ok(_) => return Ok(Vec::new()),
-        Err(Error::InvalidDatabase) => {}
+        Err(Error::InvalidDatabase | Error::InvalidRevision) => {}
         Err(error) => return Err(error),
     }
     let mut rows = Vec::new();
+    let mut tokens = Vec::new();
     for key in [sealed_key(slot), slot.key()] {
-        if let Some(row) = records.get(&key)? {
-            rows.push((key, row.revision));
+        if let Some(row) = records.memory_recovery_row(&key)? {
+            let mut hash = Context::new(&SHA256);
+            hash.update(b"harmony-memory-recovery-v1\0");
+            row.feed_digest(|part| hash.update(part));
+            // Preserve the broker's 128-bit revision-shaped wire format.
+            tokens.push(Revision::parse(&harmony_generic::encoding::hex_lower(
+                &hash.finish().as_ref()[..16],
+            ))?);
+            rows.push(row);
         }
     }
-    Ok(rows)
-}
-
-pub(crate) fn remove_damaged(
-    records: &Records<'_>,
-    slot: Slot,
-    expected: &[Revision],
-) -> Result<()> {
-    let rows = damaged(records, slot)?;
-    if rows.is_empty()
-        || rows
-            .iter()
-            .map(|(_, revision)| revision)
-            .ne(expected.iter())
-    {
-        return Err(Error::Conflict);
+    if let Some(expected) = expected {
+        if rows.is_empty() || tokens != expected {
+            return Err(Error::Conflict);
+        }
+        for row in rows {
+            row.remove()?;
+        }
     }
-    for (key, revision) in rows {
-        records.remove(&key, &revision)?;
-    }
-    Ok(())
+    Ok(tokens)
 }

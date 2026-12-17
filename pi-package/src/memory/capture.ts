@@ -173,9 +173,11 @@ export async function reviewCapture(ctx: ExtensionContext, client: MemoryClient,
 	else if (extraction.omitted) notifyOperator(ctx.ui, "Memory saves only supported, unambiguous preferences, not sensitive details or requests to hide risks.", "info");
 	const proposed: ReviewedPreference[] = [];
 	const lines: string[] = [];
+	if (!current()) return;
+	const existing = await client.inspectMany(extraction.preferences.map(item => item.slot), ctx.signal);
+	if (!current()) return;
 	for (const preference of extraction.preferences) {
-		const previous = await client.inspect(preference.slot, ctx.signal);
-		if (!current()) return;
+		const previous = existing.get(preference.slot);
 		if (previous?.value === preference.value) continue;
 		proposed.push({ ...preference, expected: previous?.revision ?? null });
 		lines.push(`[stated] ${preference.slot} = ${preference.value}`,

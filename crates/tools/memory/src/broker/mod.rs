@@ -34,6 +34,9 @@ enum Request {
     Inspect {
         slot: Slot,
     },
+    InspectMany {
+        slots: Vec<Slot>,
+    },
     InspectDamaged {
         slot: Slot,
     },
@@ -109,6 +112,7 @@ fn dispatch(home: &Path, request: Request) -> harmony_storage::Result<Value> {
         Request::Compact => write::compact(home),
         Request::Topic { topic } => read::topic(home, topic),
         Request::Inspect { slot } => read::inspect(home, slot),
+        Request::InspectMany { slots } => read::inspect_many(home, slots),
     }
 }
 

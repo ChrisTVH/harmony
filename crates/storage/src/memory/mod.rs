@@ -1,6 +1,7 @@
 //! Operator-wide Memory database and its stable on-disk schema.
 mod location;
 mod project;
+mod recovery;
 pub use project::ProjectMemoryStore;
 mod search;
 

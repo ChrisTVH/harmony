@@ -187,12 +187,30 @@ pub(crate) fn refresh(records: &Records<'_>, topic: Topic, edit_day: Option<&str
     Ok(true)
 }
 
+/// Only explicit compaction or an approved recovery can replace a malformed
+/// derived revision. The caller holds the same writer lock through refresh.
+pub(crate) fn repair_index(records: &Records<'_>, topic: Topic, day: Option<&str>) -> Result<bool> {
+    let key = topic.index_key();
+    let removed = match records.get(&key) {
+        Err(Error::InvalidRevision | Error::InvalidDatabase) => {
+            records
+                .memory_recovery_row(&key)?
+                .ok_or(Error::Conflict)?
+                .remove()?;
+            true
+        }
+        Err(error) => return Err(error),
+        Ok(_) => false,
+    };
+    Ok(refresh(records, topic, day)? || removed)
+}
+
 /// A second invalid slot may prevent rebuilding the topic immediately. Drop
 /// only its derived index in this case so it cannot advertise outdated facts.
 pub(crate) fn refresh_after_recovery(records: &Records<'_>, topic: Topic, day: &str) -> Result<()> {
-    match refresh(records, topic, Some(day)) {
+    match repair_index(records, topic, Some(day)) {
         Ok(_) => Ok(()),
-        Err(Error::InvalidDatabase) => {
+        Err(Error::InvalidDatabase | Error::InvalidRevision) => {
             let key = topic.index_key();
             if let Some(index) = records.get(&key)? {
                 records.remove(&key, &index.revision)?;
