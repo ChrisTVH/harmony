@@ -58,6 +58,20 @@ export async function verifyLiveReadReceipts(scope: LiveReadScope, disclosed: Li
 	signal.throwIfAborted();
 }
 
+export async function readVerifiedLiveReceipt(scope: LiveReadScope, disclosed: LiveReadReceipts,
+	path: string, signal: AbortSignal, readBackend = request): Promise<string> {
+	const receipt = disclosed.get(path);
+	if (!receipt || !exactSecondaryPath(path) || !scope.paths.includes(path)) {
+		throw new Error("The file was not reviewed in this assignment.");
+	}
+	await authorizeSecondaryInputs(scope.policy, scope.workspace, [path], signal);
+	const frame = await liveReadFrame(scope, path, signal, readBackend);
+	if (fingerprint(frame) !== receipt) throw new Error("The reviewed file changed.");
+	await authorizeSecondaryInputs(scope.policy, scope.workspace, [path], signal);
+	signal.throwIfAborted();
+	return frame.text;
+}
+
 export function reviewedLiveRead(ctx: ExtensionContext, scope: LiveReadScope,
 	verify: () => Promise<void>, disclosed: LiveReadReceipts, declined: Set<string>, readBackend = request) {
 	const paths = new Set(scope.paths);

@@ -6,8 +6,8 @@ import type { ReplCell } from "./repl/repl.ts";
 import type { WebItem } from "./effects/web/mediated-web.ts";
 import type { ScriptSource } from "./source.ts";
 
-type Tool = ExtensionToolContext["tools"][number];
-type Outcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
+type Tool = Pick<ExtensionToolContext["tools"][number], "name" | "description" | "parameters">;
+type Outcome = Pick<Awaited<ReturnType<ExtensionToolContext["executeTool"]>>, "result" | "isError">;
 let workers = 0;
 const waiters = new Set<() => void>();
 
@@ -48,6 +48,7 @@ interface Run {
 	signal: AbortSignal;
 	repl?: ReplCell;
 	webEvidence?: string | readonly WebItem[];
+	beforeExecute?(signal: AbortSignal): Promise<void>;
 	call(name: string, args: unknown, signal: AbortSignal): Promise<Outcome>;
 }
 
@@ -70,6 +71,14 @@ export async function executeScript(run: Run): Promise<AgentToolResult<ScriptDet
 	let sandbox: CodemodeSandbox | undefined;
 	let result: Awaited<ReturnType<CodemodeSandbox["execute"]>>;
 	try {
+		if (run.beforeExecute) {
+			const remaining = Math.floor(deadline - performance.now());
+			if (remaining <= 0) throw new Error("Timed out before Code Mode could start.");
+			const admission = AbortSignal.any([run.signal, AbortSignal.timeout(remaining)]);
+			await run.beforeExecute(admission);
+			admission.throwIfAborted();
+			if (performance.now() >= deadline) throw new Error("Timed out before Code Mode could start.");
+		}
 		sandbox = new CodemodeSandbox({
 			tools, globals: [
 				...DISCOVERY_GLOBALS.map(name => ({

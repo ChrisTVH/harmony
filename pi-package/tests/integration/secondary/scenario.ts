@@ -32,6 +32,8 @@ export interface Scenario {
 	effects?: true;
 	savedEffect?: true;
 	skills?: true;
+	codeMode?: true;
+	beforeCodeApproval?(cwd: string): Promise<void>;
 	web?: { backend(temp: string, agents: string): Promise<string>; approve?: boolean; beforeApproval?(): Promise<void> };
 	beforeSkillApproval?(): Promise<void>;
 	beforePatchApproval?(cwd: string): Promise<void>;
@@ -113,6 +115,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				...(scenario.savedEffect ? { HARMONY_RETENTION_LEASE: lease, HARMONY_FIXTURE_LEASE_FILE: join(leaseDir, lease) } : {}),
 				...(scenario.web ? { HARMONY_WEBFETCH_ENABLED: "1", HARMONY_WEBSEARCH_MODE: "auto" } : {}),
 				...(scenario.skills ? { HARMONY_SKILLS_ENABLED: "1" } : {}),
+				...(scenario.codeMode ? { HARMONY_CODEMODE: "1" } : {}),
 				...(scenario.effects ? { HARMONY_APPLY_PATCH_ROOT: project, HARMONY_APPLY_PATCH_TRUSTED: "1",
 					HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_ROOT: project } : {}),
 				...(scenario.switchRecipient ? { HARMONY_FIXTURE_SWITCH_RECIPIENT: "1" } : {}),
@@ -120,7 +123,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			},
 		});
 		const closed = once(child, "close");
-		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills || scenario.web ? 65_000 : 40_000);
+		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills || scenario.web || scenario.codeMode ? 65_000 : 40_000);
 		const lines = createInterface({ input: child.stdout });
 		const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
 		try {
@@ -167,10 +170,12 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				assert.ok(option === "Next page" || option === "Approve this delegation" ||
 					(scenario.effects && (option === "Run exactly this command" || option === "Apply this exact secondary patch")) ||
 					(scenario.skills && option === "Share this exact skill") ||
+					(scenario.codeMode && (option === "Run this exact script" || option === "Share this exact text")) ||
 					(scenario.web && (option === "Send this exact web request" || option === "Cancel")), line);
 				if (option === "Approve this delegation") approvals++;
 				if (option === "Apply this exact secondary patch") await scenario.beforePatchApproval?.(cwd);
 				if (option === "Share this exact skill") await scenario.beforeSkillApproval?.();
+				if (option === "Run this exact script") await scenario.beforeCodeApproval?.(cwd);
 				if (option === "Send this exact web request") await scenario.web?.beforeApproval?.();
 				send({ type: "extension_ui_response", id: event.id, value: option });
 			}

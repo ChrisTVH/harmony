@@ -101,13 +101,16 @@ impl LocalPolicy {
             || (!allow_separate_baseline
                 && matches!(
                     action,
-                    "skill"
+                    "code.execute"
+                        | "skill"
                         | "web.fetch"
                         | "web.search"
                         | "patch.apply"
                         | "terminal.exec"
                         | "terminal.observe"
                 ))
+            || (action == "code.execute"
+                && (resources.len() != 1 || resources[0].as_ref() != "secondary"))
             || !SECONDARY_ACTIONS.contains(&action)
             || resources
                 .iter()

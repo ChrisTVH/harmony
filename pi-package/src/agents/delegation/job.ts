@@ -41,6 +41,7 @@ export interface DirectTools {
 	read?: (path: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
 	checkPatchSyntax?: (patchText: string, signal: AbortSignal) => Promise<object>;
 	skill?: (id: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
+	code?: (source: string, signal: AbortSignal, review: ReviewRead) => Promise<object>;
 	web?: {
 		fetch: boolean; search: boolean;
 		run(action: SecondaryWebAction, resource: string, signal: AbortSignal, review: ReviewRead): Promise<object>;
@@ -74,7 +75,7 @@ export class SecondaryJob {
 		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance, private readonly controls?: SecondaryControls, previous?: SecondaryContext, private readonly knowledge?: AssignedKnowledge,
 		private readonly scratch?: ScratchStore, private readonly direct = false,
 		childHistory: readonly { role: "user" | "assistant"; content: string }[] = [],
-		effects?: { skills?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[] }) {
+		effects?: { codeMode?: true; skills?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[] }) {
 		this.remaining = secondaryStepBudget(controls?.maxSteps);
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
@@ -281,6 +282,7 @@ export class SecondaryJob {
 					...(canContinue && this.direct && directTools?.web?.fetch ? { webFetch: true } : {}),
 					...(canContinue && this.direct && directTools?.web?.search ? { webSearch: true } : {}),
 					...(canContinue && this.direct && directTools?.skill ? { skill: true } : {}),
+					...(canContinue && this.direct && directTools?.code ? { codeMode: true } : {}),
 					...(canContinue && this.direct && directTools?.scopedPatch ? { scopedPatch: true } : {}),
 					...(canContinue && this.direct && directTools?.isolatedTerminal ? { isolatedTerminal: true } : {}),
 					...(canContinue && this.direct && directTools?.checkPatchSyntax ? { patchSyntax: true } : {}),
@@ -383,6 +385,14 @@ export class SecondaryJob {
 						throw new Error("Web is unavailable for this secondary.");
 					}
 					const receipt = await web.run(reply.action, reply.resource, active, reviewRead);
+					active.throwIfAborted();
+					await assertCurrent(active);
+					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(receipt) });
+					continue;
+				}
+				if (reply.kind === "code") {
+					if (!this.direct || !directTools?.code) throw new Error("Code Mode is unavailable for this secondary.");
+					const receipt = await directTools.code(reply.code, active, reviewRead);
 					active.throwIfAborted();
 					await assertCurrent(active);
 					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(receipt) });

@@ -1327,3 +1327,36 @@ fn reviewed_web_scope_for_direct_secondaries_is_not_an_indirect_grant() {
         "deny"
     );
 }
+
+#[test]
+fn secondary_code_has_an_exact_opt_in_and_no_pyramidal_grant() {
+    let rules = json!({
+        "profile":"primary",
+        "secondary_baseline":"project",
+        "profiles":{
+            "primary":[{"action":"code.execute","resource":"*","effect":"allow"}],
+            "project":[{"action":"code.execute","resource":"*","effect":"ask"}],
+            "worker":[{"action":"code.execute","resource":"*","effect":"allow"}]
+        }
+    });
+    let call = |scope: &str, resource: &str, deny: Value| {
+        let mut params = json!({"action":"code.execute","resources":[resource]});
+        params[scope] = json!({"profile":"worker","deny":deny});
+        run_policy(
+            &rules.to_string(),
+            json!({"id":"code","version":1,"operation":"permissions.check","params":params}),
+        )["result"]["effect"]
+            .clone()
+    };
+    assert_eq!(call("secondary", "secondary", json!([])), "ask");
+    assert_eq!(call("secondary", "background", json!([])), "deny");
+    assert_eq!(call("primary_child", "secondary", json!([])), "deny");
+    assert_eq!(
+        call(
+            "secondary",
+            "secondary",
+            json!([{"action":"code.execute","resource":"secondary"}])
+        ),
+        "deny"
+    );
+}

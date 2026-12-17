@@ -22,6 +22,7 @@ const Profile = Type.Object({
 	files: PathList,
 	live_read: Type.Optional(Type.Boolean()),
 	saved_knowledge: Type.Optional(Type.Boolean()),
+	code_mode: Type.Optional(Type.Boolean()),
 	web_urls: Type.Optional(WebList),
 	web_queries: Type.Optional(WebList),
 	skill_ids: Type.Optional(Type.Array(AgentId, { maxItems: 16, uniqueItems: true })),
@@ -58,7 +59,7 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; skillIds?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
+	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; codeMode?: true; skillIds?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
 } {
 	const profile = selection.profiles.find(candidate => candidate.id === id);
 	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
@@ -70,6 +71,7 @@ export function selectSecondary(selection: Selection, id: string | undefined, re
 			...(profile.web_urls?.length ? { webUrls: profile.web_urls.map(value => secondaryWebResource("web.fetch", value)!) } : {}),
 			...(profile.web_queries?.length ? { webQueries: profile.web_queries.map(value => secondaryWebResource("web.search", value)!) } : {}),
 			...(profile.skill_ids?.length ? { skillIds: profile.skill_ids } : {}),
+			...(profile.code_mode === true ? { codeMode: true as const } : {}),
 			...(profile.saved_knowledge === true ? { savedKnowledge: true as const } : {}),
 			...(profile.live_read === true && profile.files.length ? { livePaths: profile.files } : {}),
 			...(profile.list_directories?.length ? { listDirectories: profile.list_directories } : {}),

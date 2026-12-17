@@ -20,7 +20,7 @@ import { ORCHESTRATION_TOOL } from "../agents/coordination/contract.ts";
 const Action = Type.Union([
 	Type.Literal("skill"), Type.Literal("external_directory"), Type.Literal("mcp.call"),
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
-	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("plan.read"), Type.Literal("plan.write"),
+	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("code.execute"), Type.Literal("plan.read"), Type.Literal("plan.write"),
 	Type.Literal("knowledge.read"), Type.Literal("knowledge.write"), Type.Literal("knowledge.approve"), Type.Literal("knowledge.cleanup"),
 	Type.Literal("question"), Type.Literal("secret.probe"), Type.Literal("secret.sudo"), Type.Literal("secret.api"), Type.Literal("secret.ssh"), Type.Literal("secret.ssh.command"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
 	Type.Literal("patch.apply"), Type.Literal("terminal.exec"), Type.Literal("terminal.observe"),
