@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,12 @@ const evidence = "exact-child-evidence-3e60";
 const report = "isolated-child-report-99be";
 const name = "harmony_primary_child";
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authorization, operator consent and one-time primary report delivery", async () => {
+const syntaxTool = "harmony_check_patch_syntax";
+const patchText = "*** Begin Patch\n*** Add File: draft.txt\n+Synthetic grammar fixture\n*** End Patch";
+const moreThan128Operations = ["*** Begin Patch", ...Array.from({ length: 129 }, (_, index) => "*** Delete File: p" + index), "*** End Patch"].join("\n");
+
+for (const grammar of ["off", "allowed", "parser-limit", "child-denied", "ancestor-denied"] as const) test.skipIf(!piCli || process.platform !== "linux")(
+	"Pi pilot uses consent, child Patch Syntax policy and one-time report delivery: " + grammar, async () => {
 	assert.ok(piCli);
 	const dir = await mkdtemp(join(tmpdir(), "harmony-primary-wire-"));
 	const root = join(dir, "project");
@@ -36,8 +41,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 	let mode: "normal" | "pilot" = "normal";
 	let approved = false;
 	let observedPreview = false;
+	let observedGrammarReview = false;
 	let observedReport = false;
 	let childRequests = 0;
+	const offersSyntax = grammar === "allowed" || grammar === "parser-limit";
+	const expectedRequests = offersSyntax ? 2 : 1;
 	const childSent = Promise.withResolvers<void>();
 	let turns = 0;
 	let polls = 0;
@@ -50,11 +58,30 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 			if (req.url === "/child/chat/completions") {
 				assert.ok(approved);
 				assert.equal(body.model, "child");
-				assert.equal(body.tools, undefined);
+				const parseTurn = offersSyntax && childRequests === 0;
+				assert.deepEqual(body.tools?.map(tool => tool.function.name), parseTurn ? [syntaxTool] : undefined);
 				assert.equal(req.headers.authorization, undefined);
 				assert.match(raw, new RegExp(evidence, "u"));
 				assert.doesNotMatch(raw, /root-history-marker|root-fixture-credential|not-for-the-child/u);
 				childRequests++;
+				if (parseTurn) {
+					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+						model: body.model, choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: null,
+							tool_calls: [{ id: "child-grammar", type: "function", function: { name: syntaxTool,
+								arguments: JSON.stringify({ patchText: grammar === "parser-limit" ? moreThan128Operations : patchText }) } }] } }],
+					}));
+					return;
+				}
+				if (grammar === "allowed") {
+					const receipt = JSON.parse(checked(Text, body.messages.at(-1)).content);
+					assert.equal(receipt.status, "valid");
+					assert.deepEqual(receipt.operations.map(({ kind, path }: { kind: string; path: string }) => [kind, path]),
+						[["add", "draft.txt"]]);
+				}
+				if (grammar === "parser-limit") {
+					assert.deepEqual(JSON.parse(checked(Text, body.messages.at(-1)).content),
+						{ status: "limit_exceeded", reason: "parser_limit" });
+				}
 				res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
 					model: body.model, choices: [{ finish_reason: "stop", message: { role: "assistant", content: report } }],
 				}), childSent.resolve);
@@ -79,12 +106,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 					jobId = result.id;
 					assert.ok(jobId);
 					await Promise.race([childSent.promise, Bun.sleep(4000)]);
-					assert.equal(childRequests, 1, "The approved child did not reach its route.");
+					assert.equal(childRequests, expectedRequests, "The approved child did not reach its route.");
 					next = { action: "follow", id: jobId };
 				} else if (last.includes(report)) {
 					assert.equal(observedReport, false);
 					observedReport = true;
-					assert.equal(childRequests, 1);
+					assert.equal(childRequests, expectedRequests);
 					next = { action: "follow", id: jobId };
 				} else if (checked(State, JSON.parse(last)).phase !== "reported") {
 					assert.ok(++polls < 10, "Last orchestration status: " + last);
@@ -92,7 +119,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 					next = { action: "follow", id: jobId };
 				} else {
 					assert.doesNotMatch(raw, new RegExp(report, "u"));
-					assert.equal(childRequests, 1);
+					assert.equal(childRequests, expectedRequests);
 				}
 			}
 			const frame = (delta: object, stop: string | null): string => "data: " + JSON.stringify({
@@ -109,7 +136,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 		const address = server.address();
 		assert.ok(address && typeof address === "object");
 		const origin = "http://127.0.0.1:" + address.port;
-		for (const attempt of ["normal", "pilot"] as const) {
+		for (const attempt of (grammar === "off" ? ["normal", "pilot"] : ["pilot"]) as readonly ("normal" | "pilot")[]) {
 			mode = attempt;
 			const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools",
 				"--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
@@ -119,10 +146,12 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 					HARMONY_READ_ROOT: root, HARMONY_PRIMARY_AGENT: "harmony", HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary",
 					HARMONY_ORCHESTRATOR_PILOT: mode === "pilot" ? "1" : "0",
 					HARMONY_ORCHESTRATOR_CHILD: JSON.stringify({ id: "reviewer", profile: "reviewer", url: origin + "/child/chat/completions",
-						model: "child", files: ["note.txt", "restricted.txt"] }),
+						model: "child", files: ["note.txt", "restricted.txt"], patch_syntax: grammar !== "off" }),
 					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "root", profiles: {
-						root: [{ action: "delegate", resource: "reviewer", effect: "ask" }, { action: "read", resource: "*.txt", effect: "allow" }],
-						reviewer: [{ action: "read", resource: "note.txt", effect: "allow" }, { action: "read", resource: "restricted.txt", effect: "deny" }],
+						root: [{ action: "delegate", resource: "reviewer", effect: "ask" }, { action: "read", resource: "*.txt", effect: "allow" },
+							{ action: "patch.syntax", resource: "patch", effect: grammar === "ancestor-denied" ? "deny" : "allow" }],
+						reviewer: [{ action: "read", resource: "note.txt", effect: "allow" }, { action: "read", resource: "restricted.txt", effect: "deny" },
+							{ action: "patch.syntax", resource: "patch", effect: grammar === "child-denied" ? "deny" : "allow" }],
 					} }),
 				},
 			});
@@ -140,6 +169,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 					assert.equal(mode, "pilot");
 					assert.equal(childRequests, 0);
 					if (line.includes(evidence)) observedPreview = true;
+					if (line.includes("check the grammar of one patch")) observedGrammarReview = true;
 					const option = event.options?.at(-1);
 					assert.ok(option === "Open child" || option === "Next page");
 					if (option === "Open child") { assert.ok(observedPreview); approved = true; }
@@ -156,8 +186,11 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi pilot uses Rust authoriz
 		}
 		assert.ok(approved);
 		assert.ok(observedReport);
-		assert.equal(childRequests, 1);
+		assert.equal(childRequests, expectedRequests);
 		assert.ok(turns >= 5);
+		assert.equal(observedGrammarReview, offersSyntax);
+		assert.equal(await readFile(join(root, "note.txt"), "utf8"), evidence);
+		await assert.rejects(readFile(join(root, "draft.txt")), { code: "ENOENT" });
 	} finally {
 		server.closeAllConnections();
 		await new Promise<void>(resolve => server.close(() => resolve()));

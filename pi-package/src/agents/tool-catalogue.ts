@@ -1,7 +1,7 @@
 // Only tools with both a primary and a separately scoped secondary
 // handler belong here. Catalogue entries describe exposure, not grants.
 import { LIST_TOOL, ListParameters } from "../discovery/schema.ts";
-import { PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL } from "../patch/syntax-contract.ts";
+import { MAX_SECONDARY_PATCH_ARGUMENT_BYTES, MAX_SECONDARY_PATCH_BYTES, PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL } from "../patch/syntax-contract.ts";
 import { ScratchParameters } from "../scratch/operations.ts";
 import { SCRATCH_TOOL } from "../scratch/errors.ts";
 import { SKILL_TOOL, SkillParameters } from "../skills/contract.ts";
@@ -12,8 +12,7 @@ import { SecondaryCodeParameters } from "./delegation/code-contract.ts";
 import { Type } from "typebox";
 import { FindParameters, GrepParameters } from "./delegation/search.ts";
 
-export const MAX_SECONDARY_PATCH_BYTES = 4096;
-export const MAX_SECONDARY_PATCH_ARGUMENT_BYTES = 8192;
+export { MAX_SECONDARY_PATCH_ARGUMENT_BYTES, MAX_SECONDARY_PATCH_BYTES } from "../patch/syntax-contract.ts";
 const SecondaryPatchSyntaxParameters = Type.Object({
 	patchText: Type.String({ maxLength: MAX_SECONDARY_PATCH_BYTES }),
 }, { additionalProperties: false });

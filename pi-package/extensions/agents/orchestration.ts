@@ -19,10 +19,11 @@ import { primaryChildDelivery, stagePrimaryReport } from "../../src/agents/coord
 import { projectAuthority, revision } from "../../src/agents/coordination/project.ts";
 import { ChildReviews } from "../../src/agents/coordination/reviews.ts";
 import type { SecondaryBranch } from "../../src/agents/coordination/child-secondary.ts";
-import { childReportRunner } from "../../src/agents/coordination/runner.ts";
+import { childReportRunner, type ChildPatchSyntax } from "../../src/agents/coordination/runner.ts";
 import { launchProfile, primaryScope } from "../../src/permissions/primary-context.ts";
 import { readAuthority } from "../../src/read/delivery.ts";
 import { exactSecondaryPath } from "../../src/agents/delegation/artifact.ts";
+import { boundedPatchSyntax } from "../../src/patch/syntax-receipt.ts";
 import { delegationWorkspace } from "../../src/agents/delegation/workspace.ts";
 
 const LOCKED = ["HARMONY_ORCHESTRATOR_PILOT", "HARMONY_ORCHESTRATOR_CHILD", "HARMONY_PRIMARY_AGENT",
@@ -116,7 +117,7 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 	pi.registerTool({
 		name: NAME,
 		label: "Harmony Child Primary",
-		description: "Experimental child assignment in a fresh root. Open an exact task and configured text files; then list, follow, or stop by ID. If Knowledge is enabled, optionally grant an exact read/write scope to the child or its configured secondary. Writes are limited to assigned owned records. No shell, project file edits, plan approval or archive maintenance. Follow presents any required disclosure reviews. Issue one call per assistant tool-call message. Do not batch calls.",
+		description: "Experimental child assignment in a fresh root. Open an exact task and configured text files; then list, follow, or stop by ID. If Knowledge is enabled, optionally grant an exact read/write scope to the child or its configured secondary. Writes are limited to assigned owned records. Report-only child profiles can opt into grammar-only Patch Syntax. No shell, project file edits, plan approval or archive maintenance. Follow presents any required disclosure reviews. Issue one call per assistant tool-call message. Do not batch calls.",
 		promptGuidelines: [
 			"Call harmony_primary_child once per assistant message; never batch it with another tool.",
 			"Each child report is available only on the next model request. Before following another job, summarize only the non-sensitive conclusion you are authorized to retain or present. Never copy raw evidence or a full report into the conversation just to keep it available.",
@@ -226,13 +227,23 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 						};
 					},
 				}) : undefined;
-				const runner = childReportRunner({ ...child, revision: childRevision, instructions: def.instructions }, undefined, nested, knowledge);
+				const canCheckPatch = async (signal: AbortSignal): Promise<boolean> =>
+					await project.effect("patch.syntax", "patch", signal, child.profile) === "allow";
+				const patchSyntax: ChildPatchSyntax | undefined = child.patch_syntax === true && !nested && !knowledge &&
+					await canCheckPatch(active) ? {
+						async verify(preview, signal) {
+							return await authorizeFiles(preview, "dispatch", signal) && await canCheckPatch(signal) && stillCurrent();
+						},
+						check: (patchText, signal) => boundedPatchSyntax(workspace.cwd, patchText, signal),
+					} : undefined;
+				const runner = childReportRunner({ ...child, revision: childRevision, instructions: def.instructions }, undefined, nested, knowledge, patchSyntax);
 				const authorize: PrimaryChildHost["authorize"] = async (preview, stage, abort) => {
 					if (knowledge) {
 						try { await knowledge.verify(preview, abort); return true; }
 						catch { return false; }
 					}
-					return authorizeFiles(preview, stage, abort);
+					return await authorizeFiles(preview, stage, abort) &&
+						(!patchSyntax || await canCheckPatch(abort)) && stillCurrent();
 				};
 				if (await project.effect("delegate", child.id, active) === "deny") throw new Error("Child assignment denied.");
 				const inputs = [];
@@ -258,7 +269,8 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 						let ok = false;
 						try {
 							ok = await reviewChoice(ctx, "Open this child primary?", reviewText(workspace.root, model, def.name, def.instructions, preview.assignment, nested !== undefined) +
-								(knowledge ? "\n" + knowledge.overview : ""),
+								(knowledge ? "\n" + knowledge.overview : "") +
+								(patchSyntax ? "\nThe child may check the grammar of one patch. It cannot read patch targets or apply the patch." : ""),
 								"Open child", AbortSignal.any([active, abort]), async review => {
 									if (!fence() || !await authorize(preview, "dispatch", review)) throw new Error("Child preview is no longer authorized.");
 								}) === "once";

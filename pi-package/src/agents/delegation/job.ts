@@ -15,7 +15,8 @@ import { captureReadCheck, type AssignedKnowledge, type KnowledgeHeading, type R
 import { ScratchError } from "../../scratch/errors.ts";
 import { useScratch } from "../../scratch/operations.ts";
 import type { ScratchStore } from "../../scratch/store.ts";
-import { askSecondary, MAX_SECONDARY_PATCH_ARGUMENT_BYTES, MAX_SECONDARY_PATCH_BYTES, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
+import { patchSyntaxInputLimit } from "../../patch/syntax-receipt.ts";
+import { askSecondary, type AvailableTools, type Message, type Reply, type ToolCall } from "./provider.ts";
 
 export type Snapshot = EvidenceFile;
 export interface Owner { manager: object; cwd: string; model: Destination }
@@ -435,7 +436,7 @@ export class SecondaryJob {
 				if (reply.kind === "patch-syntax" || reply.kind === "patch-syntax-limit") {
 					if (!this.direct || !directTools?.checkPatchSyntax) throw new Error("Patch syntax checking is unavailable for this secondary.");
 					const receipt = reply.kind === "patch-syntax-limit"
-						? { status: "limit_exceeded", max_patch_bytes: MAX_SECONDARY_PATCH_BYTES, max_argument_bytes: MAX_SECONDARY_PATCH_ARGUMENT_BYTES }
+						? patchSyntaxInputLimit()
 						: await directTools.checkPatchSyntax(reply.patchText, active);
 					active.throwIfAborted();
 					await assertCurrent(active);

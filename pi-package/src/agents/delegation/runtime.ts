@@ -10,8 +10,8 @@ import { interact } from "../../interaction/lifecycle.ts";
 import { reviewPages } from "../../interaction/review.ts";
 import { quotedField as quote } from "../../interaction/quote.ts";
 import { ScratchStore } from "../../scratch/store.ts";
-import { HarmonyError, request } from "../../transport/request.ts";
-import { parsePatchSyntax, syntaxErrorLine } from "../../patch/schema.ts";
+import { request } from "../../transport/request.ts";
+import { boundedPatchSyntax } from "../../patch/syntax-receipt.ts";
 import { JsonlSessionClient } from "../../transport/session.ts";
 import { requireSecondary, type SecondaryDefinition } from "../definitions/definition.ts";
 import { loadGuidance } from "../guidance.ts";
@@ -726,19 +726,11 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				const checkPatchSyntax = bound.patchSyntax ? async (patchText: string, checkSignal: AbortSignal) => {
 					const check = async () => {
 						checkSignal.throwIfAborted();
-						await revalidate();
+						await revalidate(undefined, checkSignal);
 						checkSignal.throwIfAborted();
 					};
 					await check();
-					let receipt: object;
-					try {
-						receipt = { status: "valid", ...parsePatchSyntax(await request("patch.check_syntax", ctx.cwd, checkSignal, {
-							params: { patchText },
-						})) };
-					} catch (error) {
-						if (!(error instanceof HarmonyError) || error.code !== "invalid_patch") throw error;
-						receipt = { status: "invalid_patch", line: syntaxErrorLine(error.data) ?? null };
-					}
+					const receipt = await boundedPatchSyntax(ctx.cwd, patchText, checkSignal);
 					await check();
 					return receipt;
 				} : undefined;

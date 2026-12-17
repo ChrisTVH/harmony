@@ -14,7 +14,7 @@ const Route = {
 };
 const Worker = Type.Object(Route, { additionalProperties: false });
 const Config = Type.Object({
-	...Route, files: FileList, secondary: Type.Optional(Worker),
+	...Route, files: FileList, patch_syntax: Type.Optional(Type.Boolean()), secondary: Type.Optional(Worker),
 }, { additionalProperties: false });
 export type ChildConfig = Static<typeof Config>;
 export type WorkerConfig = Static<typeof Worker>;
