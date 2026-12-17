@@ -7,6 +7,7 @@ import { SCRATCH_TOOL } from "../scratch/errors.ts";
 import { SKILL_TOOL, SkillParameters } from "../skills/contract.ts";
 import { SECONDARY_FETCH_TOOL, SECONDARY_SEARCH_TOOL, SecondaryFetchParameters, SecondarySearchParameters } from "./delegation/web-contract.ts";
 import { CODE_TOOL } from "../codemode/policy.ts";
+import { SECONDARY_MCP_TOOL, SecondaryMcpParameters } from "./delegation/mcp-contract.ts";
 import { SecondaryCodeParameters } from "./delegation/code-contract.ts";
 import { Type } from "typebox";
 import { FindParameters, GrepParameters } from "./delegation/search.ts";
@@ -31,6 +32,8 @@ export const SecondaryTerminal = Type.Object({
 }, { additionalProperties: false });
 
 const definitions = [
+	{ name: SECONDARY_MCP_TOOL, actions: ["mcp.resource.read"], gate: "mcpResource", parameters: SecondaryMcpParameters,
+		description: "Request an individually reviewed read of one exact assigned MCP text resource by server and URI. No listing, templates, or MCP tool execution." },
 	{ name: CODE_TOOL, actions: ["code.execute"], gate: "codeMode", parameters: SecondaryCodeParameters,
 		description: "Request one reviewed foreground JavaScript calculation. The only nested tool is tools.harmony_read({path}), limited to files already reviewed in this job. No @options, temporary files or new operations." },
 	{ name: SECONDARY_FETCH_TOOL, actions: ["web.fetch"], gate: "webFetch", parameters: SecondaryFetchParameters,

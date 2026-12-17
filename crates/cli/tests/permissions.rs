@@ -1360,3 +1360,40 @@ fn secondary_code_has_an_exact_opt_in_and_no_pyramidal_grant() {
         "deny"
     );
 }
+
+#[test]
+fn mcp_resource_reads_require_child_policy_and_do_not_grant_tool_calls() {
+    let resource = "manual:docs://manual/start";
+    let rules = json!({
+        "profile":"primary",
+        "secondary_baseline":"project",
+        "profiles":{
+            "primary":[{"action":"mcp.call","resource":"*","effect":"allow"}],
+            "project":[{"action":"mcp.resource.read","resource":resource,"effect":"ask"}],
+            "worker":[{"action":"mcp.resource.read","resource":resource,"effect":"allow"}]
+        }
+    });
+    let check = |scope: &str, action: &str, target: &str| {
+        let mut params = json!({"action":action,"resources":[target]});
+        params[scope] = json!({"profile":"worker","deny":[]});
+        run_policy(
+            &rules.to_string(),
+            json!({"id":"mcp","version":1,"operation":"permissions.check","params":params}),
+        )["result"]["effect"]
+            .clone()
+    };
+    assert_eq!(check("secondary", "mcp.resource.read", resource), "ask");
+    assert_eq!(
+        check("primary_child", "mcp.resource.read", resource),
+        "deny"
+    );
+    assert_eq!(check("secondary", "mcp.call", "mcp__manual__other"), "deny");
+    assert_eq!(
+        check(
+            "secondary",
+            "mcp.resource.read",
+            "manual:docs://manual/other"
+        ),
+        "deny"
+    );
+}

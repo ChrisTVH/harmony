@@ -11,6 +11,7 @@ pub(super) const ACTIONS: &[(&str, Effect)] = &[
     ("delegate", Effect::Ask),
     ("skill", Effect::Deny),
     ("mcp.call", Effect::Deny),
+    ("mcp.resource.read", Effect::Deny),
     ("external_directory", Effect::Deny),
     ("delegate.propose", Effect::Ask),
     ("delegate.review", Effect::Ask),
@@ -49,6 +50,33 @@ pub(super) fn matches_action(pattern: &str, action: &str) -> bool {
     glob(pattern, action) || (action == "delegate" && glob(pattern, "subagent"))
 }
 
+/// Exact resource keys for the dedicated secondary MCP text reader.
+pub(super) fn secondary_mcp_resource(key: &str) -> bool {
+    let Some((server, uri)) = key.split_once(':') else {
+        return false;
+    };
+    let Some(uri_path) = uri.strip_prefix("docs://") else {
+        return false;
+    };
+    let Some((authority, path)) = uri_path.split_once('/') else {
+        return false;
+    };
+    let id_byte = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    !server.is_empty()
+        && server.len() <= 32
+        && server.as_bytes()[0].is_ascii_lowercase()
+        && server
+            .bytes()
+            .all(|byte| id_byte(byte) && !byte.is_ascii_uppercase())
+        && uri.len() <= 384
+        && !authority.is_empty()
+        && authority.bytes().all(id_byte)
+        && path.split('/').all(|component| {
+            !matches!(component, "" | "." | "..")
+                && component.bytes().all(|byte| id_byte(byte) || byte == b'.')
+        })
+}
+
 pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "delegate",
     "delegate.propose",
@@ -56,6 +84,7 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "delegate.check",
     "patch.syntax",
     "code.execute",
+    "mcp.resource.read",
     "skill",
     "web.fetch",
     "web.search",
@@ -73,6 +102,22 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn secondary_mcp_keys_have_an_exact_server_and_document() {
+        assert!(secondary_mcp_resource("manual:docs://Manual/v1/start.txt"));
+        for key in [
+            "manual:docs://Manual",
+            "manual:docs://Manual/",
+            "manual:docs://Manual/v1/start.txt?lang=en",
+            "manual:docs://Manual/v1/*",
+            "manual:docs://Manual/v1/../start.txt",
+            "Manual:docs://Manual/v1/start.txt",
+            "manual:other:docs://Manual/v1/start.txt",
+        ] {
+            assert!(!secondary_mcp_resource(key), "{key}");
+        }
+    }
 
     #[test]
     fn canonical_actions_are_unique_and_cover_delegated_actions() {

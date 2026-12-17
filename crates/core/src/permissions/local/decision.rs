@@ -1,7 +1,7 @@
 //! Resolve decisions for primary, delegated and reviewed requests.
 use super::super::{
     Effect, SecondaryLimits,
-    actions::{ACTIONS, SECONDARY_ACTIONS, matches_action},
+    actions::{ACTIONS, SECONDARY_ACTIONS, matches_action, secondary_mcp_resource},
     pattern::glob,
     rules::{MAX_ACTIVE_RULES, MAX_MATCH_WORK},
 };
@@ -101,7 +101,8 @@ impl LocalPolicy {
             || (!allow_separate_baseline
                 && matches!(
                     action,
-                    "code.execute"
+                    "mcp.resource.read"
+                        | "code.execute"
                         | "skill"
                         | "web.fetch"
                         | "web.search"
@@ -111,6 +112,8 @@ impl LocalPolicy {
                 ))
             || (action == "code.execute"
                 && (resources.len() != 1 || resources[0].as_ref() != "secondary"))
+            || (action == "mcp.resource.read"
+                && (resources.len() != 1 || !secondary_mcp_resource(resources[0].as_ref())))
             || !SECONDARY_ACTIONS.contains(&action)
             || resources
                 .iter()

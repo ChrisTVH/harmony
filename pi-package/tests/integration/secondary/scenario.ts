@@ -33,6 +33,7 @@ export interface Scenario {
 	savedEffect?: true;
 	skills?: true;
 	codeMode?: true;
+	mcp?: { share?: false; beforeRead?(agents: string): Promise<void> };
 	beforeCodeApproval?(cwd: string): Promise<void>;
 	web?: { backend(temp: string, agents: string): Promise<string>; approve?: boolean; beforeApproval?(): Promise<void> };
 	beforeSkillApproval?(): Promise<void>;
@@ -123,7 +124,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			},
 		});
 		const closed = once(child, "close");
-		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills || scenario.web || scenario.codeMode ? 65_000 : 40_000);
+		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills || scenario.web || scenario.codeMode || scenario.mcp ? 65_000 : 40_000);
 		const lines = createInterface({ input: child.stdout });
 		const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
 		try {
@@ -166,15 +167,18 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				assert.equal(event.method, "select", line);
 				assert.ok(event.id);
 				const last = event.options?.at(-1);
-				const option = last === "Send this exact web request" && scenario.web?.approve === false ? "Cancel" : last;
+				const option = (last === "Send this exact web request" && scenario.web?.approve === false) ||
+					(last === "Share this exact MCP text" && scenario.mcp?.share === false) ? "Cancel" : last;
 				assert.ok(option === "Next page" || option === "Approve this delegation" ||
 					(scenario.effects && (option === "Run exactly this command" || option === "Apply this exact secondary patch")) ||
 					(scenario.skills && option === "Share this exact skill") ||
 					(scenario.codeMode && (option === "Run this exact script" || option === "Share this exact text")) ||
-					(scenario.web && (option === "Send this exact web request" || option === "Cancel")), line);
+					(scenario.web && (option === "Send this exact web request" || option === "Cancel")) ||
+					(scenario.mcp && (option === "Read this MCP resource" || option === "Share this exact MCP text" || option === "Cancel")), line);
 				if (option === "Approve this delegation") approvals++;
 				if (option === "Apply this exact secondary patch") await scenario.beforePatchApproval?.(cwd);
 				if (option === "Share this exact skill") await scenario.beforeSkillApproval?.();
+				if (option === "Read this MCP resource") await scenario.mcp?.beforeRead?.(agents);
 				if (option === "Run this exact script") await scenario.beforeCodeApproval?.(cwd);
 				if (option === "Send this exact web request") await scenario.web?.beforeApproval?.();
 				send({ type: "extension_ui_response", id: event.id, value: option });

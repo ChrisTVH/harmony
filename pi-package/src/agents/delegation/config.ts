@@ -3,6 +3,7 @@ import { Value } from "typebox/value";
 import { AgentId } from "../definitions/definition.ts";
 import { PermissionProfile } from "../definitions/permission-fields.ts";
 import { secondaryWebResource, type SecondaryWebAction } from "./web-contract.ts";
+import { McpResource, validMcpResources } from "./mcp-contract.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}(?![\s\S])/u;
@@ -23,6 +24,7 @@ const Profile = Type.Object({
 	live_read: Type.Optional(Type.Boolean()),
 	saved_knowledge: Type.Optional(Type.Boolean()),
 	code_mode: Type.Optional(Type.Boolean()),
+	mcp_resources: Type.Optional(Type.Array(McpResource, { maxItems: 8 })),
 	web_urls: Type.Optional(WebList),
 	web_queries: Type.Optional(WebList),
 	skill_ids: Type.Optional(Type.Array(AgentId, { maxItems: 16, uniqueItems: true })),
@@ -47,7 +49,7 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
 			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? []), ...(profile.patch_targets ?? [])]
 				.some(path => !exactSecondaryPath(path)) ||
-				!webScope("web.fetch", profile.web_urls) || !webScope("web.search", profile.web_queries) ||
+				!validMcpResources(profile.mcp_resources) || !webScope("web.fetch", profile.web_urls) || !webScope("web.search", profile.web_queries) ||
 				(profile.terminal_commands ?? []).some(command => !command.trim() || Buffer.byteLength(command) > 1024 ||
 					/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command)) ||
 				(profile.list_directories ?? []).some(path => path !== "." && !exactSecondaryPath(path)) ||
@@ -59,7 +61,7 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; codeMode?: true; skillIds?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
+	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; codeMode?: true; mcpResources?: readonly McpResource[]; skillIds?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
 } {
 	const profile = selection.profiles.find(candidate => candidate.id === id);
 	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
@@ -71,6 +73,7 @@ export function selectSecondary(selection: Selection, id: string | undefined, re
 			...(profile.web_urls?.length ? { webUrls: profile.web_urls.map(value => secondaryWebResource("web.fetch", value)!) } : {}),
 			...(profile.web_queries?.length ? { webQueries: profile.web_queries.map(value => secondaryWebResource("web.search", value)!) } : {}),
 			...(profile.skill_ids?.length ? { skillIds: profile.skill_ids } : {}),
+			...(profile.mcp_resources?.length ? { mcpResources: profile.mcp_resources } : {}),
 			...(profile.code_mode === true ? { codeMode: true as const } : {}),
 			...(profile.saved_knowledge === true ? { savedKnowledge: true as const } : {}),
 			...(profile.live_read === true && profile.files.length ? { livePaths: profile.files } : {}),

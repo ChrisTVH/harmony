@@ -18,7 +18,7 @@ import { SECRET_TOOL } from "../secret/contract.ts";
 import { ORCHESTRATION_TOOL } from "../agents/coordination/contract.ts";
 
 const Action = Type.Union([
-	Type.Literal("skill"), Type.Literal("external_directory"), Type.Literal("mcp.call"),
+	Type.Literal("skill"), Type.Literal("external_directory"), Type.Literal("mcp.call"), Type.Literal("mcp.resource.read"),
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
 	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("code.execute"), Type.Literal("plan.read"), Type.Literal("plan.write"),
 	Type.Literal("knowledge.read"), Type.Literal("knowledge.write"), Type.Literal("knowledge.approve"), Type.Literal("knowledge.cleanup"),
