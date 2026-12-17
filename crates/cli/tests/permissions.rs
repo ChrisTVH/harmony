@@ -902,7 +902,17 @@ fn neutral_discovery_checks_directory_identity_and_project_relative_policy() {
         )["result"]["checked"],
         true
     );
-    std::fs::write(docs.join("public/.gitignore"), "deep.txt\n").unwrap();
+    std::fs::write(
+        docs.join("public/.gitignore"),
+        "# initially no exclusions\n",
+    )
+    .unwrap();
+    std::fs::write(docs.join("public/.editor-save"), "deep.txt\n").unwrap();
+    std::fs::rename(
+        docs.join("public/.editor-save"),
+        docs.join("public/.gitignore"),
+    )
+    .unwrap();
     assert_eq!(
         invoke(&recursive, &launch, "fs.find_check_delivery", find_check)["error"]["code"],
         "permission_denied"

@@ -165,7 +165,8 @@ This is not an exactly-once guarantee for external effects.
    and use ripgrep under the requested root. Harmony also intersects Read
    and Discover at traversal and ignore-file access, confines the search
    to exact approved roots, and rechecks paths, ignore rules and grep
-   revisions before delivery. Unreadable nested ignore rules fail closed.
+   revisions before delivery. Ignore files must remain stable while read;
+   unreadable nested ignore rules fail closed.
 5. **Pending:** Move remaining tools into scoped handlers and separate the
    global/project permission baseline from primary overrides. Validate
    read-only and implementer profiles independently. Do not enable Terminal,

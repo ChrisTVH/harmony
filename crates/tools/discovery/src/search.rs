@@ -1,7 +1,6 @@
 use crate::linux::{MAX_PATH, Workspace, bad_params, denied};
 use globset::{GlobBuilder, GlobMatcher};
 use harmony_core::Error;
-use harmony_generic::io::read_bounded;
 use ignore::{
     Match,
     gitignore::{Gitignore, GitignoreBuilder},
@@ -131,7 +130,7 @@ impl Walk<'_> {
 
     fn push_rule(&mut self, dir: &str) -> Result<(), Error> {
         let path = child(dir, ".gitignore");
-        let Some(file) = self.workspace.ignore_file(&path)? else {
+        let Some(bytes) = self.workspace.ignore_contents(&path)? else {
             return Ok(());
         };
         let invalid_ignore = || {
@@ -140,11 +139,7 @@ impl Walk<'_> {
                 "A workspace .gitignore could not be read within its limits.",
             )
         };
-        let loaded = read_bounded(file, 64 * 1024).map_err(|_| invalid_ignore())?;
-        if loaded.exceeded {
-            return Err(invalid_ignore());
-        }
-        let content = std::str::from_utf8(&loaded.bytes).map_err(|_| invalid_ignore())?;
+        let content = std::str::from_utf8(&bytes).map_err(|_| invalid_ignore())?;
         let mut builder = GitignoreBuilder::new(Path::new("/workspace").join(dir));
         for line in content.trim_start_matches('\u{feff}').lines() {
             builder

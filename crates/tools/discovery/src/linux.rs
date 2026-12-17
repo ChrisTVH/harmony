@@ -1,4 +1,5 @@
 use harmony_core::{Error, permissions::Effect};
+use harmony_generic::io::read_bounded;
 use rustix::{
     fd::OwnedFd,
     fs::{self, Mode, OFlags, ResolveFlags},
@@ -242,7 +243,7 @@ impl Workspace {
         ))
     }
 
-    pub(crate) fn ignore_file(&self, path: &str) -> Result<Option<std::fs::File>, Error> {
+    pub(crate) fn ignore_contents(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
         let unavailable = || {
             Error::new(
                 "ignore_policy_unavailable",
@@ -252,13 +253,34 @@ impl Workspace {
         if !self.visible(path) {
             return Err(unavailable());
         }
-        // Only genuine absence is optional. An unsafe, unreadable or changed
-        // rule file must not become an unfiltered traversal.
-        match self.resolve(path, OFlags::PATH) {
-            Ok(fd) => Self::checked_file(fd).map(Some).map_err(|_| unavailable()),
-            Err(Errno::NOENT) => Ok(None),
-            Err(_) => Err(unavailable()),
+        let descriptor = match self.resolve(path, OFlags::PATH) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(_) => return Err(unavailable()),
+        };
+        let before = fs::fstat(&descriptor).map_err(|_| unavailable())?;
+        let file = Self::checked_file(descriptor).map_err(|_| unavailable())?;
+        let loaded = read_bounded(&file, 64 * 1024).map_err(|_| unavailable())?;
+        let after = fs::fstat(&file).map_err(|_| unavailable())?;
+        // An editor can replace a rule file while the checked descriptor still
+        // refers to its former inode. Never use a mixed or detached snapshot.
+        let current = self
+            .resolve(path, OFlags::PATH)
+            .map_err(|_| unavailable())?;
+        let at_path = fs::fstat(&current).map_err(|_| unavailable())?;
+        if loaded.exceeded {
+            return Err(Error::new(
+                "invalid_ignore",
+                "A workspace .gitignore could not be read within its limits.",
+            ));
         }
+        if before.st_size != loaded.bytes.len() as i64
+            || !same_ignore_revision(&before, &after)
+            || !same_ignore_revision(&before, &at_path)
+        {
+            return Err(unavailable());
+        }
+        Ok(Some(loaded.bytes))
     }
 
     pub(crate) fn regular(&self, path: &str) -> Result<std::fs::File, Error> {
@@ -290,9 +312,51 @@ impl Workspace {
     }
 }
 
+fn same_ignore_revision(left: &fs::Stat, right: &fs::Stat) -> bool {
+    left.st_dev == right.st_dev
+        && left.st_ino == right.st_ino
+        && left.st_mode == right.st_mode
+        && left.st_nlink == right.st_nlink
+        && left.st_size == right.st_size
+        && left.st_mtime == right.st_mtime
+        && left.st_mtime_nsec == right.st_mtime_nsec
+        && left.st_ctime == right.st_ctime
+        && left.st_ctime_nsec == right.st_ctime_nsec
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ignore_revisions_distinguish_edits_and_replacement() {
+        let directory =
+            std::env::temp_dir().join(format!("harmony-ignore-revision-{}", std::process::id()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        std::fs::create_dir(&directory).unwrap();
+        let cleanup = Cleanup(directory);
+        let path = cleanup.0.join(".gitignore");
+        let replacement = cleanup.0.join(".editor-save");
+        std::fs::write(&path, "private.txt\n").unwrap();
+        let original = std::fs::File::open(&path).unwrap();
+        let before = fs::fstat(&original).unwrap();
+        assert!(same_ignore_revision(
+            &before,
+            &fs::fstat(&original).unwrap()
+        ));
+        std::fs::write(&path, "private.txt\nnotes.txt\n").unwrap();
+        let edited = fs::fstat(&original).unwrap();
+        assert!(!same_ignore_revision(&before, &edited));
+        std::fs::write(&replacement, "private.txt\nnotes.txt\n").unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        let at_path = fs::fstat(std::fs::File::open(&path).unwrap()).unwrap();
+        assert!(!same_ignore_revision(&edited, &at_path));
+    }
+
     #[test]
     fn unknown_entry_type_uses_confined_metadata() {
         let workspace = Workspace::open().unwrap_or_else(|error| panic!("{}", error.code));
