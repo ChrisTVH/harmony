@@ -147,7 +147,7 @@ export async function readSessionRetentionPreferences(cwd: string) {
 }
 
 const modeChoices = ["strict", "permissive", "inherit"] as const;
-export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
+export function registerPreferences(pi: ExtensionAPI, welcomeVisible = () => false): CommandRoute[] {
 	if (process.platform !== "linux") return [];
 	let generation = 0;
 	async function load(ctx: ExtensionContext, initialize = false): Promise<PreferenceSnapshot | undefined> {
@@ -161,7 +161,7 @@ export function registerPreferences(pi: ExtensionAPI): CommandRoute[] {
 		const mode = loadedState(ctx)?.sessionMode;
 		states.set(owner, { snapshot, sessionId: session, project: snapshot.projects.find(p => p.root === root), sessionMode: mode });
 		const effective = approvalPreferences(ctx);
-		if (effective.mode === "permissive" && previous !== "permissive" && ctx.hasUI) {
+		if (effective.mode === "permissive" && previous !== "permissive" && ctx.hasUI && !welcomeVisible()) {
 			notifyOperator(ctx.ui, "Harmony permissive mode is active. Workspace and mandatory policy restrictions still apply.", "info");
 		}
 		for (const observer of observers.get(pi) ?? []) observer(owner, effective, ctx);

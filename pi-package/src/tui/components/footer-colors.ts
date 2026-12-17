@@ -15,7 +15,7 @@ function colorModel(text: string, theme: Colors): string {
 }
 
 /** Relabel Pi's own figures and preserve the host's warnings and model status. */
-export function formatFooterStats(row: string, width: number, theme: Colors): string[] {
+export function formatFooterStats(row: string, width: number, theme: Colors, onModel?: (model: string) => void): string[] {
 	if (width < 1) return [];
 	const native = () => [truncateToWidth(row, width)];
 	const plain = stripVTControlCharacters(row);
@@ -74,7 +74,8 @@ export function formatFooterStats(row: string, width: number, theme: Colors): st
 			line = segments.at(-1) ?? "";
 		}
 	}
-	if (right) {
+	if (right && onModel) onModel(right);
+	else if (right) {
 		const model = truncateToWidth(right, width);
 		const padding = width - visibleWidth(line) - visibleWidth(model);
 		if (padding >= 2) line += " ".repeat(padding) + model;

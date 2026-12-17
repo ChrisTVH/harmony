@@ -1,9 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyThemeDefault } from "./src/tui/themes/default.ts";
 import { registerSkillCommand } from "./src/skills/command.ts";
+import type { SessionChromeHost } from "./src/tui/host/welcome-banner.ts";
 import { registerHarmonyFooter } from "./extensions/host/footer.ts";
 import { registerHarmonyResultRenderers } from "./extensions/host/tool-results.ts";
 import { registerHarmonyStartupHeader } from "./extensions/host/startup-header.ts";
+import { registerHarmonyWelcome } from "./extensions/host/welcome.ts";
 import authorizedSources from "./extensions/host/authorized-sources.ts";
 import codemode from "./extensions/host/codemode.ts";
 import discovery from "./extensions/tools/discovery.ts";
@@ -35,10 +37,12 @@ import { registerGoals } from "./src/goals/operator.ts";
 
 export default function (pi: ExtensionAPI): void {
 	registerHarmonyThemeDefault(pi);
-	registerHarmonyStartupHeader(pi);
-	registerHarmonyFooter(pi);
+	const welcomeVisible = registerHarmonyWelcome(pi);
+	const sessionChrome: SessionChromeHost = {};
+	registerHarmonyStartupHeader(pi, welcomeVisible, sessionChrome);
+	registerHarmonyFooter(pi, welcomeVisible, sessionChrome);
 	registerHarmonyResultRenderers(pi);
-	const preferences = registerPreferences(pi);
+	const preferences = registerPreferences(pi, welcomeVisible);
 	const retention = registerSessionRetention(pi);
 	const sessions = registerSessionDashboard(pi);
 	const broker = scriptBroker(pi);

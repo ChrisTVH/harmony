@@ -164,9 +164,12 @@ mode and tool exceptions in [preferences](../reference/preferences.md). Use `HAR
 **Aquarelle Cymbidum** is the default when you start Harmony through its
 launcher and Pi has no explicit theme selection. This default does not
 change your saved settings. Base Pi and `pi --native` keep their own
-selection. The Harmony launcher also displays an Aquarelle **H** with the
-real Pi version and your configured startup shortcuts. Pi’s silent startup
-setting still hides the header. **Global Guidance** lists the names of the
+selection. A new fullscreen session opens with the seven-color Harmony
+wordmark, the running Pi version and your configured shortcuts. Smaller
+windows use a compact **H**. Silent startup hides the welcome and inventory,
+not the project header or activity controls in an active session.
+
+Expand startup details with **Ctrl+O** (the default). **Global Guidance** lists the names of the
 Harmony instruction layers separately from Pi’s native **Context** listing.
 **Agents** lists valid installed definitions with primaries first and the
 selected primary marked. An installed secondary still needs permission and an
@@ -180,6 +183,24 @@ is not listed, restart Pi.
 The palette covers Pi messages, Markdown, diffs, the editor borders, and
 Harmony dialogs. Pi uses your terminal's background for the main canvas;
 set the terminal background to `#1e181c` for the full Aquarelle palette.
+
+## Fold reasoning in a session
+
+In Harmony fullscreen sessions, completed turns that used tools show a
+foldable activity summary above the reply. Click the summary to reveal
+individual tool outputs and reasoning blocks. Use **Ctrl+O** (the default)
+to expand or collapse all summaries and tool outputs. Replies, interrupted
+turns, pending tools and operator prompts stay visible.
+
+Click a **Reasoning** label in fullscreen mode to expand that block. Click
+the expanded block to fold it again. This only affects reasoning that Pi
+receives and displays; it does not change the model's thinking level.
+
+To choose the default, open `/settings` and set **Hide thinking** to
+`true` (collapsed) or `false` (expanded). The default setting applies to
+the whole transcript; mouse clicks only change the individual block.
+Use Pi's thinking visibility shortcut (`Ctrl+T` by default) to toggle all
+blocks from the keyboard.
 
 ## Read the footer
 
