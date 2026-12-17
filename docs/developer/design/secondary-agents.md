@@ -157,12 +157,20 @@ This is not an exactly-once guarantee for external effects.
    listings to opted-in ephemeral jobs. Both Read and Discover must allow
    the directory, its ancestors and each included entry. Recheck authority
    before delivering each page. Saved approvals do not count.
-4. **Pending:** Extend Discovery to Find and Grep only after checking
-   secondary policy before traversing subtrees or opening ignore files.
-   Then extend the common catalogue to scoped Patch and the other supported
-   tools. Validate read-only and implementer profiles independently. Do not
-   enable Terminal, Code Mode, MCP or nested effects without equivalent
-   enforcement through their indirect routes.
+4. **Implemented:** Find and Grep are separate from listing, with explicit
+   `search_directories` for ephemeral direct jobs. Compare OpenCode 2.5.1
+   [Glob](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/glob.ts#L64-L94)
+   and [Grep](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/grep.ts#L101-L131):
+   those tools perform an invocation-level permission check on the pattern
+   and use ripgrep under the requested root. Harmony also intersects Read
+   and Discover at traversal and ignore-file access, confines the search
+   to exact approved roots, and rechecks paths, ignore rules and grep
+   revisions before delivery. Unreadable nested ignore rules fail closed.
+5. **Pending:** Move remaining tools into scoped handlers and separate the
+   global/project permission baseline from primary overrides. Validate
+   read-only and implementer profiles independently. Do not enable Terminal,
+   Code Mode, MCP or nested effects without equivalent enforcement
+   through their indirect routes.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common

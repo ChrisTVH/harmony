@@ -27,8 +27,20 @@ On an ephemeral direct job, the operator may also enable `harmony_ls` by
 setting exact `list_directories` in the launcher profile. Harmony shows those
 directories at assignment approval. Listing is nonrecursive and has a maximum
 of 16 names per page. Both Read and Discover must allow the directory, its
-ancestors and each returned name. No file contents, saved approvals, Find
-or Grep are available through this tool.
+ancestors and each returned name. Listing never reads or returns file contents.
+
+For recursive search, opt in separately with exact `search_directories`
+on the same ephemeral profile. In the assignment review, Harmony shows
+the approved roots and that Grep can disclose matching lines. Find returns
+up to 16 paths by glob; Grep returns up to eight matching lines (regex or
+literal), without surrounding context. Each response is bounded to 4 KiB; a job can
+run up to four searches.
+Only Read- and Discover-allowed paths are considered; hidden entries,
+unsafe links, denied subtrees and ignored files are excluded. Harmony must
+be able to check the relevant `.gitignore` rules. Before passing a result
+on, it checks the current permissions and ignore rules again, and Grep
+also checks source revisions. Saved approvals do not count. Saved native
+child sessions do not yet expose these search tools.
 
 If the effective policy allows `patch.syntax` on `patch`, both ephemeral
 and saved direct jobs may use `harmony_check_patch_syntax` to check patch
