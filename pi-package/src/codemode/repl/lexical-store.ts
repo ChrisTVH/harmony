@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { codeModeSessionKey } from "../checkpoints/session-state.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { readdir, type FileHandle } from "node:fs/promises";
@@ -35,7 +36,7 @@ export async function openLexicalCell(
 	if (!model || !path || !leaf || !rules) throw new Error("The lexical REPL requires a verified model, profile and saved session.");
 	const cwd = realpathSync(ctx.cwd);
 	const stat = statSync(cwd, { bigint: true });
-	const session = digest(JSON.stringify([ctx.sessionManager.getSessionId(), path]));
+	const session = codeModeSessionKey(ctx.sessionManager.getSessionId(), path);
 	const directory = [".pi", "harmony", "codemode", "lexical", session];
 	const scope = digest(JSON.stringify([session, cwd, String(stat.dev), String(stat.ino), model, rules]));
 	const fence = (): void => {

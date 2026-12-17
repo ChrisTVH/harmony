@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { codeModeSessionKey } from "../checkpoints/session-state.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { rm, type FileHandle } from "node:fs/promises";
@@ -133,7 +134,7 @@ export async function runContinuation(
 	const leaf = ctx.sessionManager.getLeafId();
 	const model = physicalDestination(ctx.model);
 	if (!mode || !path || !leaf || !model || !rules) throw new Error("The continuation needs a verified primary session.");
-	const session = digest(JSON.stringify([ctx.sessionManager.getSessionId(), path]));
+	const session = codeModeSessionKey(ctx.sessionManager.getSessionId(), path);
 	const cwd = realpathSync(ctx.cwd);
 	const stat = statSync(cwd, { bigint: true });
 	const scope = digest(JSON.stringify([session, cwd, String(stat.dev), String(stat.ino), model, rules]));

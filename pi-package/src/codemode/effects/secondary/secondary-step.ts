@@ -21,7 +21,6 @@ import type { SecondaryStep } from "./secondary-composition.ts";
 type Admit = (bytes: number) => void;
 export interface PreparedSecondaryStep {
 	recipient: string;
-	snapshotReads: number;
 	authorize(signal: AbortSignal): Promise<void>;
 	verifyEvidence(signal: AbortSignal): Promise<void>;
 	review(task: string): string[];
@@ -52,6 +51,10 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 	const definition = requireSecondary(await loadAgentDefinition(chosen.id, home));
 	const policy = secondaryAuthority(ctx, definition, chosen.permission_profile, home);
 	const run = secondaryRun(secondaryEndpoint(), definition.generation, ctx.modelRegistry);
+	const controls = { ...run.controls, maxSteps: Math.min(run.controls.maxSteps, input.kind === "model" ? 1 : options.maxCalls ?? 6) };
+	if (paths.length >= controls.maxSteps) {
+		throw new Error("The secondary profile does not have enough model calls to read every requested snapshot and answer.");
+	}
 	const guidance = input.kind === "agent" ? await loadGuidance("secondary", home) : undefined;
 	check();
 	const workspace = await scoped(() => delegationWorkspace(ctx.cwd, signal));
@@ -87,10 +90,9 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 	const files: Snapshot[] = [];
 	for (const path of paths) files.push(await snapshot(path, signal));
 
-	const controls = { ...run.controls, maxSteps: Math.min(run.controls.maxSteps, input.kind === "model" ? 1 : options.maxCalls ?? 6) };
 	const recipient = run.endpoint.label + " / " + run.endpoint.model;
 	return {
-		recipient, authorize, snapshotReads: controls.maxSteps - 1,
+		recipient, authorize,
 		async verifyEvidence(active) {
 			await authorize(active);
 			for (const file of files) {

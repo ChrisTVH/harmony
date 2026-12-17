@@ -30,7 +30,7 @@ const agent = "---\nrole: secondary\nname: Fixture\ndescription: Approved analys
 const task = "Summarize the approved analysis.";
 const note = "PRIVATE_SNAPSHOT_FIXTURE";
 
-for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked", "ineligible", "budget", "byte-budget", "worker-low-steps", "worker-disabled", "worker-valid", "worker-cancel", "worker-revoked", "worker-changed"] as const) {
+for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked", "ineligible", "budget", "byte-budget", "worker-low-steps", "compose-low-steps", "agent-low-steps", "worker-disabled", "worker-valid", "worker-cancel", "worker-revoked", "worker-changed"] as const) {
 	test.skipIf(!piCli || process.platform !== "linux")("Pi verifies fixed Code Mode composition: " + variant, async () => {
 		assert.ok(piCli);
 		const box = await mkdtemp(join(tmpdir(), "harmony-composition-"));
@@ -39,13 +39,15 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 		const worker = variant.startsWith("worker-");
 		const reads = variant === "worker-valid";
 		const byteBudget = variant === "byte-budget";
-		const lowSteps = variant === "worker-low-steps";
+		const lowSteps = variant.endsWith("-low-steps");
 		const usesFiles = reads || variant === "worker-changed" || lowSteps || variant === "budget" || byteBudget;
 		const delivered = ["valid", "budget", "worker-valid"].includes(variant);
 		const budget = variant === "budget";
-		const blocked = ["disabled", "ineligible", "worker-disabled", "worker-low-steps"].includes(variant);
+		const blocked = lowSteps || ["disabled", "ineligible", "worker-disabled"].includes(variant);
 		const code = "// @options: " + JSON.stringify({ delegate: worker ? {
 			kind: "worker", agent: "reader", task: "Analyze fixture.", followup: task, ...(usesFiles ? { files: ["note.txt"] } : {}),
+		} : variant === "agent-low-steps" ? {
+			kind: "agent", agent: "reader", task: "Analyze fixture.", files: ["note.txt"],
 		} : {
 			kind: "compose", analysis: { agent: "reader", task: "Analyze fixture.", ...(usesFiles ? { files: ["note.txt"] } : {}) },
 			synthesis: { agent: variant === "ineligible" ? "unknown" : "synth", task },
@@ -53,6 +55,7 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 		let sourceCalls = 0, secondCalls = 0, mainCalls = 0, approvals = 0;
 		let sawSecondReview = false;
 		let sawBudgetRejection = false;
+		let sawPreflightRejection = false;
 		const readReply = (id: string): object => ({
 			finish_reason: "tool_calls",
 			message: { role: "assistant", content: null, tool_calls: [
@@ -110,6 +113,7 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 				assert.equal(req.url, "/primary/chat/completions");
 				const turn = mainCalls++;
 				if (byteBudget && turn === 1) sawBudgetRejection = raw.includes("The next model request was not sent");
+				if (lowSteps && turn === 1) sawPreflightRejection = raw.includes("does not have enough model calls");
 				assert.doesNotMatch(raw, new RegExp(analysis.summary + "|" + note, "u"));
 				if (delivered && turn === 1) assert.match(raw, new RegExp(synthesis.summary, "u"));
 				else assert.doesNotMatch(raw, new RegExp(synthesis.summary, "u"));
@@ -127,7 +131,7 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 			await Promise.all([mkdir(cwd), mkdir(agents, { recursive: true }), mkdir(sessions)]);
 			const reader = lowSteps ? agent.replace("\n---", "\nmax_steps: 1\n---") : agent;
 			await Promise.all([writeFile(join(agents, "reader.md"), reader), writeFile(synth, agent),
-				writeFile(join(cwd, "note.txt"), byteBudget ? note + "\\".repeat(4000) : note)]);
+				...(!lowSteps ? [writeFile(join(cwd, "note.txt"), byteBudget ? note + "\\".repeat(4000) : note)] : [])]);
 			await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 			const address = server.address();
 			assert.ok(address && typeof address === "object");
@@ -187,6 +191,10 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 				}
 				if (failure) throw failure;
 				assert.equal(settled, delivered ? 2 : 1);
+				if (lowSteps) {
+					assert.equal(approvals, 0);
+					assert.ok(sawPreflightRejection, "Feasibility is checked before opening the missing fixture snapshot.");
+				}
 				if (byteBudget) {
 					assert.ok(sourceCalls > 0 && sourceCalls < 5);
 					assert.ok(sawBudgetRejection, "The primary receives the definite pre-dispatch rejection, not a transport error.");

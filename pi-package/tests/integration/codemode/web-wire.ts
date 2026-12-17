@@ -21,7 +21,7 @@ const query = "public fixture docs";
 const marker = "MEDIATED_RESPONSE_FIXTURE";
 const otherUrl = "https://example.org/other";
 
-for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "redirect", "search", "batch", "batch-cancel", "batch-skipped", "batch-revoked", "batch-duplicate", "invalid-script"] as const) {
+for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "redirect", "search", "batch", "batch-auto", "batch-managed", "batch-cancel", "batch-skipped", "batch-revoked", "batch-duplicate", "invalid-script"] as const) {
 	test.skipIf(!piCli || process.platform !== "linux")(`Pi mediates Code Mode web requests: ${variant}`, async () => {
 		assert.ok(piCli);
 		const box = await mkdtemp(join(tmpdir(), "harmony-web-code-"));
@@ -30,16 +30,18 @@ for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "redi
 		const providerProbes = join(box, "provider-probes");
 		const search = variant === "search";
 		const batch = variant.startsWith("batch");
+		const auto = variant === "batch-auto";
+		const managed = variant === "batch-managed";
 		const blocked = variant === "disabled" || variant === "denied" || variant === "batch-duplicate" || variant === "invalid-script";
 		const approved = !blocked && variant !== "cancel" && variant !== "batch-cancel" && variant !== "batch-skipped";
 		const delivered = (approved && variant !== "revoked" && variant !== "batch-revoked" && variant !== "redirect") || variant === "batch-skipped";
 		const fetch = { kind: "fetch", url: url + "#part" };
 		const lookup = { kind: "search", query };
-		const web = batch ? [fetch, lookup, { kind: "fetch", url: variant === "batch-duplicate" ? url : otherUrl }] : search ? lookup : fetch;
+		const web = auto ? [fetch, lookup] : batch ? [fetch, lookup, { kind: "fetch", url: variant === "batch-duplicate" ? url : otherUrl }] : search ? lookup : fetch;
 		const code = "// @options: " + JSON.stringify({ web }) +
 			(variant === "invalid-script" ? "\nreturn (" :
 			`\nreturn {evidence:await ${batch ? "webResults" : "webResult"}(),toolCount:ALL_TOOLS.length,network:typeof fetch};`);
-		const expectedOutbound = variant === "batch" ? "fetch\nsearch\n"
+		const expectedOutbound = (variant === "batch" || auto || managed) ? "fetch\nsearch\n"
 			: approved ? (search ? "search\n" : "fetch\n") : "";
 		let failure: unknown;
 		let phase = 0;
@@ -60,9 +62,10 @@ for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "redi
 						assert.match(raw, /untrusted external web evidence/iu);
 						assert.match(raw, /toolCount[^0-9]*0/u);
 						assert.match(raw, /network[^a-z]*undefined/u);
-						if (variant === "batch") {
+						if (variant === "batch" || auto || managed) {
 							const text = checked(Type.String(), lastResult);
-							assert.match(text, /"completed".*"completed".*"skipped"/su);
+							assert.match(text, /"completed".*"completed"/su);
+							assert.equal(text.includes('"skipped"'), !auto);
 						}
 						deliveredOnce = true;
 					} else if (delivered && turn === 1) {
@@ -84,6 +87,8 @@ for (const variant of ["disabled", "denied", "cancel", "revoked", "fetch", "redi
 		try {
 			await Promise.all([mkdir(home), mkdir(cwd), mkdir(sessions)]);
 			await strictPreferences(home);
+			if (auto || managed) await writeFile(join(home, ".pi", "harmony", "preferences.toml"),
+				'version = 1\n[approvals]\nmode = "permissive"\n');
 			await writeFile(outbound, "");
 			await writeFile(checks, "");
 			await writeFile(providerProbes, "");
@@ -162,6 +167,7 @@ process.stdout.write(JSON.stringify({id,status:"ok",result}) + "\\n", () => proc
 					HARMONY_CODEMODE: "1", HARMONY_CODEMODE_WEB: variant === "disabled" ? "0" : "1", HARMONY_WEBFETCH_ENABLED: "1",
 					HARMONY_ROLES_FIXTURE_ORIGIN: "http://127.0.0.1:" + address.port,
 					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts",
+						...(managed ? { force_ask: [{ action: "web.fetch", effect: "ask", resource: url }] } : {}),
 						...(variant === "denied" ? { hard_deny: [{ action: "web.fetch", effect: "deny", resource: url }] } : {}),
 						profiles: { scripts: [
 						...(variant === "disabled" ? [{ action: "status", effect: "allow", resource: "backend" }] : []),
@@ -212,7 +218,7 @@ process.stdout.write(JSON.stringify({id,status:"ok",result}) + "\\n", () => proc
 				}
 				if (failure) throw failure;
 				assert.equal(settled, delivered ? 2 : 1);
-				assert.equal(prompts, blocked ? 0 : batch ? (variant === "batch-skipped" ? 3 : 4) : 1);
+				assert.equal(prompts, blocked || auto ? 0 : batch ? (variant === "batch-skipped" ? 3 : 4) : 1);
 				assert.equal(deliveredOnce, delivered);
 			} finally {
 				clearTimeout(watchdog);

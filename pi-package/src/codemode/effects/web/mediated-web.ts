@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import type { ReviewAuthority } from "../../../interaction/review.ts";
-import { automaticReview, checkPolicy } from "../../../permissions/policy.ts";
+import { automaticReview, checkPolicy, policyDecision } from "../../../permissions/policy.ts";
+import { permissive } from "../../../preferences/operator.ts";
 import { recipientLabel, restrictedDelivery, type Destination } from "../../../interaction/delivery.ts";
 import { WEB_CONTEXT_NOTE } from "../../../web/shared/provenance.ts";
 import { withScriptScope } from "../../authority.ts";
@@ -161,7 +162,7 @@ export async function runMediatedWeb(ctx: ExtensionToolContext, parent: string, 
 	}
 
 	const items = await scoped(async () => {
-		const prepared: { input: WebInput; plan: WebPlan }[] = [];
+		const prepared: { input: WebInput; plan: WebPlan; automatic: boolean }[] = [];
 		const unique = new Set<string>();
 		for (const item of input) {
 			const name = toolName(item.kind);
@@ -169,21 +170,26 @@ export async function runMediatedWeb(ctx: ExtensionToolContext, parent: string, 
 			const plan = item.kind === "fetch" ? await prepareFetch(item.url, parent, "/", signal)
 				: await prepareSearch(item.query, parent, "/", signal);
 			const scope = planScope(plan);
-			await authorizeResource(name, scope);
+			check(name);
+			const rules = process.env.HARMONY_PERMISSION_RULES;
+			const webContext = { cwd: "/", sessionManager: owner };
+			const wasPermissive = permissive(webContext, "web");
+			// One decision serves initial eligibility and optional review reuse.
+			// No policy result crosses the review, dispatch or delivery boundary.
+			const decision = rules === undefined ? { effect: "ask", fresh_review: false } as const :
+				await policyDecision(webContext, scope.action, [scope.resource], signal);
+			check(name);
+			if (decision.effect === "deny") throw new Error("Web access was revoked or denied.");
+			const automatic = wasPermissive && permissive(webContext, "web") &&
+				process.env.HARMONY_PERMISSION_RULES === rules && decision.fresh_review === false;
 			const key = JSON.stringify(scope);
 			if (unique.has(key)) throw new Error("A web batch cannot include duplicate normalized requests.");
 			unique.add(key);
-			prepared.push({ input: item, plan });
+			prepared.push({ input: item, plan, automatic });
 		}
 		return prepared;
 	});
-	const auto = await scoped(async () => {
-		for (const item of items) {
-			const scope = planScope(item.plan);
-			if (!await automaticReview({ cwd: "/", sessionManager: owner }, scope.action, [scope.resource], signal)) return false;
-		}
-		return true;
-	});
+	const auto = items.every(item => item.automatic);
 	const choices = auto ? items.map(() => true) : await reviewWebBatch(ctx, model, items.map(item => item.plan), signal,
 		() => { for (const item of items) check(toolName(item.input.kind)); });
 	if (!choices) {
@@ -203,10 +209,14 @@ export async function runMediatedWeb(ctx: ExtensionToolContext, parent: string, 
 		else {
 			try {
 				const scope = planScope(item.plan);
-				await authorizeResource(toolName(item.input.kind), scope);
-				if (auto && !await scoped(() => automaticReview({ cwd: "/", sessionManager: owner }, scope.action, [scope.resource], signal))) {
-					throw new Error("The request now needs operator approval.");
-				}
+				const name = toolName(item.input.kind);
+				if (auto) {
+					check(name);
+					if (!await scoped(() => automaticReview({ cwd: "/", sessionManager: owner }, scope.action, [scope.resource], signal))) {
+						throw new Error("The request now needs operator approval.");
+					}
+					check(name);
+				} else await authorizeResource(name, scope);
 				const evidence = await dispatch(item.input, item.plan);
 				output.push({ state: "completed", text: evidence.text });
 			} catch {

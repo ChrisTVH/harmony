@@ -36,9 +36,6 @@ export async function reuseSecondary(plan: WorkerRequest, prepare: Prepare, appr
 		throw new Error("The worker follow-up must be a bounded literal task.");
 	}
 	const step = await prepare({ kind: "agent", agent: plan.agent, task: plan.task, files: plan.files }, 3);
-	if ((plan.files?.length ?? 0) > step.snapshotReads) {
-		throw new Error("The secondary profile does not have enough model calls to read every requested snapshot and answer.");
-	}
 	const authorize = async (signal: AbortSignal): Promise<void> => {
 		if (!workerEnabled()) throw new Error("Code Mode worker reuse was disabled.");
 		await step.verifyEvidence(signal);

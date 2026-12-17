@@ -304,6 +304,10 @@ workspace, launcher rules, model route and branch determine which reference
 can be restored. Cell source and printed output still enter ordinary Pi
 history; this is not a private delivery channel. Do not put secrets in either
 REPL; snapshots are not encrypted.
+Archiving a Harmony-managed session preserves its auxiliary lexical snapshots
+and continuation checkpoints for restoration. Permanent deletion or archive
+purge through Harmony cleans up those files for the exact original session.
+Manual removal outside Harmony does not run that cleanup.
 A different engine build or a modified checkpoint fails closed. Start a
 fresh session or return to a branch before the old checkpoint in that case.
 
