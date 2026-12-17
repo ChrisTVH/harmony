@@ -29,10 +29,17 @@ function nativeChoices(commands: SlashCommandInfo[]): SkillChoice[] {
 	});
 }
 
-async function catalog(pi: ExtensionAPI): Promise<SkillChoice[]> {
-	const skills = nativeChoices(pi.getCommands());
-	if (pi.getAllTools().some(tool => tool.name === HARMONY_TOOL)) {
+async function catalog(pi: ExtensionAPI, query = "", exact = false): Promise<SkillChoice[]> {
+	const prefix = exact ? query : query.toLowerCase();
+	const harmonyOnly = prefix.startsWith("harmony:");
+	const nativeOnly = prefix.startsWith("pi:");
+	const matches = (id: string, label: string): boolean => exact ? id === query :
+		id.toLowerCase().startsWith(prefix) || label.toLowerCase().startsWith(prefix);
+	const skills = harmonyOnly ? [] : nativeChoices(pi.getCommands()).filter(skill => matches(skill.id, skill.label));
+	if (!nativeOnly && (!exact || harmonyOnly) && pi.getAllTools().some(tool => tool.name === HARMONY_TOOL)) {
 		for (const id of await listSkillIds()) {
+			const selection = "harmony:" + id;
+			if (!matches(selection, id)) continue;
 			try {
 				const text = await loadSkill(id);
 				let description: string | undefined;
@@ -40,7 +47,7 @@ async function catalog(pi: ExtensionAPI): Promise<SkillChoice[]> {
 					const { frontmatter } = parseFrontmatter(text);
 					if (typeof frontmatter.description === "string") description = safeText(frontmatter.description);
 				} catch { /* A plain-text Harmony skill need not have valid YAML. */ }
-				skills.push({ id: "harmony:" + id, label: id, description, origin: "Harmony" });
+				skills.push({ id: selection, label: id, description, origin: "Harmony" });
 			} catch { /* Unsafe or missing files are not listed. */ }
 		}
 	}
@@ -59,9 +66,7 @@ export function registerSkillCommand(pi: ExtensionAPI): void {
 		description: "Choose a skill. Press Tab to see names, origins and descriptions.",
 		async getArgumentCompletions(prefix) {
 			if (prefix.length > 136 || /\s/u.test(prefix)) return null;
-			const filter = prefix.toLowerCase();
-			const choices = (await catalog(pi)).filter(skill =>
-				skill.id.toLowerCase().startsWith(filter) || skill.label.toLowerCase().startsWith(filter));
+			const choices = await catalog(pi, prefix);
 			return choices.length ? choices.map(skill => ({
 				value: skill.id, label: optionLabel(skill), description: skill.description,
 			})) : null;
@@ -72,8 +77,8 @@ export function registerSkillCommand(pi: ExtensionAPI): void {
 				notifyOperator(ctx.ui, "Use /skills on one line, while the agent is idle.", "warning");
 				return;
 			}
-			const choices = await catalog(pi);
 			let [id = "", task = ""] = input.trim().match(/^(\S+)(?:\s+(.*))?$/u)?.slice(1) ?? [];
+			const choices = await catalog(pi, id, !!id);
 			if (!id) {
 				if (!choices.length) {
 					notifyOperator(ctx.ui, "No skills are available in this session.", "info");

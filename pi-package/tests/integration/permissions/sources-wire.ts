@@ -202,3 +202,44 @@ for (const pilot of [false, true]) test.skipIf(!piCli || process.platform !== "l
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 35_000);
+
+test.skipIf(process.platform !== "linux")("Skills command completions filter Harmony and native origins by prefix", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-skill-completions-"));
+	try {
+		for (const name of ["alpha", "beta"]) {
+			const dir = join(home, ".pi", "harmony", "agents", "skills", name);
+			await mkdir(dir, { recursive: true });
+			await writeFile(join(dir, "SKILL.md"), `---\ndescription: Fixture ${name}\n---\nLocal skill instructions.\n`);
+		}
+		// Start Bun with the fixture HOME; os.homedir() need not reread process.env.
+		const command = new URL("../../../src/skills/command.ts", import.meta.url).href;
+		const script = `
+			import assert from "node:assert/strict";
+			import { registerSkillCommand } from ${JSON.stringify(command)};
+			let registration;
+			registerSkillCommand({
+				on() {},
+				getAllTools: () => [{ name: "harmony_skill" }],
+				getCommands: () => [
+					{ name: "skill:alpha-native", source: "skill", sourceInfo: { scope: "project" } },
+					{ name: "skill:harmony:alpha", source: "skill", sourceInfo: { scope: "user" } },
+				],
+				registerCommand(name, command) { assert.equal(name, "skills"); registration = command; },
+			});
+			const complete = registration.getArgumentCompletions;
+			assert.deepEqual((await complete("harmony:AL"))?.map(({ value, description }) => [value, description]), [
+				["harmony:alpha", "Fixture alpha"],
+			]);
+			assert.deepEqual((await complete("alpha"))?.map(({ value }) => value), ["harmony:alpha", "alpha-native"]);
+			assert.deepEqual((await complete("pi:"))?.map(({ value }) => value), ["pi:harmony:alpha"]);
+			assert.equal(await complete("harmony:missing"), null);
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], {
+			env: { HOME: home, PATH: process.env.PATH, PI_OFFLINE: "1" }, stdout: "ignore", stderr: "pipe",
+		});
+		const [code, diagnostic] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+		assert.equal(code, 0, diagnostic);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+}, 10_000);
