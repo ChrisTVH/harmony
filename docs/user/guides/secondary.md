@@ -71,13 +71,22 @@ supported, with up to 4 KiB of source, five seconds of runtime and
 2 KiB of script output. Primary `@options`, background jobs and stored
 checkpoints are not available.
 
-The only optional script tool is `tools.harmony_read({path})`. It can
-make at most two read attempts, limited to file text already approved through live
-Read in the current child assignment. It cannot open another file or
-request another review from inside the script. Harmony rechecks Read
-permission, file identity and text, and cancels execution if the scope
-changes. No shell, network, project writes, MCP, credentials, scratch,
-or subdelegation is exposed in the script. Prior script results are not
+A script can make **two input calls total**, counting unsuccessful attempts
+to the exposed input tools:
+
+- `tools.harmony_read({path})` returns exact file text already approved
+  through live Read in this assignment. Harmony rechecks Read permission,
+  file identity, and contents.
+- `tools.harmony_read_mcp_resource({server, uri})` returns the exact MCP text
+  that was separately approved and shared in this assignment. It uses the
+  approved in-memory copy and never contacts the MCP server.
+
+Both tools are absent until their respective inputs have been shared.
+The script review lists the eligible inputs. Harmony rechecks their scope
+and the script permission before execution and delivery, failing closed
+on revocation. The script cannot request another review or open new data.
+No shell, network, project writes, general MCP calls, credentials, scratch,
+or subdelegation is exposed. Prior script results and snapshots are not
 sent again when a child session is resumed.
 
 ## Scoped MCP resources
@@ -103,8 +112,10 @@ list resources, expand templates, call MCP tools, or follow redirects.
 The pilot accepts only exact `docs://` URIs and a single UTF-8 text item (optional
 MIME type `text/plain`).
 It does not support SSE, authentication, remote or stdio servers, native Pi
-MCP configuration, or access from Code Mode and pyramidal routes. The
-approved text is a snapshot; it is not fetched again or replayed on resume.
+MCP configuration, live requests from Code Mode, or pyramidal routes.
+With both features enabled, Code Mode can consume the exact approved
+same-assignment snapshot without a new MCP request. Nothing is replayed
+on resume.
 
 ## Scoped Web
 

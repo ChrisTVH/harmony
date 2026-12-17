@@ -226,10 +226,11 @@ This is not an exactly-once guarantee for external effects.
     bounded foreground Code Mode script. [OpenCode 2.5.1 registers each
     nested call under the execute call's permission scope](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/codemode/tool.ts#L735-L755).
     Harmony also rechecks nested authority, but its secondary broker
-    projects only the exact live Read receipts already approved in the
-    same assignment. It never calls the parent tool registry. Each nested
-    read revalidates policy and matches the current identity and bytes
-    to its receipt. Admission is checked again after waiting for a sandbox
+    projects only the approved live Read and MCP text inputs from the
+    same assignment. It never calls the parent tool registry. Nested file reads revalidate
+    policy and match identity and bytes to their receipt. Nested MCP
+    reads revalidate the exact resource policy and use only the frozen
+    text copy previously shared; they do not import the MCP transport. Admission is checked again after waiting for a sandbox
     worker slot. Revocation aborts the sandbox even if the script
     catches the nested error. There are no nested effects or durable runs.
 11. **Implemented as a pilot:** Read exactly assigned local MCP text resources
@@ -245,7 +246,15 @@ This is not an exactly-once guarantee for external effects.
     client does not reuse primary MCP servers, credentials, sessions,
     approvals, instructions or output metadata. Access is rechecked
     before each request and before worker and primary delivery.
-12. **Pending:** Add remaining scoped handlers. Do not expose additional
+12. **Implemented:** Direct secondary Code Mode can reuse the exact MCP
+    snapshot only after the same assignment has completed both resource
+    reviews. Unlike OpenCode's live nested execution, the broker cannot
+    open another MCP resource or request new authority. The file and MCP
+    inputs share the two-attempt budget. The in-memory snapshot is discarded when the job ends or is retired;
+    the report delivery guard retains only the resource key for its
+    authorization check. The snapshot is never persisted as a tool
+    receipt or reprojected on resume.
+13. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 
