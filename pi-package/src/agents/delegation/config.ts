@@ -13,6 +13,8 @@ const PathList = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { max
 const Profile = Type.Object({
 	id: AgentId,
 	files: PathList,
+	live_read: Type.Optional(Type.Boolean()),
+	list_directories: Type.Optional(PathList),
 	question: Type.Boolean(),
 	permission_profile: Type.Optional(PermissionProfile),
 	proposal_targets: Type.Optional(PathList),
@@ -29,20 +31,23 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 		const value: unknown = JSON.parse(raw);
 		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
 			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? [])]
-				.some(path => !exactSecondaryPath(path)))) return;
+				.some(path => !exactSecondaryPath(path)) ||
+				(profile.list_directories ?? []).some(path => path !== "." && !exactSecondaryPath(path)))) return;
 		return { profiles: value };
 	} catch { return; }
 }
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean; permission_profile?: string;
+	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; listDirectories?: readonly string[];
 } {
 	const profile = selection.profiles.find(candidate => candidate.id === id);
 	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
 		(!capability || (capability.kind === "review" ? profile.review === true :
 			capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
 		return { id: profile.id, question: profile.question,
+			...(profile.live_read === true && profile.files.length ? { livePaths: profile.files } : {}),
+			...(profile.list_directories?.length ? { listDirectories: profile.list_directories } : {}),
 			...(profile.permission_profile === undefined ? {} : { permission_profile: profile.permission_profile }) };
 	}
 	throw new Error("The secondary profile or requested files are not allowed.");

@@ -67,13 +67,26 @@ pub(crate) fn normalize(path: &str) -> Result<String, Error> {
 pub(crate) struct Workspace {
     root: OwnedFd,
     policy: harmony_core::permissions::LocalPolicy,
+    secondary_list: Option<crate::scope::SecondaryList>,
 }
 
 impl Workspace {
     pub(crate) fn open() -> Result<Self, Error> {
+        Self::open_mode(false)
+    }
+
+    pub(crate) fn open_listing() -> Result<Self, Error> {
+        Self::open_mode(true)
+    }
+
+    fn open_mode(allow_secondary_list: bool) -> Result<Self, Error> {
         if let Some(raw) = std::env::var_os(crate::SCOPE_ENV) {
-            let (root, policy) = crate::scope::open(&raw)?;
-            return Ok(Self { root, policy });
+            let (root, policy, secondary_list) = crate::scope::open(&raw, allow_secondary_list)?;
+            return Ok(Self {
+                root,
+                policy,
+                secondary_list,
+            });
         }
         let policy = harmony_core::permissions::LocalPolicy::load_workspace(None)?;
         fs::open(
@@ -81,7 +94,11 @@ impl Workspace {
             OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map(|root| Self { root, policy })
+        .map(|root| Self {
+            root,
+            policy,
+            secondary_list: None,
+        })
         .map_err(denied)
     }
 
@@ -92,8 +109,31 @@ impl Workspace {
 
     /// Call only for a child of a directory already opened through this workspace.
     pub(crate) fn visible_child(&self, path: &str) -> bool {
+        if let Some(child) = &self.secondary_list {
+            return ["discover", "read"].into_iter().all(|action| {
+                self.policy
+                    .secondary_workspace_child(action, path, &child.limits)
+                    .is_ok()
+            });
+        }
         self.policy.workspace_child("discover", path).is_ok()
             && self.policy.workspace_child("read", path).is_ok()
+    }
+
+    pub(crate) fn is_secondary_listing(&self) -> bool {
+        self.secondary_list.is_some()
+    }
+
+    pub(crate) fn check_listing_scope(&self, path: &str, limit: usize) -> Result<(), Error> {
+        if let Some(child) = &self.secondary_list
+            && (limit > 16 || !child.directories.iter().any(|allowed| allowed == path))
+        {
+            return Err(Error::new(
+                "permission_denied",
+                "Directory page is outside the approved secondary scope.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn directory(&self, path: &str) -> Result<fs::Dir, Error> {
@@ -127,8 +167,15 @@ impl Workspace {
     }
 
     pub(crate) fn open_entry(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
-        self.policy.workspace_path("discover", path)?;
-        self.policy.workspace_path("read", path)?;
+        if let Some(child) = &self.secondary_list {
+            for action in ["discover", "read"] {
+                self.policy
+                    .secondary_workspace_path(action, path, &child.limits)?;
+            }
+        } else {
+            self.policy.workspace_path("discover", path)?;
+            self.policy.workspace_path("read", path)?;
+        }
         self.open_scoped(path, flags)
     }
 

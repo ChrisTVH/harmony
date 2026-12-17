@@ -53,7 +53,8 @@ pub(super) fn parse(params: Option<Value>) -> Result<Page, Error> {
 
 pub(crate) fn list(params: Option<Value>) -> Result<Value, Error> {
     let page = parse(params)?;
-    let workspace = Workspace::open()?;
+    let workspace = Workspace::open_listing()?;
+    workspace.check_listing_scope(&page.path, page.limit)?;
     let dir = workspace.directory(&page.path)?;
     enumerate(&workspace, page, dir)
 }
@@ -80,7 +81,9 @@ pub(super) fn enumerate(
         }
         let entry = entry.map_err(denied)?;
         let Ok(name) = entry.file_name().to_str() else {
-            skipped_non_utf8 += 1;
+            if !workspace.is_secondary_listing() {
+                skipped_non_utf8 += 1;
+            }
             continue;
         };
         if matches!(name, "." | "..")
@@ -146,7 +149,8 @@ pub(crate) fn check_delivery(params: Option<Value>) -> Result<Value, Error> {
     if path != page.path || page.names.len() > 16 {
         return Err(bad_params());
     }
-    let workspace = Workspace::open()?;
+    let workspace = Workspace::open_listing()?;
+    workspace.check_listing_scope(&path, page.names.len())?;
     let deny = || {
         Error::new(
             "permission_denied",

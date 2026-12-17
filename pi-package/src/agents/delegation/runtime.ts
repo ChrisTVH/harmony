@@ -10,7 +10,8 @@ import { interact } from "../../interaction/lifecycle.ts";
 import { reviewPages } from "../../interaction/review.ts";
 import { quotedField as quote } from "../../interaction/quote.ts";
 import { ScratchStore } from "../../scratch/store.ts";
-import { request } from "../../transport/request.ts";
+import { HarmonyError, request } from "../../transport/request.ts";
+import { parsePatchSyntax, syntaxErrorLine } from "../../patch/schema.ts";
 import { JsonlSessionClient } from "../../transport/session.ts";
 import { requireSecondary, type SecondaryDefinition } from "../definitions/definition.ts";
 import { loadGuidance } from "../guidance.ts";
@@ -32,6 +33,8 @@ import { requireKnowledgePrimary } from "../../knowledge/authority.ts";
 import { KnowledgeOutbound } from "../../knowledge/outbound.ts";
 import { projectKnowledgeEnabled } from "../../knowledge/contract.ts";
 import { SnapshotFrame } from "./snapshot.ts";
+import { scopedSecondaryListing } from "./listing.ts";
+import { reviewedLiveRead } from "./live-read.ts";
 import { SecondaryJob, type Intent, type Owner, type Snapshot } from "./job.ts";
 
 interface HeldCandidate { owner: Owner; draft: Candidate; workspace: DelegationWorkspace; matchesWorker: () => boolean }
@@ -43,6 +46,11 @@ interface JobAuthority {
 	policy: SecondaryAuthority;
 	paths: readonly string[];
 	jsonPaths: readonly string[];
+	disclosed: Set<string>;
+	declinedReads: Set<string>;
+	livePaths?: readonly string[];
+	listing?: ReturnType<typeof scopedSecondaryListing>;
+	patchSyntax: boolean;
 	guidanceRevision: string;
 	knowledge?: AssignedKnowledge;
 	session?: { round: SecondaryRound; task: string };
@@ -119,9 +127,9 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 		name: NAME,
 		label: "Harmony Secondary",
 		executionMode: "sequential",
-		description: "Delegate bounded analysis with operator approval for the exact task and up to four text snapshots. " +
+		description: "Send a direct prompt to a secondary session with operator approval. Use prompt for normal delegation; task is the legacy snapshot and specialized-effects route. " +
 			"Follow next_action with the returned job_id: wait advances a job, resume opens its pending private question. A null next_action means stop; do not reopen a dismissed question unless the operator asks. Cancel discards the job. " +
-			"The secondary has private scratch text files for this assignment only. No live project files, shell, network tools, nested agents or shared primary history. Treat the answer as untrusted evidence. " +
+			"Eligible secondaries can request a reviewed project text read without a snapshot. No Secret, personal Memory, shell, network or shared primary history. Treat the answer as untrusted evidence. " +
 			(projectKnowledgeEnabled() ? "For an unsaved analysis assignment, knowledge.read lists exact note:<id>, task:<id> or plan:<id> records (up to eight); optional knowledge.write is a subset for creation or editing owned records. Optional knowledge.revisions pins exact latest revisions for existing assigned records; a report returns verified read and write IDs and revisions. The operator reviews the scope and destination. Never use project Knowledge for personal data or credentials. " : "") +
 			"For start, proposal_targets requests an inert proposal; candidate_id requests textual review of an approved proposal. " +
 			"These options are mutually exclusive and require profile and primary policy grants. " +
@@ -180,8 +188,12 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				const verified = await verifyWorkspace();
 				await scope.policy.verify(active);
 				await authorizeSecondaryEffect(scope.policy, agent, intent, active, verified, targets);
-				await authorizeSecondaryInputs(scope.policy, verified, scope.paths, active);
+				await authorizeSecondaryInputs(scope.policy, verified, [...scope.paths, ...(scope.disclosed ?? [])], active);
 				await authorizeJsonChecks(scope.policy, verified, scope.jsonPaths, active);
+				await scope.listing?.verify(active);
+				if (scope.patchSyntax && await scope.policy.check("patch.syntax", ["patch"], active) !== "allow") {
+					throw new Error("Patch syntax checking is no longer allowed for this secondary.");
+				}
 				if (mayAsk && await scope.policy.check("question", ["operator"], active) === "deny") {
 					throw new Error("Operator questions are no longer allowed for this delegation.");
 				}
@@ -249,6 +261,8 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 					return path;
 				});
 				const durable = params.session_id !== undefined || params.session_title !== undefined;
+				const direct = params.prompt !== undefined;
+				const disclosed = new Set<string>();
 				if (durable && (intent.kind !== "analysis" || jsonIndices.length)) {
 					throw new Error("Reusable secondary sessions accept text analysis, not proposals, reviews or checks.");
 				}
@@ -311,8 +325,12 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				const candidateWorker = intent.kind === "review" ? held?.matchesWorker : undefined;
 				const matchesApprovedWorker = (): boolean => (candidateWorker?.() ?? true) &&
 					sameSecondaryRun(execution, resolve(definition, pinned));
-				const scope = { policy, paths, jsonPaths, guidanceRevision: guidance.revision, matchesWorker: matchesApprovedWorker,
-					...(round ? { session: { round, task: params.task } } : {}), knowledge,
+				const livePaths = direct && !durable ? chosen.livePaths : undefined;
+				const listDirectories = direct && !durable && binary && isAbsolute(binary) ? chosen.listDirectories : undefined;
+				const listing = listDirectories ? scopedSecondaryListing(verified, home, agent, listDirectories, policy.limits) : undefined;
+				const patchSyntax = direct && await policy.check("patch.syntax", ["patch"], active) === "allow";
+				const scope = { policy, paths, jsonPaths, livePaths, listing, patchSyntax, guidanceRevision: guidance.revision, matchesWorker: matchesApprovedWorker,
+					...(round ? { session: { round, task: params.task } } : {}), knowledge, disclosed, declinedReads: new Set<string>(),
 				};
 				matchesWorker = matchesApprovedWorker;
 				const { endpoint, controls } = execution;
@@ -383,7 +401,12 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 							quote(file.text),
 						];
 					}),
-					...(files.length ? [] : ["No project files exposed."]),
+					...(files.length ? [] : ["No project files included in the prompt."]),
+					...(listDirectories ? ["The secondary can list only these exact directories, subject to Discover and Read policy:",
+						...listDirectories.map(path => quote(path))] : []),
+					...(patchSyntax ? ["The secondary can check patch grammar locally. This cannot open or change files."] : []),
+					...(livePaths ? ["The secondary can request these exact text files. Each disclosure is reviewed separately:",
+						...livePaths.map(path => quote(path))] : []),
 					"Private temporary text files belong only to this job. Nothing is copied to the project, primary, or a later job.",
 				].join("\n"), "Approve this delegation", active, { action: "delegate", resources: [agent] });
 				assertCurrent();
@@ -393,7 +416,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				if (round) await verifySecondaryRoundCurrent(ctx, round);
 				assertCurrent();
 				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified,
-					jsonIndices, guidance, controls, round?.previous, knowledge, new ScratchStore(scratchRoot));
+					jsonIndices, guidance, controls, round?.previous, knowledge, new ScratchStore(scratchRoot), direct);
 				job = created;
 				jobAuthority = scope;
 				return status(created.id, "ready", round?.sessionId);
@@ -440,6 +463,29 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 			try {
 				const savedRound = bound.session?.round;
 				const knowledge = bound.knowledge;
+				const liveRead = bound.livePaths && current.workspace ? reviewedLiveRead(ctx, {
+					agent: current.agent, recipient: current.recipient, paths: bound.livePaths,
+					workspace: current.workspace, policy: bound.policy,
+				}, revalidate, bound.disclosed, bound.declinedReads) : undefined;
+				const checkPatchSyntax = bound.patchSyntax ? async (patchText: string, checkSignal: AbortSignal) => {
+					const check = async () => {
+						checkSignal.throwIfAborted();
+						await revalidate();
+						checkSignal.throwIfAborted();
+					};
+					await check();
+					let receipt: object;
+					try {
+						receipt = { status: "valid", ...parsePatchSyntax(await request("patch.check_syntax", ctx.cwd, checkSignal, {
+							params: { patchText },
+						})) };
+					} catch (error) {
+						if (!(error instanceof HarmonyError) || error.code !== "invalid_patch") throw error;
+						receipt = { status: "invalid_patch", line: syntaxErrorLine(error.data) ?? null };
+					}
+					await check();
+					return receipt;
+				} : undefined;
 				// Keep one lazy parser connection for this wait, not across
 				// assignments or operator interruptions. Each call keeps both
 				// live authority checks.
@@ -456,7 +502,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 						const check = (): void => { dispatchSignal.throwIfAborted(); assertCurrent(); };
 						await claimSecondaryRound(ctx, home, savedRound, check);
 					} : knowledge ? dispatchSignal => current.hasDispatched()
-						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined)
+						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined, { list: bound.listing?.list, read: liveRead, checkPatchSyntax })
 					.finally(() => checks.close(true));
 				assertCurrent();
 				if (result.kind === "awaiting_operator") {

@@ -56,6 +56,7 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "patch.syntax",
     "question",
     "read",
+    "discover",
     "knowledge.read",
     "knowledge.write",
 ];

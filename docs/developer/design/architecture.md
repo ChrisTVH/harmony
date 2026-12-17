@@ -115,3 +115,6 @@ and recovery semantics.
 3. Add a thin Pi adapter if the host should expose it. Test the backend
    through the public contract and the adapter through
    [the shared suite](../guides/testing.md).
+
+See [Secondary agent sessions](secondary-agents.md) for the shared-catalogue
+and direct-prompt design.

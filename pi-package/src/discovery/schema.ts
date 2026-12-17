@@ -8,6 +8,7 @@ const Limit = Type.Integer({ minimum: 1, maximum: 500 });
 const Name = Type.String({ minLength: 1, maxLength: 255 });
 const Path = Type.String({ minLength: 1, maxLength: 4096 });
 const Cursor = Type.Union([Name, Type.Null()]);
+export const LIST_TOOL = "harmony_ls";
 export const ListParameters = Type.Object({
 	path: Type.Optional(Type.String({ maxLength: 4096 })),
 	after: Type.Optional(Type.String({ maxLength: 255, description: "Continue after this name, from next_after." })),

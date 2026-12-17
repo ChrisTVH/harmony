@@ -18,7 +18,7 @@ const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Un
 const Content = Type.Object({ content: Type.String() });
 const Ready = Type.Object({ status: Type.Literal("ready"), job_id: Type.String(), session_id: Type.String() });
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary with a new approval after reopening", async () => {
+async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	assert.ok(piCli);
 	const sandbox = await mkdtemp(join(tmpdir(), "harmony-reusable-secondary-"));
 	const home = join(sandbox, "home");
@@ -28,6 +28,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 	const secret = "DEDICATED-FIXTURE-TOKEN";
 	const report = "PRIOR-WORKER-REPORT";
 	const task = "FIRST-SAVED-TASK";
+	const followUp = "Follow-up";
+	const assignment = (text: string) => direct ? { prompt: text } : { task: text, files: ["note.txt"] };
 	let phase = 0;
 	let mode: "create" | "reuse" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
 	let id = "";
@@ -49,16 +51,25 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 				if (scratchTurn === 0) {
 					assert.equal(calls++, approvals - 1);
 					assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
+						if (direct) {
+						assert.doesNotMatch(raw, /untrusted_previous_assignment|ORIGINAL-SNAPSHOT-BYTES|CHANGED-SNAPSHOT-BYTES/u);
+						assert.deepEqual(body.messages.slice(1), mode === "create" ?
+							[{ role: "user", content: task }] : [
+								{ role: "user", content: task }, { role: "assistant", content: report },
+								{ role: "user", content: followUp },
+							]);
+					}
 					if (mode === "create") assert.doesNotMatch(raw, /untrusted_previous_assignment/u);
 					else {
 						assert.equal(mode, "reuse");
 						assert.ok(sawReview);
-						assert.match(raw, /untrusted_previous_assignment/u);
+						if (!direct) assert.match(raw, /untrusted_previous_assignment/u);
 						assert.ok(raw.includes(task) && raw.includes(report));
 					}
 				}
 				const tools = (JSON.parse(raw).tools as { function: { name: string } }[] | undefined);
 				assert.ok(tools?.some(tool => tool.function.name === "scratch_files"));
+				if (direct) assert.deepEqual(tools?.map(tool => tool.function.name), ["scratch_files"]);
 				const call = (args: object) => ({ finish_reason: "tool_calls", message: { role: "assistant", content: null,
 					tool_calls: [{ id: "scratch-" + scratchTurn, type: "function",
 						function: { name: "scratch_files", arguments: JSON.stringify(args) } }] } });
@@ -91,8 +102,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 			if (phase === 0) {
 				assert.doesNotMatch(raw, /PRIOR-WORKER-REPORT/u);
 				next = mode === "create" ?
-					{ action: "start", agent: "worker", task, files: ["note.txt"], session_title: "Initial title" } :
-					{ action: "start", agent: mode === "wrong-agent" ? "other" : "worker", task: "Follow-up", files: ["note.txt"],
+					{ action: "start", agent: "worker", ...assignment(task), session_title: "Initial title" } :
+					{ action: "start", agent: mode === "wrong-agent" ? "other" : "worker", ...assignment(followUp),
 						session_id: id, ...(mode === "reuse" ? { session_title: "Updated title" } : {}) };
 			} else if (phase === 1 && (mode === "create" || mode === "reuse" || mode === "cancel-before-wait")) {
 				const ready = checked(Ready, JSON.parse(previous));
@@ -118,7 +129,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 		await Promise.all([mkdir(agents, { recursive: true }), mkdir(sessions, { mode: 0o700, recursive: true }), mkdir(cwd)]);
 		await writeFile(join(cwd, "note.txt"), "ORIGINAL-SNAPSHOT-BYTES");
 		for (const agent of ["worker", "other"]) {
-			await writeFile(join(agents, agent + ".md"), "---\nrole: secondary\nname: Worker\ndescription: Test secondary.\n---\nSummarize.");
+			await writeFile(join(agents, agent + ".md"), "---\nrole: secondary\nname: Worker\ndescription: Test secondary.\n" +
+				(direct ? 'deny: [{"action":"patch.syntax","resource":"patch"}]\n' : "") + "---\nSummarize.");
 		}
 		await new Promise<void>(done => provider.listen(0, "127.0.0.1", done));
 		const address = provider.address();
@@ -139,8 +151,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
 					HARMONY_SECONDARY_ENDPOINT: origin + (selected === "wrong-destination" ? "/wrong-worker/chat/completions" : "/worker/chat/completions"), HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
-					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true }))),
-					HARMONY_PERMISSION_RULES: '{"profile":"primary","profiles":{"primary":[{"action":"delegate","resource":"*","effect":"ask"},{"action":"read","resource":"note.txt","effect":"allow"}]}}',
+					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true, ...(direct ? { live_read: true } : {}) }))),
+					HARMONY_PERMISSION_RULES: '{"profile":"primary","profiles":{"primary":[{"action":"delegate","resource":"*","effect":"ask"},{"action":"read","resource":"note.txt","effect":"allow"},{"action":"patch.syntax","resource":"patch","effect":"allow"}]}}',
 				},
 			});
 			const closed = once(child, "close");
@@ -185,9 +197,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 		await launch("foreign");
 		await launch("wrong-destination", primary);
 		await launch("rotated-token", primary);
-		await writeFile(join(cwd, "note.txt"), "CHANGED-SNAPSHOT-BYTES");
-		await launch("changed-evidence", primary);
-		await writeFile(join(cwd, "note.txt"), "ORIGINAL-SNAPSHOT-BYTES");
+		if (!direct) {
+			await writeFile(join(cwd, "note.txt"), "CHANGED-SNAPSHOT-BYTES");
+			await launch("changed-evidence", primary);
+			await writeFile(join(cwd, "note.txt"), "ORIGINAL-SNAPSHOT-BYTES");
+		} else {
+			// An unrelated project edit cannot invalidate a snapshot-free session.
+			await writeFile(join(cwd, "note.txt"), "CHANGED-SNAPSHOT-BYTES");
+		}
 		await launch("cancel-before-wait", primary);
 		assert.equal(calls, 1);
 		assert.ok(!(await readdir(join(sessions, "secondary"))).includes(id + ".2.claim"));
@@ -207,4 +224,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary
 		provider.closeAllConnections();
 		await rm(sandbox, { recursive: true, force: true });
 	}
-}, 80_000);
+}
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary with a new approval after reopening",
+	() => reuseSavedSecondary(false), 80_000);
+test.skipIf(!piCli || process.platform !== "linux")("Pi reopens a snapshot-free secondary and sends a new direct prompt to its existing session",
+	() => reuseSavedSecondary(true), 80_000);

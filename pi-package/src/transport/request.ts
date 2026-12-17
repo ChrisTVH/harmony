@@ -10,9 +10,14 @@ export class MutationOutcomeUnknown extends Error {}
 const WIRE_ID = "harmony-pi";
 
 interface RequestFields { id?: string; params?: unknown }
-interface DiscoveryScope {
+export interface DiscoveryScope {
 	path: string; home: string; dev: string; ino: string;
 	cwd: string; cwd_dev: string; cwd_ino: string;
+	secondary_list?: {
+		agent: string;
+		limits: { profile?: string; deny: readonly { action: string; resource: string }[] };
+		directories: readonly string[];
+	};
 }
 type RequestOptions = RequestFields & (
 	| { lifecycle?: "read"; timeoutMs?: number; discovery?: DiscoveryScope }
@@ -65,6 +70,7 @@ function exchange(operation: string, cwd: string, signal: AbortSignal | undefine
 					...(discovery && { HOME: discovery.home, HARMONY_READ_ROOT: discovery.path, HARMONY_REQUIRE_READ_ROOT: "1" }),
 					HARMONY_DISCOVERY_SCOPE: discovery ? JSON.stringify({
 						cwd: discovery.cwd, dev: discovery.dev, ino: discovery.ino, cwd_dev: discovery.cwd_dev, cwd_ino: discovery.cwd_ino,
+						...(discovery.secondary_list ? { secondary_list: discovery.secondary_list } : {}),
 					}) : undefined,
 					HARMONY_PERMISSION_RULES: discovery ? rulesWithoutSavedGrants(process.env.HARMONY_PERMISSION_RULES) :
 						backendRules(process.env.HARMONY_PERMISSION_RULES), HARMONY_SECONDARY_TOKEN: undefined,

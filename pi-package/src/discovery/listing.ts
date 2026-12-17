@@ -13,12 +13,11 @@ import { stopTurn } from "../interaction/lifecycle.ts";
 import { decideStanding, saveStanding, standingEnabled } from "../permissions/operator.ts";
 import { permissive } from "../preferences/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
-import { ListParameters, parseListing, parseListReview, type ListRequest } from "./schema.ts";
+import { LIST_TOOL as TOOL, ListParameters, parseListing, parseListReview, type ListRequest } from "./schema.ts";
 import { ListInput, scheduleNested, schedulingDetached } from "../codemode/continuations/continuation-task.ts";
 import { Value } from "typebox/value";
 import { renderDiscovery } from "./search.ts";
 
-const TOOL = "harmony_ls";
 const MARKER = "harmony_list_delivery";
 const RECEIPT = "[Harmony: approved directory entries were not retained for replay.]";
 const delivery = restrictedDelivery(MARKER, RECEIPT,

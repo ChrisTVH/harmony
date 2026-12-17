@@ -11,6 +11,7 @@ const CandidateId = Type.String({ pattern: "^[a-f0-9]{64}$" });
 const Targets = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { minItems: 1, maxItems: 16, uniqueItems: true });
 
 const JsonIndices = Type.Array(Type.Integer({ minimum: 1, maximum: 4 }), { minItems: 1, maxItems: 4, uniqueItems: true });
+const Prompt = Type.String({ minLength: 1, maxLength: 2048 });
 const Start = Type.Object({
 	action: Type.Literal("start"),
 	agent: Type.Optional(AgentId),
@@ -20,7 +21,8 @@ const Start = Type.Object({
 	candidate_id: Type.Optional(CandidateId),
 	json_check_snapshots: Type.Optional(JsonIndices),
 	json_read_snapshots: Type.Optional(JsonIndices),
-	task: Type.String({ minLength: 1, maxLength: 2048 }),
+	task: Type.Optional(Prompt),
+	prompt: Type.Optional(Prompt),
 	knowledge: Type.Optional(KnowledgeAssignment),
 	files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true })),
 }, { additionalProperties: false });
@@ -30,7 +32,8 @@ const Follow = Type.Object({
 const Catalog = Type.Object({ action: Type.Literal("catalog") }, { additionalProperties: false });
 export const Parameters = Type.Object({
 	action: Type.Union([Catalog.properties.action, Type.Literal("start"), Type.Literal("wait"), Type.Literal("resume"), Type.Literal("cancel")]),
-	task: Type.Optional(Start.properties.task),
+	task: Start.properties.task,
+	prompt: Start.properties.prompt,
 	agent: Start.properties.agent,
 	session_id: Start.properties.session_id,
 	session_title: Start.properties.session_title,
@@ -52,7 +55,16 @@ export const CandidateState = Type.Object({
 	job_id: JobId, status: Type.Literal("proposal_ready"), candidate_id: CandidateId,
 }, { additionalProperties: false });
 
-export function parseSecondaryInput(input: unknown): Static<typeof Catalog> | Static<typeof Start> | Static<typeof Follow> {
-	if (Value.Check(Catalog, input) || Value.Check(Start, input) || Value.Check(Follow, input)) return input;
-	throw new Error("Catalog takes no arguments; start requires a task; wait, resume and cancel require only a job ID.");
+export function parseSecondaryInput(input: unknown): Static<typeof Catalog> | (Static<typeof Start> & { task: string }) | Static<typeof Follow> {
+	if (Value.Check(Catalog, input) || Value.Check(Follow, input)) return input;
+	if (Value.Check(Start, input) && ((input.prompt === undefined) !== (input.task === undefined))) {
+		const message = input.prompt ?? input.task!;
+		if (message.trim() && !message.includes("\0") && Buffer.byteLength(message) <= 2048 &&
+			(input.prompt === undefined || (input.files === undefined && input.knowledge === undefined &&
+				input.proposal_targets === undefined && input.candidate_id === undefined &&
+				input.json_check_snapshots === undefined && input.json_read_snapshots === undefined))) {
+			return { ...input, task: message };
+		}
+	}
+	throw new Error("Start requires a plain prompt or a legacy task, not both. Snapshot, proposal and Knowledge inputs use task.");
 }

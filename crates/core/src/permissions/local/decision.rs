@@ -17,6 +17,15 @@ fn canonical_action(action: &str) -> &str {
 
 impl LocalPolicy {
     pub fn effect(&self, action: &str, resources: &[impl AsRef<str>]) -> Effect {
+        self.effect_with_saved(action, resources, true)
+    }
+
+    fn effect_with_saved(
+        &self,
+        action: &str,
+        resources: &[impl AsRef<str>],
+        saved: bool,
+    ) -> Effect {
         let action = canonical_action(action);
         let Some((_, baseline)) = ACTIONS.iter().find(|(name, _)| *name == action).copied() else {
             return Effect::Deny;
@@ -56,15 +65,15 @@ impl LocalPolicy {
         {
             return Effect::Deny;
         }
-        self.evaluate(action, resources, baseline)
+        self.evaluate(action, resources, baseline, saved)
     }
 
     /// Evaluate a delegated action without granting it or importing saved approvals.
     /// The optional worker profile is independent of the selected primary actor.
     pub fn secondary_effect(
-        self,
+        &self,
         action: &str,
-        resources: &[String],
+        resources: &[impl AsRef<str>],
         limits: &SecondaryLimits,
     ) -> Effect {
         let action = canonical_action(action);
@@ -72,7 +81,7 @@ impl LocalPolicy {
             || !SECONDARY_ACTIONS.contains(&action)
             || resources
                 .iter()
-                .any(|resource| resource.chars().any(char::is_control))
+                .any(|resource| resource.as_ref().chars().any(char::is_control))
             || limits.deny.len() > 16
             || limits.deny.iter().any(|rule| {
                 !(rule.action == "*" || SECONDARY_ACTIONS.contains(&rule.action.as_str()))
@@ -83,13 +92,12 @@ impl LocalPolicy {
         {
             return Effect::Deny;
         }
-        let this = self.without_saved();
-        let primary = this.effect(action, resources);
+        let primary = self.effect_with_saved(action, resources, false);
         if primary == Effect::Deny {
             return primary;
         }
         let profile = match &limits.profile {
-            Some(name) => match this.profiles.get(name) {
+            Some(name) => match self.profiles.get(name) {
                 Some(rules) => Some(
                     rules
                         .iter()
@@ -107,11 +115,12 @@ impl LocalPolicy {
             .map(|rule| rule.resource.len())
             .chain(profile.iter().flatten().map(|rule| rule.resource.len()))
             .sum();
-        let resource_bytes: usize = resources.iter().map(String::len).sum();
+        let resource_bytes: usize = resources.iter().map(|item| item.as_ref().len()).sum();
         if pattern_bytes.saturating_mul(resource_bytes) > MAX_MATCH_WORK {
             return Effect::Deny;
         }
         resources.iter().fold(primary, |effect, resource| {
+            let resource = resource.as_ref();
             if limits.deny.iter().any(|rule| {
                 (rule.action == "*" || rule.action == action) && glob(&rule.resource, resource)
             }) {
@@ -137,7 +146,7 @@ impl LocalPolicy {
         isolated: bool,
     ) -> Result<(), crate::Error> {
         let effect = if isolated {
-            self.evaluate("terminal.exec", &[command], Effect::Ask)
+            self.evaluate("terminal.exec", &[command], Effect::Ask, true)
         } else {
             self.effect("terminal.exec", &[command])
         };
@@ -192,13 +201,19 @@ impl LocalPolicy {
         serde_json::json!({"profile": self.profile, "actions": actions})
     }
 
-    fn evaluate(&self, action: &str, resources: &[impl AsRef<str>], baseline: Effect) -> Effect {
+    fn evaluate(
+        &self,
+        action: &str,
+        resources: &[impl AsRef<str>],
+        baseline: Effect,
+        saved: bool,
+    ) -> Effect {
         let effect = self.policy.evaluate_validated(
             action,
             resources,
             &self.actor,
             &self.session,
-            if action == "secret.ssh.command" {
+            if !saved || action == "secret.ssh.command" {
                 &[]
             } else {
                 &self.saved

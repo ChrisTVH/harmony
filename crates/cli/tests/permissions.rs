@@ -747,6 +747,107 @@ fn neutral_discovery_checks_directory_identity_and_project_relative_policy() {
         "workspace_required"
     );
 
+    // Scoped secondary listings authorize before inspecting metadata or
+    // selecting names for cursors, and do not expose raw scan counters.
+    let mut child = scope.clone();
+    child["secondary_list"] = json!({
+        "agent":"reviewer", "directories":["docs","docs/blocked/nested"], "limits":{"profile":"reader","deny":[
+            {"action":"discover","resource":"project/docs/blocked"},
+            {"action":"read","resource":"project/docs/private.txt"},
+            {"action":"discover","resource":"project/docs/other*.txt"}
+        ]}
+    });
+    let launch = json!({
+        "profile":"primary","profiles":{"primary":[
+            {"action":"delegate","resource":"reviewer","effect":"ask"},
+            {"action":"discover","resource":"*","effect":"allow"},
+            {"action":"read","resource":"*","effect":"allow"},
+            {"action":"read","resource":"project/docs/review.txt","effect":"ask"}
+        ],"reader":[
+            {"action":"delegate","resource":"reviewer","effect":"ask"},
+            {"action":"discover","resource":"*","effect":"allow"},
+            {"action":"read","resource":"*","effect":"allow"},
+            {"action":"discover","resource":"project/docs/profile-only.txt","effect":"deny"}
+        ]},
+        "saved":[{"profile":"primary","project":root,"action":"read","resource":"project/docs/review.txt"}]
+    }).to_string();
+    let query = json!({"path":"docs","limit":1});
+    let allowed = invoke(&child, &launch, "fs.list", query.clone());
+    assert_eq!(
+        allowed["result"],
+        json!({"path":"docs","entries":[{"name":"fixture.txt","kind":"file"}],"next_after":null,"skipped_non_utf8":0})
+    );
+    std::fs::create_dir_all(cwd.join("docs/blocked/nested")).unwrap();
+    for name in [
+        "private.txt",
+        "review.txt",
+        "other1.txt",
+        "other2.txt",
+        "profile-only.txt",
+    ] {
+        std::fs::write(cwd.join("docs").join(name), "private fixture").unwrap();
+    }
+    use std::os::unix::ffi::OsStrExt;
+    std::fs::write(
+        cwd.join("docs")
+            .join(std::ffi::OsStr::from_bytes(b"invalid-\xff")),
+        "fixture",
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(&child, &launch, "fs.list", query)["result"],
+        allowed["result"]
+    );
+    for path in [".", "docs/blocked/nested"] {
+        assert_eq!(
+            invoke(&child, &launch, "fs.list", json!({"path":path,"limit":1}))["error"]["code"],
+            "permission_denied"
+        );
+    }
+    assert_eq!(
+        invoke(
+            &child,
+            &launch,
+            "fs.list",
+            json!({"path":"docs","limit":17})
+        )["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        invoke(
+            &child,
+            &launch,
+            "fs.find",
+            json!({"path":"docs","pattern":"*"})
+        )["error"]["code"],
+        "workspace_required"
+    );
+    assert_eq!(
+        invoke(
+            &child,
+            &launch,
+            "fs.grep_capture",
+            json!({"path":"docs","pattern":"fixture"})
+        )["error"]["code"],
+        "workspace_required"
+    );
+    let list_proof = |name: &str| json!({"path":"docs","names":[name]});
+    assert_eq!(
+        invoke(
+            &child,
+            &launch,
+            "fs.list_check_delivery",
+            list_proof("fixture.txt")
+        )["result"]["checked"],
+        true
+    );
+    for name in ["private.txt", "review.txt", "profile-only.txt"] {
+        assert_eq!(
+            invoke(&child, &launch, "fs.list_check_delivery", list_proof(name))["error"]["code"],
+            "permission_denied"
+        );
+    }
+
     let docs = cwd.join("docs");
     std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o100)).unwrap();
     let revoked = std::fs::read_dir(&docs).is_err();

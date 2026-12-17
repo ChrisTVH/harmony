@@ -14,7 +14,9 @@ grant job permissions.
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `id` | string | yes | — | ID of an operator-owned secondary Markdown definition. |
-| `files` | array<string> | yes | — | Up to 32 unique eligible snapshot paths. An empty array exposes no files. Each job selects up to four files, each up to 4 KiB. |
+| `files` | array<string> | yes | — | Up to 32 unique eligible paths for snapshots or live Read. An empty array exposes no files. Each job selects up to four files, each up to 4 KiB. |
+| `live_read` | boolean | no | `false` | Expose `harmony_read` to ephemeral direct prompts for paths in `files`; requires ordinary Read allow and operator approval of the exact text. |
+| `list_directories` | array<string> | no | — | Up to 32 exact directories relative to Pi's working directory for nonrecursive `harmony_ls` in ephemeral direct jobs. Use `.` for the Pi working directory. Both Read and Discover must allow the directory, its ancestors and each visible entry; saved approvals do not count. |
 | `question` | boolean | yes | — | Whether a job may ask one operator question. Primary policy must also permit it. |
 | `permission_profile` | string | no | — | Named launcher rule set that further restricts the primary policy. Must match the Markdown field when declared. |
 | `proposal_targets` | array<string> | no | — | Up to 32 unique paths eligible for an inert patch proposal. Requires `delegate.propose` and `patch.syntax`. |

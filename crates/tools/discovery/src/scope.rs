@@ -1,5 +1,8 @@
 //! Resolve a launcher-attested workspace without starting the backend in it.
-use harmony_core::{Error, permissions::LocalPolicy};
+use harmony_core::{
+    Error,
+    permissions::{Effect, LocalPolicy, SecondaryLimits},
+};
 use rustix::{
     fd::OwnedFd,
     fs::{self, Mode, OFlags, ResolveFlags},
@@ -18,6 +21,16 @@ struct Scope {
     ino: String,
     cwd_dev: String,
     cwd_ino: String,
+    #[serde(default)]
+    secondary_list: Option<SecondaryList>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SecondaryList {
+    pub(crate) agent: String,
+    pub(crate) limits: SecondaryLimits,
+    pub(crate) directories: Vec<String>,
 }
 
 fn invalid() -> Error {
@@ -46,12 +59,33 @@ fn verify(fd: &OwnedFd, dev: &str, ino: &str) -> Result<(), Error> {
     }
 }
 
-pub(crate) fn open(raw: &OsStr) -> Result<(OwnedFd, LocalPolicy), Error> {
+pub(crate) fn open(
+    raw: &OsStr,
+    allow_secondary_list: bool,
+) -> Result<(OwnedFd, LocalPolicy, Option<SecondaryList>), Error> {
     let raw = raw
         .to_str()
         .filter(|raw| raw.len() <= 32 * 1024)
         .ok_or_else(invalid)?;
     let scope: Scope = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if let Some(child) = &scope.secondary_list
+        && (!allow_secondary_list
+            || child.agent.is_empty()
+            || child.agent.len() > 48
+            || !child
+                .agent
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            || child.directories.is_empty()
+            || child.directories.len() > 32
+            || child.directories.iter().any(|path| {
+                path.len() > 512
+                    || path.chars().any(char::is_control)
+                    || crate::linux::normalize(path).as_ref().ok() != Some(path)
+            }))
+    {
+        return Err(invalid());
+    }
     let root = std::env::var_os("HARMONY_READ_ROOT")
         .map(PathBuf::from)
         .ok_or_else(invalid)?;
@@ -97,5 +131,10 @@ pub(crate) fn open(raw: &OsStr) -> Result<(OwnedFd, LocalPolicy), Error> {
     };
     verify(&cwd, &scope.cwd_dev, &scope.cwd_ino)?;
     let policy = LocalPolicy::load_scoped_workspace(relative)?;
-    Ok((cwd, policy))
+    if let Some(child) = &scope.secondary_list
+        && policy.secondary_effect("delegate", &[&child.agent], &child.limits) == Effect::Deny
+    {
+        return Err(invalid());
+    }
+    Ok((cwd, policy, scope.secondary_list))
 }

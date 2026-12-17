@@ -1,10 +1,43 @@
-# Read-only secondary agents
+# Secondary agents
 
-By default, a secondary analyzes approved snapshots in an independent, in-memory conversation.
-The Pi extension owns the provider request and the two available operations:
-reading one sealed input snapshot and asking the operator a question. The
-secondary cannot open live paths, run Shell, use other network tools, edit the
-project, or delegate work of its own.
+Send a specialist a plain-text prompt and optionally save the assignment:
+
+```json
+{"action":"start","agent":"reader","prompt":"Summarize the packaging changes.","session_title":"Packaging review"}
+```
+
+After approving the assignment, call `wait` with the returned `job_id`.
+For a follow-up, send another `start` with the same agent, a new `prompt`,
+and the returned `session_id`. Harmony restores the previous child exchange;
+the parent does not need to copy it. Only approved child context is sent, not
+the parent's transcript or any saved tool buffers. Omit `session_title` for
+an ephemeral job. This checkpoint can resume the last exchange; it is not
+yet a first-class Harmony child session with its own multi-turn history and
+session lifecycle.
+
+Enable `live_read` on a launcher profile to let its **ephemeral direct jobs**
+request `harmony_read` for exact paths from `files`. Only permitted UTF-8
+text up to 4 KiB is supported. Each disclosure requires operator review of
+the recipient and exact text. A declined path is not presented again in that
+job. Live-read review counts toward the current 25-second `wait` deadline. This is not the primary's full Read capability.
+Saved direct sessions do not currently expose this tool.
+
+On an ephemeral direct job, the operator may also enable `harmony_ls` by
+setting exact `list_directories` in the launcher profile. Harmony shows those
+directories at assignment approval. Listing is nonrecursive and has a maximum
+of 16 names per page. Both Read and Discover must allow the directory, its
+ancestors and each returned name. No file contents, saved approvals, Find
+or Grep are available through this tool.
+
+If the effective policy allows `patch.syntax` on `patch`, both ephemeral
+and saved direct jobs may use `harmony_check_patch_syntax` to check patch
+grammar. This does not open, validate or change project files.
+
+For frozen evidence or specialized proposal and Knowledge workflows, pass
+`task` instead of `prompt`; that route retains the existing snapshot contracts.
+`read_snapshot` and `check_snapshot_json` are not needed to send a prompt.
+Secret, personal Memory, shell, network tools and subdelegation remain
+unavailable to direct secondary jobs.
 
 See [agent frontmatter](../reference/agents.md) and the
 [permission catalogue](../reference/permissions.md#action-catalogue).
@@ -80,8 +113,9 @@ block specific resources. See [agent permissions](../reference/agents.md#restric
 
 The profile's paths are exact and relative to the Pi working directory;
 no globs, absolute paths, empty components, `.` or `..`. A path must
-also pass the primary's ordinary Read policy and appear in that job's
-approved snapshots. An empty list permits no file access. A question
+also pass the effective Read policy. Snapshot jobs need it in their approved
+inputs; live jobs need separate approval for its exact contents. An empty list
+permits no project file access. A question
 requires both the profile flag and the primary Questions policy.
 Markdown is guidance, not authority. Secondaries are not offered writes,
 shell execution, or subdelegation. Malformed or conflicting launcher
@@ -146,15 +180,16 @@ for the current assignment. Use the job ID with `wait`; opening Pi or
 selecting a session ID does not dispatch work.
 
 For another assignment, call `start` with the same `agent` and
-`session_id`, plus a new `task`. An optional `session_title` updates the
+`session_id`, plus a new `prompt` (or `task` for a snapshot assignment). An optional `session_title` updates the
 title after the assignment completes. Review the exact previous task and
 report plus the new task and recipient before accepting. The operation
 is not `resume`, which still answers a pending operator question in an
 ordinary in-memory job.
 
-Reusable assignments support analysis with approved text snapshots, not
-operator questions, proposals, textual reviews or check receipts. Submit
-the same ordered snapshot paths on a follow-up. Harmony verifies the read
+Reusable assignments support direct prompts or analysis with approved text
+snapshots. They do not support live reads, operator questions, proposals,
+textual reviews or check receipts. For snapshot assignments, submit the
+same ordered snapshot paths on a follow-up. Harmony verifies the read
 policy again, captures fresh bytes, and refuses to disclose the previous
 report if the evidence differs. Start a new session for changed evidence.
 
@@ -193,12 +228,12 @@ each session at 32 rounds and does not delete or archive them automatically.
 | Action | Input | Behavior |
 | --- | --- | --- |
 | catalog | None | List eligible launcher-configured IDs, names, and descriptions for the current primary. No worker call or permission grant. |
-| start | task and agent; optional files; session_title or session_id for reusable analysis; json_check_snapshots, json_read_snapshots, proposal_targets and candidate_id are for ordinary jobs | Show the exact task, destination, and captured text of each snapshot in a paginated review. No provider call yet. |
-| wait | job_id | Run the job until completion or a question. It requests an approved snapshot by index, not by a live path. |
+| start | `agent` and either `prompt` or `task`; for reusable analysis, `session_title` or `session_id`. Use `task` with `files`, `knowledge`, `json_check_snapshots`, `json_read_snapshots`, `proposal_targets`, or `candidate_id`. | Review the exact assignment and destination before dispatch. For snapshot assignments, review the captured text as well. No provider call yet. |
+| wait | `job_id` | Run the job until completion or a question. Snapshot jobs read approved files by index; eligible ephemeral direct jobs may request a live text read for operator review. |
 | resume | job_id | Open the pending question in Pi. Pi shows the approved profile, endpoint and model receiving the answer. Only the operator can supply it; it stays in memory and grants no permissions. Use wait to continue. |
 | cancel | job_id | Discard the job and its private context. Aborting a running turn also cancels the model request. |
 
-Start accepts at most four regular UTF-8 files, up to 4096 bytes each,
+For snapshot jobs, `start` accepts at most four regular UTF-8 files, up to 4096 bytes each,
 already allowed by the primary's ordinary read policy. Directory policy
 also applies. Hard links, symlinks, mount crossings, common credential
 paths and remembered read approvals cannot grant access. The review shows

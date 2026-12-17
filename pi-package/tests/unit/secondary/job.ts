@@ -10,6 +10,11 @@ import { assignedKnowledge } from "../../../src/agents/delegation/knowledge.ts";
 import { SecondaryJob } from "../../../src/agents/delegation/job.ts";
 import { parseReply, type ToolCall } from "../../../src/agents/delegation/provider.ts";
 
+import { reviewedLiveRead } from "../../../src/agents/delegation/live-read.ts";
+import { HarmonyError } from "../../../src/transport/frame.ts";
+
+import { parseSecondaryInput } from "../../../src/agents/delegation/tool-contract.ts";
+
 const definition = requireSecondary(parseAgentDefinition("reader", "---\nrole: secondary\nname: Reviewer\ndescription: Review approved evidence.\n---\nReview evidence."));
 const endpoint = secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: "http://127.0.0.1:1234/v1/chat/completions", HARMONY_SECONDARY_MODEL: "fixture" });
 const owner = { manager: {}, cwd: "/fixture", model: { api: "openai-completions", provider: "fixture", id: "primary", baseUrl: "http://127.0.0.1:1" } };
@@ -465,4 +470,89 @@ test("secondary scratch isolates jobs and primary, survives a question, and clos
 		await Promise.all([a.close(), b.close(), primary.close()]);
 		await rm(home, { recursive: true, force: true });
 	}
+});
+
+test("direct secondary prompts are plain user messages with a separate prior child exchange", async () => {
+	const prompt = "Review this change.\nReturn a short finding.";
+	assert.deepEqual(parseSecondaryInput({ action: "start", agent: "reader", prompt }), {
+		action: "start", agent: "reader", prompt, task: prompt,
+	});
+	for (const bad of [{ prompt, task: prompt }, { prompt, files: [] }, { prompt: " " }, { prompt: "a\0b" }, { prompt: "😀".repeat(513) }]) {
+		assert.throws(() => parseSecondaryInput({ action: "start", ...bad }));
+	}
+	const previous = { task: "Previous prompt", report: "Prior specialist report" };
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, prompt, [], false, undefined,
+		undefined, [], undefined, undefined, previous, undefined, undefined, true);
+	await job.wait(new AbortController().signal, async (_endpoint, messages, _signal, tools) => {
+		assert.deepEqual(messages.slice(1), [
+			{ role: "user", content: previous.task }, { role: "assistant", content: previous.report },
+			{ role: "user", content: prompt },
+		]);
+		assert.equal(tools.read, false);
+		assert.equal(tools.jsonCheck, undefined);
+		assert.equal(tools.liveRead, undefined);
+		return { kind: "answer", text: "Done." };
+	});
+});
+
+test("an undeclared patch syntax tool cannot be dispatched even if the secondary tries to call it", async () => {
+	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Inspect patch grammar", [], false, undefined,
+		undefined, [], undefined, undefined, undefined, undefined, undefined, true);
+	const reply = parseReply({ choices: [{ finish_reason: "tool_calls", message: {
+		role: "assistant", content: null, tool_calls: [{ id: "syntax", type: "function",
+			function: { name: "harmony_check_patch_syntax", arguments: '{"patchText":"test"}' } }],
+	} }] });
+	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, _messages, _signal, tools) => {
+		assert.equal(tools.patchSyntax, undefined);
+		return reply;
+	}), error => error instanceof Error && error.cause instanceof Error &&
+		/Patch syntax checking is unavailable/u.test(error.cause.message));
+});
+
+test("secondary syntax checks accept multiline patches and recover from exceeded budgets", async () => {
+	const parse = (args: string) => parseReply({ choices: [{ finish_reason: "tool_calls", message: {
+		role: "assistant", content: null, tool_calls: [{ id: "syntax", type: "function",
+			function: { name: "harmony_check_patch_syntax", arguments: args } }],
+	} }] });
+	const patch = "*** Begin Patch\n*** Add File: note.txt\n" + "+line\n".repeat(500) + "*** End Patch\n";
+	assert.equal(parse(JSON.stringify({ patchText: patch })).kind, "patch-syntax");
+	for (const args of [JSON.stringify({ patchText: "é".repeat(2049) }), " ".repeat(8193)]) {
+		const reply = parse(args);
+		assert.equal(reply.kind, "patch-syntax-limit");
+		if (reply.kind !== "patch-syntax-limit") throw new Error("Expected refusal");
+		assert.equal(reply.call.function.arguments, "{}");
+		const job = new SecondaryJob("fixture", owner, endpoint, definition, "Inspect patch grammar", [], false, undefined,
+			undefined, [], undefined, undefined, undefined, undefined, undefined, true);
+		let calls = 0;
+		assert.deepEqual(await job.wait(new AbortController().signal, async (_endpoint, messages, _signal, tools) => {
+			assert.equal(tools.patchSyntax, true);
+			if (++calls === 1) return reply;
+			assert.deepEqual(messages.at(-1), { role: "tool", tool_call_id: "syntax",
+				content: '{"status":"limit_exceeded","max_patch_bytes":4096,"max_argument_bytes":8192}' });
+			return { kind: "answer", text: "Patch exceeded the limit." };
+		}, undefined, undefined, undefined, {
+			checkPatchSyntax: async () => assert.fail("Do not call the parser for oversized patch text"),
+		}), { kind: "completed", text: "Patch exceeded the limit." });
+	}
+});
+
+test("reviewed live read returns bounded resource errors without approving or disclosing content", async () => {
+	const path = "note.txt";
+	const disclosed = new Set<string>();
+	const declined = new Set<string>();
+	const context = { cwd: "/fixture" } as Parameters<typeof reviewedLiveRead>[0];
+	const makeRead = (error: Error) => reviewedLiveRead(context, {
+		agent: "reader", recipient: "fixture", paths: [path],
+		workspace: { root: "/fixture", cwd: "/fixture", root_identity: ["1", "2"], cwd_identity: ["1", "2"] },
+		policy: { async check() { return "allow"; }, async verify() {} },
+	}, async () => {}, disclosed, declined, async () => { throw error; });
+	const signal = new AbortController().signal;
+	for (const [code, status] of [["file_not_found", "file_unavailable"], ["read_failed", "file_unavailable"],
+		["limit_exceeded", "file_too_large"], ["unsupported_type", "unsupported_file_type"],
+		["not_regular_file", "unsupported_file_type"]]) {
+		assert.deepEqual(await makeRead(new HarmonyError("fixture", code!, "not exposed"))(path, signal), { status });
+	}
+	await assert.rejects(makeRead(new HarmonyError("fixture", "permission_denied", "not exposed"))(path, signal), /permission_denied/);
+	assert.equal(disclosed.size, 0);
+	assert.equal(declined.size, 0);
 });
