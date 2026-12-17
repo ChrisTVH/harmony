@@ -225,6 +225,11 @@ Pi notifies after a successful automatic permanent deletion unless
   to the retention preferences during review cancels that pass.
   `/harmony sessions retention-preview` is a read-only count of inactive
   transcripts; it does not guarantee that they are eligible to archive.
+- For [child families](../guides/secondary.md#archive-or-restore-an-entire-family),
+  the same archive threshold applies to the most recent write among all
+  members. At most one verified family from the current project is archived
+  per pass. `delete_after_days` applies only to ordinary session archives;
+  purging a family always requires a separate explicit confirmation.
 - A session becomes a regular gzip file under
   `~/.pi/harmony/sessions/archived/`, named
   `<archive-epoch-ms>_<original-name>.jsonl.gz`. The original JSONL bytes are

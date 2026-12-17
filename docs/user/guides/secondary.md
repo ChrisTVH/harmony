@@ -221,8 +221,8 @@ immediately before the first worker call. After admission, an
 interruption or an incomplete checkpoint requires starting a new
 secondary session rather than retrying that round. Harmony syncs the
 primary checkpoint before publishing the private report; a checkpoint
-missing its private record cannot be resumed. The first version caps
-each session at 32 rounds and does not delete or archive them automatically.
+missing its private record cannot be resumed. Each child session is capped
+at 32 rounds. Child sessions are not archived or deleted individually.
 
 ### Browse child sessions
 
@@ -260,8 +260,16 @@ If restore publishes the parent but cannot remove the archive, retry
 `restore-family` from another session before reopening the restored family.
 The retry removes only the redundant archive and only if every restored
 member still matches. If an operation reports partial cleanup, inspect the
-state before retrying and do not manually remove surviving files. Automatic
-retention still leaves linked families untouched.
+state before retrying and do not manually remove surviving files.
+
+Startup cleanup uses the same inactivity and confirmation settings for
+settled families. It archives at most one family from the current project,
+only when the parent and every child file meet the inactivity threshold.
+Declining the cleanup review does not skip the offered family in the scan.
+The shared 128-family quota never evicts existing archives. An interrupted
+archive can finish at quota only by reusing its exact verified copy. Use
+`restore-family` or explicitly `purge-family` to free space. No family is
+permanently deleted by automatic cleanup.
 
 ### Child session lifecycle
 
@@ -271,7 +279,7 @@ primary session and originating branch, even after later turns. The primary's tr
 link, not the full child history. Pi can also record the original prompt
 as an argument in the primary's delegation call. Use the same child ID to continue it
 after reopening the parent. The current pilot protects linked sessions
-from individual deletion and archival. Manual family retention is separate
+from individual deletion and archival. Family retention is separate
 from ordinary session cleanup. Recovery after an interrupted admitted turn
 is not yet available. Reopening a session never dispatches work by itself.
 A checkpoint created before native child journals can still use `task` with
