@@ -4,8 +4,8 @@ import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-ag
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { policyDecision, interact, stopTurn } from "../../src/interaction/lifecycle.ts";
-import { physicalDestination, recipientLabel, sameDestination } from "../../src/interaction/delivery.ts";
-import { decideStanding, saveStanding, standingEnabled } from "../../src/permissions/operator.ts";
+import { modelIdentity, physicalDestination, recipientLabel, sameDestination } from "../../src/interaction/delivery.ts";
+import { decideStanding, saveStanding, standingEnabled, useStanding } from "../../src/permissions/operator.ts";
 import { exactGrant } from "../../src/permissions/store.ts";
 import { questions, validateQuestions, type Answer, type Prompt } from "../../src/questions/form.ts";
 
@@ -70,28 +70,52 @@ export function registerQuestion(pi: ExtensionAPI): void {
 			if (signal?.aborted) return response({ status: "cancelled" });
 			if (!ctx.hasUI) throw new Error("This question requires an interactive Pi session.");
 			const input = parseInput(params);
-			const decision = await policyDecision(ctx, "question", ["operator"], signal);
+			const owner = ctx.sessionManager;
+			const id = owner.getSessionId();
+			const leaf = owner.getLeafId();
+			const cwd = ctx.cwd;
+			const rules = process.env.HARMONY_PERMISSION_RULES;
+			const binary = process.env.HARMONY_BIN;
+			const model = ctx.model;
+			const identity = modelIdentity(model);
+			const destination = physicalDestination(model);
+			const current = () => !signal?.aborted && !ctx.signal?.aborted && ctx.sessionManager === owner &&
+				owner.getSessionId() === id && owner.getLeafId() === leaf && ctx.cwd === cwd &&
+				process.env.HARMONY_PERMISSION_RULES === rules && process.env.HARMONY_BIN === binary &&
+				(identity ? sameDestination(ctx.model, identity) : model === undefined && ctx.model === undefined);
+			const cancel = () => {
+				stopTurn(ctx);
+				return response({ status: "cancelled" });
+			};
+			if (!current()) return cancel();
+			const decision = await interact(ctx, signal, active => policyDecision(ctx, "question", ["operator"], active));
+			if (!decision || !current()) return cancel();
 			const { effect } = decision;
 			const standing = decision.effect === "ask" ? decision.standing : undefined;
 			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
-			const destination = standing ? physicalDestination(ctx.model) : undefined;
 			const grant = effect === "ask" && destination && standingEnabled(ctx, "remember_questions") ? exactGrant(standing, ctx.cwd, "question",
 				["operator", destination], recipientLabel(destination)) : undefined;
 			const choice = grant && await decideStanding(ctx, "Allow this model to present questionnaires?", [
 				grant.label, "Allows opening questionnaires only. Answers still require an explicit submission.",
 			].join("\n"), "Present this questionnaire once", "remember_questions", signal, grant);
-			if (grant && !choice) {
-				stopTurn(ctx);
-				return response({ status: "cancelled" });
-			}
-			const outcome = await interact(ctx, signal, async active => {
+			if (!current() || (grant && !choice)) return cancel();
+			const stillAllowed = async (active: AbortSignal): Promise<boolean> => {
+				if (active.aborted || !current()) return false;
+				const fresh = await policyDecision(ctx, "question", ["operator"], active);
+				if (active.aborted || !current() || fresh.effect !== effect) return false;
+				if (!grant) return true;
+				return fresh.effect === "ask" && !!destination && standingEnabled(ctx, "remember_questions") &&
+					exactGrant(fresh.standing, cwd, "question", ["operator", destination], recipientLabel(destination))?.key === grant.key &&
+					(choice !== "saved" || useStanding(ctx, "remember_questions", grant));
+			};
+			const answerQuestion = async (active: AbortSignal) => {
 				if (effect === "ask" && !grant) {
 					const confirmed = await confirmChoice(ctx.ui, "Permission", "Allow this agent to present a questionnaire?", {
 						signal: active, blockedKind: "permission",
 					});
 					if (confirmed !== true) return undefined;
 				}
-				if (active.aborted) return undefined;
+				if (!await stillAllowed(active)) return undefined;
 				switch (input.kind) {
 					case "form": {
 						const answers = await runForm(ctx, input.prompts, active);
@@ -114,12 +138,14 @@ export function registerQuestion(pi: ExtensionAPI): void {
 						return response({ status: "answered", source: "text", answer });
 					}
 				}
+			};
+			const outcome = await interact(ctx, signal, async active => {
+				if (!current()) return undefined;
+				const answer = await answerQuestion(active);
+				return answer && await stillAllowed(active) ? answer : undefined;
 			});
-			if (!outcome || (grant && (!destination || !sameDestination(ctx.model, destination)))) {
-				stopTurn(ctx);
-				return response({ status: "cancelled" });
-			}
-			if (choice === "remember" && !signal?.aborted) saveStanding(ctx, "remember_questions", grant);
+			if (!outcome || !current()) return cancel();
+			if (choice === "remember") saveStanding(ctx, "remember_questions", grant);
 			return outcome;
 		},
 	});

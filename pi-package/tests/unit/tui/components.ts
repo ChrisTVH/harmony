@@ -55,12 +55,15 @@ test("masked input cannot submit while hidden and discards pasted text on cancel
 		section: "Fixture", title: "Private input", lines: [], limit: 32,
 	});
 	assert.match(component.render(20).join("\n"), /Enlarge terminal/);
+	assert.ok(component.render(8).every(line => visibleWidth(line) <= 8));
 	component.handleInput("\x1b[200~never-accepted\x1b[201~");
 	assert.match(component.render(60).join("\n"), /_{12}/);
 	component.handleInput("\x1b[200~fictional-é\x1b[201~");
 	const lines = component.render(60).join("\n");
 	assert.match(lines, /•+/u);
 	assert.ok(!lines.includes("fictional-é"));
+	assert.deepEqual(component.render(0), []);
+	component.handleInput("\r");
 	dimensions.rows = 3;
 	assert.match(component.render(60).join("\n"), /Enlarge terminal/);
 	component.handleInput("\r");
@@ -98,4 +101,27 @@ test("binary confirmation defaults to No and requires a visible, explicit Yes", 
 		}
 		assert.equal(await result, mode === "yes");
 	}
+});
+
+test("adaptive approvals never expose accept before reading wrapped pages", async () => {
+	const rows = { rows: 18 };
+	const controller = new AbortController();
+	let component!: { render(width: number): string[]; handleInput(value: string): void };
+	const pending = pagedChoice({
+		select: async () => { throw new Error("TUI should use the adaptive component."); },
+		custom: ((_factory: unknown) => {
+			const { promise, resolve } = Promise.withResolvers<unknown>();
+			component = (_factory as (...args: unknown[]) => typeof component)({ terminal: rows, requestRender() {} },
+				{ fg: (_: string, value: string) => value }, { matches: (input: string, key: string) => input === "\r" && key === "tui.select.confirm" }, resolve);
+			return promise;
+		}) as NonNullable<Parameters<typeof pagedChoice>[0]["custom"]>,
+	}, "Review Unicode", Array.from({ length: 9 }, () => "文".repeat(19)).join("\n"), "Accept exact review", controller.signal, undefined, true);
+	const first = component.render(25);
+	assert.ok(first.length <= 16 && first.every(line => visibleWidth(line) <= 25));
+	assert.doesNotMatch(first.join("\n"), /Accept exact review/);
+	component.handleInput("\x1b[B"); component.handleInput("\r");
+	assert.doesNotMatch(component.render(26).join("\n"), /Accept exact review/);
+	assert.match(component.render(26).join("\n"), /1\/\d/);
+	controller.abort();
+	assert.equal(await pending, undefined);
 });

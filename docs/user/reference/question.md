@@ -36,7 +36,8 @@ navigating. Escape in the editor returns to the current page; cancelling the
 form sends no draft. A submitted multipage result contains `status:
 "answered"` and `answers` with each `questionId`, `optionIds` and optional
 `text`. Legacy mode returns `source` and `answer` after one selection or entry.
-Typed answers are capped at 4,096 UTF-8 bytes.
+Typed answers are capped at 256 UTF-8 bytes per form question, or 4,096 UTF-8
+bytes in legacy single-question mode.
 
 [Local policy](permissions.md) can separately deny the dialogue or ask
 whether it may be shown. Do not ask for credentials: submitted answers

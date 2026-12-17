@@ -5,7 +5,8 @@ export { checkPolicy, policyDecision } from "../permissions/policy.ts";
 export interface InteractionContext {
 	hasUI: boolean;
 	cwd: string;
-	ui: Pick<ExtensionContext["ui"], "select">;
+	ui: Pick<ExtensionContext["ui"], "select"> & Partial<Pick<ExtensionContext["ui"], "custom">>;
+	mode?: ExtensionContext["mode"];
 	sessionManager?: Pick<ExtensionContext["sessionManager"], "getLeafId">;
 	signal?: AbortSignal;
 	model?: unknown;

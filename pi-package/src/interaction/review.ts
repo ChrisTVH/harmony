@@ -28,7 +28,7 @@ export async function reviewChoice(
 ): Promise<"once" | "remember" | undefined> {
 	return await interact(ctx, signal, async review => {
 		await assertReviewPolicy(ctx, review, scope);
-		const choice = await pagedChoice(ctx.ui, title, body, accept, review, always);
+		const choice = await pagedChoice(ctx.ui, title, body, accept, review, always, ctx.mode === "tui");
 		if (!choice || review.aborted) return undefined;
 		await assertReviewPolicy(ctx, review, scope);
 		return review.aborted ? undefined : choice;
@@ -49,7 +49,7 @@ export async function reviewActions<Key extends string>(
 ): Promise<Key | undefined> {
 	return await interact(ctx, signal, async review => {
 		await assertReviewPolicy(ctx, review, scope);
-		const choice = await pagedActions(ctx.ui, title, body, choices, review);
+		const choice = await pagedActions(ctx.ui, title, body, choices, review, ctx.mode === "tui");
 		if (choice === undefined || review.aborted) return undefined;
 		await assertReviewPolicy(ctx, review, scope);
 		return review.aborted ? undefined : choice;

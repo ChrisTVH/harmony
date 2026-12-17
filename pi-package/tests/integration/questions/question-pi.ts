@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { captureTool, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
+import { captureTool, fixtureModel, type FixtureTool, toolContext } from "../../fixtures/pi.ts";
 import { validateQuestions } from "../../../src/questions/form.ts";
 import { registerQuestion } from "../../../extensions/tools/question.ts";
 
@@ -48,6 +48,18 @@ export default function (pi: ExtensionAPI) {
 			assert.throws(() => validateQuestions([{ id: "bad", header: "Bad", question: false }]), /valid questions/);
 			await assert.rejects(question.execute("mixed", { ...proposed, questions: [{ id: "valid", header: "Form", question: "What?" }] }, undefined, undefined, ctx), /not both/);
 			assert.equal(prompts, count);
+			const model = fixtureModel("question-fixture", ["text"]);
+			const changed = toolContext(base, { model, hasUI: true, ui: {
+				...base.ui, async select() { assert.fail("A superseded question must not open its dialog."); },
+			} });
+			const waiting = execute(proposed, changed);
+			changed.model = fixtureModel("replacement", ["text"]);
+			await assert.rejects(waiting, /selected model changed/);
+			const interrupted = new AbortController();
+			const late = toolContext(base, { model, hasUI: true, ui: {
+				...base.ui, async select() { interrupted.abort(); return "Blue"; },
+			} });
+			assert.deepEqual((await execute(proposed, late, interrupted.signal)).details, { status: "cancelled" });
 			console.log("Base Pi → Harmony Question: selection, free-form answer, cancellation and headless refusal verified");
 			process.exit(0);
 		} catch (error) {

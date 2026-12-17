@@ -1,3 +1,4 @@
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import { customComponent } from "../host/operator.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formBody, formWidth, overlayGutterRows, renderForm, centeredOverlay } from "./form-frame.ts";
@@ -62,8 +63,9 @@ export async function readMaskedInput(ctx: Pick<ExtensionContext, "ui">, signal:
 		if (signal.aborted) cancel();
 		const component = {
 			focused: false,
-			invalidate(): void {},
+			invalidate(): void { visible = false; },
 			dispose(): void {
+				visible = false;
 				clear();
 				signal.removeEventListener("abort", cancel);
 				// Pi may be clearing its dialog stack; settle after it finishes.
@@ -94,9 +96,10 @@ export async function readMaskedInput(ctx: Pick<ExtensionContext, "ui">, signal:
 				} else if (!/[\p{Cc}\p{Cs}]/u.test(key)) add(key);
 			},
 			render(width: number): string[] {
-				if (width < 1) return [];
 				visible = false;
-				if (width < 28) return ["Enlarge terminal · Esc cancels"];
+				if (width < 1) return [];
+				const resize = () => [truncateToWidth("Enlarge terminal · Esc cancels", width)];
+				if (width < 28) return resize();
 				const span = formWidth(width);
 				const available = span - 4;
 				const enter = labelFor(keys.getKeys("tui.input.submit")[0], "Enter");
@@ -120,7 +123,7 @@ export async function readMaskedInput(ctx: Pick<ExtensionContext, "ui">, signal:
 					body: [...body, "", field, ...formBody(help, span).map(line => theme.fg(overflow || invalid ? "warning" : "muted", line))],
 					hints: enter + "  " + (dialog.submitLabel ?? "Submit") + " · " + esc + "  Cancel",
 				});
-				if (lines.length + overlayGutterRows > tui.terminal.rows) return ["Enlarge terminal · Esc cancels"];
+				if (lines.length + overlayGutterRows > tui.terminal.rows) return resize();
 				visible = true;
 				return lines;
 			},
