@@ -21,6 +21,7 @@ struct LaunchConfig {
     #[serde(default)]
     no_save: Vec<Rule>,
     profile: Option<String>,
+    secondary_baseline: Option<String>,
     #[serde(default)]
     profiles: std::collections::BTreeMap<String, Vec<Rule>>,
     #[serde(default)]
@@ -165,6 +166,14 @@ impl LocalPolicy {
             no_save: config.no_save,
         };
         if !policy.valid()
+            || config.secondary_baseline.as_ref().is_some_and(|baseline| {
+                config.profile.is_none()
+                    || !valid_profile(baseline)
+                    || config
+                        .profiles
+                        .get(baseline)
+                        .is_none_or(|rules| policy.rule_count() + rules.len() > MAX_ACTIVE_RULES)
+            })
             || config.profiles.len() > 32
             || config.session.len() > 128
             || config.saved.len() > 128
@@ -217,6 +226,7 @@ impl LocalPolicy {
             session: config.session,
             saved,
             profile: config.profile,
+            secondary_baseline: config.secondary_baseline,
             workspace_prefix: String::new(),
             profiles: config.profiles,
         })

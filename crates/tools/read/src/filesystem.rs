@@ -5,7 +5,7 @@ use std::{
 
 use harmony_core::{
     Error,
-    permissions::{Effect, LocalPolicy},
+    permissions::{Effect, LocalPolicy, SecondaryLimits},
 };
 use rustix::{
     fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open as open_root, openat2},
@@ -24,20 +24,24 @@ pub(super) fn review_file(path: &str, visual: bool) -> Result<(File, String), Er
     open(path, true, visual, None)
 }
 
-pub(super) fn open_delegated(path: &str, agent: &str) -> Result<File, Error> {
-    open(path, false, false, Some(agent)).map(|(file, _)| file)
+pub(super) fn open_delegated(
+    path: &str,
+    agent: &str,
+    limits: Option<&SecondaryLimits>,
+) -> Result<File, Error> {
+    open(path, false, false, Some((agent, limits))).map(|(file, _)| file)
 }
 
 fn open(
     path: &str,
     review: bool,
     visual: bool,
-    delegated: Option<&str>,
+    delegated: Option<(&str, Option<&SecondaryLimits>)>,
 ) -> Result<(File, String), Error> {
     let path = Path::new(path);
     let resource = checked_resource(path)?;
     let policy = LocalPolicy::load_workspace(None)?;
-    let policy = if let Some(agent) = delegated {
+    let policy = if let Some((agent, limits)) = delegated {
         let policy = policy.without_saved();
         if !policy.is_named() {
             return Err(Error::new(
@@ -46,6 +50,14 @@ fn open(
             ));
         }
         policy.reviewed("delegate", &[agent])?;
+        if let Some(limits) = limits
+            && policy.secondary_effect("delegate", &[agent], limits) == Effect::Deny
+        {
+            return Err(Error::new(
+                "permission_denied",
+                "Delegation is blocked by the local permission policy.",
+            ));
+        }
         policy
     } else {
         policy
@@ -57,6 +69,8 @@ fn open(
                 "An exact file review is not required by policy.",
             ));
         }
+    } else if let Some((_, Some(limits))) = delegated {
+        policy.secondary_workspace_path("read", &resource, limits)?;
     } else {
         policy.workspace_path("read", &resource)?;
         if visual {

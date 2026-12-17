@@ -544,7 +544,7 @@ test("reviewed live read returns bounded resource errors without approving or di
 	const makeRead = (error: Error) => reviewedLiveRead(context, {
 		agent: "reader", recipient: "fixture", paths: [path],
 		workspace: { root: "/fixture", cwd: "/fixture", root_identity: ["1", "2"], cwd_identity: ["1", "2"] },
-		policy: { async check() { return "allow"; }, async verify() {} },
+		policy: { limits: { deny: [] }, async check() { return "allow"; }, async verify() {} },
 	}, async () => {}, disclosed, declined, async () => { throw error; });
 	const signal = new AbortController().signal;
 	for (const [code, status] of [["file_not_found", "file_unavailable"], ["read_failed", "file_unavailable"],

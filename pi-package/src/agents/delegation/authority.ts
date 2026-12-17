@@ -15,8 +15,10 @@ export interface SecondaryAuthority {
 	verify(signal: AbortSignal): Promise<void>;
 }
 
+export type ScopedSecondaryAuthority = SecondaryAuthority & { limits: SecondaryLimits };
+
 export function secondaryAuthority(ctx: Pick<ExtensionContext, "cwd">, agent: SecondaryDefinition,
-	authorizedProfile: string | undefined, home: string): SecondaryAuthority & { limits: SecondaryLimits } {
+	authorizedProfile: string | undefined, home: string): ScopedSecondaryAuthority {
 	if (agent.permission_profile !== authorizedProfile) {
 		throw new Error("The secondary permission profile must match its trusted launcher entry.");
 	}

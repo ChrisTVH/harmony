@@ -13,7 +13,7 @@ import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-conte
 import { EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL } from "./external-effects.ts";
 import { request } from "../transport/request.ts";
 
-import { SCRATCH_TOOL } from "../scratch/errors.ts";
+import { sharedAgentTools } from "../agents/tool-catalogue.ts";
 import { SECRET_TOOL } from "../secret/contract.ts";
 import { ORCHESTRATION_TOOL } from "../agents/coordination/contract.ts";
 
@@ -36,7 +36,7 @@ type Catalogue = Static<typeof Catalogue>;
 interface ToolRequirement { all: readonly Action[]; any?: readonly Action[]; isolation?: true }
 
 const tools = new Map<string, ToolRequirement>([
-	[SCRATCH_TOOL, { all: [] }],
+	...sharedAgentTools.map(({ name, actions }): [string, ToolRequirement] => [name, { all: actions }]),
 	["harmony_delegate", { all: ["delegate"] }],
 	[ORCHESTRATION_TOOL, { all: ["delegate"] }],
 	["harmony_skill", { all: ["skill"] }],
@@ -44,14 +44,9 @@ const tools = new Map<string, ToolRequirement>([
 	[EXTERNAL_PATCH_TOOL, { all: ["external_directory", "read", "patch.apply"] }],
 	[EXTERNAL_TERMINAL_TOOL, { all: ["external_directory", "read", "terminal.exec"] }],
 	["harmony_status", { all: ["status"] }],
-	["harmony_read", { all: ["read"] }],
 	[SCRIPT_READ, { all: ["read"] }],
 	["harmony_view", { all: ["read", "view"] }],
-	["harmony_ls", { all: ["read", "discover"] }],
 	[SCRIPT_LIST, { all: ["read", "discover"] }],
-	["harmony_find", { all: ["read", "discover"] }],
-	["harmony_grep", { all: ["read", "discover"] }],
-	["harmony_check_patch_syntax", { all: ["patch.syntax"] }],
 	["harmony_preview_patch", { all: ["patch.apply"] }],
 	["harmony_apply_patch", { all: ["patch.apply"] }],
 	["harmony_exec_command", { all: ["terminal.exec"], isolation: true }],

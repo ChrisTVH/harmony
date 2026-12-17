@@ -13,6 +13,7 @@ pub struct LocalPolicy {
     session: Vec<Rule>,
     saved: Vec<Rule>,
     profile: Option<String>,
+    secondary_baseline: Option<String>,
     workspace_prefix: String,
     profiles: std::collections::BTreeMap<String, Vec<Rule>>,
 }

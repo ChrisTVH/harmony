@@ -158,14 +158,17 @@ impl Delegated {
         if let Some(ancestor) = &self.ancestor
             && LocalPolicy::load()
                 .map(|ancestor_policy| {
-                    ancestor_policy.secondary_effect(action, &resources, ancestor)
+                    ancestor_policy.primary_child_effect(action, &resources, ancestor)
                 })
                 .unwrap_or(Effect::Deny)
                 != Effect::Allow
         {
             return Effect::Deny;
         }
-        policy.secondary_effect(action, &resources, &self.limits)
+        match self.branch_role {
+            Some(_) => policy.primary_child_effect(action, &resources, &self.limits),
+            None => policy.secondary_effect(action, &resources, &self.limits),
+        }
     }
 }
 

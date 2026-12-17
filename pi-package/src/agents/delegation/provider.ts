@@ -1,22 +1,19 @@
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { isScratchInput, ScratchParameters, type ScratchInput } from "../../scratch/operations.ts";
+import { isScratchInput, type ScratchInput } from "../../scratch/operations.ts";
 import type { Endpoint } from "./config.ts";
-import { PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL, PatchSyntaxParameters } from "../../patch/syntax-contract.ts";
+import { PATCH_SYNTAX_TOOL, PatchSyntaxParameters } from "../../patch/syntax-contract.ts";
 import { LIST_TOOL, ListParameters, type ListRequest } from "../../discovery/schema.ts";
 import { FindParameters, GrepParameters, type FindRequest, type GrepRequest } from "./search.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 import { ReadKnowledge, WriteKnowledge, WriteKnowledgeParameters, type KnowledgeCall } from "./knowledge-contract.ts";
 import type { SecondaryControls } from "./generation.ts";
+import { sharedAgentTools, SecondaryReadParameters, MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
+export { MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
 
 const MAX_RESPONSE = 32 * 1024;
 const MAX_REQUEST = 80 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES = 2048;
-export const MAX_SECONDARY_PATCH_BYTES = 4096;
-export const MAX_SECONDARY_PATCH_ARGUMENT_BYTES = 8192;
-const SecondaryPatchSyntaxParameters = Type.Object({
-	patchText: Type.String({ maxLength: MAX_SECONDARY_PATCH_BYTES }),
-}, { additionalProperties: false });
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
 		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
@@ -31,15 +28,12 @@ const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Typ
 	}),
 })]) });
 const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 }) }, { additionalProperties: false });
-const ReadArgs = Type.Object({ path: Type.String({ minLength: 1, maxLength: 512 }) }, { additionalProperties: false });
 const QuestionArgs = Type.Object({ question: Type.String({ minLength: 1, maxLength: 400 }) }, { additionalProperties: false });
-const Tools = [
-	{ type: "function", function: { name: "harmony_find", description: "Find paths recursively by glob inside one exact approved directory. Up to 16 visible files, no file contents. Hidden files and unapproved subtrees are excluded.", parameters: FindParameters } },
-	{ type: "function", function: { name: "harmony_grep", description: "Search approved text recursively by literal or regex in one exact approved directory. Up to eight matching lines, with no surrounding context. Hidden files and unapproved subtrees are excluded.", parameters: GrepParameters } },
-	{ type: "function", function: { name: LIST_TOOL, description: "List one exact operator-approved project directory without recursion. Default and maximum 16 entries per page; pass next_after as after. No file contents.", parameters: ListParameters } },
-	{ type: "function", function: { name: PATCH_SYNTAX_TOOL, description: PATCH_SYNTAX_DESCRIPTION + ` Secondary limits: ${MAX_SECONDARY_PATCH_BYTES} UTF-8 bytes of patch text and ${MAX_SECONDARY_PATCH_ARGUMENT_BYTES} bytes of JSON arguments.`, parameters: SecondaryPatchSyntaxParameters } },
-	{ type: "function", function: { name: "harmony_read", description: "Read a permitted relative project text file (up to 4096 bytes). Live content requires operator review.", parameters: ReadArgs } },
-	{ type: "function", function: { name: "scratch_files", description: "Use private temporary text files for this assignment only. list needs no path; read, write and remove need an exact /tmp/harmony/ path; only write takes text. The whole tool argument object is limited to 2 KiB. No secrets, project files, shell or network. Nothing is automatically shared or saved when the assignment ends.", parameters: ScratchParameters } },
+const SharedTools = sharedAgentTools.map(tool => ({
+	type: "function", gate: tool.gate,
+	function: { name: "workerName" in tool ? tool.workerName : tool.name, parameters: tool.parameters, description: tool.description },
+}));
+const WorkerOnlyTools = [
 	{ type: "function", function: { name: "read_project_knowledge", description: "Open an assigned record before working. For long bodies continue with next_offset. Read the entire latest record before updating; choose version=approved only for a plan baseline.", parameters: ReadKnowledge } },
 	{ type: "function", function: { name: "write_project_knowledge", description: "Create with draft and no expected revision. Edit an owned record at its current revision. Prefer changes to preserve the rest: set title or task state, replace one uniquely matching substring with {before,after}, or append text. A full draft replacement requires reading the whole short record. Plans remain drafts.", parameters: WriteKnowledgeParameters } },
 	{ type: "function", function: { name: "check_snapshot_json", description: "Validate one approved numbered JSON snapshot (at most 4,096 UTF-8 bytes and 32 levels of nesting). Returns a typed syntax result, not file content.", parameters: SnapshotArgs } },
@@ -114,7 +108,7 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 			if (Value.Check(ListParameters, args)) return { kind: "list", call, args };
 			break;
 		case "harmony_read":
-			if (Value.Check(ReadArgs, args) && exactSecondaryPath(args.path)) return { kind: "live-read", call, path: args.path };
+			if (Value.Check(SecondaryReadParameters, args) && exactSecondaryPath(args.path)) return { kind: "live-read", call, path: args.path };
 			break;
 		case "read_snapshot":
 			if (Value.Check(SnapshotArgs, args)) return { kind: "read", call, index: args.index };
@@ -165,22 +159,16 @@ export function askVerifiedSecondary(endpoint: Endpoint, messages: Message[], si
 
 async function requestSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void): Promise<Reply> {
-	const tools = Tools.filter(({ function: { name } }) => {
+	const tools = [...SharedTools.filter(({ gate }) => available[gate] === true).map(({ type, function: definition }) => ({ type, function: definition })), ...WorkerOnlyTools.filter(({ function: { name } }) => {
 		switch (name) {
-			case "scratch_files": return available.scratch === true;
 			case "read_snapshot": return available.read;
-			case LIST_TOOL: return available.list === true;
-			case "harmony_find":
-			case "harmony_grep": return available.search === true;
-			case PATCH_SYNTAX_TOOL: return available.patchSyntax === true;
-			case "harmony_read": return available.liveRead === true;
 			case "read_project_knowledge": return available.knowledgeRead === true;
 			case "write_project_knowledge": return available.knowledgeWrite === true;
 			case "ask_operator": return available.question;
 			case "check_snapshot_json": return available.jsonCheck === true;
 			default: return false;
 		}
-	});
+	})];
 	const body = JSON.stringify({
 		model: endpoint.model, messages, ...(tools.length ? { tools, parallel_tool_calls: false } : {}), stream: false,
 		[controls?.tokenField ?? "max_tokens"]: 2048,

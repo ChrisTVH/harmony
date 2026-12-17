@@ -288,14 +288,21 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 						{ id: "worker", files: ["note.txt", "private.txt"], question: true },
 						{ id: "default-worker", files: ["note.txt"], question: false, live_read: true, list_directories: ["docs"], search_directories: ["search-root"] }, { id: "blocked", files: [], question: false },
 					]),
-					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "coordinator", profiles: { coordinator: [
+					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "coordinator", secondary_baseline: "project-base", profiles: { coordinator: [
 						{ action: "delegate", resource: "worker", effect: "ask" },
 						{ action: "delegate", resource: "default-worker", effect: "ask" },
 						{ action: "delegate", resource: "blocked", effect: "deny" },
 						{ action: "read", resource: "*", effect: "allow" },
+						{ action: "read", resource: "note.txt", effect: "deny" },
+						{ action: "read", resource: "search-root/nested/visible.txt", effect: "deny" },
 						{ action: "discover", resource: "*", effect: "allow" },
 						{ action: "patch.syntax", resource: "patch", effect: "allow" },
 						{ action: "question", resource: "operator", effect: "ask" },
+					], "project-base": [
+						{ action: "read", resource: "*", effect: "allow" },
+						{ action: "discover", resource: "*", effect: "allow" },
+						{ action: "patch.syntax", resource: "patch", effect: "allow" },
+						{ action: "question", resource: "operator", effect: "allow" },
 					] } }),
 				},
 			});

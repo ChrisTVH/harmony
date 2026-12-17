@@ -83,7 +83,7 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 	const snapshot = async (path: string, active: AbortSignal): Promise<Snapshot> => {
 		active.throwIfAborted();
 		check();
-		const result = await scoped(() => request("read.delegated", ctx.cwd, active, { params: { path, agent: chosen.id } }));
+		const result = await scoped(() => request("read.delegated", ctx.cwd, active, { params: { path, agent: chosen.id, secondary: policy.limits } }));
 		if (!Value.Check(SnapshotFrame, result) || result.path !== path || Buffer.byteLength(result.text) > 4096) {
 			throw new Error("The returned snapshot does not match the approved scope.");
 		}

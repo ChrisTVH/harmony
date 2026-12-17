@@ -20,18 +20,18 @@ const evidence = "LOCAL_SNAPSHOT_TEXT";
 const task = "Summarize the harmless fixture.";
 const definition = "---\nrole: secondary\nname: Fixture reader\ndescription: Summarize selected text.\nmax_steps: 2\nmodel: roles-worker/precise\n---\nRead only the approved evidence.";
 
-for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model", "inherited-model", "unroutable-model"] as const) {
+for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "separated", "model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model", "inherited-model", "unroutable-model"] as const) {
 	test.skipIf(!piCli || process.platform !== "linux")("Pi mediates Code Mode delegation: " + variant, async () => {
 		assert.ok(piCli);
 		const box = await mkdtemp(join(tmpdir(), "harmony-code-delegate-"));
 		const cwd = join(box, "project"), home = join(box, "home"), sessions = join(box, "sessions");
 		const agents = join(home, ".pi", "harmony", "agents");
 		const agentFile = join(agents, "reader.md");
-		const kind = variant === "agent" || variant === "file-denied" ? "agent" : "model";
+		const kind = variant === "agent" || variant === "separated" || variant === "file-denied" ? "agent" : "model";
 		const inherited = variant === "inherited-model";
 		const unroutable = variant === "unroutable-model";
 		const agentDefinition = inherited || unroutable ? definition.replace("model: roles-worker/precise\n", "") : definition;
-		const delivered = variant === "agent" || variant === "model" || inherited;
+		const delivered = variant === "agent" || variant === "separated" || variant === "model" || inherited;
 		const skipped = variant === "disabled" || variant === "denied" || variant === "file-denied" || unroutable;
 		const code = "// @options: " + JSON.stringify({ delegate: { kind, agent: "reader", task,
 			...(kind === "agent" ? { files: ["note.txt"] } : {}) } }) + "\n;";
@@ -118,9 +118,11 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 					...(inherited ? {} : { HARMONY_SECONDARY_MODEL: "precise" }),
 					HARMONY_SECONDARY_TOKEN: "dedicated-test-token",
 					HARMONY_SECONDARY_PROFILES: JSON.stringify([{ id: "reader", files: ["note.txt"], question: true }]),
-					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts", profiles: { scripts: [
+					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts",
+						...(variant === "separated" ? { secondary_baseline: "project" } : {}),
+						profiles: { project: [{ action: "read", effect: "allow", resource: "note.txt" }], scripts: [
 						{ action: "delegate", effect: "allow", resource: variant === "denied" ? "another" : "reader" },
-						...(kind === "agent" ? [{ action: "read", effect: "allow", resource: variant === "file-denied" ? "different.txt" : "note.txt" }] : []),
+						...(kind === "agent" ? [{ action: "read", effect: variant === "separated" ? "deny" : "allow", resource: variant === "file-denied" ? "different.txt" : "note.txt" }] : []),
 						...(skipped ? [{ action: "status", effect: "allow", resource: "backend" }] : []),
 					] } }),
 				} });
@@ -162,8 +164,8 @@ for (const variant of ["disabled", "denied", "file-denied", "cancel", "agent", "
 				assert.equal(settled, delivered ? 2 : 1);
 				assert.equal(pages > 0, !skipped);
 				if (variant !== "cancel") assert.equal(sawThinking, !skipped);
-				assert.equal(sawSnapshot, variant === "agent");
-				assert.equal(workerCalls, variant === "agent" ? 2 : ["model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model", "inherited-model"].includes(variant) ? 1 : 0);
+				assert.equal(sawSnapshot, variant === "agent" || variant === "separated");
+				assert.equal(workerCalls, variant === "agent" || variant === "separated" ? 2 : ["model", "revoked", "unexpected-tool", "mismatched-model", "missing-model", "switch-model", "inherited-model"].includes(variant) ? 1 : 0);
 				if (variant === "cancel") assert.equal(primaryCalls, 1);
 				if (variant === "switch-model") assert.ok(switched && await clientClosed.promise);
 			} finally {

@@ -5,7 +5,7 @@ import { reviewChoice } from "../../interaction/review.ts";
 import { quotedField } from "../../interaction/quote.ts";
 import { HarmonyError, request } from "../../transport/request.ts";
 import { exactSecondaryPath } from "./artifact.ts";
-import { authorizeSecondaryInputs, type SecondaryAuthority } from "./authority.ts";
+import { authorizeSecondaryInputs, type ScopedSecondaryAuthority } from "./authority.ts";
 import type { DelegationWorkspace } from "./workspace.ts";
 
 const Frame = Type.Object({
@@ -26,7 +26,7 @@ const unavailable = (error: unknown): object | undefined => {
 };
 
 export function reviewedLiveRead(ctx: ExtensionContext, scope: {
-	agent: string; recipient: string; paths: readonly string[]; policy: SecondaryAuthority; workspace: DelegationWorkspace;
+	agent: string; recipient: string; paths: readonly string[]; policy: ScopedSecondaryAuthority; workspace: DelegationWorkspace;
 }, verify: () => Promise<void>, disclosed: Set<string>, declined: Set<string>, readBackend = request) {
 	const paths = new Set(scope.paths);
 	return async (path: string, signal: AbortSignal): Promise<object> => {
@@ -41,7 +41,7 @@ export function reviewedLiveRead(ctx: ExtensionContext, scope: {
 		};
 		const read = async () => {
 			const result = await readBackend("read.delegated", ctx.cwd, signal, {
-				params: { path, agent: scope.agent, bind_identity: true },
+				params: { path, agent: scope.agent, bind_identity: true, secondary: scope.policy.limits },
 			});
 			if (!Value.Check(Frame, result) || result.path !== path || Buffer.byteLength(result.text) > 4096) {
 				throw new Error("The live read did not match its scope.");

@@ -1,6 +1,6 @@
 use std::os::unix::fs::MetadataExt;
 
-use harmony_core::Error;
+use harmony_core::{Error, permissions::SecondaryLimits};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -13,6 +13,14 @@ struct Input {
     agent: String,
     #[serde(default)]
     bind_identity: bool,
+    #[serde(default, deserialize_with = "present_limits")]
+    secondary: Option<SecondaryLimits>,
+}
+
+fn present_limits<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<SecondaryLimits>, D::Error> {
+    SecondaryLimits::deserialize(de).map(Some)
 }
 
 pub(super) fn read(input: Option<Value>) -> Result<Value, Error> {
@@ -33,7 +41,8 @@ pub(super) fn read(input: Option<Value>) -> Result<Value, Error> {
     {
         return Err(invalid());
     }
-    let source = super::filesystem::open_delegated(&params.path, &params.agent)?;
+    let source =
+        super::filesystem::open_delegated(&params.path, &params.agent, params.secondary.as_ref())?;
     let metadata = if params.bind_identity {
         Some(
             source

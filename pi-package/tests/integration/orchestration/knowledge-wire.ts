@@ -25,8 +25,9 @@ for (const variant of ["child", "secondary", "ancestor-deny", "revoked"] as cons
 			{ action: "knowledge.read", resource: "*", effect: "allow" },
 			{ action: "knowledge.write", resource: "*", effect: "allow" },
 		];
-		const rules = JSON.stringify({ profile: "root", profiles: {
+		const rules = JSON.stringify({ profile: "root", secondary_baseline: "project", profiles: {
 			root: [{ action: "delegate", resource: "*", effect: "ask" }, ...readWrite],
+			project: [...readWrite],
 			child: [{ action: "delegate", resource: "reader", effect: "ask" }, ...readWrite,
 				...(variant === "ancestor-deny" ? [{ action: "knowledge.write", resource: "note:result", effect: "deny" }] : [])],
 			leaf: readWrite,

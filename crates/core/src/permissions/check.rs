@@ -8,6 +8,8 @@ pub struct Check {
     pub resources: Vec<String>,
     #[serde(default, deserialize_with = "present")]
     pub secondary: Option<SecondaryLimits>,
+    #[serde(default, deserialize_with = "present")]
+    pub primary_child: Option<SecondaryLimits>,
 }
 
 // Optional by omission only; null must not remove a security restriction.

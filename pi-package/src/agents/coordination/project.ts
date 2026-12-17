@@ -40,7 +40,7 @@ export function projectAuthority(workspace: DelegationWorkspace): ProjectAuthori
 				action === "read" ? projectResource(workspace, item) : item);
 			if (!paths.length) return "deny";
 			const answer = parsePolicyDecision(await request("permissions.check", workspace.cwd, signal, {
-				params: { action, resources: paths, secondary: { deny, ...(childProfile === undefined ? {} : { profile: childProfile }) } },
+				params: { action, resources: paths, primary_child: { deny, ...(childProfile === undefined ? {} : { profile: childProfile }) } },
 			}));
 			return answer.effect === "ask" && answer.standing ? "deny" : answer.effect;
 		},

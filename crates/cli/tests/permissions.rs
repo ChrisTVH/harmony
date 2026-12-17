@@ -526,6 +526,108 @@ fn secondary_policy_intersects_without_inheriting_saved_approvals() {
 }
 
 #[test]
+fn explicit_secondary_baseline_does_not_import_primary_actor_or_session_overrides() {
+    let policy = json!({
+        "profile":"primary", "secondary_baseline":"project",
+        "rules":[{"action":"read","resource":"*","effect":"allow"}],
+        "profiles":{
+            "primary":[
+                {"action":"read","resource":"worker-only.txt","effect":"deny"},
+                {"action":"read","resource":"primary-only.txt","effect":"allow"},
+                {"action":"delegate","resource":"reader","effect":"ask"},
+                {"action":"delegate","resource":"blocked","effect":"deny"}
+            ],
+            "project":[
+                {"action":"read","resource":"primary-only.txt","effect":"deny"},
+                {"action":"question","resource":"operator","effect":"allow"}
+            ],
+            "reader":[
+                {"action":"read","resource":"*","effect":"allow"},
+                {"action":"delegate","resource":"*","effect":"allow"},
+                {"action":"question","resource":"operator","effect":"allow"}
+            ]
+        },
+        "session":[{"action":"read","resource":"temporary.txt","effect":"deny"}],
+        "hard_deny":[{"action":"read","resource":"managed-secret.txt","effect":"deny"}],
+        "force_ask":[{"action":"read","resource":"managed-review.txt","effect":"ask"}]
+    });
+    let call = |policy: &Value, action: &str, resource: &str, limits: Option<Value>| {
+        let mut params = json!({"action":action, "resources":[resource]});
+        if let Some(limits) = limits {
+            params["secondary"] = limits;
+        }
+        run_policy(
+            &policy.to_string(),
+            json!({
+                "id":"baseline","version":1,"operation":"permissions.check","params":params
+            }),
+        )
+    };
+    let reader =
+        json!({"profile":"reader","deny":[{"action":"read","resource":"agent-denied.txt"}]});
+    for (path, primary, secondary) in [
+        ("worker-only.txt", "deny", "allow"),
+        ("primary-only.txt", "allow", "deny"),
+        ("temporary.txt", "deny", "allow"),
+        ("managed-secret.txt", "deny", "deny"),
+        ("managed-review.txt", "ask", "ask"),
+        ("agent-denied.txt", "allow", "deny"),
+    ] {
+        assert_eq!(
+            call(&policy, "read", path, None)["result"]["effect"],
+            primary
+        );
+        assert_eq!(
+            call(&policy, "read", path, Some(reader.clone()))["result"]["effect"],
+            secondary
+        );
+    }
+    let role_check = |limits: Value, secondary: bool| {
+        let mut params =
+            json!({"action":"read","resources":["worker-only.txt"],"primary_child":limits});
+        if secondary {
+            params["secondary"] = json!({"profile":"reader"});
+        }
+        run_policy(
+            &policy.to_string(),
+            json!({
+                "id":"primary-child","version":1,"operation":"permissions.check","params":params
+            }),
+        )
+    };
+    assert_eq!(
+        role_check(reader.clone(), false)["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        role_check(reader.clone(), true)["error"]["code"],
+        "invalid_request"
+    );
+    assert_eq!(
+        role_check(Value::Null, false)["error"]["code"],
+        "invalid_request"
+    );
+    assert_eq!(
+        call(&policy, "delegate", "reader", Some(reader.clone()))["result"]["effect"],
+        "ask"
+    );
+    assert_eq!(
+        call(&policy, "delegate", "blocked", Some(reader.clone()))["result"]["effect"],
+        "deny"
+    );
+    assert_eq!(
+        call(&policy, "secret.api", "example", Some(reader.clone()))["result"]["effect"],
+        "deny"
+    );
+    let mut invalid = policy.clone();
+    invalid["secondary_baseline"] = json!("absent");
+    assert_eq!(
+        call(&invalid, "read", "worker-only.txt", Some(reader))["error"]["code"],
+        "invalid_permission_policy"
+    );
+}
+
+#[test]
 fn secondary_permission_fields_must_be_omitted_rather_than_null() {
     let policy = json!({
         "profile": "primary",

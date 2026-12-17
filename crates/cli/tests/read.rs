@@ -340,25 +340,36 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
     let root = work.0.canonicalize().unwrap();
     fs::write(root.join("public.txt"), "allowed snapshot").unwrap();
     fs::write(root.join("review.txt"), "not delegated").unwrap();
+    fs::write(root.join("worker-only.txt"), "worker fixture").unwrap();
     fs::write(root.join("oversize.txt"), "x".repeat(4097)).unwrap();
     fs::write(root.join("binary.txt"), b"bad\0bytes").unwrap();
     symlink(root.join("public.txt"), root.join("alias.txt")).unwrap();
     let policy = json!({
-        "profile":"primary",
-        "profiles":{"primary":[
+        "profile":"primary", "secondary_baseline":"project-base",
+        "profiles":{"project-base":[
+            {"action":"read","resource":"*","effect":"allow"}
+        ],"primary":[
             {"action":"delegate","resource":"reader","effect":"ask"},
             {"action":"read","resource":"*","effect":"allow"},
-            {"action":"read","resource":"review.txt","effect":"ask"}
+            {"action":"read","resource":"review.txt","effect":"ask"},
+            {"action":"read","resource":"worker-only.txt","effect":"deny"}
         ]},
         "saved":[{"project":root,"profile":"primary","action":"read","resource":"review.txt"}]
     });
-    let call = |operation: &str, path: &str, agent: Option<&str>, bind_identity: bool| {
+    let call = |operation: &str,
+                path: &str,
+                agent: Option<&str>,
+                bind_identity: bool,
+                limits: Option<Value>| {
         let mut params = json!({"path":path});
         if let Some(agent) = agent {
             params["agent"] = json!(agent);
             if bind_identity {
                 params["bind_identity"] = json!(true);
             }
+        }
+        if let Some(limits) = limits {
+            params["secondary"] = limits;
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
             .current_dir(&root)
@@ -381,17 +392,61 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     assert_eq!(
-        call("read.file", "review.txt", None, false)["result"]["content"],
+        call("read.file", "review.txt", None, false, None)["result"]["content"],
         "not delegated"
     );
     assert_eq!(
-        call("read.delegated", "public.txt", Some("reader"), false)["result"]["text"],
+        call("read.delegated", "public.txt", Some("reader"), false, None)["result"]["text"],
         "allowed snapshot"
     );
-    let before = call("read.delegated", "public.txt", Some("reader"), true);
+    assert_eq!(
+        call("read.file", "worker-only.txt", None, false, None)["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        call(
+            "read.delegated",
+            "worker-only.txt",
+            Some("reader"),
+            false,
+            None
+        )["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        call(
+            "read.delegated",
+            "worker-only.txt",
+            Some("reader"),
+            false,
+            Some(json!({}))
+        )["result"]["text"],
+        "worker fixture"
+    );
+    assert_eq!(
+        call(
+            "read.delegated",
+            "worker-only.txt",
+            Some("reader"),
+            false,
+            Some(json!({"deny":[{"action":"read","resource":"worker-only.txt"}]}))
+        )["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        call(
+            "read.delegated",
+            "public.txt",
+            Some("reader"),
+            false,
+            Some(Value::Null)
+        )["error"]["code"],
+        "invalid_request"
+    );
+    let before = call("read.delegated", "public.txt", Some("reader"), true, None);
     fs::write(root.join("replacement.txt"), "allowed snapshot").unwrap();
     fs::rename(root.join("replacement.txt"), root.join("public.txt")).unwrap();
-    let after = call("read.delegated", "public.txt", Some("reader"), true);
+    let after = call("read.delegated", "public.txt", Some("reader"), true, None);
     assert_eq!(before["result"]["text"], after["result"]["text"]);
     assert_ne!(before["result"]["identity"], after["result"]["identity"]);
     for (path, agent, code) in [
@@ -403,7 +458,7 @@ fn delegation_uses_only_plain_text_and_never_reuses_a_saved_read_grant() {
         ("../public.txt", "reader", "invalid_request"),
     ] {
         assert_eq!(
-            call("read.delegated", path, Some(agent), false)["error"]["code"],
+            call("read.delegated", path, Some(agent), false, None)["error"]["code"],
             code,
             "{path}"
         );

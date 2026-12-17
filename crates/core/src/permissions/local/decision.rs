@@ -3,7 +3,7 @@ use super::super::{
     Effect, SecondaryLimits,
     actions::{ACTIONS, SECONDARY_ACTIONS, matches_action},
     pattern::glob,
-    rules::MAX_MATCH_WORK,
+    rules::{MAX_ACTIVE_RULES, MAX_MATCH_WORK},
 };
 use super::{LocalPolicy, blocked};
 
@@ -76,6 +76,26 @@ impl LocalPolicy {
         resources: &[impl AsRef<str>],
         limits: &SecondaryLimits,
     ) -> Effect {
+        self.delegated_effect(action, resources, limits, true)
+    }
+
+    /// Pyramidal child-primary workflows keep the existing parent ceiling.
+    pub fn primary_child_effect(
+        &self,
+        action: &str,
+        resources: &[impl AsRef<str>],
+        limits: &SecondaryLimits,
+    ) -> Effect {
+        self.delegated_effect(action, resources, limits, false)
+    }
+
+    fn delegated_effect(
+        &self,
+        action: &str,
+        resources: &[impl AsRef<str>],
+        limits: &SecondaryLimits,
+        allow_separate_baseline: bool,
+    ) -> Effect {
         let action = canonical_action(action);
         if !self.is_named()
             || !SECONDARY_ACTIONS.contains(&action)
@@ -92,22 +112,59 @@ impl LocalPolicy {
         {
             return Effect::Deny;
         }
-        let primary = self.effect_with_saved(action, resources, false);
-        if primary == Effect::Deny {
-            return primary;
+        // The parent still authorizes dispatch and delegation modes. An
+        // explicitly selected workspace baseline governs the worker's own
+        // effects without importing the parent's actor or session overrides.
+        // Unmodified launch configurations keep their original boundary.
+        let separate = allow_separate_baseline
+            && !matches!(
+                action,
+                "delegate" | "delegate.propose" | "delegate.review" | "delegate.check"
+            );
+        let (ceiling, applied_rules) = if let Some(name) =
+            self.secondary_baseline.as_ref().filter(|_| separate)
+        {
+            let Some(baseline) = self.profiles.get(name) else {
+                return Effect::Deny;
+            };
+            (
+                self.policy
+                    .evaluate_validated(action, resources, baseline, &[], &[], Effect::Deny),
+                baseline.len(),
+            )
+        } else {
+            (
+                self.effect_with_saved(action, resources, false),
+                self.actor.len() + self.session.len(),
+            )
+        };
+        if ceiling == Effect::Deny {
+            return ceiling;
         }
         let profile = match &limits.profile {
             Some(name) => match self.profiles.get(name) {
-                Some(rules) => Some(
-                    rules
-                        .iter()
-                        .filter(|rule| matches_action(&rule.action, action))
-                        .collect::<Vec<_>>(),
-                ),
+                Some(rules)
+                    if self.policy.rule_count()
+                        + applied_rules
+                        + rules.len()
+                        + limits.deny.len()
+                        <= MAX_ACTIVE_RULES =>
+                {
+                    Some(
+                        rules
+                            .iter()
+                            .filter(|rule| matches_action(&rule.action, action))
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                Some(_) => return Effect::Deny,
                 None => return Effect::Deny,
             },
             None => None,
         };
+        if self.policy.rule_count() + applied_rules + limits.deny.len() > MAX_ACTIVE_RULES {
+            return Effect::Deny;
+        }
         let pattern_bytes: usize = limits
             .deny
             .iter()
@@ -119,7 +176,7 @@ impl LocalPolicy {
         if pattern_bytes.saturating_mul(resource_bytes) > MAX_MATCH_WORK {
             return Effect::Deny;
         }
-        resources.iter().fold(primary, |effect, resource| {
+        resources.iter().fold(ceiling, |effect, resource| {
             let resource = resource.as_ref();
             if limits.deny.iter().any(|rule| {
                 (rule.action == "*" || rule.action == action) && glob(&rule.resource, resource)

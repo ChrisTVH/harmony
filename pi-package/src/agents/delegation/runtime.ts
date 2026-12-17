@@ -21,7 +21,7 @@ import { evidenceRevision, exactSecondaryPath, proposalText, sealCandidate, type
 import { authorizeJsonChecks, checkJsonSnapshot } from "./checks.ts";
 import { authorizeSecondaryEffect } from "./authorization.ts";
 import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "./workspace.ts";
-import { authorizeSecondaryInputs, secondaryAuthority, type SecondaryAuthority } from "./authority.ts";
+import { authorizeSecondaryInputs, secondaryAuthority, type ScopedSecondaryAuthority } from "./authority.ts";
 import { secondaryCatalog } from "./catalog.ts";
 import { sameSecondaryRun, secondaryRun, secondaryThinkingLabel, type SecondaryInheritance, type SecondaryRun } from "./generation.ts";
 import { verifySecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound, secondarySessionBinder,
@@ -48,7 +48,7 @@ function sameOwner(a: Owner, b: Owner): boolean {
 	return a.manager === b.manager && a.cwd === b.cwd && sameDestination(a.model, b.model);
 }
 interface JobAuthority {
-	policy: SecondaryAuthority;
+	policy: ScopedSecondaryAuthority;
 	paths: readonly string[];
 	jsonPaths: readonly string[];
 	disclosed: Set<string>;
@@ -366,7 +366,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				const mayAsk = !durable && chosen.question && await policy.check("question", ["operator"], active) !== "deny";
 				const files: Snapshot[] = [];
 				for (const [offset, path] of paths.entries()) {
-					const response = await request("read.delegated", ctx.cwd, active, { params: { path, agent } });
+					const response = await request("read.delegated", ctx.cwd, active, { params: { path, agent, secondary: policy.limits } });
 					if (!Value.Check(SnapshotFrame, response) || response.path !== path || Buffer.byteLength(response.text) > 4096) {
 						throw new Error("The secondary snapshot did not match the requested file.");
 					}

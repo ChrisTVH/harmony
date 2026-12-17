@@ -5,7 +5,18 @@ pub(super) fn check(params: Option<Value>) -> Result<Value, Error> {
     use harmony_core::permissions::{Check, LocalPolicy};
     let input: Check = serde_json::from_value(params.unwrap_or(Value::Null))
         .map_err(|_| Error::new("invalid_request", "Invalid permission check."))?;
+    if input.secondary.is_some() && input.primary_child.is_some() {
+        return Err(Error::new(
+            "invalid_request",
+            "Choose only one delegated permission scope.",
+        ));
+    }
     let policy = LocalPolicy::load()?;
+    if let Some(limits) = input.primary_child {
+        return Ok(
+            json!({ "effect": policy.primary_child_effect(&input.action, &input.resources, &limits) }),
+        );
+    }
     if let Some(limits) = input.secondary {
         return Ok(
             json!({ "effect": policy.secondary_effect(&input.action, &input.resources, &limits) }),
