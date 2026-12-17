@@ -27,6 +27,10 @@ test("find and grep reject paths outside their requested subtree and invalid exc
 	assert.deepEqual(parseSearch("fs.find", { paths: ["docs/a", "docs/b"], truncated: false }, scope),
 		{ paths: ["docs/a", "docs/b"], truncated: false });
 	assert.throws(() => parseSearch("fs.find", { paths: ["docs/../elsewhere"], truncated: false }, scope), /Invalid/);
+	const partial = { paths: ["docs/a"], truncated: true, truncation_reason: "result_limit" };
+	assert.deepEqual(parseSearch("fs.find", partial, scope), partial);
+	assert.throws(() => parseSearch("fs.find", { ...partial, truncated: false }, scope), /Invalid/);
+	assert.throws(() => parseSearch("fs.find", { ...partial, truncation_reason: "unexpected" }, scope), /Invalid/);
 	const match = { text: "excerpt", line_truncated: true, excerpt_byte_offset: 4, match_start_byte: 5, match_end_byte: 8 };
 	const row = { path: "docs/a", line: 1, match, before: [], after: [{ text: "context", line_truncated: false }] };
 	const result = { matches: [row], skipped_files: 0, truncated: false };
@@ -53,6 +57,13 @@ test.skipIf(process.platform !== "linux")("find and grep validate results from t
 				before: [{ text: "before", line_truncated: false }], after: [{ text: "after", line_truncated: false }] }],
 			skipped_files: 0, truncated: false,
 		});
+		await writeFile(join(cwd, "docs", "second.txt"), "hello");
+		for (const operation of ["fs.find", "fs.grep"] as const) {
+			const params = { ...(operation === "fs.find" ? find : grep), limit: 1 };
+			const partial = parseSearch(operation, await request(operation, cwd, undefined, { params }), params);
+			assert.equal(partial.truncated, true);
+			assert.equal(partial.truncation_reason, "result_limit");
+		}
 	} finally {
 		if (previous === undefined) delete process.env.HARMONY_BIN;
 		else process.env.HARMONY_BIN = previous;

@@ -1,6 +1,6 @@
 use crate::{
     linux::{Workspace, bad_params, denied, normalize},
-    search::{self, Results},
+    search::{self, Results, Truncation},
 };
 use harmony_core::Error;
 use harmony_generic::io::read_bounded;
@@ -116,15 +116,18 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
     let mut skipped = 0;
     let mut result = Results::new(params.limit.unwrap_or(if capture { 8 } else { 100 }))?;
     let mut sources = BTreeMap::new();
-    let mut visit = |path: &str| -> Result<bool, Error> {
-        if Instant::now() >= deadline || scanned >= MAX_TOTAL {
-            return Ok(false);
+    let mut visit = |path: &str| -> search::Progress {
+        if Instant::now() >= deadline {
+            return Ok(Some(Truncation::Deadline));
+        }
+        if scanned >= MAX_TOTAL {
+            return Ok(Some(Truncation::ScanBytes));
         }
         if include
             .as_ref()
             .is_some_and(|glob| !search::matches(glob, scope, path))
         {
-            return Ok(true);
+            return Ok(None);
         }
         let file = match workspace.regular(path) {
             Ok(file) => file,
@@ -135,7 +138,7 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
                 ) =>
             {
                 skipped += 1;
-                return Ok(true);
+                return Ok(None);
             }
             Err(error) => return Err(error),
         };
@@ -151,20 +154,20 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
         }
         scanned += loaded.bytes.len() + usize::from(loaded.exceeded);
         if loaded.exceeded && limit < MAX_FILE {
-            return Ok(false);
+            return Ok(Some(Truncation::ScanBytes));
         }
         if loaded.exceeded || loaded.bytes.contains(&0) {
             skipped += 1;
-            return Ok(true);
+            return Ok(None);
         }
         let Ok(text) = std::str::from_utf8(&loaded.bytes) else {
             skipped += 1;
-            return Ok(true);
+            return Ok(None);
         };
         let lines: Vec<_> = text.lines().collect();
         for (i, line) in lines.iter().enumerate() {
             if Instant::now() >= deadline {
-                return Ok(false);
+                return Ok(Some(Truncation::Deadline));
             }
             let Some(matched) = regex.find(line) else {
                 continue;
@@ -176,8 +179,8 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
                 "before":before.iter().copied().map(clipped).collect::<Vec<_>>(),
                 "after":after.iter().copied().map(clipped).collect::<Vec<_>>()
             });
-            if !result.add(item) {
-                return Ok(false);
+            if let Some(reason) = result.add(item) {
+                return Ok(Some(reason));
             }
             if let Some(expected) = &before_read {
                 sources
@@ -185,13 +188,14 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
                     .or_insert_with(|| expected.clone());
             }
         }
-        Ok(true)
+        Ok(None)
     };
-    let complete = match kind {
+    let reason = match kind {
         FileType::Directory => search::files(
             &workspace,
             &base,
             params.hidden.unwrap_or(false),
+            deadline,
             &mut visit,
         )?,
         FileType::RegularFile => visit(&base)?,
@@ -202,17 +206,19 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
             ));
         }
     };
-    let truncated = result.truncated || !complete;
     if capture {
-        return bounded_capture(&base, result.items, truncated, skipped, &sources);
+        return bounded_capture(&base, result.items, reason, skipped, &sources);
     }
-    Ok(json!({"matches":result.items,"truncated":truncated,"skipped_files":skipped}))
+    Ok(search::response(
+        json!({"matches":result.items,"skipped_files":skipped}),
+        reason,
+    ))
 }
 
 fn bounded_capture(
     base: &str,
     mut matches: Vec<Value>,
-    mut truncated: bool,
+    mut reason: Option<Truncation>,
     skipped: usize,
     sources: &BTreeMap<String, String>,
 ) -> Result<Value, Error> {
@@ -227,7 +233,7 @@ fn bounded_capture(
             .map(|(path, revision)| json!({ "path": path, "revision": revision }))
             .collect();
         let capture = json!({"base":base,"sources":evidence,
-            "result":{"matches":matches,"truncated":truncated,"skipped_files":skipped}});
+            "result":search::response(json!({"matches":matches,"skipped_files":skipped}),reason)});
         if serde_json::to_vec(&capture)
             .expect("capture serializes")
             .len()
@@ -241,7 +247,7 @@ fn bounded_capture(
                 "Grep capture exceeds the response budget.",
             ));
         }
-        truncated = true;
+        reason = Some(Truncation::ResponseBytes);
     }
 }
 
@@ -304,11 +310,12 @@ mod tests {
             sources.insert(path, "1:2:3:4:5:6:7".to_owned());
             matches.push(item);
         }
-        let capture = bounded_capture(".", matches, false, 0, &sources)
+        let capture = bounded_capture(".", matches, None, 0, &sources)
             .unwrap_or_else(|error| panic!("{}", error.code));
         let matches = capture["result"]["matches"].as_array().unwrap();
         let proof = capture["sources"].as_array().unwrap();
         assert_eq!(capture["result"]["truncated"], true);
+        assert_eq!(capture["result"]["truncation_reason"], "response_bytes");
         assert!(!matches.is_empty() && matches.len() < 8);
         assert_eq!(matches.len(), proof.len());
         assert!(

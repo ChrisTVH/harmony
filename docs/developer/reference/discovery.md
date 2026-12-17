@@ -80,7 +80,15 @@ Find regular files by glob. Pi exposes this as `harmony_find`.
 Returns workspace-relative `paths` and `truncated`. A slash-containing
 pattern is relative to the search directory. Recursive searches honor
 project and nested `.gitignore` files, not per-user Git ignores. If policy
-blocks a required ignore file, Harmony does not silently omit its rules.
+blocks a required ignore file or the file cannot be verified as a safe
+regular file, the search fails with `ignore_policy_unavailable`. Only a
+missing file is optional. Malformed or oversized rules yield `invalid_ignore`.
+
+When `truncated` is true, `fs.find` and `fs.grep` report a
+`truncation_reason`. For `result_limit`, increase the result limit within
+the allowed range. For `response_bytes`, request fewer or smaller results.
+For `entry_limit`, `depth_limit`, `deadline` or `scan_bytes` (grep only),
+narrow the search to a smaller subtree.
 
 ## `fs.grep`
 

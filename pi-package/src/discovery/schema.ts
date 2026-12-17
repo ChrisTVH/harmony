@@ -28,8 +28,15 @@ const Listing = Type.Object({
 		name: Name, kind: Type.Union([Type.Literal("file"), Type.Literal("directory"), Type.Literal("symlink"), Type.Literal("other")]),
 	}, closed), { maxItems: 500 }),
 }, closed);
+const SearchLimits = {
+	truncated: Type.Boolean(),
+	truncation_reason: Type.Optional(Type.Union([
+		Type.Literal("result_limit"), Type.Literal("response_bytes"), Type.Literal("scan_bytes"),
+		Type.Literal("entry_limit"), Type.Literal("depth_limit"), Type.Literal("deadline"),
+	])),
+};
 const Find = Type.Object({
-	paths: Type.Array(Path, { maxItems: 500 }), truncated: Type.Boolean(),
+	paths: Type.Array(Path, { maxItems: 500 }), ...SearchLimits,
 }, closed);
 const LineFields = { text: Type.String(), line_truncated: Type.Boolean() };
 const Line = Type.Object(LineFields, closed);
@@ -45,7 +52,7 @@ const Grep = Type.Object({
 		path: Path, line: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 		match: Snippet, before: Type.Array(Line, { maxItems: 5 }), after: Type.Array(Line, { maxItems: 5 }),
 	}, closed), { maxItems: 500 }),
-	skipped_files: Count, truncated: Type.Boolean(),
+	skipped_files: Count, ...SearchLimits,
 }, closed);
 
 type ListingResult = Static<typeof Listing>;
@@ -99,11 +106,12 @@ export function parseSearch(operation: SearchOperation, value: unknown, input: S
 	const limit = input.limit ?? 100;
 	switch (operation) {
 		case "fs.find":
-			if (Value.Check(Find, value) && value.paths.length <= limit && value.paths.every(within)) return value;
+			if (Value.Check(Find, value) && (value.truncated || !value.truncation_reason) &&
+				value.truncation_reason !== "scan_bytes" && value.paths.length <= limit && value.paths.every(within)) return value;
 			throw new Error("Invalid Harmony find result.");
 		case "fs.grep": {
 			const context = input.context ?? 0;
-			if (Value.Check(Grep, value) && value.matches.length <= limit &&
+			if (Value.Check(Grep, value) && (value.truncated || !value.truncation_reason) && value.matches.length <= limit &&
 				value.matches.every(({ path, before, after, match }) => within(path) && before.length <= context &&
 					after.length <= context && (!match.line_truncated ||
 					(match.excerpt_byte_offset <= match.match_start_byte && match.match_start_byte <= match.match_end_byte)))) return value;

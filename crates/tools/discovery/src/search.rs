@@ -7,10 +7,10 @@ use ignore::{
     gitignore::{Gitignore, GitignoreBuilder},
 };
 use rustix::fs::FileType;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 pub(crate) fn pattern(glob: &str) -> Result<(GlobMatcher, bool), Error> {
@@ -38,9 +38,29 @@ pub(crate) fn matches(pattern: &(GlobMatcher, bool), base: &str, path: &str) -> 
     pattern.0.is_match(text)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Truncation {
+    ResultLimit,
+    ResponseBytes,
+    ScanBytes,
+    EntryLimit,
+    DepthLimit,
+    Deadline,
+}
+
+pub(crate) type Progress = Result<Option<Truncation>, Error>;
+
+pub(crate) fn response(mut fields: Value, reason: Option<Truncation>) -> Value {
+    fields["truncated"] = json!(reason.is_some());
+    if let Some(reason) = reason {
+        fields["truncation_reason"] = json!(reason);
+    }
+    fields
+}
+
 pub(crate) struct Results {
     pub(crate) items: Vec<Value>,
-    pub(crate) truncated: bool,
     bytes: usize,
     limit: usize,
 }
@@ -52,20 +72,21 @@ impl Results {
         }
         Ok(Self {
             items: Vec::new(),
-            truncated: false,
             bytes: 0,
             limit,
         })
     }
 
-    pub(crate) fn add(&mut self, item: Value) -> bool {
+    pub(crate) fn add(&mut self, item: Value) -> Option<Truncation> {
+        if self.items.len() == self.limit {
+            return Some(Truncation::ResultLimit);
+        }
         self.bytes += serde_json::to_vec(&item).expect("item serializes").len() + 1;
-        if self.items.len() == self.limit || self.bytes > 48 * 1024 {
-            self.truncated = true;
-            return false;
+        if self.bytes > 48 * 1024 {
+            return Some(Truncation::ResponseBytes);
         }
         self.items.push(item);
-        true
+        None
     }
 }
 
@@ -86,8 +107,14 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn room(&self) -> bool {
-        self.count < 100_000 && Instant::now() < self.deadline
+    fn limit(&self) -> Option<Truncation> {
+        if self.count > 100_000 {
+            Some(Truncation::EntryLimit)
+        } else if Instant::now() >= self.deadline {
+            Some(Truncation::Deadline)
+        } else {
+            None
+        }
     }
 
     fn permitted(&self, path: &str, directory: bool) -> bool {
@@ -104,23 +131,8 @@ impl Walk<'_> {
 
     fn push_rule(&mut self, dir: &str) -> Result<(), Error> {
         let path = child(dir, ".gitignore");
-        if !self.workspace.visible(&path) {
-            return Err(Error::new(
-                "ignore_policy_unavailable",
-                "Cannot verify this tree's ignore rules under the local policy.",
-            ));
-        }
-        let file = match self.workspace.regular(&path) {
-            Ok(file) => file,
-            Err(error)
-                if matches!(
-                    error.code,
-                    "path_not_found" | "unsafe_path" | "not_regular_file"
-                ) =>
-            {
-                return Ok(());
-            }
-            Err(error) => return Err(error),
+        let Some(file) = self.workspace.ignore_file(&path)? else {
+            return Ok(());
         };
         let invalid_ignore = || {
             Error::new(
@@ -148,10 +160,13 @@ impl Walk<'_> {
         &mut self,
         dir: &str,
         depth: usize,
-        visit: &mut impl FnMut(&str) -> Result<bool, Error>,
-    ) -> Result<bool, Error> {
-        if depth >= 64 || !self.room() {
-            return Ok(false);
+        visit: &mut impl FnMut(&str) -> Progress,
+    ) -> Progress {
+        if depth >= 64 {
+            return Ok(Some(Truncation::DepthLimit));
+        }
+        if let Some(reason) = self.limit() {
+            return Ok(Some(reason));
         }
         let restore = self.rules.len();
         let result = self.directory_inner(dir, depth, visit);
@@ -163,14 +178,15 @@ impl Walk<'_> {
         &mut self,
         dir: &str,
         depth: usize,
-        visit: &mut impl FnMut(&str) -> Result<bool, Error>,
-    ) -> Result<bool, Error> {
+        visit: &mut impl FnMut(&str) -> Progress,
+    ) -> Progress {
         let mut entries = Vec::new();
+        let directory = self.workspace.directory(dir)?;
         self.push_rule(dir)?;
-        for entry in self.workspace.directory(dir)? {
+        for entry in directory {
             self.count += 1;
-            if !self.room() {
-                return Ok(false);
+            if let Some(reason) = self.limit() {
+                return Ok(Some(reason));
             }
             let entry = entry.map_err(denied)?;
             let Ok(name) = entry.file_name().to_str() else {
@@ -183,13 +199,16 @@ impl Walk<'_> {
             {
                 continue;
             }
-            let kind = entry.file_type();
-            if !matches!(kind, FileType::Directory | FileType::RegularFile) {
+            let path = child(dir, name);
+            if path.len() > MAX_PATH || !self.workspace.visible_child(&path) {
                 continue;
             }
-            let path = child(dir, name);
-            if path.len() <= MAX_PATH
-                && self.workspace.visible(&path)
+            let kind = match self.workspace.entry_type(&path, entry.file_type()) {
+                Ok(kind) => kind,
+                Err(error) if matches!(error.code, "unsafe_path" | "path_not_found") => continue,
+                Err(error) => return Err(error),
+            };
+            if matches!(kind, FileType::Directory | FileType::RegularFile)
                 && self.permitted(&path, kind == FileType::Directory)
             {
                 entries.push((name.to_owned(), kind));
@@ -198,21 +217,21 @@ impl Walk<'_> {
         entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         for (name, kind) in entries {
             let path = child(dir, &name);
-            if !self.room() {
-                return Ok(false);
+            if let Some(reason) = self.limit() {
+                return Ok(Some(reason));
             }
             if kind == FileType::Directory {
                 match self.directory(&path, depth + 1, visit) {
-                    Ok(true) => {}
-                    Ok(false) => return Ok(false),
+                    Ok(None) => {}
+                    Ok(Some(reason)) => return Ok(Some(reason)),
                     Err(error) if matches!(error.code, "unsafe_path" | "path_not_found") => {}
                     Err(error) => return Err(error),
                 }
-            } else if !visit(&path)? {
-                return Ok(false);
+            } else if let Some(reason) = visit(&path)? {
+                return Ok(Some(reason));
             }
         }
-        Ok(true)
+        Ok(None)
     }
 }
 
@@ -220,17 +239,21 @@ pub(crate) fn files(
     workspace: &Workspace,
     base: &str,
     hidden: bool,
-    mut visit: impl FnMut(&str) -> Result<bool, Error>,
-) -> Result<bool, Error> {
+    deadline: Instant,
+    mut visit: impl FnMut(&str) -> Progress,
+) -> Progress {
     let mut walk = Walk {
         workspace,
         rules: Vec::new(),
         hidden,
         count: 0,
-        deadline: Instant::now() + Duration::from_secs(2),
+        deadline,
     };
     if base != "." {
         for index in std::iter::once(0).chain(base.match_indices('/').map(|(i, _)| i)) {
+            if let Some(reason) = walk.limit() {
+                return Ok(Some(reason));
+            }
             let parent = if index == 0 { "." } else { &base[..index] };
             walk.push_rule(parent)?;
             let rest = if index == 0 { base } else { &base[index + 1..] };
@@ -239,7 +262,7 @@ pub(crate) fn files(
                 rest.split('/').next().expect("a normalized component"),
             );
             if !walk.permitted(&path, true) {
-                return Ok(true);
+                return Ok(None);
             }
         }
     }

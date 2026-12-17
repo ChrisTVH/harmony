@@ -133,6 +133,10 @@ impl Workspace {
     }
 
     fn open_scoped(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Error> {
+        self.resolve(path, flags).map_err(denied)
+    }
+
+    fn resolve(&self, path: &str, flags: OFlags) -> Result<OwnedFd, Errno> {
         fs::openat2(
             &self.root,
             path,
@@ -140,13 +144,43 @@ impl Workspace {
             Mode::empty(),
             ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
         )
-        .map_err(denied)
     }
-}
 
-impl Workspace {
+    /// Only for a visible child of an opened, authorized directory.
+    pub(crate) fn entry_type(&self, path: &str, kind: fs::FileType) -> Result<fs::FileType, Error> {
+        if kind != fs::FileType::Unknown {
+            return Ok(kind);
+        }
+        let fd = self.open_scoped(path, OFlags::PATH | OFlags::NOFOLLOW)?;
+        Ok(fs::FileType::from_raw_mode(
+            fs::fstat(&fd).map_err(denied)?.st_mode,
+        ))
+    }
+
+    pub(crate) fn ignore_file(&self, path: &str) -> Result<Option<std::fs::File>, Error> {
+        let unavailable = || {
+            Error::new(
+                "ignore_policy_unavailable",
+                "Cannot verify this tree's ignore rules under the local policy.",
+            )
+        };
+        if !self.visible(path) {
+            return Err(unavailable());
+        }
+        // Only genuine absence is optional. An unsafe, unreadable or changed
+        // rule file must not become an unfiltered traversal.
+        match self.resolve(path, OFlags::PATH) {
+            Ok(fd) => Self::checked_file(fd).map(Some).map_err(|_| unavailable()),
+            Err(Errno::NOENT) => Ok(None),
+            Err(_) => Err(unavailable()),
+        }
+    }
+
     pub(crate) fn regular(&self, path: &str) -> Result<std::fs::File, Error> {
-        let fd = self.open_entry(path, OFlags::PATH)?;
+        Self::checked_file(self.open_entry(path, OFlags::PATH)?)
+    }
+
+    fn checked_file(fd: OwnedFd) -> Result<std::fs::File, Error> {
         let metadata = fs::fstat(&fd).map_err(denied)?;
         if fs::FileType::from_raw_mode(metadata.st_mode) != fs::FileType::RegularFile {
             return Err(Error::new(
@@ -168,5 +202,24 @@ impl Workspace {
                     "The checked workspace file could not be read.",
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unknown_entry_type_uses_confined_metadata() {
+        let workspace = Workspace::open().unwrap_or_else(|error| panic!("{}", error.code));
+        for (path, expected) in [
+            ("Cargo.toml", fs::FileType::RegularFile),
+            ("src", fs::FileType::Directory),
+        ] {
+            assert!(workspace.visible_child(path));
+            assert_eq!(
+                workspace.entry_type(path, fs::FileType::Unknown).ok(),
+                Some(expected)
+            );
+        }
     }
 }

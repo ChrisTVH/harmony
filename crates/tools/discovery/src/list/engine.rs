@@ -98,7 +98,7 @@ pub(super) fn enumerate(
         if !workspace.visible_child(&resource) {
             continue;
         }
-        let kind = match entry.file_type() {
+        let kind = match workspace.entry_type(&resource, entry.file_type())? {
             FileType::Directory => "directory",
             FileType::RegularFile => "file",
             FileType::Symlink => "symlink",

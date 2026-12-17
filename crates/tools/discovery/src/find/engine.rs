@@ -5,6 +5,7 @@ use crate::{
 use harmony_core::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,10 +23,19 @@ pub(crate) fn find(params: Option<Value>) -> Result<Value, Error> {
     let pattern = search::pattern(&params.pattern)?;
     let workspace = Workspace::open()?;
     let mut result = Results::new(params.limit.unwrap_or(100))?;
-    let complete = search::files(&workspace, &base, params.hidden.unwrap_or(false), |path| {
-        Ok(!search::matches(&pattern, &base, path) || result.add(json!(path)))
-    })?;
-    Ok(json!({"paths":result.items,"truncated": result.truncated || !complete}))
+    let reason = search::files(
+        &workspace,
+        &base,
+        params.hidden.unwrap_or(false),
+        Instant::now() + Duration::from_secs(2),
+        |path| {
+            if search::matches(&pattern, &base, path) {
+                return Ok(result.add(json!(path)));
+            }
+            Ok(None)
+        },
+    )?;
+    Ok(search::response(json!({"paths":result.items}), reason))
 }
 
 #[derive(Deserialize)]

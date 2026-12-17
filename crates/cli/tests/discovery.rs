@@ -124,6 +124,7 @@ fn finds_sorted_files_without_following_links_and_respects_ignores() {
         "{hidden}"
     );
     assert_eq!(hidden["result"]["truncated"], true);
+    assert_eq!(hidden["result"]["truncation_reason"], "result_limit");
     let anchored = run(&root.0, "fs.find", json!({"pattern":"src/*.rs"}));
     assert_eq!(anchored["result"]["paths"], json!(["src/main.rs"]));
 }
@@ -161,6 +162,7 @@ fn grep_matches_text_with_context_and_reports_limits() {
     );
     assert_eq!(one["result"]["matches"].as_array().unwrap().len(), 1);
     assert_eq!(one["result"]["truncated"], true);
+    assert_eq!(one["result"]["truncation_reason"], "result_limit");
     assert_eq!(
         run(&root.0, "fs.grep", json!({"pattern":"["}))["error"]["code"],
         "invalid_pattern"
@@ -499,4 +501,25 @@ fn an_intervening_invalid_frame_retires_the_listing_review() {
             "stale_list_review"
         );
     }
+}
+
+#[test]
+fn an_unverifiable_ignore_file_is_not_optional_even_below_the_search_root() {
+    let root = Workspace::new();
+    fs::create_dir_all(root.0.join("docs/.gitignore")).unwrap();
+    for operation in ["fs.find", "fs.grep"] {
+        let response = run(&root.0, operation, json!({"pattern":"example"}));
+        assert_eq!(response["error"]["code"], "ignore_policy_unavailable");
+    }
+}
+
+#[test]
+fn recursive_depth_limit_reports_a_reason_separate_from_result_limits() {
+    let root = Workspace::new();
+    fs::create_dir_all(root.0.join("d/".repeat(64))).unwrap();
+    let reply = run(&root.0, "fs.find", json!({"pattern":"*.md"}));
+    assert_eq!(
+        reply["result"],
+        json!({"paths":[],"truncated":true,"truncation_reason":"depth_limit"})
+    );
 }
