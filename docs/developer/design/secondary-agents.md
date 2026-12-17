@@ -176,7 +176,20 @@ This is not an exactly-once guarantee for external effects.
    scope when opening approved files, including existing Code Mode
    snapshots. Child-primary and nested pyramidal Knowledge routes remain
    bound to their original parent ceiling.
-6. **Pending:** Add remaining scoped handlers. Validate read-only and
+6. **Implemented:** Saved native children can use the reviewed live Read
+   handler, and can read assigned Project Knowledge when the launcher opts
+   in with `saved_knowledge`. Each of at most five assigned Knowledge
+   records is pinned to its latest revision; there is no write or approval
+   route, and a saved child cannot select a separate approved plan document. The operator's
+   live Read review pauses the worker execution budget, not cancellation.
+   Compare [OpenCode 2.5.1 Read](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/read.ts#L126-L147):
+   both authorize before opening a path, but Harmony also requires a
+   separate review of the exact bytes and recipient even after Read allow.
+   Harmony keeps previous exchanges local for both opted-in capabilities,
+   since assistant prose may quote old data; the child ID, worker pin, and
+   private journal are unchanged. Revoking the bound profile or definition
+   invalidates the existing child for model continuation.
+7. **Pending:** Add remaining scoped handlers. Validate read-only and
    implementer profiles independently. Do not enable Terminal, Code Mode,
    MCP or nested effects without equivalent enforcement through indirect
    routes.
@@ -184,7 +197,8 @@ This is not an exactly-once guarantee for external effects.
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
-journal limit and restores only the bounded recent window to the model.
+journal limit. Only profiles without live Read or saved Knowledge restore
+a bounded recent window to the model.
 Automatic family purge and background execution remain out of scope.
 [OpenCode](https://opencode.ai/docs/permissions/#agents) appends an agent's
 own permission rules after the global rules. Harmony's separated mode

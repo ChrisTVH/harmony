@@ -9,19 +9,34 @@ a child session with its own journal:
 
 After approving the assignment, call `wait` with the returned `job_id`.
 For a follow-up, send another `start` with the same agent, a new `prompt`,
-and the returned `session_id`. Harmony sends a bounded window of the child's
-approved exchanges, never the parent's transcript or any raw tool buffers.
+and the returned `session_id`. Harmony normally sends a bounded window of the
+child's approved exchanges, never the parent's transcript or raw tool buffers.
+For profiles with live Read or saved Knowledge enabled, previous child prompts
+and reports stay in the local journal. A new approved prompt does not resend
+them, even if a report quoted a file or record. Include any newly assigned
+inputs with the new prompt.
 The child keeps its original worker model and thinking level. The current
 parent model is separately reviewed as the result recipient. Add
 `"ephemeral": true` for a temporary assignment; unsaved primary sessions
 also use temporary assignments unless you explicitly request persistence.
 
-Enable `live_read` on a launcher profile to let its **ephemeral direct jobs**
-request `harmony_read` for exact paths from `files`. Only permitted UTF-8
-text up to 4 KiB is supported. Each disclosure requires operator review of
-the recipient and exact text. A declined path is not presented again in that
-job. Live-read review counts toward the current 25-second `wait` deadline. This is not the primary's full Read capability.
-Saved direct sessions do not currently expose this tool.
+Enable `live_read` on a launcher profile to let direct jobs request
+`harmony_read` in either saved or ephemeral sessions. Only exact paths in
+`files` and permitted UTF-8 text up to 4 KiB are supported. Each disclosure
+requires operator review of the recipient and exact text. Harmony pauses
+the worker's 25-second execution budget during the review, but cancellation
+still applies. A path declined in this job is not presented again. After
+approval Harmony checks that the file's identity, bytes and authorization
+still match before sending them or delivering a report.
+
+Saved children can also read assigned Project Knowledge if the launcher
+profile enables `saved_knowledge` and Project Knowledge is enabled. Include
+`knowledge.read` and a matching `knowledge.revisions` entry for every
+record, up to five. For plans this pins the latest document, not a separate
+approved baseline. Each new prompt needs its own assignment and approval.
+The records must still match their revisions; changes stop delivery.
+This route cannot write records, approve plans, access personal Memory
+or use Secret.
 
 On an ephemeral direct job, the operator may also enable `harmony_ls` by
 setting exact `list_directories` in the launcher profile. Harmony shows those
@@ -46,7 +61,7 @@ If the effective policy allows `patch.syntax` on `patch`, both ephemeral
 and saved direct jobs may use `harmony_check_patch_syntax` to check patch
 grammar. This does not open, validate or change project files.
 
-For frozen evidence or specialized proposal and Knowledge workflows, pass
+For frozen evidence, specialized proposals, or writable ephemeral Knowledge workflows, pass
 `task` instead of `prompt`; that route retains the existing snapshot contracts.
 `read_snapshot` and `check_snapshot_json` are not needed to send a prompt.
 Secret, personal Memory, shell, network tools and subdelegation remain
@@ -342,7 +357,7 @@ imported. To start a native child, use a new `prompt` without that old ID.
 | --- | --- | --- |
 | catalog | None | List eligible launcher-configured IDs, names, and descriptions for the current primary. No worker call or permission grant. |
 | start | `agent` and either `prompt` or `task`; for reusable analysis, `session_title` or `session_id`. Use `task` with `files`, `knowledge`, `json_check_snapshots`, `json_read_snapshots`, `proposal_targets`, or `candidate_id`. | Review the exact assignment and destination before dispatch. For snapshot assignments, review the captured text as well. No provider call yet. |
-| wait | `job_id` | Run the job until completion or a question. Snapshot jobs read approved files by index; eligible ephemeral direct jobs may request a live text read for operator review. |
+| wait | `job_id` | Run the job until completion or a question. Snapshot jobs read approved files by index; eligible direct jobs may request a live text read for operator review. |
 | resume | job_id | Open the pending question in Pi. Pi shows the approved profile, endpoint and model receiving the answer. Only the operator can supply it; it stays in memory and grants no permissions. Use wait to continue. |
 | cancel | job_id | Discard the job and its private context. Aborting a running turn also cancels the model request. |
 

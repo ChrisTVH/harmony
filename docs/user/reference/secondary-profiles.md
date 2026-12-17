@@ -36,7 +36,8 @@ sessions remain bound to their original policy.
 | --- | --- | --- | --- | --- |
 | `id` | string | yes | — | ID of an operator-owned secondary Markdown definition. |
 | `files` | array<string> | yes | — | Up to 32 unique eligible paths for snapshots or live Read. An empty array exposes no files. Each job selects up to four files, each up to 4 KiB. |
-| `live_read` | boolean | no | `false` | Expose `harmony_read` to ephemeral direct prompts for paths in `files`; requires ordinary Read allow and operator approval of the exact text. |
+| `live_read` | boolean | no | `false` | Expose `harmony_read` to direct prompts for paths in `files`, in saved or ephemeral jobs; requires ordinary Read allow and operator approval of the exact text. Prior exchanges in saved children stay local. |
+| `saved_knowledge` | boolean | no | `false` | Allow separately approved read-only Project Knowledge assignments in native children. Each record needs its exact latest revision; a different approved plan baseline is out of scope. Prior exchanges stay local, and no write or plan approval is exposed. |
 | `list_directories` | array<string> | no | — | Up to 32 exact directories relative to Pi's working directory for nonrecursive `harmony_ls` in ephemeral direct jobs. Use `.` for the Pi working directory. Both Read and Discover must allow the directory, its ancestors and each visible entry; saved approvals do not count. |
 | `search_directories` | array<string> | no | — | Up to 32 exact, non-hidden roots for recursive `harmony_find` and `harmony_grep` in ephemeral direct jobs. Use `.` to search recursively from Pi's working directory, not `*`. This permission is independent of `list_directories`. |
 | `question` | boolean | yes | — | Whether a job may ask one operator question. Primary policy must also permit it. |
