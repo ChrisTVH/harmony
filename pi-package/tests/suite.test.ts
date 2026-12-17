@@ -13,6 +13,7 @@ import "./unit/tui/session-exit.ts";
 import "./unit/tui/turn-activity.ts";
 import "./unit/interaction/delivery.ts";
 import "./unit/knowledge/outbound.ts";
+import "./unit/knowledge/client.ts";
 import "./unit/permissions/schema.ts";
 import "./unit/permissions/store.ts";
 import "./unit/permissions/external-directory.ts";

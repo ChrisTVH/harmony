@@ -49,6 +49,14 @@ uses a temporary project, a local socket, and synthetic credentials.
 | `HARMONY_BIN` | `target/debug/harmony` | Backend used by the integration suite. |
 | `HARMONY_WEBSEARCH_FIXTURE_BIN` | `target/debug/examples/websearch_fixture` | Offline fixture executable for search. |
 
+For a Linux CI runner with the prerequisites above, use the strict entry
+point after the offline build. It uses a disposable HOME, enables the
+Bubblewrap integration, and fails if Bun skips any registered case:
+
+```sh
+HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" ./tools/ci/check-pi-integration.sh
+```
+
 Filter by test name with Bun's `-t`. For example:
 
 ```sh
