@@ -12,7 +12,7 @@ For a follow-up, send another `start` with the same agent, a new `prompt`,
 and the returned `session_id`. Harmony normally sends a bounded window of the
 child's approved exchanges, never the parent's transcript or raw tool buffers.
 For profiles with live Read, saved Knowledge, scoped Patch, isolated
-Terminal or Skills enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
+Terminal, Skills or Web enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
 them, even if a report quoted a file or record. Include any newly assigned
 inputs with the new prompt.
 The child keeps its original worker model and thinking level. The current
@@ -61,6 +61,29 @@ If the effective policy allows `patch.syntax` on `patch`, both ephemeral
 and saved direct jobs may use `harmony_check_patch_syntax` to check patch
 grammar. This does not open, validate or change project files.
 
+## Scoped Web
+
+Set `web_urls` and/or `web_queries` in the launcher profile to opt in
+on direct jobs. Both are exact allowlists; there is no general browsing.
+Harmony checks the active child policy for the normalized URL or query,
+then asks the operator to review the exact request and destination before
+contacting anything. Approvals never carry over from the primary or a
+previous job. At most two requests are reviewed in an assignment.
+
+- **Fetch** uses the enabled public-HTTPS backend. It never follows a
+  redirect or opens links in the response. It returns bounded plain text
+  from the requested page.
+- **Search** uses only reviewed direct Harmony providers. The host may
+  use its configured provider credentials, but the secondary never
+  receives those credentials. Codex and other account-backed fallback
+  are excluded. Search results never open their own links.
+
+The child receives at most 4 KiB of untrusted text per response. The secondary
+runner does not resend a failed tool call. Within one approved search, the
+backend may fail over only among the reviewed direct providers. Harmony
+rechecks permissions before forwarding evidence or a report. A new prompt
+in a saved child does not re-send earlier scoped Web exchanges.
+
 ## Scoped skills
 
 With `HARMONY_SKILLS_ENABLED=1`, a direct secondary can request a skill
@@ -101,7 +124,7 @@ Both effects require their own operator review, even in permissive mode.
 For frozen evidence, specialized proposals, or writable ephemeral Knowledge workflows, pass
 `task` instead of `prompt`; that route retains the existing snapshot contracts.
 `read_snapshot` and `check_snapshot_json` are not needed to send a prompt.
-Secret, personal Memory, trusted shell, network tools and subdelegation remain
+Secret, personal Memory, trusted shell, open browsing and subdelegation remain
 unavailable to direct secondary jobs.
 
 See [agent frontmatter](../reference/agents.md) and the

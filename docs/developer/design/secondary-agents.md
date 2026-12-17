@@ -212,7 +212,17 @@ This is not an exactly-once guarantee for external effects.
    Each read requires separate exact-text approval. A digest and live
    policy checks prevent stale context or report delivery, and prior
    exchanges stay local for opt-in saved profiles.
-9. **Pending:** Add remaining scoped handlers. Do not expose these effects
+9. **Implemented:** Direct Web jobs explicitly opt into exact `web_urls`
+   or `web_queries`. OpenCode 2.5.1 authorizes
+   [Web Fetch](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/webfetch.ts#L75-L105)
+   again before each redirect and checks the query before
+   [Web Search](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/websearch.ts#L54-L72).
+   Harmony runs every secondary request through explicit one-time review
+   and the existing backend. This narrow path does not follow redirects,
+   and Search passes only reviewed direct provider IDs, never Codex.
+   It withholds evidence if policy or provider scope changes and does not
+   project earlier Web exchanges when a saved child resumes.
+10. **Pending:** Add remaining scoped handlers. Do not expose these effects
    through Code Mode workers, MCP, or pyramidal routes without equivalent
    enforcement.
 
