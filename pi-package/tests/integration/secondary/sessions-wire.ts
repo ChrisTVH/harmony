@@ -31,12 +31,18 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	const task = "FIRST-SAVED-TASK";
 	const followUp = "Follow-up";
 	const third = "Third child prompt";
+	const failedPrompt = "Unsettled prompt with unknown outcome";
+	const replacement = "A different approved prompt";
+	const lease = "writer.0123456789";
+	const leaseDir = join(sessions, ".retention-writers");
+	let cutWorker: (() => void) | undefined;
 	const assignment = (text: string) => direct ? { prompt: text } : { task: text, files: ["note.txt"] };
 	let phase = 0;
-	let mode: "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
+	let mode: "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "repeat-with-recovery" | "recover" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
 	let id = "";
 	let calls = 0;
 	let approvals = 0;
+	let visibleRounds = 3;
 	let scratchTurn = 0;
 	const scratchPath = "/tmp/harmony/worker.txt";
 	const scratchMarker = "PRIVATE-SCRATCH-FIXTURE-BYTES";
@@ -53,7 +59,9 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				assert.equal(body.reasoning_effort, "max", "Saved assignment must retain the original high thinking level.");
 				if (mode === "worker-error") {
 					assert.equal(calls++, approvals - 1);
-					return void res.writeHead(503).end();
+					assert.ok(cutWorker);
+					cutWorker();
+					return void res.destroy();
 				}
 				if (scratchTurn === 0) {
 					assert.equal(calls++, approvals - 1);
@@ -63,15 +71,16 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 						assert.doesNotMatch(raw, /untrusted_previous_assignment|ORIGINAL-SNAPSHOT-BYTES|CHANGED-SNAPSHOT-BYTES|PARENT-ONLY-FIXTURE/u);
 						const prior = mode === "create" ? [] : [
 							{ role: "user", content: task }, { role: "assistant", content: report },
-							...(mode === "reuse-again" ? [{ role: "user", content: followUp }, { role: "assistant", content: report }] : []),
+							...((mode === "reuse-again" || mode === "recover") ? [{ role: "user", content: followUp }, { role: "assistant", content: report }] : []),
+							...(mode === "recover" ? [{ role: "user", content: third }, { role: "assistant", content: report }] : []),
 						];
 						assert.deepEqual(body.messages.slice(1), [...prior,
-							{ role: "user", content: mode === "create" ? task : mode === "reuse-again" ? third : followUp },
+							{ role: "user", content: mode === "create" ? task : mode === "reuse-again" ? third : mode === "recover" ? replacement : followUp },
 						]);
 					}
 					if (mode === "create") assert.doesNotMatch(raw, /untrusted_previous_assignment/u);
 					else {
-						assert.ok(mode === "reuse" || mode === "reuse-again");
+						assert.ok(mode === "reuse" || mode === "reuse-again" || mode === "recover");
 						assert.ok(sawReview);
 						if (!direct) assert.match(raw, /untrusted_previous_assignment/u);
 						assert.ok(raw.includes(task) && raw.includes(report));
@@ -90,7 +99,7 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				} else if (mode === "create" && scratchTurn === 1) {
 					assert.equal(prior.written, scratchPath);
 					choice = call({ action: "read", path: scratchPath });
-				} else if ((mode === "reuse" || mode === "reuse-again") && scratchTurn === 0) {
+				} else if ((mode === "reuse" || mode === "reuse-again" || mode === "recover") && scratchTurn === 0) {
 					choice = call({ action: "read", path: scratchPath });
 				} else {
 					if (mode === "create") assert.equal(prior.text, scratchMarker);
@@ -114,15 +123,16 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				assert.doesNotMatch(raw, /PRIOR-WORKER-REPORT/u);
 				next = mode === "create" ?
 					{ action: "start", agent: "worker", ...assignment(task), ...(!direct ? { session_title: "Initial title" } : {}) } :
-					{ action: "start", agent: mode === "wrong-agent" ? "other" : "worker", ...assignment(mode === "reuse-again" ? third : followUp),
-						session_id: id, ...(mode === "reuse" ? { session_title: "Updated title" } : {}) };
-			} else if (phase === 1 && (mode === "create" || mode === "reuse" || mode === "reuse-again" || mode === "worker-error" || mode === "cancel-before-wait")) {
+					{ action: "start", agent: mode === "wrong-agent" ? "other" : "worker", ...assignment(mode === "reuse-again" ? third : mode === "recover" ? replacement :
+						mode === "worker-error" || mode === "repeat-with-recovery" ? failedPrompt : followUp),
+						session_id: id, ...((mode === "recover" || mode === "repeat-with-recovery") ? { recover_interrupted: true } : {}), ...(mode === "reuse" ? { session_title: "Updated title" } : {}) };
+			} else if (phase === 1 && (mode === "create" || mode === "reuse" || mode === "reuse-again" || mode === "recover" || mode === "worker-error" || mode === "cancel-before-wait")) {
 				const ready = checked(Ready, JSON.parse(previous));
 				if (id) assert.equal(ready.session_id, id);
 				id = ready.session_id;
 				next = { action: mode === "cancel-before-wait" ? "cancel" : "wait", job_id: ready.job_id };
 			} else {
-				assert.match(previous, mode === "create" || mode === "reuse" || mode === "reuse-again" ? /PRIOR-WORKER-REPORT/u :
+				assert.match(previous, mode === "create" || mode === "reuse" || mode === "reuse-again" || mode === "recover" ? /PRIOR-WORKER-REPORT/u :
 					mode === "cancel-before-wait" ? /cancelled/u : /operation refused/u);
 			}
 			phase++;
@@ -138,6 +148,8 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	});
 	try {
 		await Promise.all([mkdir(agents, { recursive: true }), mkdir(sessions, { mode: 0o700, recursive: true }), mkdir(cwd)]);
+		await mkdir(leaseDir, { mode: 0o700 });
+		await Promise.all(["gate", lease].map(name => writeFile(join(leaseDir, name), "", { mode: 0o600 })));
 		await writeFile(join(cwd, "note.txt"), "ORIGINAL-SNAPSHOT-BYTES");
 		for (const agent of ["worker", "other"]) {
 			await writeFile(join(agents, agent + ".md"), "---\nrole: secondary\nname: Worker\ndescription: Test secondary.\n" +
@@ -152,13 +164,16 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 			mode = selected;
 			phase = 0;
 			scratchTurn = 0;
-			const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
+			const child = spawn("/bin/sh", ["-c", 'exec 9< "$HARMONY_FIXTURE_LEASE_FILE"; /usr/bin/flock -n -x 9 || exit 1; exec "$@"',
+				"lease-fixture", process.execPath, piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
 				"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
 				...(primary ? ["--session", primary] : []), "-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)),
 				"--provider", "primary-fixture", "--model", "primary", "--thinking", selected === "create" ? "high" : "low"], {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: {
-					HOME: home, HARMONY_FIXTURE_SCRATCH_ROOT: join(home, "scratch"), PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
+					HOME: home, HARMONY_RETENTION_LEASE: lease, HARMONY_FIXTURE_LEASE_FILE: join(leaseDir, lease),
+					...(selected === "recover" ? { HARMONY_FIXTURE_CUT_REPORT: "1" } : {}),
+					HARMONY_FIXTURE_SCRATCH_ROOT: join(home, "scratch"), PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
 					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1", HARMONY_FIXTURE_SWITCH_RECIPIENT: direct ? "1" : "0", HARMONY_FIXTURE_CHILD_BROWSER: direct ? "1" : "0",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
 					HARMONY_SECONDARY_ENDPOINT: origin + (selected === "wrong-destination" ? "/wrong-worker/chat/completions" : "/worker/chat/completions"), HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
@@ -167,6 +182,8 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				},
 			});
 			const closed = once(child, "close");
+			let cut = false;
+			cutWorker = () => { cut = true; child.kill("SIGKILL"); };
 			const watchdog = setTimeout(() => child.kill("SIGKILL"), 25_000);
 			const lines = createInterface({ input: child.stdout });
 			const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
@@ -217,8 +234,8 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 							if (inspected === 3) send({ type: "get_state", id: "inspect-state" });
 						} else {
 							assert.match(line, /Read-only/u);
-							assert.match(line, /3 turn\(s\)/u);
-							assert.match(line, inspected === 1 ? /PRIOR-WORKER-REPORT/u : /Third child prompt/u);
+							assert.ok(line.includes(visibleRounds + " turn(s)"));
+							assert.match(line, inspected === 1 ? /PRIOR-WORKER-REPORT/u : visibleRounds === 4 ? /A different approved prompt/u : /Third child prompt/u);
 							const value = inspected === 1 ? "Earlier text" : "Back to child sessions";
 							assert.ok(actions.includes(value));
 							send({ type: "extension_ui_response", id: event.id, value });
@@ -233,13 +250,24 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 					send({ type: "extension_ui_response", id: event.id, value });
 				}
 				if (failure) throw failure;
+				if (selected === "recover") {
+					const [, signal] = await closed;
+					assert.equal(signal, "SIGKILL");
+					assert.equal(phase, 2, "The parent did not receive the checkpointed result before the process stopped.");
+					return;
+				}
+				if (selected === "worker-error") {
+					assert.equal(cut, true, "Pi is cut only after the receiver got the call.");
+					assert.equal(phase, 2);
+					return;
+				}
 				assert.ok(settled, `Pi did not settle the ${selected} fixture (phase ${phase}, picker screens ${inspected}).`);
 				if (selected === "inspect") {
 					assert.equal(inspected, 4);
 					assert.equal(phase, 0);
 					return;
 				}
-				assert.equal(phase, selected === "create" || selected === "reuse" || selected === "reuse-again" || selected === "worker-error" || selected === "cancel-before-wait" ? 3 : 2);
+				assert.equal(phase, selected === "create" || selected === "reuse" || selected === "reuse-again" || selected === "cancel-before-wait" ? 3 : 2);
 			} finally {
 				clearTimeout(watchdog);
 				lines.close(); child.stdin.end();
@@ -304,6 +332,19 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 			assert.equal(calls, 4, "Reopening an admitted turn must not call the worker again.");
 			await launch("inspect", primary);
 			assert.equal(calls, 4, "Browsing after a failed turn only shows acknowledged history.");
+			await launch("repeat-with-recovery", primary);
+			assert.equal(calls, 4, "The interrupted prompt cannot be sent again even with a recovery request.");
+			await launch("recover", primary);
+			assert.equal(calls, 5, "Only the new approved prompt reaches the provider.");
+			const recovered = await readChildJournal(home, identity, 4, "completed");
+			assert.equal(recovered.messages.at(-2)?.content, replacement);
+			assert.doesNotMatch(JSON.stringify(recovered), /Unsettled prompt/u);
+			const backup = await readFile(join(sessions, "interrupted-children", id + ".4.json"), "utf8");
+			assert.match(backup, /Unsettled prompt/u);
+			assert.doesNotMatch(backup, /A different approved prompt/u);
+			visibleRounds = 4;
+			await launch("inspect", primary);
+			assert.equal(calls, 5, "A saved result is only read after restart, not run or delivered again.");
 		}
 		const transcript = await readFile(primary, "utf8");
 		if (direct) assert.match(transcript, /FIRST-SAVED-TASK/u, "The initiating parent tool call still contains its prompt.");

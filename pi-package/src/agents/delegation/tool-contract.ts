@@ -24,6 +24,7 @@ const Start = Type.Object({
 	task: Type.Optional(Prompt),
 	prompt: Type.Optional(Prompt),
 	ephemeral: Type.Optional(Type.Literal(true)),
+	recover_interrupted: Type.Optional(Type.Literal(true)),
 	knowledge: Type.Optional(KnowledgeAssignment),
 	files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true })),
 }, { additionalProperties: false });
@@ -36,6 +37,7 @@ export const Parameters = Type.Object({
 	task: Start.properties.task,
 	prompt: Start.properties.prompt,
 	ephemeral: Start.properties.ephemeral,
+	recover_interrupted: Start.properties.recover_interrupted,
 	agent: Start.properties.agent,
 	session_id: Start.properties.session_id,
 	session_title: Start.properties.session_title,
@@ -62,6 +64,7 @@ export function parseSecondaryInput(input: unknown): Static<typeof Catalog> | (S
 	if (Value.Check(Start, input) && ((input.prompt === undefined) !== (input.task === undefined))) {
 		const message = input.prompt ?? input.task!;
 		if (message.trim() && !message.includes("\0") && Buffer.byteLength(message) <= 2048 &&
+			(input.recover_interrupted !== true || (input.prompt !== undefined && input.session_id !== undefined && input.ephemeral !== true)) &&
 			(input.ephemeral !== true || (input.prompt !== undefined && input.session_title === undefined && input.session_id === undefined)) &&
 			(input.prompt === undefined || (input.files === undefined && input.knowledge === undefined &&
 				input.proposal_targets === undefined && input.candidate_id === undefined &&

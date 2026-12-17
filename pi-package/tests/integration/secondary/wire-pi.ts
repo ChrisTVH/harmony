@@ -33,6 +33,10 @@ export default function (pi: ExtensionAPI): void {
 		}
 	});
 	pi.on("tool_result", async event => {
+		if (process.env.HARMONY_FIXTURE_CUT_REPORT === "1" && event.toolName === "harmony_delegate" &&
+			Value.Check(Type.Object({ harmony_secondary_delivery: Type.String() }), event.details)) {
+			process.kill(process.pid, "SIGKILL");
+		}
 		const definition = process.env.HARMONY_FIXTURE_REVOKE_AT_DELIVERY;
 		if (definition && event.toolName === "harmony_delegate" &&
 			Value.Check(Type.Object({ harmony_secondary_delivery: Type.String() }), event.details)) {

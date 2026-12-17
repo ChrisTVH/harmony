@@ -1,11 +1,12 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readChildJournal, type ChildJournal, type ChildJournalIdentity } from "./child-journal.ts";
+import { reviewInterruptedChild, verifyDifferentChildPrompt, type RecoveryReview } from "./child-recovery.ts";
 import type { SecondaryInheritance, SecondaryRun } from "./generation.ts";
 import { prepareSecondaryRound, type ChildPin } from "./sessions.ts";
 
 const REPLAY_BYTES = 24 * 1024;
 
-export interface PreparedChildJournal { identity: ChildJournalIdentity; previous?: ChildJournal }
+export interface PreparedChildJournal { identity: ChildJournalIdentity; previous?: ChildJournal; recovery?: RecoveryReview }
 
 function recentHistory(journal?: ChildJournal): ChildJournal["messages"] {
 	const messages = journal?.messages ?? [];
@@ -22,7 +23,7 @@ function recentHistory(journal?: ChildJournal): ChildJournal["messages"] {
 
 /** The parent anchor authenticates the journal and pin; neither comes from model arguments. */
 export async function prepareChildSession(ctx: ExtensionContext, home: string, agent: string,
-	id: string | undefined, title: string | undefined,
+	id: string | undefined, title: string | undefined, prompt: string, recover: boolean,
 	resolve: (inherited?: SecondaryInheritance) => SecondaryRun,
 	bind: (run: SecondaryRun) => string) {
 	const parentSession = ctx.sessionManager.getSessionFile();
@@ -40,12 +41,13 @@ export async function prepareChildSession(ctx: ExtensionContext, home: string, a
 	let round;
 	if (id !== undefined) {
 		round = await prepareSecondaryRound(ctx, home, [], id, title, {
+			recover,
 			bind(pin) {
 				selected = resolvePin(pin);
 				return bind(selected.execution);
 			},
 		});
-		if (!selected || !round.child?.previousJournal) throw new Error("Missing authenticated child session.");
+		if (!selected || !round.child || (!round.child.previousJournal && !round.child.existingAdmission)) throw new Error("Missing authenticated child session.");
 	} else {
 		const run = resolve();
 		const { modelProvider, thinking } = run.controls;
@@ -59,5 +61,7 @@ export async function prepareChildSession(ctx: ExtensionContext, home: string, a
 	const identity = { id: round.sessionId, cwd: ctx.cwd, parentSession, ...round.child.pin };
 	const previous = round.child.previousJournal ? await readChildJournal(home, identity, round.number - 1, "completed") : undefined;
 	if (previous?.digest !== round.child.previousJournal) throw new Error("Secondary journal does not match its authenticated parent.");
-	return { round, ...selected, journal: { identity, previous } satisfies PreparedChildJournal, history: recentHistory(previous) };
+	await verifyDifferentChildPrompt(home, identity, round.number, prompt);
+	const recovery = round.child.interrupted ? await reviewInterruptedChild(home, identity, round.number, prompt) : undefined;
+	return { round, ...selected, journal: { identity, previous, recovery } satisfies PreparedChildJournal, history: recentHistory(previous) };
 }

@@ -52,6 +52,7 @@ import "./unit/orchestration/runner.ts";
 import "./unit/secondary/generation.ts";
 import "./unit/secondary/sessions.ts";
 import "./unit/secondary/child-journal.ts";
+import "./unit/secondary/child-recovery.ts";
 import "./unit/secondary/child-inspector.ts";
 import "./unit/sessions/retention.ts";
 import "./unit/sessions/retention-archive.ts";

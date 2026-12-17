@@ -7,7 +7,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { Thinking } from "../agents/definitions/generation-fields.ts";
 import { verifyChildJournalSegments } from "../agents/delegation/child-journal.ts";
-import { SecondarySessionId, SecondarySessionTitle } from "../agents/delegation/sessions.ts";
+import { ChildAdmission, SecondarySessionId, SecondarySessionTitle } from "../agents/delegation/sessions.ts";
 import { anchored } from "../agents/operator-files.ts";
 import {
 	decodeTranscriptHeader, header, identity, NAME, names, OPEN_FLAGS, privateDirectory, privateRegular,
@@ -28,9 +28,6 @@ const BaseAck = {
 	session_id: SecondarySessionId, round: Type.Integer({ minimum: 1, maximum: MAX_ROUNDS }), digest: HASH,
 };
 const Completed = Type.Object(BaseAck, closed);
-const Admission = Type.Object({
-	kind: Type.Literal("child-admitted"), session_id: SecondarySessionId, origin: Type.Optional(ENTRY_ID),
-}, closed);
 const Checkpoint = Type.Object({
 	...BaseAck, binding: HASH, evidence: HASH, title: SecondarySessionTitle,
 	created_at: DateText, updated_at: DateText, child: Type.Object({
@@ -87,7 +84,7 @@ function nativeMarkers(bytes: Buffer): Marker[] {
 		if (siblings) siblings.push(value.id);
 		else children.set(value.parentId, [value.id]);
 		if (value.type !== "custom" || value.customType !== MARK) continue;
-		if (Value.Check(Admission, value.data)) {
+		if (Value.Check(ChildAdmission, value.data)) {
 			const id = value.data.session_id;
 			const origin = value.data.origin ?? value.parentId;
 			if (!origin || marked.has(id)) return bad("ambiguous child admission");

@@ -22,10 +22,6 @@ const Hash = Type.String({ pattern: "^[0-9a-f]{64}(?![\\s\\S])" });
 const Acknowledgment = Type.Object({
 	session_id: SecondarySessionId, round: Type.Integer({ minimum: 1, maximum: MAX_ROUNDS }), digest: Hash,
 }, { additionalProperties: false });
-const ChildAdmission = Type.Object({
-	kind: Type.Literal("child-admitted"), session_id: SecondarySessionId,
-	origin: Type.Optional(Type.String({ minLength: 1, maxLength: 96 })),
-}, { additionalProperties: false });
 const Common = {
 	...Acknowledgment.properties,
 	binding: Hash, evidence: Hash,
@@ -37,6 +33,12 @@ const Pin = Type.Object({
 	model: Type.String({ minLength: 1, maxLength: 128 }),
 	thinking: Thinking,
 }, { additionalProperties: false });
+export const ChildAdmission = Type.Object({
+	kind: Type.Literal("child-admitted"), session_id: SecondarySessionId,
+	origin: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,96}(?![\\s\\S])" })),
+	scope: Type.Optional(Type.Object({ binding: Hash, title: SecondarySessionTitle, created_at: DateText, pin: Pin },
+		{ additionalProperties: false })),
+}, { additionalProperties: false });
 const Record = Type.Union([
 	Type.Object({ ...Common, task: Type.String({ maxLength: 2048 }), report: Type.String({ maxLength: 8192 }) },
 		{ additionalProperties: false }),
@@ -44,19 +46,24 @@ const Record = Type.Union([
 		{ additionalProperties: false }),
 ]);
 export type ChildPin = Static<typeof Pin>;
-type ChildBinding = { initial?: ChildPin; bind(pin: ChildPin): string };
+type ChildBinding = { initial?: ChildPin; recover?: boolean; bind(pin: ChildPin): string };
 
 
 export interface SecondaryContext { task: string; report: string }
 interface Round {
 	sessionId: string; number: number; title: string; createdAt: string;
 	binding: string; branchAnchor: string; previous?: SecondaryContext; previousEvidence?: string;
-	child?: { pin: ChildPin; previousJournal?: string };
+	child?: { pin: ChildPin; previousJournal?: string; interrupted?: true; existingAdmission?: true };
 }
 type SessionContext = Pick<ExtensionContext, "sessionManager">;
 
 function digest(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function authenticateOpening(binding: string, id: string, origin: string, title: string, createdAt: string, pin: ChildPin): string {
+	return createHmac("sha256", Buffer.from(binding, "hex"))
+		.update(JSON.stringify([id, origin, title, createdAt, pin])).digest("hex");
 }
 
 export async function secondarySessionBinding(ctx: SessionContext, home: string, authority: unknown,
@@ -253,17 +260,39 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	const checkpoint = ctx.sessionManager.getBranch().findLast(entry =>
 		entry.type === "custom" && entry.customType === MARK && Value.Check(Acknowledgment, entry.data) && entry.data.session_id === id);
 	if (!checkpoint || checkpoint.type !== "custom" || !Value.Check(Acknowledgment, checkpoint.data)) {
-		throw new Error("No such completed secondary session in this primary branch.");
+		if (!child?.recover || !id) throw new Error("No such completed secondary session in this primary branch.");
+		const admissions = ctx.sessionManager.getBranch().filter(entry => entry.type === "custom" &&
+			entry.customType === MARK && Value.Check(ChildAdmission, entry.data) && entry.data.session_id === id);
+		const admission = admissions[0];
+		if (admissions.length !== 1 || admission?.type !== "custom" || !Value.Check(ChildAdmission, admission.data) ||
+			!admission.data.scope || !admission.data.origin) {
+			throw new Error("This interrupted first turn has no authenticated child scope.");
+		}
+		const { scope, origin } = admission.data;
+		requireLinearBranch(ctx.sessionManager, origin);
+		const binding = child.bind(scope.pin);
+		if (scope.binding !== authenticateOpening(binding, id, origin, scope.title, scope.created_at, scope.pin)) {
+			throw new Error("Secondary session no longer matches its approved scope.");
+		}
+		const claim = await useDirectory(home, false, dir => readOperatorFile(dir, roundName(id, 1, "claim"), 0, true, true));
+		await verifyJournalAsync(ctx.sessionManager, false);
+		requireLinearBranch(ctx.sessionManager, origin);
+		return { sessionId: id, number: 1, title: requestedTitle ?? scope.title, createdAt: scope.created_at,
+			binding, branchAnchor: origin,
+			child: { pin: scope.pin, existingAdmission: true, ...(claim !== undefined ? { interrupted: true } : {}) } };
 	}
 	const ack = checkpoint.data;
 	requireLinearBranch(ctx.sessionManager, checkpoint.id);
 	if (ack.round === MAX_ROUNDS) throw new Error("This secondary has reached its saved round limit. Start a new child.");
 	const nextClaim = roundName(ack.session_id, ack.round + 1, "claim");
-	const text = await useDirectory(home, false, async dir => {
-		if (await readOperatorFile(dir, nextClaim, 0, true, true) !== undefined) {
-			throw new Error("The next secondary round was already admitted; it cannot be replayed.");
+	const { text, interrupted } = await useDirectory(home, false, async dir => {
+		const interrupted = await readOperatorFile(dir, nextClaim, 0, true, true) !== undefined;
+		if (interrupted && !child?.recover) {
+			throw new Error(child
+				? "The next secondary round was already admitted; approve a new prompt with recover_interrupted instead of replaying it."
+				: "The next secondary round was already admitted; it cannot be replayed.");
 		}
-		return readOperatorFile(dir, roundName(ack.session_id, ack.round, "json"), LIMIT, true, true);
+		return { text: await readOperatorFile(dir, roundName(ack.session_id, ack.round, "json"), LIMIT, true, true), interrupted };
 	});
 	requireLinearBranch(ctx.sessionManager, checkpoint.id);
 	await verifyJournalAsync(ctx.sessionManager, false);
@@ -294,7 +323,7 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	return { sessionId: parsed.session_id, number: parsed.round + 1, title: requestedTitle ?? parsed.title,
 		createdAt: parsed.created_at, binding: parsed.binding, branchAnchor: reopenAnchor,
 		...("task" in parsed ? { previous: { task: parsed.task, report: parsed.report }, previousEvidence: parsed.evidence } :
-			{ child: { pin: parsed.child.pin, previousJournal: parsed.child.journal } }) };
+			{ child: { pin: parsed.child.pin, previousJournal: parsed.child.journal, ...(interrupted ? { interrupted: true } : {}) } }) };
 }
 
 export async function claimSecondaryRound(ctx: SessionContext, home: string, round: Round,
@@ -312,11 +341,13 @@ export async function claimSecondaryRound(ctx: SessionContext, home: string, rou
 /** Prevent retention from removing a parent once its first child is admitted. */
 export function protectChildParent(pi: Pick<ExtensionAPI, "appendEntry">, ctx: SessionContext,
 	round: Round, assertCurrent: () => void): void {
-	if (!round.child || round.number !== 1) return;
+	if (!round.child || round.child.existingAdmission || round.number !== 1) return;
 	assertCurrent();
 	assertSecondaryRoundCurrent(ctx, round);
 	// This is not a completed acknowledgment and cannot be resumed as one.
-	pi.appendEntry(MARK, { kind: "child-admitted", session_id: round.sessionId, origin: round.branchAnchor });
+	pi.appendEntry(MARK, { kind: "child-admitted", session_id: round.sessionId, origin: round.branchAnchor,
+		scope: { binding: authenticateOpening(round.binding, round.sessionId, round.branchAnchor, round.title, round.createdAt, round.child.pin),
+			title: round.title, created_at: round.createdAt, pin: round.child.pin } });
 	verifyPrimaryJournal(ctx.sessionManager, true);
 	assertCurrent();
 }
@@ -334,13 +365,21 @@ export async function saveSecondaryRound(pi: Pick<ExtensionAPI, "appendEntry">, 
 	if (!Value.Check(Record, sealed)) throw new Error("Invalid secondary session checkpoint.");
 	assertCurrent();
 	assertSecondaryRoundCurrent(ctx, round);
-	pi.appendEntry(MARK, { session_id: sealed.session_id, round: sealed.round, digest: sealed.digest });
-	// A crash may leave an unusable checkpoint, but must not publish a report without one.
-	verifyPrimaryJournal(ctx.sessionManager, true);
-	await useDirectory(home, false, dir => writeOnce(dir, roundName(round.sessionId, round.number, "json"), JSON.stringify(sealed), () => {
+	const acknowledge = () => {
+		assertCurrent();
+		assertSecondaryRoundCurrent(ctx, round);
+		pi.appendEntry(MARK, { session_id: sealed.session_id, round: sealed.round, digest: sealed.digest });
+		verifyPrimaryJournal(ctx.sessionManager, true);
+	};
+	const publish = () => useDirectory(home, false, dir => writeOnce(dir, roundName(round.sessionId, round.number, "json"), JSON.stringify(sealed), () => {
 		assertCurrent();
 		assertSecondaryRoundCurrent(ctx, round);
 	}, true));
+	// Native child state is durable before the parent authenticates it. An
+	// interruption in between leaves private, unacknowledged data, not a
+	// dangling acknowledgment that hides the last completed exchange.
+	if (round.child) { await publish(); acknowledge(); }
+	else { acknowledge(); await publish(); }
 }
 
 export type SecondaryRound = Round;
