@@ -15,6 +15,7 @@ const MARK = "harmony-secondary-session";
 const KEY = ".binding-key";
 const LIMIT = 72 * 1024;
 const MAX_ROUNDS = 32;
+const CHILD_SELECTOR_LIMIT = 64;
 const Directory = [".pi", "harmony", "sessions", "secondary"];
 const DateText = Type.String({ minLength: 24, maxLength: 24 });
 const Hash = Type.String({ pattern: "^[0-9a-f]{64}(?![\\s\\S])" });
@@ -142,6 +143,101 @@ async function writeOnce(dir: FileHandle, name: string, text: string, beforePubl
 	}
 }
 
+function parseRecord(text: string, ack: Static<typeof Acknowledgment>): Static<typeof Record> {
+	const parsed: unknown = JSON.parse(text);
+	if (!Value.Check(Record, parsed) || parsed.session_id !== ack.session_id || parsed.round !== ack.round ||
+		parsed.digest !== ack.digest) {
+		throw new Error("Secondary session no longer matches its approved scope.");
+	}
+	const { digest: savedDigest, ...payload } = parsed;
+	if (savedDigest !== digest(payload)) throw new Error("Secondary session record does not match its checkpoint.");
+	return parsed;
+}
+
+export interface ChildAcknowledgment {
+	id: string;
+	title: string;
+	round: number;
+	pin: ChildPin;
+	origin: string;
+	acknowledgmentId: string;
+	acknowledgmentDigest: string;
+	journalDigest: string;
+}
+
+/** Resolve current native rows only from the parent branch, never from a directory listing. */
+export async function childAcknowledgments(ctx: SessionContext, home: string, selectedId?: string): Promise<ChildAcknowledgment[]> {
+	const manager = ctx.sessionManager;
+	const head = manager.getLeafId(), entries = manager.getEntries();
+	const branch = manager.getBranch();
+	const origins = new Map<string, { anchor: string; index: number; anchorIndex: number } | undefined>();
+	const latest = new Map<string, { index: number; entryId: string; ack: Static<typeof Acknowledgment> } | undefined>();
+	const seen = new Map<string, number>();
+	const indexes = new Map(branch.map((entry, index) => [entry.id, index]));
+	// A child is invalid if a non-active entry branches from its origin or
+	// any later active entry. Compute that boundary once for the whole picker.
+	let latestFork = -1;
+	for (const entry of entries) {
+		if (entry.parentId !== null && !indexes.has(entry.id)) {
+			latestFork = Math.max(latestFork, indexes.get(entry.parentId) ?? -1);
+		}
+	}
+	for (const [index, entry] of branch.entries()) {
+		if (entry.type !== "custom" || entry.customType !== MARK || !entry.data ||
+			typeof entry.data !== "object" || !("session_id" in entry.data) ||
+			!Value.Check(SecondarySessionId, entry.data.session_id)) continue;
+		const id = entry.data.session_id;
+		if (selectedId !== undefined && selectedId !== id) continue;
+		if ("kind" in entry.data) {
+			if (origins.has(id) || !Value.Check(ChildAdmission, entry.data) || latest.has(id)) {
+				origins.set(id, undefined);
+				continue;
+			}
+			const anchor = entry.data.origin ?? entry.parentId;
+			const found = anchor === null ? undefined : indexes.get(anchor);
+			origins.set(id, anchor && found !== undefined && found < index ? { anchor, index, anchorIndex: found } : undefined);
+		} else if (Value.Check(Acknowledgment, entry.data)) {
+			const expected = (seen.get(id) ?? 0) + 1;
+			latest.set(id, expected === entry.data.round ? { index, entryId: entry.id, ack: entry.data } : undefined);
+			seen.set(id, expected === entry.data.round ? expected : -1);
+		} else {
+			seen.set(id, -1);
+			latest.set(id, undefined);
+		}
+	}
+	// Bound metadata fan-out for the picker; opening an issued selection
+	// is a single direct lookup and remains independent of this window.
+	const candidates = [...latest.entries()].filter(([id, entry]) => entry !== undefined && origins.get(id) !== undefined)
+		.sort((a, b) => b[1]!.index - a[1]!.index).slice(0, selectedId === undefined ? CHILD_SELECTOR_LIMIT : 1);
+	if (!candidates.length) return [];
+	return useDirectory(home, false, async dir => {
+		const rows: ChildAcknowledgment[] = [];
+		for (const [id, marker] of candidates) {
+			const origin = origins.get(id);
+			if (!marker || !origin || origin.index >= marker.index || latestFork >= origin.anchorIndex) continue;
+			try {
+				const { ack } = marker;
+				const text = await readOperatorFile(dir, roundName(id, ack.round, "json"), LIMIT, true, true);
+				if (text === undefined) continue;
+				const record = parseRecord(text, ack);
+				if (!("child" in record) || !record.title.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(record.title) ||
+					[record.child.pin.provider, record.child.pin.model].some(value => !value.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value))) continue;
+				rows.push({
+					id, title: record.title, round: ack.round, pin: record.child.pin, origin: origin.anchor,
+					acknowledgmentId: marker.entryId, acknowledgmentDigest: ack.digest, journalDigest: record.child.journal,
+				});
+			} catch { /* A broken private child record is not an inspector candidate. */ }
+		}
+		if (ctx.sessionManager !== manager || manager.getLeafId() !== head || manager.getEntries().length !== entries.length) {
+			throw new Error("The primary branch changed while listing children.");
+		}
+		return rows;
+	}).catch(error => {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	});
+}
+
 export async function prepareSecondaryRound(ctx: SessionContext, home: string, binding: string | readonly string[],
 	id: string | undefined, requestedTitle: string | undefined, child?: ChildBinding): Promise<Round> {
 	if (requestedTitle !== undefined && (!requestedTitle.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(requestedTitle))) {
@@ -172,13 +268,7 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	requireLinearBranch(ctx.sessionManager, checkpoint.id);
 	await verifyJournalAsync(ctx.sessionManager, false);
 	if (text === undefined) throw new Error("Incomplete secondary checkpoint. Start a new session rather than retrying the round.");
-	const parsed: unknown = JSON.parse(text);
-	if (!Value.Check(Record, parsed) || parsed.session_id !== ack.session_id || parsed.round !== ack.round ||
-		parsed.digest !== ack.digest) {
-		throw new Error("Secondary session no longer matches its approved scope.");
-	}
-	const { digest: savedDigest, ...payload } = parsed;
-	if (savedDigest !== digest(payload)) throw new Error("Secondary session record does not match its checkpoint.");
+	const parsed = parseRecord(text, ack);
 	const native = "child" in parsed ? parsed.child : undefined;
 	if (!native && child) {
 		throw new Error("This ID is a legacy secondary checkpoint. Continue it with task under its original scope, or start a new child with prompt.");

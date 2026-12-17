@@ -2,6 +2,7 @@ import type { AutocompleteProvider } from "@earendil-works/pi-tui";
 
 const actions = [
 	{ value: "stats", label: "stats", description: "Show Pi’s detailed session metrics" },
+	{ value: "children", label: "children", description: "Browse child session history" },
 	{ value: "delete ", label: "delete", description: "Review deletion by session ID" },
 	{ value: "archive ", label: "archive", description: "Archive a saved session by ID" },
 	{ value: "restore ", label: "restore", description: "Restore an archived session by ID" },

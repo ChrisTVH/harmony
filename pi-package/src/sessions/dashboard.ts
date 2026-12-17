@@ -7,6 +7,7 @@ import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, li
 import { withExclusiveRetention, SessionWritersBusy } from "./retention-lock.ts";
 import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "./retention-restore.ts";
 import { sessionMetrics } from "./metrics.ts";
+import { createChildBrowser } from "./child-browser.ts";
 import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
 import { sessionAutocomplete } from "../tui/editor/session-autocomplete.ts";
 import { addAutocomplete, notifyOperator, selectOption } from "../tui/host/operator.ts";
@@ -25,6 +26,12 @@ export function createSessionDashboard(home = homedir()) {
 	const root = join(home, ".pi", "harmony", "sessions");
 	let generation = 0;
 	let running = false;
+	const browse = createChildBrowser(home);
+	const children = async (ctx: ExtensionCommandContext, fromManage = false) => {
+		if (running && !fromManage) return;
+		const token = generation;
+		return browse(ctx, () => generation === token);
+	};
 
 	function onSessionStart(ctx: ExtensionContext): void {
 		++generation;
@@ -53,6 +60,7 @@ export function createSessionDashboard(home = homedir()) {
 			if (command !== "/session" || extra.length) return;
 			if (!action && !/[ \t]$/u.test(input)) ctx.ui.setEditorText(MANAGE);
 			else if (action === "stats" && !id) ctx.ui.setEditorText("/session");
+			else if (action === "children" && !id) ctx.ui.setEditorText("/harmony sessions children");
 			else if ((action === "delete" || action === "archive" || action === "restore") && id && SESSION_ID_INPUT.test(id)) {
 				ctx.ui.setEditorText("/harmony sessions " + MUTATIONS[action] + " " + id);
 			}
@@ -61,7 +69,7 @@ export function createSessionDashboard(home = homedir()) {
 
 	function onInput(text: string, source: string, ctx: ExtensionContext) {
 		if (ctx.mode !== "tui" || source === "extension" || !/^\s*\/session(?:[ \t]|$)/u.test(text)) return;
-		notifyOperator(ctx.ui, "Usage: /session, /session stats, or /session {delete|archive|restore} <ID>.", "info");
+		notifyOperator(ctx.ui, "Usage: /session, /session stats, /session children, or /session {delete|archive|restore} <ID>.", "info");
 		return { action: "handled" as const };
 	}
 
@@ -91,8 +99,12 @@ export function createSessionDashboard(home = homedir()) {
 					...(context ? [`Context: ${context.percent === null ? "unknown" : context.percent.toFixed(1) + "%"} / ${context.contextWindow.toLocaleString()}`] : []),
 					...(!manage ? ["Deletion requires a saved session in Harmony’s default directory."] : []),
 				].join("\n");
-				const action = await selectOption(ctx.ui, summary, manage ? ["Close", "Delete a session…"] : ["Close"]);
-				if (action !== "Delete a session…" || !current()) return;
+				const action = await selectOption(ctx.ui, summary, [
+					"Close", ...(file ? ["Child sessions…"] : []), ...(manage ? ["Delete a session…"] : []),
+				]);
+				if (!current()) return;
+				if (action === "Child sessions…") { await children(ctx, true); return; }
+				if (action !== "Delete a session…") return;
 			}
 			if (!file || !manage) {
 				if (requestedId !== undefined) notifyOperator(ctx.ui, "Session changes require a saved session in Harmony’s default directory.", "warning");
@@ -216,7 +228,8 @@ export function createSessionDashboard(home = homedir()) {
 	}
 
 	const routes: CommandRoute[] = [
-		{ group: "sessions", action: "manage", description: "View current metrics and remove a reviewed session.", run },
+		{ group: "sessions", action: "manage", description: "View current metrics and manage saved sessions.", run },
+		{ group: "sessions", action: "children", description: "Browse verified child session history without running a model.", run: ctx => children(ctx) },
 		...([
 			["delete", "Review deletion of an unarchived session by ID."],
 			["archive", "Archive a saved session by ID."],

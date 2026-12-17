@@ -5,6 +5,7 @@ import { Value } from "typebox/value";
 import { registerPreferences } from "../../../src/preferences/operator.ts";
 import { registerInteraction } from "../../../extensions/host/interaction.ts";
 import { registerMemory } from "../../../extensions/tools/memory.ts";
+import { createSessionDashboard } from "../../../src/sessions/dashboard.ts";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
 import secondary from "../../../extensions/agents/secondary.ts";
 
@@ -13,7 +14,8 @@ export default function (pi: ExtensionAPI): void {
 	const interaction = registerInteraction(pi);
 	const memory = process.env.HARMONY_MEMORY_ISOLATION_FIXTURE === "1" ? registerMemory(pi) : [];
 	const delegation = secondary(pi, process.env.HARMONY_FIXTURE_SCRATCH_ROOT);
-	registerHarmonyCommands(pi, [...interaction, ...memory, ...delegation]);
+	const sessions = process.env.HARMONY_FIXTURE_CHILD_BROWSER === "1" ? createSessionDashboard().routes : [];
+	registerHarmonyCommands(pi, [...interaction, ...memory, ...delegation, ...sessions]);
 
 	const Start = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Revoke before wait") });
 	const Wait = Type.Object({ action: Type.Literal("wait") });

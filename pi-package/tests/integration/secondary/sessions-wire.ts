@@ -33,7 +33,7 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	const third = "Third child prompt";
 	const assignment = (text: string) => direct ? { prompt: text } : { task: text, files: ["note.txt"] };
 	let phase = 0;
-	let mode: "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
+	let mode: "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
 	let id = "";
 	let calls = 0;
 	let approvals = 0;
@@ -45,6 +45,7 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 	const provider = createServer(async (req, res) => {
 		try {
 			const raw = Buffer.concat(await Array.fromAsync(req)).toString("utf8");
+			assert.notEqual(mode, "inspect", "The operator picker must not call a model.");
 			const body = checked(Request, JSON.parse(raw));
 			assert.doesNotMatch(raw, /DEDICATED-FIXTURE-TOKEN/u);
 			if (req.url === "/worker/chat/completions") {
@@ -158,7 +159,7 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				cwd, stdio: ["pipe", "pipe", "inherit"],
 				env: {
 					HOME: home, HARMONY_FIXTURE_SCRATCH_ROOT: join(home, "scratch"), PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
-					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1", HARMONY_FIXTURE_SWITCH_RECIPIENT: direct ? "1" : "0",
+					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1", HARMONY_FIXTURE_SWITCH_RECIPIENT: direct ? "1" : "0", HARMONY_FIXTURE_CHILD_BROWSER: direct ? "1" : "0",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
 					HARMONY_SECONDARY_ENDPOINT: origin + (selected === "wrong-destination" ? "/wrong-worker/chat/completions" : "/worker/chat/completions"), HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
 					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true, ...(direct ? { live_read: true } : {}) }))),
@@ -166,27 +167,65 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 				},
 			});
 			const closed = once(child, "close");
-			const watchdog = setTimeout(() => child.kill("SIGKILL"), 14_000);
+			const watchdog = setTimeout(() => child.kill("SIGKILL"), 25_000);
 			const lines = createInterface({ input: child.stdout });
 			const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
 			const before = calls;
 			let settled = false;
+			let inspected = 0;
+			let primaryBeforeBrowse: string | undefined;
+			let parentId: string | undefined;
 			try {
 				send({ type: "get_state", id: "opened" });
 				for await (const line of lines) {
 					const event = parseRpcEvent(line);
 					if (event?.type === "response" && event.id === "opened") {
 						assert.equal(calls, before, "Reopening must not dispatch a worker call.");
-						if (selected === "reuse-again") send({ type: "set_model", id: "changed-model", provider: "primary-fixture", modelId: "alternate" });
+						if (selected === "inspect") {
+							assert.ok(primary);
+							primaryBeforeBrowse = await readFile(primary, "utf8");
+							parentId = JSON.parse(line).data.sessionId;
+							send({ type: "prompt", id: "inspect-prompt", message: "/harmony sessions children" });
+						}
+						else if (selected === "reuse-again") send({ type: "set_model", id: "changed-model", provider: "primary-fixture", modelId: "alternate" });
 						else send({ type: "prompt", message: "Run the PARENT-ONLY-FIXTURE." });
 					}
 					if (event?.type === "response" && event.id === "changed-model") {
 						assert.ok(event.success);
 						send({ type: "prompt", message: "Run the PARENT-ONLY-FIXTURE again." });
 					}
-					if (event?.type === "agent_settled") { settled = true; break; }
+					if (event?.type === "response" && event.id === "inspect-state") {
+						assert.ok(event.success);
+						assert.equal(JSON.parse(line).data.sessionFile, primary);
+						assert.equal(JSON.parse(line).data.sessionId, parentId);
+						assert.ok(primary && primaryBeforeBrowse !== undefined);
+						assert.equal(await readFile(primary, "utf8"), primaryBeforeBrowse,
+							"The picker must not append or change the primary's history.");
+						settled = true;
+						break;
+					}
+					if (event?.type === "agent_settled" && selected !== "inspect") { settled = true; break; }
 					if (event?.type !== "extension_ui_request") continue;
 					assert.equal(event.method, "select");
+					if (selected === "inspect") {
+						const actions = event.options ?? [];
+						if (inspected === 0 || inspected === 3) {
+							assert.match(line, /Current primary branch/u);
+							const value = inspected === 0 ? actions.find(option => option.includes(id.slice(-8))) : "Close";
+							assert.ok(value && actions.includes(value));
+							send({ type: "extension_ui_response", id: event.id, value });
+							if (inspected === 3) send({ type: "get_state", id: "inspect-state" });
+						} else {
+							assert.match(line, /Read-only/u);
+							assert.match(line, /3 turn\(s\)/u);
+							assert.match(line, inspected === 1 ? /PRIOR-WORKER-REPORT/u : /Third child prompt/u);
+							const value = inspected === 1 ? "Earlier text" : "Back to child sessions";
+							assert.ok(actions.includes(value));
+							send({ type: "extension_ui_response", id: event.id, value });
+						}
+						inspected++;
+						continue;
+					}
 					const value = event.options?.at(-1);
 					assert.ok(value === "Next page" || value === "Approve this delegation");
 					if ((selected === "reuse" || selected === "reuse-again") && line.includes(report)) sawReview = true;
@@ -194,7 +233,12 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 					send({ type: "extension_ui_response", id: event.id, value });
 				}
 				if (failure) throw failure;
-				assert.ok(settled);
+				assert.ok(settled, `Pi did not settle the ${selected} fixture (phase ${phase}, picker screens ${inspected}).`);
+				if (selected === "inspect") {
+					assert.equal(inspected, 4);
+					assert.equal(phase, 0);
+					return;
+				}
 				assert.equal(phase, selected === "create" || selected === "reuse" || selected === "reuse-again" || selected === "worker-error" || selected === "cancel-before-wait" ? 3 : 2);
 			} finally {
 				clearTimeout(watchdog);
@@ -250,12 +294,16 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 			assert.equal(journal.messages.at(-2)?.content, third);
 			assert.doesNotMatch(JSON.stringify(journal), /PARENT-ONLY-FIXTURE|DEDICATED-FIXTURE-TOKEN|PRIVATE-SCRATCH-FIXTURE-BYTES|TAMPERED-NATIVE-HISTORY|tool_calls/u);
 			assert.equal((await stat(file)).mode & 0o777, 0o600);
+			await launch("inspect", primary);
+			assert.equal(calls, 3);
 			await launch("worker-error", primary);
 			assert.equal(calls, 4);
 			await assert.rejects(readChildJournal(home, identity, 4, "completed"), { code: "ENOENT" });
 			assert.equal((await readChildJournal(home, identity, 4, "admitted")).messages.at(-1)?.role, "user");
 			await launch("retry-interrupted", primary);
 			assert.equal(calls, 4, "Reopening an admitted turn must not call the worker again.");
+			await launch("inspect", primary);
+			assert.equal(calls, 4, "Browsing after a failed turn only shows acknowledged history.");
 		}
 		const transcript = await readFile(primary, "utf8");
 		if (direct) assert.match(transcript, /FIRST-SAVED-TASK/u, "The initiating parent tool call still contains its prompt.");
@@ -268,6 +316,6 @@ async function reuseSavedSecondary(direct: boolean): Promise<void> {
 }
 
 test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary with a new approval after reopening",
-	() => reuseSavedSecondary(false), 80_000);
+	() => reuseSavedSecondary(false), 120_000);
 test.skipIf(!piCli || process.platform !== "linux")("Pi reopens a snapshot-free secondary and sends a new direct prompt to its existing session",
-	() => reuseSavedSecondary(true), 80_000);
+	() => reuseSavedSecondary(true), 120_000);
