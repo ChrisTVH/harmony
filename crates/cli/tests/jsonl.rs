@@ -4,6 +4,43 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 #[test]
+fn explicit_help_explains_pi_and_contains_a_valid_jsonl_example() {
+    for flag in ["--help", "-h"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_harmony"))
+            .arg(flag)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains("Pi") && help.contains("JSON Lines"));
+        let request = help
+            .lines()
+            .find_map(|line| {
+                line.split_once("'{")
+                    .and_then(|(_, value)| value.split_once("}'"))
+            })
+            .map(|(value, _)| format!("{{{value}}}"))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&request).unwrap()["operation"],
+            "status"
+        );
+    }
+}
+
+#[test]
+fn redirected_empty_input_does_not_print_interactive_help() {
+    let output = Command::new(env!("CARGO_BIN_EXE_harmony"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+}
+
+#[test]
 fn serves_discovery_errors_and_status_over_one_stream() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
         .stdin(Stdio::piped())
