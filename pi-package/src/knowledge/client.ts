@@ -20,6 +20,40 @@ export interface DelegatedKnowledge {
 }
 export interface Launch { binary: string; home: string; root: string; rules: string; actor?: string; startupArchive?: boolean; delegation?: DelegatedKnowledge }
 const LIMIT = 1_250_000;
+const MUTATION_TIMEOUT_MS = 15_000;
+
+type Writer = ReturnType<typeof spawn>;
+
+// A writer may have committed even when Pi can no longer wait for its
+// receipt. Relinquish the process and pipes, not the database transaction.
+function detachWriter(child: Writer): void {
+	child.unref();
+	// Keep the pipes open to avoid cutting off a queued request or making
+	// a later receipt raise SIGPIPE. They no longer hold Pi open.
+	for (const stream of [child.stdout, child.stdin]) {
+		(stream as (typeof stream & { unref?: () => void }))?.unref?.();
+	}
+	child.stdout?.resume();
+}
+
+async function mutationReceipt<T>(child: Writer, receipt: Promise<T>, message: string,
+	timeoutMs: number, signal?: AbortSignal): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const abandoned = Promise.withResolvers<never>();
+	const abandon = () => {
+		abandoned.reject(new MutationOutcomeUnknown(message));
+		detachWriter(child);
+	};
+	try {
+		signal?.addEventListener("abort", abandon, { once: true });
+		timer = setTimeout(abandon, timeoutMs);
+		if (signal?.aborted) abandon();
+		return await Promise.race([receipt, abandoned.promise]);
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener("abort", abandon);
+	}
+}
 const Failure = Type.Object({ code: Type.String(), message: Type.String(), data: Type.Optional(Type.Unknown()) });
 
 function launchEnvironment(launch: Launch, scope: DelegationWorkspace) {
@@ -52,7 +86,7 @@ const StagedMaintenance = Type.Object({
 
 /** Keep one child and its confirmation channel private to the operator UI. */
 export async function reviewedMaintenanceRequest(launch: Launch, scope: DelegationWorkspace, params: Call,
-	signal: AbortSignal | undefined, confirm: (preview: unknown) => Promise<boolean>): Promise<unknown> {
+	signal: AbortSignal | undefined, confirm: (preview: unknown) => Promise<boolean>, timeoutMs = MUTATION_TIMEOUT_MS): Promise<unknown> {
 	signal?.throwIfAborted();
 	const request = JSON.stringify(params) + "\n";
 	if (Buffer.byteLength(request) > 4096) throw new Error("Knowledge maintenance request is too large.");
@@ -63,12 +97,19 @@ export async function reviewedMaintenanceRequest(launch: Launch, scope: Delegati
 	child.stdin.on("error", () => {});
 	const closed = new Promise<number | null>(resolve => child.once("close", resolve));
 	let bytes = 0, sent = false;
+	const overflow = new AbortController();
 	const cancel = () => { if (!sent) child.kill("SIGKILL"); };
-	child.stdout.on("data", (chunk: Buffer) => {
+	const limit = (chunk: Buffer): void => {
 		bytes += chunk.length;
-		if (bytes > LIMIT) child.kill("SIGKILL");
-	});
+		if (bytes <= LIMIT) return;
+		child.stdout.off("data", limit);
+		lines.close();
+		overflow.abort();
+		if (!sent) cancel();
+	};
 	const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+	// Account for a chunk before readline can retain it as an incomplete line.
+	child.stdout.prependListener("data", limit);
 	const cursor = lines[Symbol.asyncIterator]();
 	const timeout = setTimeout(cancel, 5000);
 	signal?.addEventListener("abort", cancel, { once: true });
@@ -80,47 +121,52 @@ export async function reviewedMaintenanceRequest(launch: Launch, scope: Delegati
 		const review = decodeReply(first.value);
 		if (!Value.Check(StagedMaintenance, review)) throw new Error("Invalid Knowledge maintenance review.");
 		if (!await confirm(review.preview)) return undefined;
+		if (bytes > LIMIT) throw new Error("Knowledge maintenance could not be prepared.");
 		signal?.throwIfAborted();
 		sent = true;
 		child.stdin.end(JSON.stringify({ confirm: review.challenge }) + "\n");
-		const final = await cursor.next();
-		if (final.done || await closed !== 0 || bytes > LIMIT) {
-			throw new MutationOutcomeUnknown("Check the original project before retrying maintenance.");
-		}
-		try { return decodeReply(final.value); }
-		catch (error) {
-			if (error instanceof HarmonyError) throw error;
-			throw new MutationOutcomeUnknown("Check the original project before retrying maintenance.");
-		}
+		const unknown = "Check the original project before retrying maintenance.";
+		return await mutationReceipt(child, (async () => {
+			const final = await cursor.next();
+			if (final.done || bytes > LIMIT || await closed !== 0 || bytes > LIMIT) throw new MutationOutcomeUnknown(unknown);
+			try { return decodeReply(final.value); }
+			catch (error) {
+				if (error instanceof HarmonyError) throw error;
+				throw new MutationOutcomeUnknown(unknown);
+			}
+		})(), unknown, timeoutMs, AbortSignal.any([overflow.signal, ...(signal ? [signal] : [])]));
 	} finally {
 		clearTimeout(timeout);
 		signal?.removeEventListener("abort", cancel);
 		child.stdin.end();
+		child.stdout.off("data", limit);
 		lines.close();
 		if (!sent) child.kill("SIGKILL");
+		else child.stdout.resume();
 	}
 }
 
 export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool: PrivateTool,
-	params: Call, signal?: AbortSignal, approval?: string): Promise<unknown> {
+	params: Call, signal?: AbortSignal, approval?: string, timeoutMs = MUTATION_TIMEOUT_MS): Promise<unknown> {
 	signal?.throwIfAborted();
 	const mutation = ["create", "edit", "revise", "approve", "apply", "apply_archive_note", "apply_retire", "startup_archive", "restore", "close", "reject", "supersede"].includes(params.action);
 	const payload = JSON.stringify({ tool, params });
 	if (Buffer.byteLength(payload) > LIMIT) throw new Error("Project Knowledge request exceeds its local size limit.");
-	// Pyramidal grants are revocable during their job. If a cancelled child was
-	// already committing, the missing receipt is an unknown outcome, never a retry.
-	const active = mutation ? (launch.delegation?.branch_role ? signal : undefined) :
+	// Revoked grants prevent dispatch; afterward they prevent using the
+	// receipt. They cannot safely roll back a database write already sent.
+	const active = mutation ? undefined :
 		AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
-	return new Promise((resolve, reject) => {
-		const child = spawn(launch.binary, ["--operator-knowledge"], {
-			cwd: scope.cwd, env: { ...launchEnvironment(launch, scope), HARMONY_KNOWLEDGE_APPROVAL: approval },
-			stdio: ["pipe", "pipe", "ignore"],
-			...(active && { signal: active, killSignal: "SIGKILL" as const }),
-		});
+	const child = spawn(launch.binary, ["--operator-knowledge"], {
+		cwd: scope.cwd, env: { ...launchEnvironment(launch, scope), HARMONY_KNOWLEDGE_APPROVAL: approval },
+		stdio: ["pipe", "pipe", "ignore"],
+		...(active && { signal: active, killSignal: "SIGKILL" as const }),
+	});
+	const unknown = "Knowledge write outcome is unknown. Open the record before retrying.";
+	const receipt = new Promise((resolve, reject) => {
 		const chunks: Buffer[] = [];
 		let bytes = 0;
 		const fail = () => reject(mutation ?
-			new MutationOutcomeUnknown("Knowledge write outcome is unknown. Open the record before retrying.") :
+			new MutationOutcomeUnknown(unknown) :
 			new Error("Project Knowledge could not be read."));
 		child.once("error", fail);
 		child.stdin.once("error", () => {});
@@ -141,6 +187,7 @@ export function projectRequest(launch: Launch, scope: DelegationWorkspace, tool:
 				return fail();
 			} catch { return fail(); }
 		});
-		child.stdin.end(payload);
 	});
+	child.stdin.end(payload);
+	return mutation ? mutationReceipt(child, receipt, unknown, timeoutMs, signal) : receipt;
 }

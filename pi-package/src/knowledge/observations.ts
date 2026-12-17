@@ -74,8 +74,8 @@ export function observationRoute(launch: Launch, bind: BindKnowledgeOperator): C
 				notifyOperator(ctx.ui, `Observation saved as note:${id}.${warning}`, "info");
 			} catch (error) {
 				const code = error instanceof HarmonyError ? error.code : undefined;
-				const message = error instanceof MutationOutcomeUnknown ?
-					"Observation outcome is uncertain. Check its ID in the original project before retrying." :
+				const message = error instanceof MutationOutcomeUnknown || code === "notepad_outcome_unknown" ?
+					`Observation outcome is uncertain. Check note:${id} in the original project before retrying.` :
 					code === "notepad_stale" ? "That note ID is already used. Nothing was overwritten." :
 					code === "notepad_limit" ? "Notepad is full. No observation was saved." :
 					"Observation unavailable. Check the verified project and Knowledge write permission.";
