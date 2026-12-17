@@ -11,8 +11,9 @@
 
 /target/
 
-# Local release installer
+# Release tooling
 !/tools/build.sh
+!/tools/release-version.sh
 
 # README artwork
 !/.github/assets/harmony-banner.svg
