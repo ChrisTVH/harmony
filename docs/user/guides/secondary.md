@@ -11,8 +11,8 @@ After approving the assignment, call `wait` with the returned `job_id`.
 For a follow-up, send another `start` with the same agent, a new `prompt`,
 and the returned `session_id`. Harmony normally sends a bounded window of the
 child's approved exchanges, never the parent's transcript or raw tool buffers.
-For profiles with live Read or saved Knowledge enabled, previous child prompts
-and reports stay in the local journal. A new approved prompt does not resend
+For profiles with live Read, saved Knowledge, scoped Patch, isolated
+Terminal or Skills enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
 them, even if a report quoted a file or record. Include any newly assigned
 inputs with the new prompt.
 The child keeps its original worker model and thinking level. The current
@@ -61,10 +61,47 @@ If the effective policy allows `patch.syntax` on `patch`, both ephemeral
 and saved direct jobs may use `harmony_check_patch_syntax` to check patch
 grammar. This does not open, validate or change project files.
 
+## Scoped skills
+
+With `HARMONY_SKILLS_ENABLED=1`, a direct secondary can request a skill
+listed by exact ID in its launcher profile's `skill_ids`. The `skill`
+permission applies to each ID. Even when the rule says Allow, Pi asks
+once to share that exact `SKILL.md` text with the identified worker.
+At most two skill reviews are allowed per assignment.
+
+Only the operator-owned Harmony skill text (up to 8 KiB) is shared. Pi does
+not list or open bundled files, expand native Pi skill commands, run scripts,
+or give the worker new permissions. If the skill or its authorization
+changes, the stale text or report is withheld. In saved children, previous
+reports stay in the local journal and are not sent to the model again.
+
+## Restricted implementers
+
+Set `patch_targets` and/or `terminal_commands` in the launcher profile
+to opt into these tools on direct jobs. They are off by default. The launch
+policy still applies; a profile that denies an action cannot gain it here.
+Both effects require their own operator review, even in permissive mode.
+
+- **Patch:** Launch Pi from the trusted project root, without an external
+  formatter. The secondary can preview one update to an existing listed
+  file. Preview returns a fresh job-local revision handle, not the internal
+  approval digest or live file content. Apply accepts that exact handle, shows the operator the
+  diff, and checks the file again before writing. No creation, deletion,
+  rename, or multiple files. Only one apply review per assignment.
+  Inspect the file before retrying an uncertain outcome.
+- **Terminal:** Requires isolated mode configured for the same project. Configure exact single-line
+  commands without credentials, and permit execution and observation.
+  The secondary may request at most one attempt per assignment. It runs
+  for at most four seconds and may return up to 2 KiB of untrusted output.
+  It gets neither project files nor host home or network access, and no
+  input, reusable session handle, or background job. If the command is
+  confirmed finished but the backend withholds output, no output is shared
+  and the command is not retried.
+
 For frozen evidence, specialized proposals, or writable ephemeral Knowledge workflows, pass
 `task` instead of `prompt`; that route retains the existing snapshot contracts.
 `read_snapshot` and `check_snapshot_json` are not needed to send a prompt.
-Secret, personal Memory, shell, network tools and subdelegation remain
+Secret, personal Memory, trusted shell, network tools and subdelegation remain
 unavailable to direct secondary jobs.
 
 See [agent frontmatter](../reference/agents.md) and the

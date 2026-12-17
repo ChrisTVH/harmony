@@ -189,16 +189,38 @@ This is not an exactly-once guarantee for external effects.
    since assistant prose may quote old data; the child ID, worker pin, and
    private journal are unchanged. Revoking the bound profile or definition
    invalidates the existing child for model continuation.
-7. **Pending:** Add remaining scoped handlers. Validate read-only and
-   implementer profiles independently. Do not enable Terminal, Code Mode,
-   MCP or nested effects without equivalent enforcement through indirect
-   routes.
+7. **Implemented:** Direct implementers opt in to `patch_targets` and/or
+   `terminal_commands`. OpenCode 2.5.1 checks the resolved destinations of
+   [Patch](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/patch.ts#L196-L212)
+   under `edit`, and checks the agent and session policies before
+   [Shell](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/shell.ts#L397-L411)
+   spawns. Harmony shares the catalogue entries but retains separate
+   restricted handlers. Patch authorizes a single exact existing file in
+   the project root, shows the exact diff locally, and binds Apply to
+   its preimage. The worker only receives a fresh handle; the backend
+   approval digest never leaves the host. Terminal permits a single reviewed exact command in
+   Bubblewrap with an empty workspace snapshot and no input or reusable
+   handle. Parent backend policy and secondary scope both apply, without
+   standing approvals. Report delivery rechecks scope. No effects are
+   replayed, and previous exchanges for these profiles stay local.
+8. **Implemented:** Direct secondaries may request opt-in `skill_ids`.
+   [OpenCode 2.5.1 Skill](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/skill.ts#L45-L64)
+   resolves the skill ID, checks permission in the current invocation,
+   then prepares the instructions and available files. Harmony also
+   authorizes by exact ID, but limits this path to operator-owned
+   `SKILL.md` text. It neither enumerates assets nor executes scripts.
+   Each read requires separate exact-text approval. A digest and live
+   policy checks prevent stale context or report delivery, and prior
+   exchanges stay local for opt-in saved profiles.
+9. **Pending:** Add remaining scoped handlers. Do not expose these effects
+   through Code Mode workers, MCP, or pyramidal routes without equivalent
+   enforcement.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
-journal limit. Only profiles without live Read or saved Knowledge restore
-a bounded recent window to the model.
+journal limit. Profiles without scoped data or effects restore a bounded
+recent window to the model.
 Automatic family purge and background execution remain out of scope.
 [OpenCode](https://opencode.ai/docs/permissions/#agents) appends an agent's
 own permission rules after the global rules. Harmony's separated mode
