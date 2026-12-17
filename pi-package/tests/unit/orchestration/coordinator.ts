@@ -181,3 +181,35 @@ test("a discarded report receipt closes its job", async () => {
 	assert.equal(result.phase, "cancelled");
 	assert.equal((await coordinator.follow(job.id)).phase, "cancelled");
 });
+
+test("a projected primary report keeps its final provider authority check", async () => {
+	let authorized = true;
+	const { coordinator } = fixture({ authorize: async () => authorized });
+	const job = coordinator.open(assignment);
+	await drain();
+	let finalCheck: ((signal: AbortSignal) => Promise<void>) | undefined;
+	let accepted: (() => void) | undefined;
+	await coordinator.follow(job.id, (_text, recheck, onAccepted) => {
+		finalCheck = recheck;
+		accepted = onAccepted;
+	});
+	assert.equal((await coordinator.follow(job.id)).phase, "report_staged");
+	assert.ok(finalCheck && accepted);
+	await finalCheck(new AbortController().signal);
+	accepted();
+	assert.equal((await coordinator.follow(job.id)).phase, "reported");
+	authorized = false;
+	await assert.rejects(finalCheck(new AbortController().signal), /no longer authorized/);
+	assert.equal((await coordinator.follow(job.id)).phase, "reported");
+});
+
+test("a failed primary job notifies its host about interrupted effects", async () => {
+	const noticed = Promise.withResolvers<void>();
+	const { coordinator } = fixture({
+		run: async () => { throw new Error("fixture interruption"); },
+		reportInterruptedWrites: () => noticed.resolve(),
+	});
+	const job = coordinator.open(assignment);
+	await noticed.promise;
+	assert.equal((await coordinator.follow(job.id)).phase, "failed");
+});

@@ -36,6 +36,7 @@ export interface BranchKnowledge {
 	verify(preview: ApprovalPreview, signal: AbortSignal): Promise<void>;
 	run(preview: ApprovalPreview, endpoint: Endpoint, messages: Message[], signal: AbortSignal): Promise<string>;
 	withReceipts(report: string): string;
+	writeEffects(): { confirmed: number; uncertain: number };
 }
 
 /** A single-use in-memory grant. Only the coordinator can create it. Rust still checks the owner and profile chain. */
@@ -62,6 +63,8 @@ export function branchKnowledge(grant: Grant): BranchKnowledge {
 		owner, role: target, ...(target === "secondary" && { ancestor: { profile: child.permission_profile, deny: child.deny ?? [] } }),
 	});
 	const reads = new Map<string, ReadCheck>();
+	const attemptedReads = new Map<number, string>();
+	const uncertain = new Set<string>();
 	const writes = new Map<string, string>();
 	let attached: string | undefined;
 	let ran = false;
@@ -82,6 +85,7 @@ export function branchKnowledge(grant: Grant): BranchKnowledge {
 	let unknown = false;
 	return {
 		target,
+		writeEffects: () => ({ confirmed: writes.size, uncertain: uncertain.size }),
 		overview: [
 			`Knowledge recipient: ${recipient.id} (${target})`,
 			"Exact Knowledge read: " + knowledge.read.join(", "),
@@ -105,7 +109,7 @@ export function branchKnowledge(grant: Grant): BranchKnowledge {
 				const final = step === MAX_STEPS - 1;
 				const reply = await askVerifiedSecondary(endpoint, messages, signal, {
 					read: false, question: false,
-					...(!final && { knowledgeRead: true as const, ...(knowledge.write.length && { knowledgeWrite: true as const }) }),
+					...(!final && { knowledgeRead: true as const, ...(knowledge.write.length && !knowledge.hasUnreadPins() && { knowledgeWrite: true as const }) }),
 				});
 				await verify(preview, signal);
 				if (reply.kind === "answer") {
@@ -121,25 +125,37 @@ export function branchKnowledge(grant: Grant): BranchKnowledge {
 				const restricted = createOnly && (reply.kind === "knowledge-read" || Boolean(reply.args.expected));
 				const result = restricted ? { status: "creation_only", guidance: "This unpinned ID can only be created." } :
 					await knowledge.execute(reply, signal, (state, saved) => {
-						if (state === "unknown") unknown = true;
+						if (state === "pending" || state === "unknown") uncertain.add(resource);
+							else uncertain.delete(resource);
+							if (state === "unknown") unknown = true;
 						if (state === "written" && saved) {
 							writes.set(resource, saved);
 							for (const [id, read] of reads) if (read.resource === resource) reads.delete(id);
+								for (const [index, used] of attemptedReads) if (used === resource) {
+									const message = messages[index];
+									if (message?.role === "tool") messages[index] = { ...message, content: JSON.stringify({
+										status: "superseded_by_own_write", resource, guidance: "Open the current revision if needed.",
+									}) };
+									attemptedReads.delete(index);
+								}
 						}
 					});
 				if (unknown) throw new Error("The Knowledge write outcome is unknown; do not retry it automatically.");
 				if ("kind" in result && result.kind === "untrusted_project_knowledge") {
 					reads.set(`${result.resource}:${result.version ?? "latest"}:${result.offset}`, captureReadCheck(result));
+					attemptedReads.set(messages.length + 1, resource);
 				}
-				messages.push({ role: "assistant", content: null, tool_calls: [reply.call] },
+				messages.push({ role: "assistant", content: null, tool_calls: [reply.kind === "knowledge-write" ? { ...reply.call, function: { ...reply.call.function, arguments: JSON.stringify({ resource }) } } : reply.call] },
 					{ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(result) });
 			}
 			throw new Error("The Knowledge assignment exceeded its step limit.");
 		},
 		withReceipts(report) {
-			const visible = new Map([...reads.values()].map(({ resource, revision }) => [resource, revision]));
+			const visible = new Map([...reads.values()].map(({ resource, revision, version, document_revision }) => [
+				`${resource}:${version ?? "latest"}`, { resource, revision, version, document_revision },
+			]));
 			const evidence = {
-				read: [...visible].map(([resource, revision]) => ({ resource, revision })),
+				read: [...visible.values()],
 				written: [...writes].map(([resource, revision]) => ({ resource, revision })),
 			};
 			const encode = (text: string, truncated: boolean) =>

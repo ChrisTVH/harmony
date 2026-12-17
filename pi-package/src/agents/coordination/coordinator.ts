@@ -21,6 +21,7 @@ export interface PrimaryChildHost {
 	approve(preview: ApprovalPreview, signal: AbortSignal): Promise<boolean>;
 	authorize(preview: ApprovalPreview, stage: "dispatch" | "delivery", signal: AbortSignal): Promise<boolean>;
 	run(preview: ApprovalPreview, signal: AbortSignal): Promise<unknown>;
+	reportInterruptedWrites?(): void;
 }
 
 export type Phase = "awaiting_approval" | "running" | "report_ready" | "report_staged" | "reported" | "cancelled" | "failed";
@@ -125,7 +126,7 @@ export class PrimaryCoordinator {
 						throw error;
 					}
 				}, () => {
-					if (job.phase === "report_staged") this.clear(job, "reported");
+					if (job.phase === "report_staged") job.phase = "reported";
 				}, () => {
 					if (job.phase === "report_staged") this.clear(job, "cancelled");
 				});
@@ -141,6 +142,7 @@ export class PrimaryCoordinator {
 	public stop(id: string): void {
 		const job = this.get(id);
 		if (active(job) || job.phase === "report_ready" || job.phase === "report_staged") this.clear(job, "cancelled");
+		else if (job.phase === "reported") job.controller.abort();
 	}
 
 	public refresh(): boolean {
@@ -156,14 +158,15 @@ export class PrimaryCoordinator {
 		this.closed = true;
 		for (const job of this.jobs.values()) {
 			if (active(job) || job.phase === "report_ready" || job.phase === "report_staged") this.clear(job, "cancelled");
+			else if (job.phase === "reported") job.controller.abort();
 		}
 		this.jobs.clear();
 	}
 
 	private defaultHost(): PrimaryChildHost {
-		const { current, approve, authorize, run, live } = this.host;
+		const { current, approve, authorize, run, live, reportInterruptedWrites } = this.host;
 		if (!approve || !authorize || !run) throw new Error("The child primary has no execution host.");
-		return { current, approve, authorize, run, live };
+		return { current, approve, authorize, run, live, reportInterruptedWrites };
 	}
 
 	private async dispatch(job: Job, preview: ApprovalPreview): Promise<void> {
@@ -195,6 +198,7 @@ export class PrimaryCoordinator {
 		} finally {
 			clearInterval(watch);
 			this.inFlight.delete(job.id);
+			if (job.phase === "failed" || job.phase === "cancelled") job.host.reportInterruptedWrites?.();
 		}
 	}
 
@@ -247,5 +251,6 @@ export class PrimaryCoordinator {
 		delete job.preview;
 		delete job.report;
 		job.controller.abort();
+		if (phase === "failed" || phase === "cancelled") job.host.reportInterruptedWrites?.();
 	}
 }

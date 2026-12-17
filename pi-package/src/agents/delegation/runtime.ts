@@ -23,7 +23,7 @@ import { delegationWorkspace, sameWorkspace, type DelegationWorkspace } from "./
 import { authorizeSecondaryInputs, secondaryAuthority, type SecondaryAuthority } from "./authority.ts";
 import { secondaryCatalog } from "./catalog.ts";
 import { sameSecondaryRun, secondaryRun } from "./generation.ts";
-import { assertSecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinding,
+import { verifySecondaryRoundCurrent, claimSecondaryRound, prepareSecondaryRound, saveSecondaryRound, secondarySessionBinding,
 	type SecondaryRound } from "./sessions.ts";
 import { parseSecondaryInput, Parameters, SECONDARY_TOOL as NAME } from "./tool-contract.ts";
 import { secondaryDelivery } from "./delivery.ts";
@@ -262,7 +262,12 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				};
 				matchesWorker = matchesApprovedWorker;
 				const { endpoint, controls } = execution;
-				if (knowledge && knowledge.pins.length > controls.maxSteps - 1) throw new Error("The secondary needs a turn for each pinned read and a final answer.");
+				const pinnedReads = knowledge?.pins.length ?? 0;
+				const stepsAfterPins = controls.maxSteps - 1 - pinnedReads;
+				if (stepsAfterPins < 0 || (knowledge?.write.length && stepsAfterPins === 0)) {
+					if (ctx.hasUI) notifyOperator(ctx.ui, `Delegation needs ${pinnedReads} pinned read(s), ${knowledge?.write.length ? "at least one write and " : ""}a final answer. Split the assignment or raise the secondary step budget.`, "warning");
+					throw new Error("Secondary step budget does not fit the assignment.");
+				}
 				await authorize(scope, agent, intent);
 				await knowledge?.verifyPins(active);
 				const mayAsk = !durable && chosen.question && await policy.check("question", ["operator"], active) !== "deny";
@@ -280,7 +285,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 					throw new Error("Secondary session evidence has changed. Approve a new session instead.");
 				}
 				await authorize(scope, agent, intent, mayAsk);
-				if (round) assertSecondaryRoundCurrent(ctx, round);
+				if (round) await verifySecondaryRoundCurrent(ctx, round);
 				const authorized = await reviewPages(ctx, knowledge ? "Delegate this project Knowledge task?" : "Delegate this read-only task?", [
 					"Secondary: " + quote(definition.name) + " (ID: " + quote(agent) + ")",
 					...(definition.permission_profile ? ["Permission profile: " + quote(definition.permission_profile)] : []),
@@ -288,6 +293,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 					"Destination: " + quote(endpoint.label + " / " + endpoint.model),
 					"Model source: " + (controls.explicitModel ? quote(controls.explicitModel) : "trusted launcher default"),
 					"Maximum model calls: " + controls.maxSteps,
+					...(pinnedReads ? [`At least ${pinnedReads} pinned read(s) plus a final answer; ${stepsAfterPins} other call(s) available.`] : []),
 					"Temperature: " + (controls.temperature ?? "provider default"),
 					"Top P: " + (controls.topP ?? "provider default"),
 					"Thinking: " + (definition.generation?.thinking === undefined ? "provider default" :
@@ -331,7 +337,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				if (!authorized) throw new Error("Delegation was not approved.");
 				await authorize(scope, agent, intent, mayAsk);
 				await knowledge?.verifyPins(active);
-				if (round) assertSecondaryRoundCurrent(ctx, round);
+				if (round) await verifySecondaryRoundCurrent(ctx, round);
 				assertCurrent();
 				const created = new SecondaryJob(randomUUID(), owner, endpoint, definition, params.task, files, mayAsk, intent, verified,
 					jsonIndices, guidance, controls, round?.previous, knowledge, new ScratchStore(scratchRoot));
@@ -348,8 +354,8 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				return status(params.job_id, "cancelled");
 			}
 			const revalidate = (targets?: readonly string[]): Promise<void> =>
-				authorize(bound, current.agent, current.intent, current.mayAsk, targets).then(() => {
-					if (bound.session) assertSecondaryRoundCurrent(ctx, bound.session.round);
+				authorize(bound, current.agent, current.intent, current.mayAsk, targets).then(async () => {
+					if (bound.session) await verifySecondaryRoundCurrent(ctx, bound.session.round);
 				});
 			try { await revalidate(); }
 			catch (error) {

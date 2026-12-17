@@ -11,3 +11,10 @@ test("the fixed call-shape diagnostic is visible, while unrelated errors remain 
 	assert.equal(restrictPrimaryResult({ ...safe, details: { private: "metadata" } }), true);
 	assert.equal(restrictPrimaryResult({ ...safe, isError: false }), true);
 });
+
+test("primary history preserves only canonical public status", () => {
+	const safe = { role: "toolResult", toolName: ORCHESTRATION_TOOL, details: { harmony_primary_status: true },
+		content: [{ type: "text", text: '{"phase":"unavailable_or_denied"}' }] };
+	assert.equal(restrictPrimaryResult(safe), false);
+	assert.equal(restrictPrimaryResult({ ...safe, content: [{ type: "text", text: '{"phase":"unavailable_or_denied","report":"fixture"}' }] }), true);
+});

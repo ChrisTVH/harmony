@@ -22,7 +22,7 @@ const ProfileExists = Type.Object({ exists: Type.Literal(true) }, { additionalPr
 export interface ProjectAuthority {
 	profileExists(profile: string, signal: AbortSignal): Promise<boolean>;
 	verify(signal: AbortSignal): Promise<boolean>;
-	effect(action: "delegate" | "read" | "knowledge.read" | "knowledge.write", resource: string, signal: AbortSignal, childProfile?: string, deny?: AgentDenials): Promise<Effect>;
+	effect(action: "delegate" | "read" | "knowledge.read" | "knowledge.write", resource: string | readonly string[], signal: AbortSignal, childProfile?: string, deny?: AgentDenials): Promise<Effect>;
 	read(resource: string, child: string, signal: AbortSignal): Promise<{ resource: string; revision: string; text: string }>;
 }
 
@@ -36,9 +36,11 @@ export function projectAuthority(workspace: DelegationWorkspace): ProjectAuthori
 			return sameWorkspace(workspace, await delegationWorkspace(workspace.cwd, signal));
 		},
 		async effect(action, resource, signal, childProfile, deny = []) {
-			const path = action === "read" ? projectResource(workspace, resource) : resource;
+			const paths = (typeof resource === "string" ? [resource] : resource).map(item =>
+				action === "read" ? projectResource(workspace, item) : item);
+			if (!paths.length) return "deny";
 			const answer = parsePolicyDecision(await request("permissions.check", workspace.cwd, signal, {
-				params: { action, resources: [path], secondary: { deny, ...(childProfile === undefined ? {} : { profile: childProfile }) } },
+				params: { action, resources: paths, secondary: { deny, ...(childProfile === undefined ? {} : { profile: childProfile }) } },
 			}));
 			return answer.effect === "ask" && answer.standing ? "deny" : answer.effect;
 		},

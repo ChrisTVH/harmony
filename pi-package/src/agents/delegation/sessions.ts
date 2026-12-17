@@ -5,7 +5,7 @@ import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { anchored, readOperatorFile, withOperatorDirectory } from "../operator-files.ts";
-import { verifyPrimaryJournal } from "../primary/session-journal.ts";
+import { verifyPrimaryJournal, verifyJournalAsync } from "../primary/session-journal.ts";
 import { requireLinearBranch } from "./primary-journal.ts";
 
 export const SecondarySessionId = Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])" });
@@ -67,6 +67,12 @@ export function assertSecondaryRoundCurrent(ctx: SessionContext, round: Round): 
 	verifyPrimaryJournal(ctx.sessionManager, false);
 }
 
+export async function verifySecondaryRoundCurrent(ctx: SessionContext, round: Round): Promise<void> {
+	requireLinearBranch(ctx.sessionManager, round.branchAnchor);
+	await verifyJournalAsync(ctx.sessionManager, false);
+	requireLinearBranch(ctx.sessionManager, round.branchAnchor);
+}
+
 function roundName(id: string, round: number, suffix: "json" | "claim"): string {
 	if (!Value.Check(SecondarySessionId, id) || !Number.isInteger(round) || round < 1 || round > MAX_ROUNDS) {
 		throw new Error("Invalid secondary session round.");
@@ -114,7 +120,7 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	if (requestedTitle !== undefined && (!requestedTitle.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(requestedTitle))) {
 		throw new Error("Invalid secondary session title.");
 	}
-	verifyPrimaryJournal(ctx.sessionManager, false);
+	await verifyJournalAsync(ctx.sessionManager, false);
 	const branchAnchor = ctx.sessionManager.getLeafId();
 	if (!branchAnchor) throw new Error("A reusable secondary requires an active primary branch.");
 	if (id === undefined && requestedTitle !== undefined) {
@@ -136,7 +142,7 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 		return readOperatorFile(dir, roundName(ack.session_id, ack.round, "json"), LIMIT, true, true);
 	});
 	requireLinearBranch(ctx.sessionManager, checkpoint.id);
-	verifyPrimaryJournal(ctx.sessionManager, false);
+	await verifyJournalAsync(ctx.sessionManager, false);
 	if (text === undefined) throw new Error("Incomplete secondary checkpoint. Start a new session rather than retrying the round.");
 	const parsed: unknown = JSON.parse(text);
 	if (!Value.Check(Record, parsed) || parsed.session_id !== ack.session_id || parsed.round !== ack.round ||
@@ -154,9 +160,10 @@ export async function claimSecondaryRound(ctx: SessionContext, home: string, rou
 		assertCurrent();
 		assertSecondaryRoundCurrent(ctx, round);
 	};
-	check();
+	await verifySecondaryRoundCurrent(ctx, round);
 	await useDirectory(home, true, dir => writeOnce(dir, roundName(round.sessionId, round.number, "claim"), "", check));
-	check();
+	await verifySecondaryRoundCurrent(ctx, round);
+	assertCurrent();
 }
 
 export async function saveSecondaryRound(pi: Pick<ExtensionAPI, "appendEntry">, ctx: SessionContext, home: string,

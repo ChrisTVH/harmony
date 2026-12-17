@@ -20,7 +20,7 @@ export type ChildConfig = Static<typeof Config>;
 export type WorkerConfig = Static<typeof Worker>;
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
-const JobId = Type.String({ pattern: UUID.source });
+export const JobId = Type.String({ pattern: UUID.source });
 export const isJobId = (value: string): boolean => UUID.test(value);
 export const ReportReceipt = Type.Object({ harmony_primary_delivery: JobId }, { additionalProperties: false });
 export const OrchestrationArgs = Type.Union([

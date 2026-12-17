@@ -63,24 +63,21 @@ for (const variant of ["child", "secondary", "ancestor-deny", "revoked"] as cons
 					assert.equal(req.headers.authorization, undefined);
 					assert.equal(approvals, nested ? 2 : 1);
 					assert.deepEqual(body.tools.map((entry: { function: { name: string } }) => entry.function.name),
-						["read_project_knowledge", "write_project_knowledge"]);
+						taskCalls < 2 ? ["read_project_knowledge"] : ["read_project_knowledge", "write_project_knowledge"]);
 					assert.doesNotMatch(raw, /root-fixture-credential|ROOT_NOT_FOR_BRANCH|UNASSIGNED_SECRET_FIXTURE/);
 					switch (++taskCalls) {
 						case 1:
 							assert.match(raw, /pinned_knowledge_headings/);
 							assert.doesNotMatch(raw, /PRIVATE_PINNED_BODY/);
-							tool("write_project_knowledge", { resource: "note:result", draft: work }, "premature"); break;
-						case 2:
-							assert.match(raw, /read_required/);
 							tool("read_project_knowledge", { resource: "note:unassigned" }, "outside"); break;
-						case 3:
+						case 2:
 							assert.match(raw, /not_assigned/);
 							tool("read_project_knowledge", { resource: "note:basis" }, "basis"); break;
-						case 4:
+						case 3:
 							assert.match(raw, /PRIVATE_PINNED_BODY/);
 							if (variant === "revoked") await writeFile(workerFile, leafDef + "\nRevoked scope.");
 							tool("write_project_knowledge", { resource: "note:result", draft: work }, "write"); break;
-						case 5:
+						case 4:
 							assert.match(raw, /written/);
 							send({ role: "assistant", content: "Verified branch conclusion." }, "stop"); break;
 						default: assert.fail("Unexpected branch request");
@@ -181,7 +178,7 @@ for (const variant of ["child", "secondary", "ancestor-deny", "revoked"] as cons
 			assert.ok(settled);
 			assert.equal(seenReport, expectedWrite);
 			assert.equal(markedTerminal, !expectedWrite);
-			assert.equal(taskCalls, expectedWrite ? 5 : variant === "revoked" ? 4 : 0);
+			assert.equal(taskCalls, expectedWrite ? 4 : variant === "revoked" ? 3 : 0);
 			const written = await note({ action: "show", id: "result" });
 			if (expectedWrite) {
 				assert.equal(written.ok.body, work.body);
