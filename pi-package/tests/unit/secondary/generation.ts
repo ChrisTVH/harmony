@@ -64,6 +64,9 @@ test("secondary explicit model and settings cannot change the endpoint or its cr
 test("the secondary endpoint must identify the explicitly selected model in its response", () => {
 	const response = { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Fixture" } }] };
 	assert.deepEqual(parseReply(response), { kind: "answer", text: "Fixture" });
+	assert.throws(() => parseReply({
+		...response, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Invalid\0answer" } }],
+	}), /Invalid secondary completion/u);
 	assert.deepEqual(parseReply({ ...response, model: "precise" }, "precise"), { kind: "answer", text: "Fixture" });
 	assert.throws(() => parseReply(response, "precise"), /did not confirm/);
 	assert.throws(() => parseReply({ ...response, model: "default" }, "precise"), /did not confirm/);

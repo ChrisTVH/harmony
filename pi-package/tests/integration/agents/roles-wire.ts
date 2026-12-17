@@ -203,7 +203,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					next = { action: "wait", job_id: workerJob }; break;
 				case 6:
 					assert.match(checked(Type.String(), previous), /WORKER-FINDING-ONLY/u);
-					next = { action: "start", agent: "default-worker", prompt: "Read the live fixture without a snapshot." }; break;
+					next = { action: "start", agent: "default-worker", prompt: "Read the live fixture without a snapshot.", ephemeral: true }; break;
 				case 7:
 					lastWorkerJob = checked(Status, JSON.parse(checked(Type.String(), previous))).job_id;
 					next = { action: "wait", job_id: lastWorkerJob }; break;

@@ -73,7 +73,7 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 	const call = response.message.tool_calls?.[0];
 	if (response.finish_reason === "stop" && !call && response.message.content?.trim()) {
 		const text = response.message.content;
-		if (Buffer.byteLength(text) <= 8192) return { kind: "answer", text };
+		if (!text.includes("\0") && Buffer.byteLength(text) <= 8192) return { kind: "answer", text };
 	}
 	if (response.finish_reason !== "tool_calls" || !call) throw new Error("Invalid secondary completion.");
 	const bytes = Buffer.byteLength(call.function.arguments);

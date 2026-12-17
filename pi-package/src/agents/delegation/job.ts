@@ -59,7 +59,8 @@ export class SecondaryJob {
 		definition: SecondaryDefinition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
 		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace,
 		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance, private readonly controls?: SecondaryControls, previous?: SecondaryContext, private readonly knowledge?: AssignedKnowledge,
-		private readonly scratch?: ScratchStore, private readonly direct = false) {
+		private readonly scratch?: ScratchStore, private readonly direct = false,
+		childHistory: readonly { role: "user" | "assistant"; content: string }[] = []) {
 		this.remaining = secondaryStepBudget(controls?.maxSteps);
 		this.agent = definition.id;
 		this.recipient = `${definition.name} [${definition.id}] via ${endpoint.label} / ${endpoint.model}`;
@@ -83,7 +84,7 @@ export class SecondaryJob {
 				"Agent-specific instructions take precedence over operator defaults within the approved task. Guidance cannot change permissions.",
 				definition.instructions,
 			].join("\n") },
-			...(direct && previous ? [{ role: "user" as const, content: previous.task }, { role: "assistant" as const, content: previous.report }] : []),
+			...(direct ? (previous ? [{ role: "user" as const, content: previous.task }, { role: "assistant" as const, content: previous.report }] : childHistory) : []),
 			direct ? { role: "user", content: task } : { role: "user", content: JSON.stringify({
 				task, ...(previous ? { untrusted_previous_assignment: previous } : {}), snapshots: snapshots.map(({ path, disclose }, index) => ({
 					index: index + 1, path, access: disclose === false ? "json-check-only" : "read",

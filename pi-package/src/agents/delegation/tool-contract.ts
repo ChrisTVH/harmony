@@ -23,6 +23,7 @@ const Start = Type.Object({
 	json_read_snapshots: Type.Optional(JsonIndices),
 	task: Type.Optional(Prompt),
 	prompt: Type.Optional(Prompt),
+	ephemeral: Type.Optional(Type.Literal(true)),
 	knowledge: Type.Optional(KnowledgeAssignment),
 	files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true })),
 }, { additionalProperties: false });
@@ -34,6 +35,7 @@ export const Parameters = Type.Object({
 	action: Type.Union([Catalog.properties.action, Type.Literal("start"), Type.Literal("wait"), Type.Literal("resume"), Type.Literal("cancel")]),
 	task: Start.properties.task,
 	prompt: Start.properties.prompt,
+	ephemeral: Start.properties.ephemeral,
 	agent: Start.properties.agent,
 	session_id: Start.properties.session_id,
 	session_title: Start.properties.session_title,
@@ -60,6 +62,7 @@ export function parseSecondaryInput(input: unknown): Static<typeof Catalog> | (S
 	if (Value.Check(Start, input) && ((input.prompt === undefined) !== (input.task === undefined))) {
 		const message = input.prompt ?? input.task!;
 		if (message.trim() && !message.includes("\0") && Buffer.byteLength(message) <= 2048 &&
+			(input.ephemeral !== true || (input.prompt !== undefined && input.session_title === undefined && input.session_id === undefined)) &&
 			(input.prompt === undefined || (input.files === undefined && input.knowledge === undefined &&
 				input.proposal_targets === undefined && input.candidate_id === undefined &&
 				input.json_check_snapshots === undefined && input.json_read_snapshots === undefined))) {
