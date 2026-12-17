@@ -67,7 +67,10 @@ impl<'a> StagedDirectory<'a> {
                 Ok(()) => {
                     return Ok(Self {
                         parent,
-                        identity: directory_entry(parent, &name)?,
+                        // mkdirat does not return a descriptor. Never unlink a
+                        // name whose original identity could not be established.
+                        identity: directory_entry(parent, &name)
+                            .map_err(|_| FsError::StagingUnverified)?,
                         name,
                         armed: true,
                     });

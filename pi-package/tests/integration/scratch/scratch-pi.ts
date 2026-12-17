@@ -105,7 +105,7 @@ export default function(pi: ExtensionAPI): void {
 			await assert.rejects(alias(applyTool, "bad-context", { scope: "scratch", patchText: [
 				"*** Begin Patch", "*** Add File: " + moved, "+would be partial",
 				"*** Update File: " + source, "@@", "-wrong", "+wrong too", "*** End Patch",
-			].join("\n") }), /unique context/);
+			].join("\n") }), /context did not match/);
 			await assert.rejects(invoke("no-partial", { action: "read", path: moved }), /not found/);
 			const applied = await alias(applyTool, "apply", args);
 			assert.match(JSON.stringify(await receive("apply", applied, ctx, applyTool)), /scratch_patch_applied/);

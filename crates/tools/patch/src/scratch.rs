@@ -6,7 +6,7 @@ use harmony_core::{Capability, Error};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::apply::text::apply_with_budget;
+use crate::apply::text::{TextErrorKind, apply_with_budget};
 use crate::grammar::{self, Action};
 
 pub const CAPABILITY: Capability = Capability {
@@ -140,7 +140,30 @@ pub fn plan(params: Option<Value>) -> Result<Value, Error> {
             Action::Update { to, hunks } => {
                 let source = previous.take().ok_or_else(missing)?;
                 let body = apply_with_budget(source.as_bytes(), &hunks, &mut scan_budget, false)
-                    .map_err(|_| Error::new("context_mismatch", "Scratch patch context is missing, ambiguous, or outside its work limit."))?;
+                    .map_err(|failure| {
+                        let mut error = match failure.kind {
+                            TextErrorKind::InvalidText => Error::new(
+                                "invalid_patch_text",
+                                "Scratch patch requires consistent text line endings.",
+                            ),
+                            TextErrorKind::Mismatch => Error::new(
+                                "context_mismatch",
+                                "Scratch patch context did not match.",
+                            ),
+                            TextErrorKind::Ambiguous => Error::new(
+                                "ambiguous_context",
+                                "Scratch patch context matches more than once.",
+                            ),
+                            TextErrorKind::Limit => Error::new(
+                                "patch_work_limit",
+                                "Split the scratch patch into fewer hunks.",
+                            ),
+                        };
+                        if let Some(line) = failure.line {
+                            error.data = Some(json!({"line": line}));
+                        }
+                        error
+                    })?;
                 let text = String::from_utf8(body).map_err(|_| {
                     Error::new("invalid_patch", "Scratch patch did not produce UTF-8 text.")
                 })?;
@@ -199,6 +222,24 @@ mod tests {
             { "path": "/tmp/harmony/a", "text": null }, { "path": "/tmp/harmony/b", "text": "new\r\n" }
         ] })
         );
+    }
+
+    #[test]
+    fn explains_scratch_hunk_failures_without_returning_content() {
+        let patch =
+            "*** Begin Patch\n*** Update File: /tmp/harmony/a\n@@\n-old\n+new\n*** End Patch\n";
+        for (text, code, line) in [
+            ("other\n", "context_mismatch", Some(3)),
+            ("old\nold\n", "ambiguous_context", Some(3)),
+            ("old\r\nother\n", "invalid_patch_text", None),
+        ] {
+            let error = plan(Some(json!({"patchText": patch,
+                "files": [{"path":"/tmp/harmony/a","text":text}]
+            })))
+            .unwrap_err();
+            assert_eq!(error.code, code);
+            assert_eq!(error.data, line.map(|n| json!({"line":n})));
+        }
     }
 
     #[test]

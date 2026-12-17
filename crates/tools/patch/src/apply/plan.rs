@@ -132,7 +132,10 @@ fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, Error> {
             Some(failure.line),
         )
     })?;
-    if operations.len() > MAX_OPERATIONS {
+    if operations.len() > MAX_OPERATIONS || operations.iter().any(|operation| {
+        operation.path.len() > MAX_PATH_BYTES
+            || matches!(&operation.action, Action::Update { to: Some(to), .. } if to.len() > MAX_PATH_BYTES)
+    }) {
         return Err(limit());
     }
     Ok(operations)
@@ -153,20 +156,13 @@ pub(crate) fn review_or_apply(
         if let Action::Update { to: Some(to), .. } = &operation.action {
             paths.push(to);
         }
-        let mut resources = BTreeMap::new();
-        for path in paths {
+        for &path in &paths {
             validate_path(path).map_err(fs_error)?;
             policy.workspace_path("read", path)?;
             review_required |= policy.workspace_protected_review("patch.apply", path);
-            for (offset, _) in path.match_indices('/') {
-                resources.insert(&path[..offset], ());
-            }
-            resources.insert(path, ());
         }
-        policy.reviewed_paths(
-            "patch.apply",
-            &resources.keys().copied().collect::<Vec<_>>(),
-        )?;
+        // LocalPolicy rebases both leaves and checks their ancestors once.
+        policy.reviewed_paths("patch.apply", &paths)?;
     }
     let root = Root::open(workspace, dedicated_tmpfs).map_err(fs_error)?;
     reviewed_plan(
@@ -575,6 +571,10 @@ fn fs_error(error: FsError) -> Error {
         FsError::Unsupported => Error::new(
             "permission_denied",
             "Safe patch application is not supported by this filesystem or kernel.",
+        ),
+        FsError::StagingUnverified => Error::new(
+            "staging_unverified",
+            "Could not verify the new staging directory. Inspect its parent for temporary entries before retrying.",
         ),
         FsError::Io => Error::new("io_error", "Patch filesystem operation failed."),
     }

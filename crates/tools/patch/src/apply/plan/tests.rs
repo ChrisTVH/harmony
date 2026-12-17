@@ -66,7 +66,7 @@ fn reports_an_applied_prefix_and_both_halves_of_a_partial_move() {
         error.data.unwrap(),
         json!({"completed":[{"kind":"added","path":"first"}], "failed":{
             "step":"move_source", "change":{"kind":"moved","from":"source","path":"dest"},
-            "code":"io_error","destination_written":true
+            "code":"io_error","path":"source","destination_written":true
         }})
     );
     assert_eq!(fs::read(workspace.0.join("first")).unwrap(), b"done\n");
@@ -76,6 +76,18 @@ fn reports_an_applied_prefix_and_both_halves_of_a_partial_move() {
         fs::metadata(dest).unwrap().permissions().mode() & 0o7777,
         0o750
     );
+}
+
+#[test]
+fn rejects_oversized_source_and_destination_before_review() {
+    let path = "x".repeat(MAX_PATH_BYTES + 1);
+    for body in [
+        format!("*** Add File: {path}\n+text"),
+        format!("*** Update File: src\n*** Move to: {path}"),
+    ] {
+        let patch = format!("*** Begin Patch\n{body}\n*** End Patch");
+        assert_eq!(parse_patch(&patch).err().unwrap().code, "limit_exceeded");
+    }
 }
 
 #[test]

@@ -218,6 +218,7 @@ fn failure(completed: &[Change], change: &Change, step: Step, cause: Error) -> E
         data: Some(json!({
             "completed": completed,
             "failed": { "change": change, "step": step.name(),
+                "path": cause.data.as_ref().and_then(|data| data.get("path")),
                 "destination_written": moved_destination, "code": cause.code }
         })),
     }

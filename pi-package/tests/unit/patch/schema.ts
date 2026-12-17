@@ -18,6 +18,10 @@ test("patch reports bind the workspace and the same changes and diff the operato
 	assert.throws(() => parsePatchApplied({ ...result, changes: [{ ...change, path: "docs/c" }] }, preview), /Verify the workspace/);
 	const partial = { completed: [], failed: { change, step: "move_source", destination_written: true, code: "stale_patch" } };
 	assert.deepEqual(parsePartialApply(partial, preview), partial);
+	const at = (path: string) => ({ ...partial, failed: { ...partial.failed, path } });
+	assert.deepEqual(parsePartialApply(at(change.from), preview), at(change.from));
+	assert.equal(parsePartialApply(at(change.path), preview), undefined);
+	assert.equal(parsePartialApply(at("unreviewed"), preview), undefined);
 	assert.equal(parsePartialApply({ ...partial, untrusted_extra: "not a report field" }, preview), undefined);
 });
 

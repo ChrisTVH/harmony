@@ -88,7 +88,10 @@ responsible for enforcing their own operator approval contract.
 The backend rebuilds the plan and rejects a mismatch with `stale_plan`.
 A successful result reports diffs and changes in order, including any missing
 parent directories it created. No move overwrites its destination. Oversized
-diffs must be split, not truncated. Pi can show provisional directive
+diffs must be split, not truncated. The preview separates distant
+edits into hunks when it can match unchanged lines within a bounded
+lookahead. The formatter has a two-second budget per file and eight
+seconds per batch, including setup. Reaping may take additional time. Pi can show provisional directive
 counts while the model streams arguments. This display does not inspect
 the workspace, verify the patch, request consent, or authorize a write.
 
@@ -104,6 +107,7 @@ the workspace, verify the patch, request consent, or authorize a write.
 | `approval_required`, `stale_plan` | Missing approval or a plan that is no longer the approved one. |
 | `patch_boundary_unavailable` | The requested dedicated tmpfs could not be verified. No fallback. |
 | `formatter_failed`, `io_error` | Formatter or filesystem failure. |
+| `staging_unverified` | The new staging directory could not be identified. Inspect its parent before retrying. |
 | `partial_apply` | Some changes occurred. Inspect `error.data.completed` and `error.data.failed` before retrying. |
 
 A preview failing with `context_mismatch` may include a one-based
@@ -115,8 +119,8 @@ large inputs, and actual application. Re-read around the candidate and
 submit a new exact patch; suggestions never authorize a write.
 
 In Pi, a verified `partial_apply` result is an error with structured
-details: confirmed operations in order, the failed step, and whether a
-move's destination was written. Reports must match the approved plan.
+details: confirmed operations in order, the failed step, the affected
+`failed.path` when supplied, and whether a move's destination was written. Reports must match the approved plan.
 A lost or unverified receipt is reported as `outcome_unknown` without
 claiming what changed. Neither result is retried automatically.
 
@@ -127,6 +131,11 @@ not share Harmony's lock: use patch writes only in a workspace you control.
 In trusted mode they are not confined against concurrent external directory
 relocation. Neither mode guarantees rollback. Pi does not kill an in-flight write on
 cancellation. Inspect the workspace if completion is partial or unknown.
+
+For `patch.scratch`, distinguish `context_mismatch` from `ambiguous_context`.
+Use the one-based `error.data.line` when available to locate the hunk.
+`patch_work_limit` calls for fewer hunks, while `invalid_patch_text` means
+the input text has inconsistent or unsupported line endings.
 
 ## Patch dialect
 

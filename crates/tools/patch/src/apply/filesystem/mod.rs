@@ -35,6 +35,7 @@ pub(crate) enum FsError {
     Limit,
     Denied,
     Unsupported,
+    StagingUnverified,
     Io,
 }
 

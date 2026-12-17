@@ -53,6 +53,7 @@ export function partialOutcome(value: unknown, preview: PatchPreview): Rejected<
 		"Patch stopped after a partial write. Inspect the workspace before retrying.",
 		...completed.map(change => "Confirmed: " + summarizeChange(change)),
 		`Stopped at ${failed.step}: ${target} (${failed.code}).`,
+		...(failed.change.kind === "moved" && failed.path !== undefined ? [`Failed path: ${quotedField(failed.path)}.`] : []),
 		...(failed.destination_written ? [
 			"Move destination was written, but removal of the source was not confirmed.",
 		] : []),

@@ -4,7 +4,10 @@ export const SCRATCH_TOOL = "harmony_scratch";
 const messages = {
 	patch_syntax: "Invalid Harmony patch syntax. Nothing changed.",
 	patch_path: "Use distinct exact paths inside /tmp/harmony/ for all scratch patch operations.",
-	patch_context: "The scratch patch did not match a unique context. Nothing changed.",
+	patch_context: "Scratch patch context did not match. Re-read the source. Nothing changed.",
+	patch_ambiguous: "Scratch patch context matched more than once. Supply more context. Nothing changed.",
+	patch_work: "Scratch patch scan limit reached. Split the patch into fewer hunks. Nothing changed.",
+	patch_text: "Scratch patch requires consistent text line endings. Nothing changed.",
 	patch_exists: "A scratch patch destination already exists. Nothing changed.",
 	patch_size: "Scratch patches can use at most 8 KiB of source or result text.",
 	stale_patch: "Scratch files changed since the preview. Preview the patch again.",

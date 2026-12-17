@@ -41,6 +41,7 @@ const Partial = Type.Object({
 			Type.Literal("move_destination"), Type.Literal("move_source"),
 		]),
 		destination_written: Type.Boolean(),
+		path: Type.Optional(RawPath),
 		code: Type.String({ maxLength: 48, pattern: "^[a-z][a-z0-9_]*(?![\\s\\S])" }),
 	}, closed),
 }, closed);
@@ -108,6 +109,13 @@ export function parsePartialApply(value: unknown, preview: PatchPreview): Partia
 
 	const { change, step, destination_written } = failed;
 	if (destination_written !== (step === "move_source") || (!completed.length && !destination_written)) return;
+	if (failed.path !== undefined) {
+		// A move can fail while revalidating the source before writing its destination.
+		const matches = change.kind === "moved" ?
+			failed.path === change.from || (step === "move_destination" && failed.path === change.path) :
+			failed.path === change.path;
+		if (!matches) return;
+	}
 	switch (change.kind) {
 		case "created_directory": return step === "create_directory" ? value : undefined;
 		case "added": case "updated": return step === "write" ? value : undefined;

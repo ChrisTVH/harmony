@@ -35,6 +35,7 @@ impl Plan {
     pub(super) fn format_final_files(&mut self, executable: &Path) -> Result<(), Error> {
         let mut touched = BTreeSet::new();
         let deadline = Instant::now() + Duration::from_secs(8);
+        let mut batch = formatter::Batch::default();
         for index in (0..self.operations.len()).rev() {
             let (path, after) = match &self.operations[index] {
                 Planned::Write { path, after, .. } => (path.clone(), after.clone()),
@@ -54,11 +55,7 @@ impl Plan {
             {
                 continue;
             }
-            let bytes = formatter::rustfmt(
-                executable,
-                &after.bytes,
-                deadline.saturating_duration_since(Instant::now()),
-            )?;
+            let bytes = batch.rustfmt(executable, &after.bytes, deadline)?;
             if bytes == after.bytes {
                 continue;
             }
@@ -297,31 +294,83 @@ fn render(
         .zip(after[prefix..].iter().rev())
         .take_while(|(left, right)| left == right)
         .count();
-    let removed = &before[prefix..before.len() - suffix];
-    let added = &after[prefix..after.len() - suffix];
-    if !removed.is_empty() || !added.is_empty() {
-        let old_line = prefix + usize::from(!removed.is_empty());
-        let new_line = prefix + usize::from(!added.is_empty());
+    let before = &before[prefix..before.len() - suffix];
+    let after = &after[prefix..after.len() - suffix];
+    let (mut old, mut new) = (0, 0);
+    while old < before.len() || new < after.len() {
+        if old < before.len() && new < after.len() && before[old] == after[new] {
+            old += 1;
+            new += 1;
+            continue;
+        }
+        let (start_old, start_new) = (old, new);
+        let mut body = String::new();
+        loop {
+            let (removed, added) = (old, new);
+            // Bounded local resynchronization, never eliding unmatched lines.
+            while old < before.len() && new < after.len() && before[old] != after[new] {
+                let deleted = before[old..]
+                    .iter()
+                    .take(32)
+                    .position(|line| *line == after[new]);
+                let inserted = after[new..]
+                    .iter()
+                    .take(32)
+                    .position(|line| *line == before[old]);
+                match (deleted, inserted) {
+                    (Some(n), other) if other.is_none_or(|m| n < m) => old += n,
+                    (_, Some(n)) => new += n,
+                    _ => {
+                        old += 1;
+                        new += 1;
+                    }
+                }
+            }
+            if old == before.len() || new == after.len() {
+                old = before.len();
+                new = after.len();
+            }
+            for line in &before[removed..old] {
+                diff_line(&mut body, "-", line, budget)?;
+            }
+            for line in &after[added..new] {
+                diff_line(&mut body, "+", line, budget)?;
+            }
+            let gap = before[old..]
+                .iter()
+                .zip(&after[new..])
+                .take(4)
+                .take_while(|(a, b)| a == b)
+                .count();
+            if !(1..=3).contains(&gap) || (old + gap == before.len() && new + gap == after.len()) {
+                break;
+            }
+            for line in &before[old..old + gap] {
+                diff_line(&mut body, " ", line, budget)?;
+            }
+            old += gap;
+            new += gap;
+        }
+        let (old_count, new_count) = (old - start_old, new - start_new);
+        let old_line = prefix + start_old + usize::from(old_count != 0);
+        let new_line = prefix + start_new + usize::from(new_count != 0);
         append(
             &mut out,
-            &format!(
-                "@@ -{old_line},{} +{new_line},{} @@\n",
-                removed.len(),
-                added.len()
-            ),
+            &format!("@@ -{old_line},{old_count} +{new_line},{new_count} @@\n"),
             budget,
         )?;
-    }
-    for (prefix, lines) in [("-", removed), ("+", added)] {
-        for line in lines {
-            append(&mut out, prefix, budget)?;
-            append(&mut out, line, budget)?;
-            if !line.ends_with('\n') {
-                append(&mut out, "\n\\ No newline at end of file\n", budget)?;
-            }
-        }
+        out.push_str(&body);
     }
     Ok(out)
+}
+
+fn diff_line(out: &mut String, marker: &str, line: &str, budget: &mut usize) -> Result<(), Error> {
+    append(out, marker, budget)?;
+    append(out, line, budget)?;
+    if !line.ends_with('\n') {
+        append(out, "\n\\ No newline at end of file\n", budget)?;
+    }
+    Ok(())
 }
 
 fn lines(bytes: &[u8]) -> Vec<&str> {
@@ -329,4 +378,46 @@ fn lines(bytes: &[u8]) -> Vec<&str> {
         .expect("planned text is UTF-8")
         .split_inclusive('\n')
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearby_changes_keep_neutral_context_in_the_operator_diff() {
+        let diff = render(
+            "file",
+            "file",
+            Some(b"old one\noperator marker\nold two\n"),
+            Some(b"new one\noperator marker\nnew two\n"),
+            &mut 256,
+        )
+        .ok()
+        .unwrap();
+        assert!(diff.ends_with(
+            "@@ -1,3 +1,3 @@\n-old one\n+new one\n operator marker\n-old two\n+new two\n"
+        ));
+    }
+
+    #[test]
+    fn splits_distant_hunks_and_tracks_shifted_line_numbers() {
+        let common = "retained\n".repeat(10_000);
+        let before = format!("first\n{common}last");
+        let after = format!("new\nfirst\n{common}updated");
+        let mut budget = 256;
+        let diff = render(
+            "file",
+            "file",
+            Some(before.as_bytes()),
+            Some(after.as_bytes()),
+            &mut budget,
+        )
+        .ok()
+        .unwrap();
+        assert!(diff.contains("@@ -0,0 +1,1 @@\n+new\n"));
+        assert!(diff.contains("@@ -10002,1 +10003,1 @@\n-last\n"));
+        assert!(!diff.contains("retained"));
+        assert_eq!(diff.matches("No newline at end of file").count(), 2);
+    }
 }

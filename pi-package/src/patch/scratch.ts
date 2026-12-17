@@ -22,6 +22,7 @@ export function scratchPatch(query: ScratchQuery, send: typeof request, ctx: Ext
 				if (error instanceof HarmonyError) {
 					const codes = {
 						invalid_patch: "patch_syntax", invalid_path: "patch_path", context_mismatch: "patch_context",
+						ambiguous_context: "patch_ambiguous", patch_work_limit: "patch_work", invalid_patch_text: "patch_text",
 						missing_file: "missing", already_exists: "patch_exists", limit_exceeded: "patch_size",
 					} as const;
 					if (Object.hasOwn(codes, error.code)) throw new ScratchError(codes[error.code as keyof typeof codes]);

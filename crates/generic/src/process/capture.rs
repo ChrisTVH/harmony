@@ -4,7 +4,8 @@ use std::{
     fs::File,
     io,
     process::{ExitStatus, Stdio},
-    time::Duration,
+    task::Poll,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -39,49 +40,89 @@ impl Runner {
     /// cwd, environment, process-specific limits, and result policy.
     pub fn capture(
         &self,
+        command: Command,
+        input: Input<'_>,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, CaptureError> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(CaptureError::Timeout)?;
+        self.capture_until(command, input, max_bytes, deadline)
+    }
+
+    /// An absolute budget covers setup, spawn and I/O. Synchronous spawn cannot
+    /// be preempted; killing and reaping a late child may outlast the budget.
+    pub fn capture_until(
+        &self,
         mut command: Command,
         input: Input<'_>,
         max_bytes: usize,
-        deadline: Duration,
+        deadline: Instant,
     ) -> Result<Vec<u8>, CaptureError> {
         self.0.block_on(async {
             let bytes = match input {
                 Input::Bytes(bytes) => {
                     command.stdin(Stdio::piped());
-                    Some(bytes.to_vec())
+                    Some(bytes)
                 }
                 Input::File(file) => {
                     command.stdin(Stdio::from(file));
                     None
                 }
             };
-            let mut child = command
+            command
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(CaptureError::Spawn)?;
+                .kill_on_drop(true);
+            if Instant::now() >= deadline {
+                return Err(CaptureError::Timeout);
+            }
+            let mut child = command.spawn().map_err(CaptureError::Spawn)?;
+            if Instant::now() >= deadline {
+                let _ = child.kill().await;
+                return Err(CaptureError::Timeout);
+            }
             let mut pipe = child
                 .stdout
                 .take()
                 .expect("piped stdout")
                 .take((max_bytes as u64).saturating_add(1));
-            let mut send = bytes.map(|bytes| {
-                let mut input = child.stdin.take().expect("piped stdin");
-                tokio::spawn(async move { input.write_all(&bytes).await })
-            });
-            let result = tokio::time::timeout(deadline, async {
-                let mut output = Vec::new();
-                pipe.read_to_end(&mut output)
-                    .await
-                    .map_err(CaptureError::Io)?;
-                if output.len() > max_bytes {
-                    return Err(CaptureError::OutputLimit);
-                }
-                if let Some(send) = &mut send {
-                    send.await
-                        .map_err(|e| CaptureError::Io(io::Error::other(e)))?
+            let stdin = child.stdin.take();
+            let result = tokio::time::timeout_at(deadline.into(), async {
+                // Poll both pipes on the same task: the input stays borrowed
+                // and cancellation drops the writer rather than detaching it.
+                let mut send = std::pin::pin!(async move {
+                    if let Some(bytes) = bytes {
+                        stdin
+                            .expect("piped stdin")
+                            .write_all(bytes)
+                            .await
+                            .map_err(CaptureError::Io)?;
+                    }
+                    Ok::<(), CaptureError>(())
+                });
+                let mut receive = std::pin::pin!(async {
+                    let mut output = Vec::new();
+                    pipe.read_to_end(&mut output)
+                        .await
                         .map_err(CaptureError::Io)?;
+                    if output.len() > max_bytes {
+                        return Err(CaptureError::OutputLimit);
+                    }
+                    Ok(output)
+                });
+                let mut sent = false;
+                let output = std::future::poll_fn(|cx| {
+                    if !sent && let Poll::Ready(result) = send.as_mut().poll(cx) {
+                        result?;
+                        sent = true;
+                    }
+                    receive.as_mut().poll(cx)
+                })
+                .await?;
+                if !sent {
+                    send.await?;
                 }
                 let exit = child.wait().await.map_err(CaptureError::Io)?;
                 if !exit.success() {
@@ -92,9 +133,6 @@ impl Runner {
             .await
             .unwrap_or(Err(CaptureError::Timeout));
             if result.is_err() {
-                if let Some(send) = send {
-                    send.abort();
-                }
                 let _ = child.kill().await;
             }
             result
@@ -132,6 +170,16 @@ mod tests {
         assert!(matches!(
             runner.capture(command, Input::Bytes(b""), 3, Duration::from_secs(2)),
             Err(CaptureError::OutputLimit)
+        ));
+    }
+
+    #[test]
+    fn expired_budget_is_checked_before_spawn() {
+        let runner = Runner::new().unwrap();
+        let command = Command::new("/nonexistent/harmony-test-no-such-command");
+        assert!(matches!(
+            runner.capture(command, Input::Bytes(b""), 10, Duration::ZERO),
+            Err(CaptureError::Timeout)
         ));
     }
 
