@@ -3,6 +3,7 @@ import "./unit/commands/router.ts";
 import "./unit/interaction/review.ts";
 import "./unit/interaction/workspace-query-group.ts";
 import "./unit/tui/components.ts";
+import "./unit/tui/tool-results.ts";
 import "./unit/tui/footer-colors.ts";
 import "./unit/tui/theme-default.ts";
 import "./unit/tui/startup-header.ts";

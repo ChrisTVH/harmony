@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyThemeDefault } from "./src/tui/themes/default.ts";
 import { registerSkillCommand } from "./src/skills/command.ts";
 import { registerHarmonyFooter } from "./extensions/host/footer.ts";
+import { registerHarmonyResultRenderers } from "./extensions/host/tool-results.ts";
 import { registerHarmonyStartupHeader } from "./extensions/host/startup-header.ts";
 import authorizedSources from "./extensions/host/authorized-sources.ts";
 import codemode from "./extensions/host/codemode.ts";
@@ -36,6 +37,7 @@ export default function (pi: ExtensionAPI): void {
 	registerHarmonyThemeDefault(pi);
 	registerHarmonyStartupHeader(pi);
 	registerHarmonyFooter(pi);
+	registerHarmonyResultRenderers(pi);
 	const preferences = registerPreferences(pi);
 	const retention = registerSessionRetention(pi);
 	const sessions = registerSessionDashboard(pi);

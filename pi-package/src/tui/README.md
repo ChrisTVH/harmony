@@ -17,7 +17,9 @@ lifetimes, cancellation, persistence, and delivery to the model.
 - `themes/` contains Pi-native JSON themes declared by the package manifest.
   Keep palette values here; components use Pi’s semantic color tokens.
 - `widgets/`, `renderers/`, and `editor/` own plan display, call previews,
-  and command completion. A preview is not a tool result or a write receipt.
+  result layouts, and command completion. Result renderers use only the text
+  already displayed by Pi, never private delivery state. A preview is not
+  a tool result or a write receipt.
 
 Do not add permission lookups, network calls, broker access, or writes to
 components. A positive choice still needs the operation's own authority check.
