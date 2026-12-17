@@ -102,7 +102,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 						} }],
 					} }] }));
 				} else {
-					assert.deepEqual(tools, []);
+					// The tuned worker is on its last turn. The default
+					// worker still has a private scratch area, but no project tools.
+					assert.deepEqual(tools, step === 1 ? [] : ["scratch_files"]);
 					if (step === 1) assert.match(raw, /PRIVATE-WORKER-ANSWER/u);
 					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [{ finish_reason: "stop", message: {
 						role: "assistant", content: step === 1 ? answer : defaultAnswer,
