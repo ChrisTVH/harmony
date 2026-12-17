@@ -186,7 +186,7 @@ Unknown fields are rejected.
 | `url` | string | yes | HTTP route at `127.0.0.1` with an explicit port, ending in `/chat/completions`. No username, password, query or fragment. |
 | `files` | array<string> | yes | Up to four distinct exact project-relative paths eligible for reviewed snapshots; may be empty. |
 | `patch_syntax` | boolean | no | Advertise one grammar-only Patch Syntax check when the root and child policy allow `patch.syntax` on `patch`. Report-only assignments, no Knowledge or secondary delegation. Defaults to false. |
-| `secondary` | object | no | Optional leaf with its own `id`, `profile`, `model` and `url`. Its ID, profile and route must be distinct from the child's. |
+| `secondary` | object | no | Optional leaf with its own `id`, `profile`, `model` and `url`. Its ID, profile and route must be distinct from the child's. May set `patch_syntax: true` for the grammar-only leaf pilot. |
 
 For example, a trusted launcher can supply this descriptor for a local
 reviewer with no eligible file snapshots:
@@ -224,10 +224,29 @@ with a bounded text task:
 no snapshots, provider credentials, session state, or other context are
 copied. The operator reviews the exact outgoing task and, separately, the
 exact secondary report before it goes back to the child. The root follows
-the job to surface pending reviews; waiting on the operator has no timer.
-Without a Knowledge grant the leaf has no tools. The child has only that
-request tool on its initial call, and its final call is tool-free. The nested path uses at most three
-model calls in the text-only path.
+the job to surface pending reviews. A queued review revalidates current
+authority before showing its text and again before accepting a decision.
+Waiting on the operator has no timer.
+Without Knowledge or an explicit `secondary.patch_syntax` opt-in, the
+leaf has no tools. The child has only the delegation tool on its initial
+call, and its final call is tool-free. The text-only path uses at most
+three model calls.
+
+The leaf pilot adds at most one grammar check (four model calls in total).
+It requires Allow for `patch.syntax` on `patch` from the root, intermediate
+child, and leaf policies. Leaf frontmatter can explicitly deny that
+action. The opening review and the separate outgoing task review identify
+the capability. The leaf receives none of the child's files or history.
+The grammar receipt stays in that leaf exchange; only the separately
+reviewed leaf report returns to its parent. Harmony revalidates authority
+before parsing, before subsequent model requests, and before report
+delivery. The pilot cannot be combined with Knowledge and does not
+grant file access, patch application, or further delegation.
+
+[OpenCode 2.5.1 checks nesting depth and the selected agent at each
+dispatch](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/subagent.ts#L80-L109).
+Harmony keeps a single configured leaf, preserving every ancestor as
+a ceiling in addition to the leaf's own rules.
 
 When project Knowledge is also enabled, the root can add
 `knowledge: { target, scope }` to `harmony_primary_child`'s `open` call.

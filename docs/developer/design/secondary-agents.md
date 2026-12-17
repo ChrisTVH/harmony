@@ -259,7 +259,12 @@ This is not an exactly-once guarantee for external effects.
     must satisfy the ancestor and child policy; this does not grant
     Patch, project access, or tools to a pyramidal leaf. See
     [Primary orchestration](primary-orchestration.md).
-14. **Pending:** Add remaining scoped handlers. Do not expose additional
+14. **Implemented:** A configured pyramidal leaf can opt into the same
+    one-check Patch Syntax flow. All three policies must allow it; the
+    leaf can add a denial. The outgoing task and returning report still
+    require separate reviews. No parent history or project files reach
+    the leaf, and its grammar receipt stays in its own exchange.
+15. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 

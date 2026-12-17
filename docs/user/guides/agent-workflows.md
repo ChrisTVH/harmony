@@ -36,6 +36,12 @@ can check one patch's grammar, then return a report. It cannot read the
 patch targets, verify applicability, or apply the patch. This pilot is not
 combined with Knowledge or a delegated secondary.
 
+To let the delegated secondary check grammar instead, set
+`"patch_syntax": true` inside the `secondary` descriptor. The root,
+child, and leaf policies must allow `patch.syntax` on `patch`. The
+operator still reviews the exact assigned task and the returning report;
+the checker remains read-only and cannot be combined with Knowledge.
+
 - [Agent configuration](../reference/agents.md)
 - [Pyramidal launch contract and limits](../../developer/design/primary-orchestration.md)
 
