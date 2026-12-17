@@ -239,6 +239,30 @@ current primary branch. It shows only acknowledged history: if a later
 turn was interrupted, the last completed exchange remains viewable.
 It does not open unverified or interrupted turns as writable sessions.
 
+### Archive or restore an entire family
+
+From a different saved session in the same project, use the parent ID:
+
+| Command | Effect |
+| --- | --- |
+| `/harmony sessions archive-family <ID>` | Put the inactive parent and all verified native children in one private gzip archive. Originals are removed only after verification. |
+| `/harmony sessions restore-family <ID>` | Restore the family in its original project without opening a session or replacing existing files. |
+| `/harmony sessions purge-family <ID>` | Permanently delete a verified archived family after explicit confirmation. Active families cannot be purged. |
+
+These manual commands require the Harmony launcher and exclusive access to
+the session store. They refuse incomplete, altered, or legacy checkpoint
+families. The archive includes the child journals and checkpoints, not
+provider credentials or the local session binding key. It is compressed,
+not encrypted, and is intended for the same Harmony installation and
+original session directory.
+
+If restore publishes the parent but cannot remove the archive, retry
+`restore-family` from another session before reopening the restored family.
+The retry removes only the redundant archive and only if every restored
+member still matches. If an operation reports partial cleanup, inspect the
+state before retrying and do not manually remove surviving files. Automatic
+retention still leaves linked families untouched.
+
 ### Child session lifecycle
 
 Direct child sessions use separate, per-turn Pi journal segments under
@@ -247,8 +271,9 @@ primary session and originating branch, even after later turns. The primary's tr
 link, not the full child history. Pi can also record the original prompt
 as an argument in the primary's delegation call. Use the same child ID to continue it
 after reopening the parent. The current pilot protects linked sessions
-from individual deletion and archival. Family retention and recovery after
-an interrupted admitted turn are not yet available. Reopening a session never dispatches work by itself.
+from individual deletion and archival. Manual family retention is separate
+from ordinary session cleanup. Recovery after an interrupted admitted turn
+is not yet available. Reopening a session never dispatches work by itself.
 A checkpoint created before native child journals can still use `task` with
 the original profile, recipient, and snapshot scope. It is not automatically
 imported. To start a native child, use a new `prompt` without that old ID.

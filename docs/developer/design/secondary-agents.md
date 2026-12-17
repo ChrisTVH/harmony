@@ -86,9 +86,27 @@ admission and checked on all later rounds; a more recent checkpoint cannot
 make a fork eligible. On restart, the next approved round restores the child's
 recent complete exchanges (up to 24 KiB of serialized messages), while
 preserving earlier approved text in the journal. No primary transcript, raw tools, scratch data or credentials are
-copied. Reopening never redispatches an interrupted round. Until descendant
-archive, restore, and interrupted-turn recovery are implemented, retention
-preserves a linked parent rather than moving or deleting only the parent.
+copied. Reopening never redispatches an interrupted round. Automatic
+retention preserves a linked parent rather than moving or deleting it
+alone; manual archive, restore, and purge operate on verified families.
+
+## Family retention
+
+In OpenCode 2.5.1, [archive and unarchive](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/session/session.ts#L84-L93)
+change the selected session's archived state. [Removal](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/session.ts#L425-L438)
+interrupts execution and recursively removes children. Harmony instead uses
+three manual operator operations on a settled family. Archive validates
+all branches of the saved parent, the exact child checkpoints and journals,
+and a private gzip bundle before removing originals. Restore verifies
+the bundle in memory and creates child files before publishing the parent.
+Only restore can finalize interrupted archive removal when the live parent
+and every child still match the bundle exactly. Purge applies only to an archived family and retains the archive if a
+conflicting surviving member cannot be verified. Operations use the existing
+exclusive session writer guard and revalidate the reviewed input.
+
+The pilot refuses mixed native Pi forks, legacy secondary checkpoints and
+incomplete child admissions. Automatic age-based retention, quotas across
+families, orphan cleanup and interrupted-turn recovery remain separate.
 
 ## Implementation slices
 
@@ -114,7 +132,6 @@ This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
 journal limit and restores only the bounded recent window to the model.
-Grouped retention and cancellation recovery are still
-pending. The backend currently
+Automatic family retention and cancellation recovery are still pending. The backend currently
 retains the selected primary profile as a ceiling; separating that
 ceiling from the primary's own overrides is part of the remaining work.
