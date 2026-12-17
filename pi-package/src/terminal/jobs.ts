@@ -21,7 +21,7 @@ interface Job {
 	label: number;
 	expiresAt: number;
 	stopPending?: boolean;
-	state: { kind: "running" } | { kind: "unobserved" } | { kind: "complete"; notice: string };
+	state: { kind: "running" } | { kind: "unobserved" } | { kind: "observation_failed" } | { kind: "complete"; notice: string };
 	authorized(): boolean;
 }
 
@@ -107,7 +107,7 @@ export class TerminalJobs {
 	}
 
 	private observableLabels(): number[] {
-		return this.available().flatMap(([, job]) => job.state.kind === "running" ? [job.label] : []);
+		return this.available().flatMap(([, job]) => job.state.kind === "running" || job.state.kind === "observation_failed" ? [job.label] : []);
 	}
 
 	public stopChoices(): CommandChoice[] {
@@ -166,7 +166,7 @@ export class TerminalJobs {
 				},
 			), id);
 			if (!await this.checkPolicy(ctx) || !job.authorized() || this.lifetime.signal.aborted) return;
-			if (job.state.kind === "unobserved") this.pending.delete(id);
+			if (job.state.kind === "unobserved" || job.state.kind === "observation_failed") this.pending.delete(id);
 			notifyOperator(ctx.ui, result.state === "stopping" ?
 				`Stop requested for Harmony Terminal ${selected}.` :
 				`Harmony Terminal ${selected} is no longer running.`, "info");
@@ -205,6 +205,8 @@ export class TerminalJobs {
 
 	private schedule(ctx: ExtensionContext): void {
 		if (this.timer || this.polling || this.lifetime.signal.aborted || this.pending.size === 0) return;
+		// Even if output cannot be observed, keep the lightweight policy
+		// watch running. A policy change must retire these jobs promptly.
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
 			void this.poll(ctx);
@@ -240,9 +242,20 @@ export class TerminalJobs {
 						this.pending.delete(id);
 						this.pi.appendEntry(ENTRY, job.state.notice);
 					}
-				} catch {
+				} catch (error) {
 					if (!await this.checkPolicy()) return;
-					this.pending.delete(id);
+					const code = error instanceof HarmonyError ? error.code : undefined;
+					if (this.pending.get(id) !== job || this.client.isClosed || !job.authorized() ||
+						code === "terminal_session_not_found" || job.state.kind === "complete") {
+						if (this.pending.get(id) === job) this.pending.delete(id);
+						continue;
+					}
+					// Observation failed, not necessarily the process. Stop still goes through
+					// the same live scope and the backend's separate cancellation permission.
+					job.state = { kind: code === "permission_denied" || code === "permission_required" ?
+						"unobserved" : "observation_failed" };
+					if (job.state.kind === "observation_failed") notifyOperator(ctx.ui,
+						`Status unavailable for Harmony Terminal #${job.label}. You can still request a stop.`, "warning");
 				}
 			}
 		} finally {

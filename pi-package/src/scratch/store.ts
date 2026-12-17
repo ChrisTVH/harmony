@@ -174,6 +174,7 @@ export class ScratchStore {
 		if (this.retired || this.files.has(path) || [...this.files.keys()].some(
 			file => file.startsWith(path + "/") || path.startsWith(file + "/"),
 		)) throw new Error("Choose a new, unused scratch destination.");
+		if (this.files.size >= MAX_FILES) throw new ScratchError("count");
 	}
 
 	private async allocate(text: string): Promise<ScratchFile> {

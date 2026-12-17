@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { collectScratchArtifact } from "../../../src/terminal/artifact.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { TerminalJobs } from "../../../src/terminal/jobs.ts";
 import { TerminalClient } from "../../../src/terminal/client.ts";
 
 const session_id = "a-b-1";
@@ -45,4 +47,37 @@ test("failed preparation discards an allocated ticket without running it", async
 		cwd: "/work", command: "expected command", shell: "sh", tty: false, timeout_ms: 100,
 	}, check), /No command was started/);
 	assert.deepEqual(calls, ["terminal.prepare", "terminal.discard_prepared"]);
+});
+
+test("an observation failure keeps the authorized stop control without polling again", async () => {
+	const calls: string[] = [];
+	const notice = Promise.withResolvers<void>();
+	class Fixture extends TerminalClient {
+		override async request(operation: string, params: unknown, _signal?: AbortSignal, authorize?: () => void): Promise<unknown> {
+			authorize?.();
+			calls.push(operation);
+			assert.deepEqual(params, { session_id });
+			if (operation === "terminal.status") throw new Error("Observation unavailable.");
+			assert.equal(operation, "terminal.stop");
+			return { session_id, state: "stopping", output_redacted: true };
+		}
+	}
+	let allowed = true;
+	const ctx = { hasUI: true, isIdle: () => true, ui: {
+		setWidget() {},
+		notify(message: string) { if (message.includes("Status unavailable")) notice.resolve(); },
+	} } as unknown as ExtensionContext;
+	const jobs = new TerminalJobs(new Fixture("/work", "/work"), { appendEntry() {} },
+		() => 1, () => true, () => true, async () => {});
+	try {
+		jobs.track({ ...started, state: "running", exit_code: null }, ctx, 60_000, () => allowed);
+		await notice.promise;
+		assert.deepEqual(jobs.stopChoices(), [{ value: "1", label: "#1" }]);
+		allowed = false;
+		assert.deepEqual(jobs.stopChoices(), []);
+		allowed = true;
+		await jobs.stop("1", ctx);
+		assert.deepEqual(calls, ["terminal.status", "terminal.stop"]);
+		assert.deepEqual(jobs.stopChoices(), []);
+	} finally { jobs.clear(); }
 });

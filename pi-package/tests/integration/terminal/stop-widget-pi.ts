@@ -17,6 +17,9 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_start", async (_event, base) => {
 		const ctx = toolContext(base, {
+			// Use the fixture's synthetic RPC review answer to seed a job;
+			// Pi's real fullscreen widget handles the subsequent mouse event.
+			mode: "rpc",
 			ui: { ...base.ui, async select(_title, options) { return options.at(-1); } },
 		});
 		await terminalFixtureCall(tools, "harmony_exec_command", "widget-fixture", {

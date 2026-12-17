@@ -171,3 +171,16 @@ test("scratch patch rolls back all prepared descriptors when the scope is revoke
 		assert.deepEqual(await readdir(directory), []);
 	});
 });
+
+test("terminal scratch destinations refuse a full file count before and after review", async () => {
+	await fixture(async store => {
+		const target = root + "captured";
+		for (let index = 0; index < 31; index++) await store.write(root + "file-" + index, "");
+		assert.doesNotThrow(() => store.assertAvailable(target)); // Initial reservation can proceed.
+		await store.write(root + "last", "");
+		assert.throws(() => store.assertAvailable(target), /too many|file limit|32/i); // Dispatch must recheck.
+		await assert.rejects(store.write(target, "sample"), /too many|file limit|32/i);
+		await store.remove(root + "last");
+		assert.doesNotThrow(() => store.assertAvailable(target));
+	});
+});

@@ -131,6 +131,14 @@ export default function (pi: ExtensionAPI): void {
 			assert.deepEqual((failed.details as { scratch_artifact?: unknown }).scratch_artifact,
 				{ path: failedPath, status: "unsuccessful" });
 			await assert.rejects(exec({ command: "printf should-not-import", scratchInputs: [failedPath] }), /Scratch file not found/);
+			for (let i = 0; i < 28; i++) await put("/tmp/harmony/capacity-" + i, ""); // 31 files already present.
+			const extra = "/tmp/harmony/capacity-last";
+			beforeAccept = () => put(extra, "");
+			await assert.rejects(exec({ command: "printf no-capacity", scratchOutput: failedPath }), /too many|file limit|32/i);
+			beforeAccept = undefined;
+			const reviewed = reviews.length;
+			await assert.rejects(exec({ command: "printf no-capacity", scratchOutput: failedPath }), /too many|file limit|32/i);
+			assert.equal(reviews.length, reviewed, "A full scratch area must fail before the review prompt");
 			const pty = await exec({ command: 'read -r value; printf "isolated:%s" "$value"', tty: true });
 			const reply = await input({ sessionId: checked(Result, pty.details).session_id, chars: "hello\n", waitMs: 500 });
 			assert.match(checked(Result, reply.details).output, /isolated:hello/);

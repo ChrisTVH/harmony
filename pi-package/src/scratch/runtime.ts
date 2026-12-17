@@ -170,7 +170,8 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 			};
 			assertCurrent();
 			// Check the backing store before running the command, not only after capture.
-			await area.store.capacity();
+			const capacity = await area.store.capacity();
+			if (capacity.availableBytes === 0) throw new ScratchError("full");
 			assertCurrent();
 			return {
 				assertCurrent,
