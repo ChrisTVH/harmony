@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,10 +22,17 @@ const finalReport = "CHILD-FINAL-REPORT";
 const leafReport = "INERT-LEAF-REPORT";
 const leafTask = "ONE-EXACT-LEAF-TASK";
 
-for (const revoke of [false, true]) {
+const grammar = "*** Begin Patch\n*** Add File: leaf-draft.txt\n+Synthetic leaf syntax fixture\n*** End Patch";
+const grammarTool = "harmony_check_patch_syntax";
+const variants = ["off", "revoked", "allowed", "root-denied", "child-denied", "leaf-denied", "definition-denied", "revoked-after-grammar"] as const;
+
+for (const mode of variants) {
+	const revoke = mode === "revoked" || mode === "revoked-after-grammar";
+	const configured = mode !== "off" && mode !== "revoked";
+	const canParse = mode === "allowed" || mode === "revoked-after-grammar";
+	const patchPolicy = (role: string) => ({ action: "patch.syntax", resource: "patch", effect: mode === role + "-denied" ? "deny" : "allow" });
 	test.skipIf(!piCli || process.platform !== "linux")(
-		revoke ? "revoking the secondary aborts its in-flight request and suppresses the subtree report" :
-			"Pi reviews both directions of child-owned text delegation; the leaf has no tools", async () => {
+		"Pi reviews both directions of child-owned delegation and enforces leaf Patch Syntax scope: " + mode, async () => {
 			assert.ok(piCli);
 			const dir = await mkdtemp(join(tmpdir(), "harmony-child-secondary-"));
 			const home = join(dir, "home");
@@ -36,7 +43,8 @@ for (const revoke of [false, true]) {
 			await writeFile(join(agents, "reviewer.md"),
 				"---\nrole: primary\nname: Child reviewer\ndescription: Review task text.\npermission_profile: child\n---\nUse one secondary if needed.");
 			await writeFile(leaf,
-				"---\nrole: secondary\nname: Leaf reader\ndescription: Read a task.\npermission_profile: leaf\n---\nAnswer briefly.");
+				"---\nrole: secondary\nname: Leaf reader\ndescription: Read a task.\npermission_profile: leaf\n" +
+				(mode === "definition-denied" ? 'deny: [{"action":"patch.syntax","resource":"patch"}]\n' : "") + "---\nAnswer briefly.");
 			await writeFile(join(project, "note.txt"), "PRIVATE-CHILD-SNAPSHOT");
 			await new MemoryClient(harmonyBin, home).change({ action: "set", slot: "detail", value: "balanced", expected: null });
 			const rootMemory = /\[stated\] detail = balanced/u;
@@ -78,15 +86,27 @@ for (const revoke of [false, true]) {
 					}
 					if (req.url === "/leaf/chat/completions") {
 						workerCalls++;
+						const grammarTurn = canParse && workerCalls === 1;
 						assert.equal(review, 2);
-						assert.equal(body.tools, undefined);
+						assert.deepEqual(body.tools?.map(tool => tool.function.name), grammarTurn ? [grammarTool] : undefined);
 						assert.equal(req.headers.authorization, undefined);
-						assert.equal(body.messages.length, 2);
+						assert.equal(body.messages.length, workerCalls === 1 ? 2 : 4);
+						if (workerCalls === 2) {
+							assert.ok(canParse);
+							const receipt = JSON.parse(checked(Text, body.messages.at(-1)).content);
+							assert.equal(receipt.status, "valid");
+							assert.deepEqual(receipt.operations.map(({ kind, path }: { kind: string; path: string }) => [kind, path]),
+								[["add", "leaf-draft.txt"]]);
+						}
 						assert.doesNotMatch(raw, rootMemory);
 						assert.doesNotMatch(raw, /harmony_memory|harmony_operator_memory/u);
 						assert.doesNotMatch(raw, /PRIVATE-CHILD-SNAPSHOT|ROOT-PRIVATE-HISTORY|root-fixture-credential/u);
 						assert.match(raw, new RegExp(leafTask, "u"));
-						if (revoke) {
+						if (grammarTurn) {
+							completion({ finish_reason: "tool_calls", message: { role: "assistant", content: null,
+								tool_calls: [{ id: "leaf-grammar", type: "function", function: { name: grammarTool,
+									arguments: JSON.stringify({ patchText: grammar }) } }] } });
+						} else if (revoke) {
 							res.on("close", () => { dropped = true; });
 							await writeFile(leaf, "Revoked by operator.\n");
 						} else completion({ finish_reason: "stop", message: { role: "assistant", content: leafReport } });
@@ -139,12 +159,12 @@ for (const revoke of [false, true]) {
 						HARMONY_FIXTURE_ROOT_MEMORY: "1",
 						HARMONY_ORCHESTRATOR_CHILD: JSON.stringify({
 							id: "reviewer", profile: "child", model: "child", url: origin + "/child/chat/completions", files: ["note.txt"],
-							secondary: { id: "reader", profile: "leaf", model: "worker", url: origin + "/leaf/chat/completions" },
+							secondary: { id: "reader", profile: "leaf", model: "worker", url: origin + "/leaf/chat/completions", patch_syntax: configured },
 						}),
 						HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "root", profiles: {
-							root: [{ action: "delegate", resource: "*", effect: "ask" }, { action: "read", resource: "note.txt", effect: "allow" }],
-							child: [{ action: "read", resource: "note.txt", effect: "allow" }, { action: "delegate", resource: "reader", effect: "ask" }],
-							leaf: [{ action: "*", resource: "*", effect: "deny" }],
+							root: [{ action: "delegate", resource: "*", effect: "ask" }, { action: "read", resource: "note.txt", effect: "allow" }, patchPolicy("root")],
+							child: [{ action: "read", resource: "note.txt", effect: "allow" }, { action: "delegate", resource: "reader", effect: "ask" }, patchPolicy("child")],
+							leaf: configured ? [patchPolicy("leaf")] : [{ action: "*", resource: "*", effect: "deny" }],
 						} }),
 					},
 				});
@@ -155,6 +175,7 @@ for (const revoke of [false, true]) {
 				let settled = false;
 				let seenLeafTask = false;
 				let seenLeafReport = false;
+				let seenGrammarReview = false;
 				try {
 					send({ type: "prompt", id: "memory-enable", message: "/harmony memory enable" });
 					for await (const line of lines) {
@@ -174,6 +195,7 @@ for (const revoke of [false, true]) {
 						if (event?.type !== "extension_ui_request" || event.method !== "select") continue;
 						if (line.includes(leafTask)) seenLeafTask = true;
 						if (line.includes(leafReport)) seenLeafReport = true;
+						if (line.includes("secondary may check the grammar of one patch")) seenGrammarReview = true;
 						const option = event.options?.at(-1);
 						assert.ok(option === "Open child" || option === "Next page" || option === "Approve once");
 						if (option !== "Next page") {
@@ -191,7 +213,10 @@ for (const revoke of [false, true]) {
 				}
 				if (failure) throw failure;
 				assert.ok(settled);
-				assert.equal(workerCalls, 1);
+				assert.equal(workerCalls, canParse ? 2 : 1);
+				assert.equal(seenGrammarReview, canParse);
+				assert.equal(await readFile(join(project, "note.txt"), "utf8"), "PRIVATE-CHILD-SNAPSHOT");
+				await assert.rejects(readFile(join(project, "leaf-draft.txt")), { code: "ENOENT" });
 				assert.equal(childCalls, revoke ? 1 : 2);
 				assert.equal(review, revoke ? 2 : 3);
 				assert.equal(dropped, revoke);

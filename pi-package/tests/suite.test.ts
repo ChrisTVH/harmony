@@ -49,6 +49,7 @@ import "./unit/secondary/web.ts";
 import "./unit/secondary/code.ts";
 import "./unit/orchestration/coordinator.ts";
 import "./unit/orchestration/authority.ts";
+import "./unit/orchestration/reviews.ts";
 import "./unit/orchestration/delivery.ts";
 import "./unit/orchestration/runner.ts";
 import "./unit/secondary/generation.ts";

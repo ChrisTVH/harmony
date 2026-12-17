@@ -1,6 +1,9 @@
+type ReviewAuthority = (signal: AbortSignal) => Promise<boolean>;
+
 interface PendingReview {
 	body: string;
 	signal: AbortSignal;
+	authorize: ReviewAuthority;
 	decide(approved: boolean): void;
 	visible: boolean;
 }
@@ -8,11 +11,11 @@ interface PendingReview {
 export class ChildReviews {
 	private readonly requests = new Map<string, PendingReview>();
 
-	public request(id: string, body: string, signal: AbortSignal): Promise<boolean> {
+	public request(id: string, body: string, signal: AbortSignal, authorize: ReviewAuthority): Promise<boolean> {
 		if (signal.aborted || this.requests.has(id)) return Promise.resolve(false);
 		const response = Promise.withResolvers<boolean>();
 		const stop = (): void => response.resolve(false);
-		const pending: PendingReview = { body, signal, decide: response.resolve, visible: false };
+		const pending: PendingReview = { body, signal, authorize, decide: response.resolve, visible: false };
 		this.requests.set(id, pending);
 		signal.addEventListener("abort", stop, { once: true });
 		return response.promise.finally(() => {
@@ -25,8 +28,13 @@ export class ChildReviews {
 		const pending = this.requests.get(id);
 		if (!pending || pending.visible || pending.signal.aborted) return false;
 		pending.visible = true;
-		try { pending.decide(await review(pending.body, pending.signal) && !pending.signal.aborted); }
-		catch { pending.decide(false); }
+		const current = async (): Promise<boolean> =>
+			this.requests.get(id) === pending && !pending.signal.aborted &&
+			await pending.authorize(pending.signal) &&
+			this.requests.get(id) === pending && !pending.signal.aborted;
+		try {
+			pending.decide(await current() && await review(pending.body, pending.signal) && await current());
+		} catch { pending.decide(false); }
 		return true;
 	}
 }

@@ -6,6 +6,7 @@ import { secondaryEndpoint, type Endpoint } from "../delegation/config.ts";
 import { askVerifiedSecondary, requestBoundedCompletion, type Message } from "../delegation/provider.ts";
 import type { ApprovalPreview } from "./coordinator.ts";
 import type { BranchKnowledge } from "./knowledge.ts";
+import { runReportOnly, type ReportPatchSyntax } from "./report-only.ts";
 import type { WorkerConfig } from "./contract.ts";
 
 const Args = Type.Object({ task: Type.String({ minLength: 1, maxLength: 1024 }) }, { additionalProperties: false });
@@ -18,15 +19,18 @@ const Completion = Type.Object({ model: Type.String(), choices: Type.Tuple([Type
 	message: Type.Object({ role: Type.Literal("assistant"), content: Type.Union([Type.Null(), Type.String({ maxLength: 8192 })]),
 		tool_calls: Type.Optional(Type.Tuple([Call])) }),
 })]) });
-const secondaryTool = (knowledge: boolean) => [{ type: "function", function: { name: "request_secondary",
+const secondaryTool = (knowledge: boolean, patchSyntax: boolean) => [{ type: "function", function: { name: "request_secondary",
 	description: knowledge
 		? "Send a short task to the configured secondary with the already reviewed Knowledge scope. The operator reviews the task before dispatch. No other tools or file access."
-		: "Ask the configured text-only secondary to analyze a short task. The operator reviews the task before dispatch. No tools or files.",
+		: patchSyntax
+			? "Ask the configured secondary to analyze a short task with at most one grammar-only patch check. The operator reviews the task. No files or edits."
+			: "Ask the configured text-only secondary to analyze a short task. The operator reviews the task before dispatch. No tools or files.",
 	parameters: Args } }];
 
 export interface SecondaryBranch {
 	config: WorkerConfig;
 	instructions: string;
+	checkPatchSyntax?: ReportPatchSyntax["check"];
 	verify(preview: ApprovalPreview, signal: AbortSignal): Promise<boolean>;
 	review(preview: ApprovalPreview, text: string, signal: AbortSignal): Promise<boolean>;
 }
@@ -51,16 +55,17 @@ function analyze(raw: unknown, model: string, canDelegate: boolean): Outcome {
 
 export async function runChildSecondary(endpoint: Endpoint, messages: Message[], preview: ApprovalPreview,
 	signal: AbortSignal, branch: SecondaryBranch, knowledge?: BranchKnowledge): Promise<string> {
+	if (branch.checkPatchSyntax && knowledge) throw new Error("Leaf Patch Syntax is not combined with Knowledge.");
 	const worker = secondaryEndpoint({ HARMONY_SECONDARY_ENDPOINT: branch.config.url, HARMONY_SECONDARY_MODEL: branch.config.model });
 	const label = recipientLabel({ provider: "primary-secondary", api: "openai-completions", baseUrl: worker.url, id: worker.model });
-	const verify = async (): Promise<void> => {
-		signal.throwIfAborted();
-		if (!await branch.verify(preview, signal)) throw new DOMException("The descendant assignment lost authority.", "AbortError");
-		signal.throwIfAborted();
+	const verify = async (active = signal): Promise<void> => {
+		active.throwIfAborted();
+		if (!await branch.verify(preview, active)) throw new DOMException("The descendant assignment lost authority.", "AbortError");
+		active.throwIfAborted();
 	};
 	const ask = (transcript: readonly unknown[], allow: boolean): Promise<unknown> =>
 		requestBoundedCompletion(endpoint, JSON.stringify({
-			model: endpoint.model, messages: transcript, ...(allow ? { tools: secondaryTool(knowledge !== undefined), parallel_tool_calls: false } : {}),
+			model: endpoint.model, messages: transcript, ...(allow ? { tools: secondaryTool(knowledge !== undefined, branch.checkPatchSyntax !== undefined), parallel_tool_calls: false } : {}),
 			stream: false, max_tokens: 2048,
 		}), AbortSignal.any([signal, AbortSignal.timeout(25_000)]));
 
@@ -75,21 +80,20 @@ export async function runChildSecondary(endpoint: Endpoint, messages: Message[],
 		"Secondary instructions: " + quote(branch.instructions),
 		"Exact task: " + quote(first.task),
 		"No parent evidence or history is forwarded.",
+		...(branch.checkPatchSyntax ? ["The secondary may check the grammar of one patch. It has no access to files and cannot apply changes."] : []),
 		...(knowledge ? ["The secondary also receives this previously reviewed Knowledge scope:", knowledge.overview] : []),
 	].join("\n"), signal)) {
 		await verify();
 		const input: Message[] = [
 			{ role: "system", content: (knowledge ?
 				"You are a Harmony secondary with only the exact reviewed Knowledge scope. Open every pinned record before working. No other tools.\n" :
-				"You are a text-only Harmony secondary. No tools, files, or other agents are available.\n") + branch.instructions },
+				branch.checkPatchSyntax ? "You are a Harmony secondary. You may check the grammar of one patch, then report. No files, edits or other tools or agents are available.\n" :
+					"You are a text-only Harmony secondary. No tools, files, or other agents are available.\n") + branch.instructions },
 			{ role: "user", content: JSON.stringify({ task: first.task }) },
 		];
-		const text = knowledge ? await knowledge.run(preview, worker, input, signal) : await (async () => {
-			const answer = await askVerifiedSecondary(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
-				{ read: false, question: false });
-			if (answer.kind !== "answer") throw new Error("Invalid secondary report.");
-			return answer.text;
-		})();
+		const text = knowledge ? await knowledge.run(preview, worker, input, signal) :
+			await runReportOnly(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]), askVerifiedSecondary,
+				branch.checkPatchSyntax ? { verify: async active => { await verify(active); return true; }, check: branch.checkPatchSyntax } : undefined);
 		await verify();
 		if (text.includes("\0") || Buffer.byteLength(text) > 4096) throw new Error("Invalid secondary report.");
 		if (await branch.review(preview, [

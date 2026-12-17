@@ -12,7 +12,7 @@ const Route = {
 	id: AgentId, profile: PermissionProfile, model: Type.String({ minLength: 1, maxLength: 128 }),
 	url: Type.String({ minLength: 1, maxLength: 1024 }),
 };
-const Worker = Type.Object(Route, { additionalProperties: false });
+const Worker = Type.Object({ ...Route, patch_syntax: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 const Config = Type.Object({
 	...Route, files: FileList, patch_syntax: Type.Optional(Type.Boolean()), secondary: Type.Optional(Worker),
 }, { additionalProperties: false });

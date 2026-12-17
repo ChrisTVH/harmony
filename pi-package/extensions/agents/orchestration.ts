@@ -170,7 +170,10 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 				}
 				const worker = args.knowledge?.target === "child" ? undefined : child.secondary;
 				const leaf = worker ? await loadAgentDefinition(worker.id, home) : undefined;
-				if (worker && (!leaf || leaf.role !== "secondary" || leaf.permission_profile !== worker.profile || leaf.generation || (leaf.deny && args.knowledge?.target !== "secondary"))) {
+				const unsupportedLeafDenials = leaf?.deny && args.knowledge?.target !== "secondary" &&
+					!(worker?.patch_syntax === true && leaf.deny.every(rule => rule.action === "patch.syntax"));
+				if (worker && (!leaf || leaf.role !== "secondary" || leaf.permission_profile !== worker.profile ||
+					leaf.generation || unsupportedLeafDenials)) {
 					throw new Error("Configured secondary role is not available.");
 				}
 				if (worker && !await project.profileExists(worker.profile, active)) throw new Error("Secondary profile is not configured in Rust.");
@@ -180,15 +183,24 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 					revision(await loadAgentDefinition(child.id, home)) === childRevision &&
 					(!worker || revision(await loadAgentDefinition(worker.id, home)) === leafRevision) &&
 					stillCurrent() && sameDestination(ctx.model, model);
+				const canCheckPatch = async (signal: AbortSignal): Promise<boolean> =>
+					await project.effect("patch.syntax", "patch", signal, child.profile) === "allow";
+				const canLeafCheckPatch = async (signal: AbortSignal): Promise<boolean> => !!worker && !!leaf &&
+					await canCheckPatch(signal) &&
+					await project.effect("patch.syntax", "patch", signal, worker.profile, leaf.deny) === "allow";
+				const leafPatchSyntax = worker?.patch_syntax === true && !args.knowledge && await canLeafCheckPatch(active);
+				const verifyLeaf: SecondaryBranch["verify"] = async (preview, abort) => !!worker &&
+					await authorize(preview, "dispatch", abort) &&
+					revision(await loadAgentDefinition(worker.id, home)) === leafRevision &&
+					await project.effect("delegate", worker.id, abort, child.profile) !== "deny" &&
+					!abort.aborted && stillCurrent();
 				const nested: SecondaryBranch | undefined = worker && leaf ? {
 					config: worker, instructions: leaf.instructions,
-					async verify(preview, abort) {
-						return await authorize(preview, "dispatch", abort) &&
-							revision(await loadAgentDefinition(worker.id, home)) === leafRevision &&
-							await project.effect("delegate", worker.id, abort, child.profile) !== "deny" &&
-							stillCurrent();
+					...(leafPatchSyntax && { checkPatchSyntax: (text: string, signal: AbortSignal) => boundedPatchSyntax(workspace.cwd, text, signal) }),
+					verify: verifyLeaf,
+					review(preview, text, abort) {
+						return activeRoot.reviews.request(preview.id, text, abort, signal => verifyLeaf(preview, signal));
 					},
-					review(preview, text, abort) { return activeRoot.reviews.request(preview.id, text, abort); },
 				} : undefined;
 				const baseRunner = childReportRunner({ ...child, revision: childRevision, instructions: def.instructions });
 				const binding: BranchBinding = {
@@ -227,8 +239,6 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 						};
 					},
 				}) : undefined;
-				const canCheckPatch = async (signal: AbortSignal): Promise<boolean> =>
-					await project.effect("patch.syntax", "patch", signal, child.profile) === "allow";
 				const patchSyntax: ChildPatchSyntax | undefined = child.patch_syntax === true && !nested && !knowledge &&
 					await canCheckPatch(active) ? {
 						async verify(preview, signal) {
@@ -243,7 +253,8 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 						catch { return false; }
 					}
 					return await authorizeFiles(preview, stage, abort) &&
-						(!patchSyntax || await canCheckPatch(abort)) && stillCurrent();
+						(!patchSyntax || await canCheckPatch(abort)) &&
+						(!leafPatchSyntax || await canLeafCheckPatch(abort)) && stillCurrent();
 				};
 				if (await project.effect("delegate", child.id, active) === "deny") throw new Error("Child assignment denied.");
 				const inputs = [];
@@ -270,7 +281,8 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 						try {
 							ok = await reviewChoice(ctx, "Open this child primary?", reviewText(workspace.root, model, def.name, def.instructions, preview.assignment, nested !== undefined) +
 								(knowledge ? "\n" + knowledge.overview : "") +
-								(patchSyntax ? "\nThe child may check the grammar of one patch. It cannot read patch targets or apply the patch." : ""),
+								(patchSyntax ? "\nThe child may check the grammar of one patch. It cannot read patch targets or apply the patch." : "") +
+								(leafPatchSyntax ? "\nThe configured secondary may check one patch's grammar after its separate task review." : ""),
 								"Open child", AbortSignal.any([active, abort]), async review => {
 									if (!fence() || !await authorize(preview, "dispatch", review)) throw new Error("Child preview is no longer authorized.");
 								}) === "once";
