@@ -12,7 +12,7 @@ For a follow-up, send another `start` with the same agent, a new `prompt`,
 and the returned `session_id`. Harmony normally sends a bounded window of the
 child's approved exchanges, never the parent's transcript or raw tool buffers.
 For profiles with live Read, saved Knowledge, scoped Patch, isolated
-Terminal, Skills, Web or Code Mode enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
+Terminal, Skills, Web, Code Mode or MCP resource reading enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
 them, even if a report quoted a file or record. Include any newly assigned
 inputs with the new prompt.
 The child keeps its original worker model and thinking level. The current
@@ -79,6 +79,32 @@ permission, file identity and text, and cancels execution if the scope
 changes. No shell, network, project writes, MCP, credentials, scratch,
 or subdelegation is exposed in the script. Prior script results are not
 sent again when a child session is resumed.
+
+## Scoped MCP resources
+
+Set `mcp_resources` on a direct secondary profile to offer
+`harmony_read_mcp_resource`. For example:
+
+```json
+[{ "server": "manual", "port": 38190, "uri": "docs://manual/start" }]
+```
+
+Grant `mcp.resource.read` for the exact resource `manual:docs://manual/start`
+in the applicable workspace baseline and worker policy. This action is
+independent of `mcp.call` and is denied by default. The operator reviews both
+the exact request and the returned text, even with Allow. The child gets at
+most one request and up to 4 KiB of plain text, not a live connection.
+
+Use a **dedicated, trusted, read-only local MCP server** at
+`http://127.0.0.1:<port>/mcp`, with JSON responses and no MCP session ID
+(protocol version `2025-03-26`). Do not point it at a privileged or
+credential-backed server. The child cannot supply a port, start a server,
+list resources, expand templates, call MCP tools, or follow redirects.
+The pilot accepts only exact `docs://` URIs and a single UTF-8 text item (optional
+MIME type `text/plain`).
+It does not support SSE, authentication, remote or stdio servers, native Pi
+MCP configuration, or access from Code Mode and pyramidal routes. The
+approved text is a snapshot; it is not fetched again or replayed on resume.
 
 ## Scoped Web
 

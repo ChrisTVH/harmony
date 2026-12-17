@@ -232,9 +232,22 @@ This is not an exactly-once guarantee for external effects.
     to its receipt. Admission is checked again after waiting for a sandbox
     worker slot. Revocation aborts the sandbox even if the script
     catches the nested error. There are no nested effects or durable runs.
-11. **Pending:** Add remaining scoped handlers. Do not expose these effects
-   through delegated Code Mode workers, MCP, or pyramidal routes without equivalent
-   enforcement.
+11. **Implemented as a pilot:** Read exactly assigned local MCP text resources
+    from direct children. [OpenCode 2.5.1 authorizes a resource by server
+    and URI](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/mcp-resource.ts#L56-L86).
+    [It separately authorizes MCP tool calls by namespaced
+    tool](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/mcp.ts#L88-L119).
+    Harmony follows the exact resource boundary, not the native tool
+    registry. The launcher pins the server label, IPv4 loopback port and
+    URI. The child can neither change the destination nor select a
+    protocol operation. Pi reviews the request before contacting the
+    server and the exact bounded text before sharing it. The JSON-only
+    client does not reuse primary MCP servers, credentials, sessions,
+    approvals, instructions or output metadata. Access is rechecked
+    before each request and before worker and primary delivery.
+12. **Pending:** Add remaining scoped handlers. Do not expose additional
+    effects through delegated Code Mode workers, general MCP tools, or
+    pyramidal routes without equivalent enforcement.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
