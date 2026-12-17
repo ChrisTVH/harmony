@@ -187,6 +187,44 @@ export function verifyChildJournalSegments(identity: ChildJournalIdentity, segme
 	return decodeSegments(decoded, identity, "completed").journal;
 }
 
+/** Validate a native journal without consulting a worker or returning its messages. */
+export async function inspectChildJournalDirectory(dir: FileHandle, id: string, names: readonly string[]):
+	Promise<{ cwd: string; parentSession: string }> {
+	if (!names.length || names.length > MAX_ROUNDS * 2) throw new Error("Invalid child journal inventory.");
+	const remaining = new Set(names);
+	const full: string[] = [];
+	let found: ChildJournalIdentity | undefined;
+	let latestPhase: ChildJournalPhase = "admitted";
+	for (let round = 1; round <= MAX_ROUNDS; round++) {
+		const admittedName = fileName(round, "admitted"), completedName = fileName(round, "completed");
+		if (!remaining.delete(admittedName)) break;
+		const admitted = await readOperatorFile(dir, admittedName, segmentLimit(round), false, true);
+		if (!admitted?.endsWith("\n") || admitted.split("\n").length !== (round === 1 ? 5 : 2)) {
+			throw new Error("Invalid admitted segment.");
+		}
+		if (!found) {
+			const [header, model, thinking] = admitted.split("\n", 3).map(line => JSON.parse(line));
+			if (!Value.Check(Header, header) || !Value.Check(Model, model) || !Value.Check(Thinking, thinking)) {
+				throw new Error("Invalid child journal pin.");
+			}
+			found = { id, cwd: header.cwd, parentSession: header.parentSession,
+				provider: model.provider, model: model.modelId, thinking: thinking.thinkingLevel };
+			validateIdentity(found);
+		}
+		const completed = remaining.delete(completedName)
+			? await readOperatorFile(dir, completedName, segmentLimit(round), false, true) : undefined;
+		if (completed !== undefined && (!completed.startsWith(admitted) || completed.length <= admitted.length)) {
+			throw new Error("Completed segment does not match admission.");
+		}
+		latestPhase = completed === undefined ? "admitted" : "completed";
+		full.push(completed ?? admitted);
+		if (latestPhase === "admitted") break;
+	}
+	if (!found || remaining.size) throw new Error("Incomplete child journal inventory.");
+	decodeSegments(full, found, latestPhase);
+	return { cwd: found.cwd, parentSession: found.parentSession };
+}
+
 async function read(dir: FileHandle, identity: ChildJournalIdentity, round: number, phase: ChildJournalPhase) {
 	fileName(round, phase);
 	const segments: string[] = [];

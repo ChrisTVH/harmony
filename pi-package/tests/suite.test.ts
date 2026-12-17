@@ -57,6 +57,7 @@ import "./unit/sessions/retention.ts";
 import "./unit/sessions/retention-archive.ts";
 import "./unit/sessions/family-bundle.ts";
 import "./unit/sessions/family-retention.ts";
+import "./unit/sessions/orphan-journals.ts";
 import "./unit/sessions/family-commands.ts";
 import "./unit/sessions/family-inventory.ts";
 import "./unit/sessions/child-browser.ts";

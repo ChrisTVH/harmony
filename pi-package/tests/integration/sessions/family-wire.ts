@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -63,6 +64,15 @@ for (const declineStartup of [false, true]) test.skipIf(!piCli || process.platfo
 			const marker = { type: "custom", customType: "harmony-secondary-session" };
 			await writeFile(path, JSON.stringify(header) + "\n" + JSON.stringify(marker) + "\n", { mode: 0o600 });
 			await utimes(path, old, old);
+		}
+		const abandoned = randomUUID();
+		const abandonedPath = join(root, "children", abandoned);
+		if (declineStartup) {
+			await admitChildTurn(home, { id: abandoned, cwd, parentSession: join(root, "2026-12-01T00-00-00-000Z_" + randomUUID() + ".jsonl"), ...pin },
+				1, "Synthetic interrupted prompt");
+			const stale = new Date(Date.now() - 8 * 86_400_000);
+			await utimes(join(abandonedPath, "1.admitted.jsonl"), stale, stale);
+			await utimes(abandonedPath, stale, stale);
 		}
 		const active = SessionManager.create(cwd, root);
 		active.appendMessage({ role: "user", content: "Separate active operator session", timestamp: Date.now() });
@@ -131,6 +141,18 @@ for (const declineStartup of [false, true]) test.skipIf(!piCli || process.platfo
 			send({ type: "get_state", id: "after" });
 			const after = await until(event => event.type === "response" && event.id === "after");
 			assert.equal(after.data.sessionFile, activePath);
+			if (declineStartup) {
+				const before = await readFile(join(abandonedPath, "1.admitted.jsonl"));
+				send({ type: "prompt", id: "orphan", message: "/harmony sessions quarantine-orphan " + abandoned });
+				const review = await until(event => event.method === "confirm" && event.title === "Quarantine this child journal?");
+				assert.match(review.message, /No files will be permanently deleted/u);
+				assert.ok(review.message.includes(abandoned));
+				assert.ok(!review.message.includes("Synthetic interrupted prompt"));
+				send({ type: "extension_ui_response", id: review.id, confirmed: true });
+				await until(event => event.method === "notify" && event.message.includes("Child journal quarantined"));
+				await assert.rejects(stat(abandonedPath), { code: "ENOENT" });
+				assert.deepEqual(await readFile(join(root, "quarantined-children", abandoned, "1.admitted.jsonl")), before);
+			}
 			await command("archive-family", "Session family archived.");
 			await command("purge-family", "Archived session family permanently deleted.");
 			await assert.rejects(stat(archived), { code: "ENOENT" });
