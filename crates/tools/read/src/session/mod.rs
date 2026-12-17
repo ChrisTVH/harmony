@@ -83,8 +83,13 @@ impl Reader {
                 "This file does not support embedded image selection.",
             ));
         }
-        if params.page.is_some() || params.pdf_mode.is_some() {
-            return Err(invalid("page and pdf_mode apply only to PDF files."));
+        if params.pdf_mode.is_some() {
+            return Err(invalid("pdf_mode applies only to PDF files."));
+        }
+        if params.page.is_some() {
+            return Err(invalid(
+                "Use page for PDF pages, PPT/PPTX slides or XLSX sheets.",
+            ));
         }
         if let Some(mime) = media::sniff(head) {
             if params.view == Some(View::Text) {

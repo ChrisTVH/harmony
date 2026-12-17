@@ -70,7 +70,8 @@ DOCX text reader.
 | CSV | Original UTF-8 text, including quoting and line endings | Not applicable |
 
 Use `page` with `harmony_read` for the XLSX sheet or PPT/PPTX slide.
-Spreadsheet formulas are not evaluated. The XLSX text shows the row
+Spreadsheet formulas are not evaluated. Inline and shared strings include
+their text runs, not phonetic annotations. The XLSX text shows the row
 number followed by tab-separated cells; it does not reproduce Excel's
 display formatting. Legacy DOC, RTF and XLS require `catdoc` and `xls2csv` in `/usr/bin`.
 PPT uses the existing 7-Zip `7z` in `/usr/bin` to read only the required
@@ -85,7 +86,8 @@ are sorted, output is capped at 128 entries and 24 KiB of names, and the
 catalog describes package assets, not their order or placement in the
 document. The reader does not fetch external references or extract
 arbitrary ZIP files. Reuse the selected index (and detail, if specified)
-for image wire continuation. In a reviewed read, listing and attachment
+for image wire continuation. Do not combine `page` with `image_index` or
+`detail`. In a reviewed read, listing and attachment
 are separate approvals; the attachment review identifies the asset.
 Full visual layout is available for PDF pages, not Office documents.
 

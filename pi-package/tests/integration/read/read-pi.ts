@@ -196,7 +196,7 @@ export default function (pi: ExtensionAPI) {
 					assert.equal(png.readUInt32BE(20), 512);
 					await assert.rejects(call({ path: "fixture-pdf.bin", page: 3 }), /pdf_page_out_of_range/);
 					await assert.rejects(view({ path: "note.txt" }, vision), /no_visual_view/);
-					await assert.rejects(call({ path: "note.txt", page: 2 }), /only to PDF/);
+					await assert.rejects(call({ path: "note.txt", page: 2 }), { code: "invalid_request" });
 					console.log("Base Pi → Harmony: PDF text, visual page, next page, and error contracts OK");
 				} finally {
 					unlinkSync(pdf);

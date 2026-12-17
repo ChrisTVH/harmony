@@ -112,13 +112,17 @@ fn append(atom: &Record<'_>, out: &mut Vec<String>, total: &mut usize) -> Result
         _ => return Ok(()),
     };
     let value = value.trim_matches('\0').replace(['\r', '\x0b'], "\n");
+    if value.is_empty() {
+        return Ok(());
+    }
+    // Account for the separator inserted by join, including the first shape
+    // after the outline. The shared budget also bounds duplicate text.
     *total = total
-        .checked_add(value.len())
+        .checked_add(usize::from(*total != 0))
+        .and_then(|size| size.checked_add(value.len()))
         .filter(|size| *size <= 4 * 1024 * 1024)
         .ok_or_else(limit)?;
-    if !value.is_empty() {
-        out.push(value);
-    }
+    out.push(value);
     Ok(())
 }
 

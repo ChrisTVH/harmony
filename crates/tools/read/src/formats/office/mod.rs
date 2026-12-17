@@ -82,7 +82,7 @@ impl Format {
 }
 
 pub(crate) fn read(
-    mut reader: BufReader<File>,
+    reader: BufReader<File>,
     metadata: &Metadata,
     params: Params,
     offset: i32,
@@ -91,9 +91,11 @@ pub(crate) fn read(
     cache: &mut render::Cache,
 ) -> Result<Value, Error> {
     let visual = params.view == Some(View::Image);
-    if params.pdf_mode.is_some()
-        || (params.page.is_some()
-            && (visual || !matches!(format, Format::Ppt | Format::Pptx | Format::Xlsx)))
+    if params.pdf_mode.is_some() {
+        return Err(crate::invalid("pdf_mode applies only to PDF files."));
+    }
+    if params.page.is_some()
+        && (visual || !matches!(format, Format::Ppt | Format::Pptx | Format::Xlsx))
     {
         return Err(crate::invalid(
             "Use page only for PDF, PPT/PPTX slides, or XLSX sheets in text mode.",
@@ -137,27 +139,17 @@ pub(crate) fn read(
     if metadata.len() > MAX_SOURCE as u64 {
         return Err(limit());
     }
-    let bytes = harmony_generic::io::read_bounded(&mut reader, MAX_SOURCE)
-        .map_err(|_| open_file_error())?;
-    if bytes.exceeded {
-        return Err(limit());
-    }
-    if bytes.bytes.len() as u64 != metadata.len()
-        || media::revision(&reader.get_ref().metadata().map_err(|_| open_file_error())?)
-            != source_revision
-    {
-        return Err(media::changed());
-    }
     if visual {
         let prefix = format.media_prefix().ok_or_else(invalid)?;
         if let Some(index) = params.image_index {
             let detail = params.detail.unwrap_or_default();
             return cache.page(
                 &params,
-                source_revision,
+                source_revision.clone(),
                 render::Source::Embedded(format, index, detail),
                 || {
-                    let mut archive = package::archive(bytes.bytes)?;
+                    let mut archive =
+                        package::archive(snapshot(reader, metadata, &source_revision)?)?;
                     guard_package(&mut archive, format)?;
                     let entries = assets(&mut archive, prefix)?;
                     let name = entries.get(index as usize - 1).ok_or_else(|| {
@@ -177,7 +169,7 @@ pub(crate) fn read(
                 },
             );
         }
-        let mut zip = package::archive(bytes.bytes)?;
+        let mut zip = package::archive(snapshot(reader, metadata, &source_revision)?)?;
         guard_package(&mut zip, format)?;
         return Ok(json!({"kind":"document_images", "format":format.name(),
             "images":assets(&mut zip, prefix)?.into_iter().enumerate().map(|(i, name)| json!({"index":i+1,"name":name})).collect::<Vec<_>>() }));
@@ -187,12 +179,13 @@ pub(crate) fn read(
             "Text documents do not have image fragments.",
         ));
     }
+    let bytes = snapshot(reader, metadata, &source_revision)?;
     let body = if format.media_prefix().is_some() {
-        let mut archive = package::archive(bytes.bytes)?;
+        let mut archive = package::archive(bytes)?;
         guard_package(&mut archive, format)?;
         text::package_text(&mut archive, format, params.page.unwrap_or(1))?
     } else {
-        let header = &bytes.bytes;
+        let header = &bytes;
         if !(header.starts_with(OLE)
             || (matches!(format, Format::Rtf | Format::Doc) && header.starts_with(b"{\\rtf")))
         {
@@ -214,6 +207,25 @@ pub(crate) fn read(
         render::add_pdf_metadata(&mut output, page, total);
     }
     Ok(output)
+}
+
+fn snapshot(
+    mut reader: BufReader<File>,
+    metadata: &Metadata,
+    source_revision: &str,
+) -> Result<Vec<u8>, Error> {
+    let bytes = harmony_generic::io::read_bounded(&mut reader, MAX_SOURCE)
+        .map_err(|_| open_file_error())?;
+    if bytes.exceeded {
+        return Err(limit());
+    }
+    if bytes.bytes.len() as u64 != metadata.len()
+        || media::revision(&reader.get_ref().metadata().map_err(|_| open_file_error())?)
+            != source_revision
+    {
+        return Err(media::changed());
+    }
+    Ok(bytes.bytes)
 }
 
 pub(crate) fn review_asset(file: &File, path: &str, index: u32) -> Result<String, Error> {

@@ -277,7 +277,11 @@ fn workbook(zip: &mut Archive, sheet: &str) -> Result<String, Error> {
                             .ok_or_else(invalid)?,
                     )?;
                 }
-                Some("inlineStr") => quoted_cell(&mut output, &cell_text(cell))?,
+                Some("inlineStr") => {
+                    if let Some(inline) = cell.children().find(|n| tag(*n, &SHEET, "is")) {
+                        quoted_cell(&mut output, &cell_text(inline))?;
+                    }
+                }
                 Some("b") => quoted_cell(
                     &mut output,
                     match value {
@@ -394,6 +398,37 @@ pub(super) fn package_text(zip: &mut Archive, format: Format, page: u32) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_cells_preserve_simple_and_rich_text_without_phonetic_hints() {
+        use std::io::{Cursor, Write};
+        use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(
+                "sheet.xml",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+        let xml = format!(
+            r#"<worksheet xmlns="{}"><sheetData><row r="1">
+            <c t="inlineStr"><is><t>Heading</t></is></c>
+            <c><v>42</v></c>
+            <c t="inlineStr"><is><r><t>two </t></r><r><t>runs&#9;</t></r><rPh><t>ignore</t></rPh></is></c>
+            <c t="inlineStr"><is/></c>
+        </row></sheetData></worksheet>"#,
+            SHEET[0]
+        );
+        writer.write_all(xml.as_bytes()).unwrap();
+        let mut zip = package::archive(writer.finish().unwrap().into_inner())
+            .ok()
+            .unwrap();
+        let sheet = package::required(&mut zip, "sheet.xml").ok().unwrap();
+        assert_eq!(
+            workbook(&mut zip, &sheet).ok().unwrap(),
+            "1\tHeading\t42\ttwo runs\\t\t\n"
+        );
+    }
 
     #[test]
     fn grouped_slide_paragraphs_keep_runs_and_breaks_in_order() {

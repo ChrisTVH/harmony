@@ -25,6 +25,10 @@ impl Workspace {
     }
 
     fn call(&self, params: Value) -> Value {
+        self.operation("read.file", params)
+    }
+
+    fn operation(&self, operation: &str, params: Value) -> Value {
         let mut child = Command::new(env!("CARGO_BIN_EXE_harmony"))
             .current_dir(&self.0)
             .stdin(Stdio::piped())
@@ -34,7 +38,7 @@ impl Workspace {
         writeln!(
             child.stdin.take().unwrap(),
             "{}",
-            json!({"id":"read-test","version":1,"operation":"read.file","params":params})
+            json!({"id":"read-test","version":1,"operation":operation,"params":params})
         )
         .unwrap();
         let output = child.wait_with_output().unwrap();
@@ -550,5 +554,21 @@ fn delivery_rechecks_project_relative_policy_without_opening_content() {
     ]) {
         assert_eq!(response["error"]["code"], code);
         assert!(response.get("result").is_none());
+    }
+}
+
+#[test]
+fn rejects_conflicting_visual_options_before_opening_or_requesting_review() {
+    let work = Workspace::new();
+    for operation in ["read.file", "read.prepare"] {
+        for params in [
+            json!({"path":"missing.docx", "view":"image", "page":1, "image_index":1}),
+            json!({"path":"missing.png", "view":"image", "page":1, "detail":"high"}),
+        ] {
+            assert_eq!(
+                work.operation(operation, params)["error"]["code"],
+                "invalid_request"
+            );
+        }
     }
 }

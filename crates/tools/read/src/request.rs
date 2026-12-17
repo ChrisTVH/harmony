@@ -12,7 +12,9 @@ pub(super) fn validate_params(params: &Params) -> Result<(i32, usize), Error> {
         .page
         .is_some_and(|page| !(1..=1_000_000).contains(&page))
     {
-        return Err(invalid("PDF page must be between 1 and 1000000."));
+        return Err(invalid(
+            "Page, slide or sheet must be between 1 and 1000000.",
+        ));
     }
     if params
         .image_index
@@ -26,7 +28,12 @@ pub(super) fn validate_params(params: &Params) -> Result<(i32, usize), Error> {
     if params.detail.is_some() && params.view != Some(View::Image) {
         return Err(invalid("Detail requires an explicit image view."));
     }
-    if params.view == Some(View::Image)
+    if params.page.is_some() && (params.image_index.is_some() || params.detail.is_some()) {
+        return Err(invalid(
+            "Page cannot be combined with an embedded image index or raster detail.",
+        ));
+    }
+    if params.explicit_visual()
         && (params.offset.is_some() || params.limit.is_some() || params.line_byte_offset.is_some())
     {
         return Err(invalid(
