@@ -225,6 +225,10 @@ impl Walk<'_> {
                     Ok(None) => {}
                     Ok(Some(reason)) => return Ok(Some(reason)),
                     Err(error) if matches!(error.code, "unsafe_path" | "path_not_found") => {}
+                    // Do not search an unfiltered subtree when the child cannot inspect its rules.
+                    Err(error)
+                        if self.workspace.is_secondary_search()
+                            && error.code == "ignore_policy_unavailable" => {}
                     Err(error) => return Err(error),
                 }
             } else if let Some(reason) = visit(&path)? {
@@ -267,4 +271,92 @@ pub(crate) fn files(
         }
     }
     walk.directory(base, 0, &mut visit)
+}
+
+fn secondary_unavailable() -> Error {
+    Error::new(
+        "permission_denied",
+        "The saved search result is no longer available.",
+    )
+}
+
+/// Check the ignore chain as well as the directory itself, even for an empty receipt.
+pub(crate) fn check_secondary_base(
+    workspace: &Workspace,
+    base: &str,
+    deadline: Instant,
+) -> Result<(), Error> {
+    workspace.readable_directory(base)?;
+    check_secondary_path(workspace, base, base, true, deadline).map(|_| ())
+}
+
+/// Reauthorize one returned path; all paths in a receipt share one deadline.
+pub(crate) fn check_secondary_result(
+    workspace: &Workspace,
+    base: &str,
+    path: &str,
+    deadline: Instant,
+) -> Result<(), Error> {
+    check_secondary_path(workspace, base, path, false, deadline)?
+        .then_some(())
+        .ok_or_else(secondary_unavailable)
+}
+
+fn check_secondary_path(
+    workspace: &Workspace,
+    base: &str,
+    path: &str,
+    is_base: bool,
+    deadline: Instant,
+) -> Result<bool, Error> {
+    let descendant = base == "."
+        || path
+            .strip_prefix(base)
+            .is_some_and(|rest| rest.starts_with('/'));
+    let hidden = path != "." && path.split('/').any(|entry| entry.starts_with('.'));
+    if (!is_base && (path == "." || !descendant)) || hidden || !workspace.visible(path) {
+        return Err(secondary_unavailable());
+    }
+    let mut walk = Walk {
+        workspace,
+        rules: Vec::new(),
+        hidden: false,
+        count: 0,
+        deadline,
+    };
+    if path != "." {
+        let mut parent = ".".to_owned();
+        let mut parts = path.split('/').peekable();
+        while let Some(component) = parts.next() {
+            if walk.limit().is_some() {
+                return Err(secondary_unavailable());
+            }
+            walk.push_rule(&parent)?;
+            let candidate = child(&parent, component);
+            let directory = is_base || parts.peek().is_some();
+            if !walk.permitted(&candidate, directory) {
+                return Ok(false);
+            }
+            // Searching requires directory read access inside the approved root,
+            // not merely permission to look up a known filename.
+            if directory
+                && !is_base
+                && (base == "."
+                    || candidate == base
+                    || candidate
+                        .strip_prefix(base)
+                        .is_some_and(|rest| rest.starts_with('/')))
+            {
+                workspace.readable_directory(&candidate)?;
+            }
+            parent = candidate;
+        }
+    }
+    if is_base {
+        walk.push_rule(path)?;
+    }
+    if walk.limit().is_some() {
+        return Err(secondary_unavailable());
+    }
+    Ok(true)
 }

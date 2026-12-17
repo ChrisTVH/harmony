@@ -848,7 +848,144 @@ fn neutral_discovery_checks_directory_identity_and_project_relative_policy() {
         );
     }
 
+    let mut recursive = child.clone();
+    recursive["secondary_list"]["recursive"] = json!(true);
     let docs = cwd.join("docs");
+    std::fs::create_dir(docs.join("public")).unwrap();
+    std::fs::create_dir(docs.join("no-rules")).unwrap();
+    std::fs::write(docs.join(".gitignore"), "ignored.txt\n").unwrap();
+    for name in [
+        "ignored.txt",
+        "public/deep.txt",
+        "blocked/nested/leaf.txt",
+        "no-rules/leaf.txt",
+        ".hidden.txt",
+    ] {
+        std::fs::write(docs.join(name), "fixture text").unwrap();
+    }
+    std::os::unix::fs::symlink(docs.join("fixture.txt"), docs.join("linked.txt")).unwrap();
+    std::fs::write(home.join("outside"), "fixture outside").unwrap();
+    std::fs::hard_link(home.join("outside"), docs.join("hard.txt")).unwrap();
+    recursive["secondary_list"]["limits"]["deny"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"action":"read","resource":"project/docs/no-rules/.gitignore"}));
+    let find = json!({"path":"docs","pattern":"*.txt"});
+    let grep = json!({"path":"docs","pattern":"fixture","literal":true});
+    let found = invoke(&recursive, &launch, "fs.find", find.clone());
+    assert_eq!(
+        found["result"]["paths"],
+        json!(["docs/fixture.txt", "docs/public/deep.txt"])
+    );
+    let captured = invoke(&recursive, &launch, "fs.grep_capture", grep.clone());
+    let hits = captured["result"]["result"]["matches"].as_array().unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[1]["path"], "docs/public/deep.txt");
+    assert_eq!(hits[1]["match"]["text"], "fixture text");
+    let find_check = json!({"base":"docs","paths":["docs/public/deep.txt"]});
+    let grep_check = json!({"base":"docs","sources":captured["result"]["sources"]});
+    assert_eq!(
+        invoke(
+            &recursive,
+            &launch,
+            "fs.find_check_delivery",
+            find_check.clone()
+        )["result"]["checked"],
+        true
+    );
+    assert_eq!(
+        invoke(
+            &recursive,
+            &launch,
+            "fs.grep_check_delivery",
+            grep_check.clone()
+        )["result"]["checked"],
+        true
+    );
+    std::fs::write(docs.join("public/.gitignore"), "deep.txt\n").unwrap();
+    assert_eq!(
+        invoke(&recursive, &launch, "fs.find_check_delivery", find_check)["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        invoke(&recursive, &launch, "fs.grep_check_delivery", grep_check)["error"]["code"],
+        "permission_denied"
+    );
+
+    assert_eq!(
+        invoke(
+            &recursive,
+            &launch,
+            "fs.find",
+            json!({"path":"docs/public","pattern":"*"})
+        )["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        invoke(
+            &recursive,
+            &launch,
+            "fs.find",
+            json!({"path":"docs","pattern":"*","hidden":true})
+        )["error"]["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        invoke(
+            &recursive,
+            &launch,
+            "fs.grep_capture",
+            json!({"path":"docs","pattern":"fixture","context":1})
+        )["error"]["code"],
+        "invalid_request"
+    );
+    assert_eq!(
+        invoke(&recursive, &launch, "fs.list", json!({"path":"docs"}))["error"]["code"],
+        "workspace_required"
+    );
+    let mut no_parent_rules = recursive.clone();
+    no_parent_rules["secondary_list"]["limits"]["deny"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"action":"read","resource":"project/.gitignore"}));
+    assert_eq!(
+        invoke(&no_parent_rules, &launch, "fs.find", find)["error"]["code"],
+        "ignore_policy_unavailable"
+    );
+    assert_eq!(
+        invoke(&no_parent_rules, &launch, "fs.grep_capture", grep)["error"]["code"],
+        "ignore_policy_unavailable"
+    );
+
+    let docs = cwd.join("docs");
+    for (operation, proof) in [
+        ("fs.find_check_delivery", json!({"base":"docs","paths":[]})),
+        (
+            "fs.grep_check_delivery",
+            json!({"base":"docs","sources":[]}),
+        ),
+    ] {
+        assert_eq!(
+            invoke(&recursive, &launch, operation, proof.clone())["result"]["checked"],
+            true
+        );
+        assert_eq!(
+            invoke(&no_parent_rules, &launch, operation, proof)["error"]["code"],
+            "ignore_policy_unavailable"
+        );
+    }
+    let mut file_root = recursive.clone();
+    file_root["secondary_list"]["directories"] = json!(["docs/fixture.txt"]);
+    assert_eq!(
+        invoke(
+            &file_root,
+            &launch,
+            "fs.grep_capture",
+            json!({"path":"docs/fixture.txt","pattern":"fixture"})
+        )["error"]["code"],
+        "invalid_request"
+    );
+
     std::fs::set_permissions(&docs, std::fs::Permissions::from_mode(0o100)).unwrap();
     let revoked = std::fs::read_dir(&docs).is_err();
     if revoked {

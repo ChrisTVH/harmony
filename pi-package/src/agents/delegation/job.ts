@@ -1,3 +1,5 @@
+import { renderDiscovery } from "../../discovery/search.ts";
+import type { FindRequest, GrepRequest } from "./search.ts";
 import type { ListRequest } from "../../discovery/schema.ts";
 import { evidenceRevision, reviewRevision, type Candidate, type EvidenceFile } from "./artifact.ts";
 import type { JsonCheckRunner } from "./checks.ts";
@@ -32,6 +34,7 @@ type Provider = (endpoint: Endpoint, messages: Message[], signal: AbortSignal, a
 const SLICE_MS = 25_000;
 export interface DirectTools {
 	list?: (args: ListRequest, signal: AbortSignal) => Promise<object>;
+	search?: { find(args: FindRequest, signal: AbortSignal): Promise<object>; grep(args: GrepRequest, signal: AbortSignal): Promise<object> };
 	read?: (path: string, signal: AbortSignal) => Promise<object>;
 	checkPatchSyntax?: (patchText: string, signal: AbortSignal) => Promise<object>;
 }
@@ -235,6 +238,7 @@ export class SecondaryJob {
 					question: canContinue && this.mayAsk && !this.asked,
 					...(canContinue && this.scratch ? { scratch: true } : {}),
 					...(canContinue && this.direct && directTools?.list ? { list: true } : {}),
+					...(canContinue && this.direct && directTools?.search ? { search: true } : {}),
 					...(canContinue && this.direct && directTools?.read ? { liveRead: true } : {}),
 					...(canContinue && this.direct && directTools?.checkPatchSyntax ? { patchSyntax: true } : {}),
 					...(canContinue && this.knowledge ? { knowledgeRead: true } : {}),
@@ -311,6 +315,15 @@ export class SecondaryJob {
 					active.throwIfAborted();
 					await assertCurrent();
 					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: JSON.stringify(receipt) });
+					continue;
+				}
+				if (reply.kind === "find" || reply.kind === "grep") {
+					if (!this.direct || !directTools?.search) throw new Error("Search is unavailable for this secondary.");
+					const receipt = reply.kind === "find" ? await directTools.search.find(reply.args, active)
+						: await directTools.search.grep(reply.args, active);
+					active.throwIfAborted();
+					await assertCurrent();
+					this.messages.push({ role: "tool", tool_call_id: reply.call.id, content: renderDiscovery(receipt) });
 					continue;
 				}
 				if (reply.kind === "live-read") {

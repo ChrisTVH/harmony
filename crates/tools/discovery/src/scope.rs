@@ -31,6 +31,8 @@ pub(crate) struct SecondaryList {
     pub(crate) agent: String,
     pub(crate) limits: SecondaryLimits,
     pub(crate) directories: Vec<String>,
+    #[serde(default)]
+    pub(crate) recursive: bool,
 }
 
 fn invalid() -> Error {
@@ -61,7 +63,7 @@ fn verify(fd: &OwnedFd, dev: &str, ino: &str) -> Result<(), Error> {
 
 pub(crate) fn open(
     raw: &OsStr,
-    allow_secondary_list: bool,
+    allowed_secondary_mode: Option<bool>,
 ) -> Result<(OwnedFd, LocalPolicy, Option<SecondaryList>), Error> {
     let raw = raw
         .to_str()
@@ -69,7 +71,7 @@ pub(crate) fn open(
         .ok_or_else(invalid)?;
     let scope: Scope = serde_json::from_str(raw).map_err(|_| invalid())?;
     if let Some(child) = &scope.secondary_list
-        && (!allow_secondary_list
+        && (allowed_secondary_mode != Some(child.recursive)
             || child.agent.is_empty()
             || child.agent.len() > 48
             || !child
@@ -80,6 +82,9 @@ pub(crate) fn open(
             || child.directories.len() > 32
             || child.directories.iter().any(|path| {
                 path.len() > 512
+                    || (child.recursive
+                        && path != "."
+                        && path.split('/').any(|part| part.starts_with('.')))
                     || path.chars().any(char::is_control)
                     || crate::linux::normalize(path).as_ref().ok() != Some(path)
             }))

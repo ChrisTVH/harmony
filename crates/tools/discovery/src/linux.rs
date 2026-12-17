@@ -72,16 +72,20 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     pub(crate) fn open() -> Result<Self, Error> {
-        Self::open_mode(false)
+        Self::open_mode(None)
     }
 
     pub(crate) fn open_listing() -> Result<Self, Error> {
-        Self::open_mode(true)
+        Self::open_mode(Some(false))
     }
 
-    fn open_mode(allow_secondary_list: bool) -> Result<Self, Error> {
+    pub(crate) fn open_search() -> Result<Self, Error> {
+        Self::open_mode(Some(true))
+    }
+
+    fn open_mode(allowed_secondary_mode: Option<bool>) -> Result<Self, Error> {
         if let Some(raw) = std::env::var_os(crate::SCOPE_ENV) {
-            let (root, policy, secondary_list) = crate::scope::open(&raw, allow_secondary_list)?;
+            let (root, policy, secondary_list) = crate::scope::open(&raw, allowed_secondary_mode)?;
             return Ok(Self {
                 root,
                 policy,
@@ -103,6 +107,13 @@ impl Workspace {
     }
 
     pub(crate) fn visible(&self, path: &str) -> bool {
+        if let Some(child) = &self.secondary_list {
+            return ["discover", "read"].into_iter().all(|action| {
+                self.policy
+                    .secondary_workspace_path(action, path, &child.limits)
+                    .is_ok()
+            });
+        }
         self.policy.workspace_path("discover", path).is_ok()
             && self.policy.workspace_path("read", path).is_ok()
     }
@@ -131,6 +142,33 @@ impl Workspace {
             return Err(Error::new(
                 "permission_denied",
                 "Directory page is outside the approved secondary scope.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_secondary_search(&self) -> bool {
+        self.secondary_list
+            .as_ref()
+            .is_some_and(|child| child.recursive)
+    }
+
+    pub(crate) fn check_search_scope(
+        &self,
+        path: &str,
+        limit: usize,
+        hidden: bool,
+    ) -> Result<(), Error> {
+        if let Some(child) = &self.secondary_list
+            && (!child.recursive
+                || hidden
+                || limit > 16
+                || !child.directories.iter().any(|allowed| allowed == path)
+                || !self.visible(path))
+        {
+            return Err(Error::new(
+                "permission_denied",
+                "Search is outside the approved secondary scope.",
             ));
         }
         Ok(())

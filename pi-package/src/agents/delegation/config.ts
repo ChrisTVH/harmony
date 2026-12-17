@@ -15,6 +15,7 @@ const Profile = Type.Object({
 	files: PathList,
 	live_read: Type.Optional(Type.Boolean()),
 	list_directories: Type.Optional(PathList),
+	search_directories: Type.Optional(PathList),
 	question: Type.Boolean(),
 	permission_profile: Type.Optional(PermissionProfile),
 	proposal_targets: Type.Optional(PathList),
@@ -32,14 +33,16 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
 			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? [])]
 				.some(path => !exactSecondaryPath(path)) ||
-				(profile.list_directories ?? []).some(path => path !== "." && !exactSecondaryPath(path)))) return;
+				(profile.list_directories ?? []).some(path => path !== "." && !exactSecondaryPath(path)) ||
+				(profile.search_directories ?? []).some(path => path !== "." &&
+					(!exactSecondaryPath(path) || path.split("/").some(part => part.startsWith(".")))))) return;
 		return { profiles: value };
 	} catch { return; }
 }
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; listDirectories?: readonly string[];
+	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
 } {
 	const profile = selection.profiles.find(candidate => candidate.id === id);
 	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
@@ -48,6 +51,7 @@ export function selectSecondary(selection: Selection, id: string | undefined, re
 		return { id: profile.id, question: profile.question,
 			...(profile.live_read === true && profile.files.length ? { livePaths: profile.files } : {}),
 			...(profile.list_directories?.length ? { listDirectories: profile.list_directories } : {}),
+			...(profile.search_directories?.length ? { searchDirectories: profile.search_directories } : {}),
 			...(profile.permission_profile === undefined ? {} : { permission_profile: profile.permission_profile }) };
 	}
 	throw new Error("The secondary profile or requested files are not allowed.");

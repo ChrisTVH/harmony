@@ -52,6 +52,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 	let workerStep = 0;
 	let approvals = 0;
 	let sawWorkerReview = false;
+	let sawSearchReview = false;
 	let reviewedLiveRead = false;
 	let workerJob = "";
 	let lastWorkerJob = "";
@@ -73,7 +74,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 			const previous = body.messages.at(-1)?.content;
 			if (req.url === "/worker/chat/completions") {
 				const step = workerStep++;
-				assert.ok(step < 7);
+				assert.ok(step < 8);
 				assert.equal(req.headers.authorization, "Bearer fixture-dedicated-worker-key");
 				assert.match(raw, /SHARED-ROLES-FIXTURE/u);
 				assert.match(raw, /the finding or result the primary needs/u);
@@ -104,7 +105,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 						} }],
 					} }] }));
 				} else if (step === 2 || step === 3) {
-					assert.deepEqual(tools, ["harmony_ls", "harmony_check_patch_syntax", "harmony_read", "scratch_files"]);
+					assert.deepEqual(tools, ["harmony_find", "harmony_grep", "harmony_ls", "harmony_check_patch_syntax", "harmony_read", "scratch_files"]);
 					if (step === 2) assert.equal(previous, "Read the live fixture without a snapshot.");
 					else assert.deepEqual(JSON.parse(checked(Type.String(), previous)), { status: "not_permitted" });
 					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
@@ -133,11 +134,21 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 						status: "valid", operations: [{ kind: "add", path: "not-applied.txt", line: 2 }],
 					});
 					assert.ok(tools.includes("harmony_ls"));
-					assert.ok(!tools.includes("harmony_find") && !tools.includes("harmony_grep"));
+					assert.ok(tools.includes("harmony_find") && tools.includes("harmony_grep"));
 					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
 						model: body.model, choices: [{ finish_reason: "tool_calls", message: {
-							role: "assistant", content: null, tool_calls: [{ id: "fixture-scoped-list", type: "function",
-								function: { name: "harmony_ls", arguments: JSON.stringify({ path: "docs", limit: 1 }) },
+							role: "assistant", content: null, tool_calls: [{ id: "fixture-scoped-find", type: "function",
+								function: { name: "harmony_find", arguments: JSON.stringify({ path: "search-root", pattern: "*.txt" }) },
+							}],
+						} }],
+					}));
+				} else if (step === 6) {
+					assert.deepEqual(JSON.parse(checked(Type.String(), previous)), { paths: ["search-root/nested/visible.txt"], truncated: false });
+					assert.doesNotMatch(raw, /VISIBLE-GREP-CONTENT|EXCLUDED-GREP-CONTENT/u);
+					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+						model: body.model, choices: [{ finish_reason: "tool_calls", message: {
+							role: "assistant", content: null, tool_calls: [{ id: "fixture-scoped-grep", type: "function",
+								function: { name: "harmony_grep", arguments: JSON.stringify({ path: "search-root", pattern: "GREP-CONTENT", literal: true }) },
 							}],
 						} }],
 					}));
@@ -146,9 +157,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 						assert.deepEqual(tools, []);
 						assert.match(raw, /PRIVATE-WORKER-ANSWER/u);
 					} else {
-						assert.doesNotMatch(raw, /hidden-name.txt|skipped_non_utf8/u);
+						assert.doesNotMatch(raw, /hidden-name.txt|skipped_non_utf8|EXCLUDED-GREP-CONTENT|ignored.txt|denied.txt|z-wide.log/u);
 						assert.deepEqual(JSON.parse(checked(Type.String(), previous)), {
-							path: "docs", entries: [{ kind: "file", name: "public-name.txt" }], next_after: null,
+							matches: [{ path: "search-root/nested/visible.txt", line: 1, match: { text: "VISIBLE-GREP-CONTENT", line_truncated: false }, before: [], after: [] }],
+							truncated: true, truncation_reason: "response_bytes",
 						});
 					}
 					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ model: body.model, choices: [{ finish_reason: "stop", message: {
@@ -217,7 +229,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					assert.equal(pending.status, "ready");
 					outstandingJob = pending.job_id;
 					assert.notEqual(outstandingJob, lastWorkerJob);
-					assert.equal(workerStep, 7);
+					assert.equal(workerStep, 8);
 					break;
 				}
 				case 10:
@@ -225,7 +237,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					next = { action: "wait", job_id: outstandingJob }; break;
 				case 11:
 					assert.match(checked(Type.String(), previous), /secondary operation refused/);
-					assert.equal(workerStep, 7);
+					assert.equal(workerStep, 8);
 					break;
 			}
 			reply(res, body.model, step, next);
@@ -236,18 +248,23 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 	});
 
 	try {
-		await Promise.all([mkdir(agents, { recursive: true }), mkdir(join(cwd, "docs"), { recursive: true }), mkdir(sessions)]);
+		await Promise.all([mkdir(agents, { recursive: true }), mkdir(join(cwd, "docs"), { recursive: true }), mkdir(join(cwd, "search-root", "nested"), { recursive: true }), mkdir(sessions)]);
 		await Promise.all([
 			writeFile(join(agents, "coordinator.md"), coordinator("model: roles-primary/tuned\ntemperature: 0\ntop_p: 0.8\nmax_steps: 10\n")),
 			writeFile(join(agents, "other.md"), coordinator().replace("PRIMARY-ROLE-FIXTURE", "UNAPPROVED-PRIMARY")),
 			writeFile(join(agents, "worker.md"), worker),
-			writeFile(join(agents, "default-worker.md"), "---\nrole: secondary\nname: Default fixture\ndescription: Use the active primary model.\ndeny: [{\"action\":\"discover\",\"resource\":\"docs/hidden-name.txt\"}]\n---\nDEFAULT-ROLE-FIXTURE"),
+			writeFile(join(agents, "default-worker.md"), "---\nrole: secondary\nname: Default fixture\ndescription: Use the active primary model.\ndeny: [{\"action\":\"discover\",\"resource\":\"docs/hidden-name.txt\"},{\"action\":\"read\",\"resource\":\"search-root/nested/denied.txt\"}]\n---\nDEFAULT-ROLE-FIXTURE"),
 			writeFile(join(agents, "blocked.md"), worker.replace("WORKER-ROLE-FIXTURE", "BLOCKED-ROLE-FIXTURE")),
 			writeFile(join(agents, "..", "AGENTS.md"), "SHARED-ROLES-FIXTURE"),
 			writeFile(join(cwd, "note.txt"), sealedText),
 			writeFile(join(cwd, "docs", "public-name.txt"), "Never send contents during listing"),
 			writeFile(join(cwd, "docs", "hidden-name.txt"), "Never disclose this name"),
 			writeFile(join(cwd, "private.txt"), deniedText),
+			writeFile(join(cwd, "search-root", ".gitignore"), "ignored.txt\n"),
+			writeFile(join(cwd, "search-root", "nested", "visible.txt"), "VISIBLE-GREP-CONTENT"),
+			writeFile(join(cwd, "search-root", "nested", "ignored.txt"), "EXCLUDED-GREP-CONTENT"),
+			writeFile(join(cwd, "search-root", "nested", "denied.txt"), "EXCLUDED-GREP-CONTENT"),
+			writeFile(join(cwd, "search-root", "nested", "z-wide.log"), "GREP-CONTENT " + "\u0007".repeat(1024)),
 		]);
 		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
 		const address = provider.address();
@@ -269,7 +286,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 					HARMONY_SECONDARY_MODEL: "launcher-default", HARMONY_SECONDARY_TOKEN: "fixture-dedicated-worker-key",
 					HARMONY_SECONDARY_PROFILES: JSON.stringify([
 						{ id: "worker", files: ["note.txt", "private.txt"], question: true },
-						{ id: "default-worker", files: ["note.txt"], question: false, live_read: true, list_directories: ["docs"] }, { id: "blocked", files: [], question: false },
+						{ id: "default-worker", files: ["note.txt"], question: false, live_read: true, list_directories: ["docs"], search_directories: ["search-root"] }, { id: "blocked", files: [], question: false },
 					]),
 					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "coordinator", profiles: { coordinator: [
 						{ action: "delegate", resource: "worker", effect: "ask" },
@@ -313,8 +330,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 								reviewedLiveRead = true;
 							}
 							if (line.includes("roles-worker/precise") && line.includes("Maximum model calls: 2")) sawWorkerReview = true;
+							if (line.includes("can recursively find names") && line.includes("search-root")) sawSearchReview = true;
 							if (value === "Approve this delegation") {
-								assert.equal(workerStep, [0, 2, 7][approvals]);
+								assert.equal(workerStep, [0, 2, 8][approvals]);
 								approvals++;
 							}
 							send({ type: "extension_ui_response", id: event.id, value });
@@ -346,9 +364,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 		}
 		await launch("coordinator");
 		assert.equal(primaryStep, 10);
-		assert.equal(workerStep, 7);
+		assert.equal(workerStep, 8);
 		assert.equal(approvals, 3);
-		assert.deepEqual((await readdir(cwd)).sort(), ["docs", "note.txt", "private.txt"]);
+		assert.equal(sawSearchReview, true);
+		assert.deepEqual((await readdir(cwd)).sort(), ["docs", "note.txt", "private.txt", "search-root"]);
 
 		const name = (await readdir(sessions)).find(path => path.endsWith(".jsonl"));
 		assert.ok(name);
@@ -360,10 +379,10 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 		await writeFile(join(agents, "coordinator.md"), coordinator());
 		await launch("coordinator", saved);
 		assert.equal(primaryStep, 12);
-		assert.equal(workerStep, 7);
+		assert.equal(workerStep, 8);
 		await launch("other", saved);
 		assert.equal(primaryStep, 12);
-		assert.equal(workerStep, 7);
+		assert.equal(workerStep, 8);
 	} finally {
 		provider.close();
 		provider.closeAllConnections();

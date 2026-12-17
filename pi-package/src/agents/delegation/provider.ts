@@ -4,6 +4,7 @@ import { isScratchInput, ScratchParameters, type ScratchInput } from "../../scra
 import type { Endpoint } from "./config.ts";
 import { PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL, PatchSyntaxParameters } from "../../patch/syntax-contract.ts";
 import { LIST_TOOL, ListParameters, type ListRequest } from "../../discovery/schema.ts";
+import { FindParameters, GrepParameters, type FindRequest, type GrepRequest } from "./search.ts";
 import { exactSecondaryPath } from "./artifact.ts";
 import { ReadKnowledge, WriteKnowledge, WriteKnowledgeParameters, type KnowledgeCall } from "./knowledge-contract.ts";
 import type { SecondaryControls } from "./generation.ts";
@@ -18,7 +19,7 @@ const SecondaryPatchSyntaxParameters = Type.Object({
 }, { additionalProperties: false });
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
-		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
+		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
 			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files")]),
 		arguments: Type.String({ maxLength: MAX_RESPONSE }),
 	}) });
@@ -33,6 +34,8 @@ const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 
 const ReadArgs = Type.Object({ path: Type.String({ minLength: 1, maxLength: 512 }) }, { additionalProperties: false });
 const QuestionArgs = Type.Object({ question: Type.String({ minLength: 1, maxLength: 400 }) }, { additionalProperties: false });
 const Tools = [
+	{ type: "function", function: { name: "harmony_find", description: "Find paths recursively by glob inside one exact approved directory. Up to 16 visible files, no file contents. Hidden files and unapproved subtrees are excluded.", parameters: FindParameters } },
+	{ type: "function", function: { name: "harmony_grep", description: "Search approved text recursively by literal or regex in one exact approved directory. Up to eight matching lines, with no surrounding context. Hidden files and unapproved subtrees are excluded.", parameters: GrepParameters } },
 	{ type: "function", function: { name: LIST_TOOL, description: "List one exact operator-approved project directory without recursion. Default and maximum 16 entries per page; pass next_after as after. No file contents.", parameters: ListParameters } },
 	{ type: "function", function: { name: PATCH_SYNTAX_TOOL, description: PATCH_SYNTAX_DESCRIPTION + ` Secondary limits: ${MAX_SECONDARY_PATCH_BYTES} UTF-8 bytes of patch text and ${MAX_SECONDARY_PATCH_ARGUMENT_BYTES} bytes of JSON arguments.`, parameters: SecondaryPatchSyntaxParameters } },
 	{ type: "function", function: { name: "harmony_read", description: "Read a permitted relative project text file (up to 4096 bytes). Live content requires operator review.", parameters: ReadArgs } },
@@ -47,7 +50,7 @@ const Tools = [
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: typeof LIST_TOOL | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files"; arguments: string };
+	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files"; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user" | "assistant"; content: string }
@@ -59,6 +62,8 @@ export type Reply =
 	| { kind: "question"; call: ToolCall; question: string }
 	| { kind: "live-read"; call: ToolCall; path: string }
 	| { kind: "list"; call: ToolCall; args: ListRequest }
+	| { kind: "find"; call: ToolCall; args: FindRequest }
+	| { kind: "grep"; call: ToolCall; args: GrepRequest }
 	| { kind: "patch-syntax"; call: ToolCall; patchText: string }
 	| { kind: "patch-syntax-limit"; call: ToolCall }
 	| (KnowledgeCall & { call: ToolCall })
@@ -98,6 +103,12 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 			break;
 		case "write_project_knowledge":
 			if (Value.Check(WriteKnowledge, args)) return { kind: "knowledge-write", call, args };
+			break;
+		case "harmony_find":
+			if (Value.Check(FindParameters, args)) return { kind: "find", call, args };
+			break;
+		case "harmony_grep":
+			if (Value.Check(GrepParameters, args)) return { kind: "grep", call, args };
 			break;
 		case LIST_TOOL:
 			if (Value.Check(ListParameters, args)) return { kind: "list", call, args };
@@ -140,7 +151,7 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 	return JSON.parse(text);
 }
 
-export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true; liveRead?: true; patchSyntax?: true; list?: true }
+export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true; liveRead?: true; patchSyntax?: true; list?: true; search?: true }
 
 export function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
@@ -159,6 +170,8 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 			case "scratch_files": return available.scratch === true;
 			case "read_snapshot": return available.read;
 			case LIST_TOOL: return available.list === true;
+			case "harmony_find":
+			case "harmony_grep": return available.search === true;
 			case PATCH_SYNTAX_TOOL: return available.patchSyntax === true;
 			case "harmony_read": return available.liveRead === true;
 			case "read_project_knowledge": return available.knowledgeRead === true;

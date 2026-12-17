@@ -17,6 +17,7 @@ export interface DiscoveryScope {
 		agent: string;
 		limits: { profile?: string; deny: readonly { action: string; resource: string }[] };
 		directories: readonly string[];
+		recursive?: true;
 	};
 }
 type RequestOptions = RequestFields & (

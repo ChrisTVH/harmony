@@ -103,9 +103,21 @@ fn run(params: Option<Value>, capture: bool) -> Result<Value, Error> {
         .map_err(|_| Error::new("invalid_pattern", "Invalid or overly complex search regex."))?;
     let base = normalize(params.path.as_deref().unwrap_or("."))?;
     let include = params.include.as_deref().map(search::pattern).transpose()?;
-    let workspace = Workspace::open()?;
+    let workspace = if capture {
+        Workspace::open_search()?
+    } else {
+        Workspace::open()?
+    };
+    workspace.check_search_scope(
+        &base,
+        params.limit.unwrap_or(8),
+        params.hidden.unwrap_or(false),
+    )?;
     let entry = workspace.open_entry(&base, OFlags::PATH)?;
     let kind = FileType::from_raw_mode(fs::fstat(&entry).map_err(denied)?.st_mode);
+    if workspace.is_secondary_search() && (context != 0 || kind != FileType::Directory) {
+        return Err(bad_params());
+    }
     let scope = if kind == FileType::RegularFile {
         base.rsplit_once('/').map_or(".", |(dir, _)| dir)
     } else {
@@ -272,8 +284,14 @@ pub(crate) fn check_delivery(params: Option<Value>) -> Result<Value, Error> {
     if base != input.base || input.sources.len() > 8 {
         return Err(bad_params());
     }
-    let workspace = Workspace::open()?;
-    let _base = workspace.open_entry(&base, OFlags::PATH)?;
+    let workspace = Workspace::open_search()?;
+    workspace.check_search_scope(&base, input.sources.len(), false)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    if workspace.is_secondary_search() {
+        search::check_secondary_base(&workspace, &base, deadline)?;
+    } else {
+        workspace.open_entry(&base, OFlags::PATH)?;
+    }
     for source in input.sources {
         let path = normalize(&source.path)?;
         if path == "."
@@ -287,6 +305,9 @@ pub(crate) fn check_delivery(params: Option<Value>) -> Result<Value, Error> {
                     .is_some_and(|rest| rest.starts_with('/')))
         {
             return Err(bad_params());
+        }
+        if workspace.is_secondary_search() {
+            search::check_secondary_result(&workspace, &base, &path, deadline)?;
         }
         if revision(&workspace.regular(&path)?)? != source.revision {
             return Err(stale());

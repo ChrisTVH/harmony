@@ -37,6 +37,7 @@ import { requireKnowledgePrimary } from "../../knowledge/authority.ts";
 import { KnowledgeOutbound } from "../../knowledge/outbound.ts";
 import { projectKnowledgeEnabled } from "../../knowledge/contract.ts";
 import { SnapshotFrame } from "./snapshot.ts";
+import { scopedSecondarySearch } from "./search.ts";
 import { scopedSecondaryListing } from "./listing.ts";
 import { reviewedLiveRead } from "./live-read.ts";
 import { SecondaryJob, type Intent, type Owner, type Snapshot } from "./job.ts";
@@ -54,6 +55,7 @@ interface JobAuthority {
 	declinedReads: Set<string>;
 	livePaths?: readonly string[];
 	listing?: ReturnType<typeof scopedSecondaryListing>;
+	search?: ReturnType<typeof scopedSecondarySearch>;
 	patchSyntax: boolean;
 	guidanceRevision: string;
 	knowledge?: AssignedKnowledge;
@@ -198,6 +200,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				await authorizeSecondaryInputs(scope.policy, verified, [...scope.paths, ...(scope.disclosed ?? [])], active);
 				await authorizeJsonChecks(scope.policy, verified, scope.jsonPaths, active);
 				await scope.listing?.verify(active);
+				await scope.search?.verify(active);
 				if (scope.patchSyntax && await scope.policy.check("patch.syntax", ["patch"], active) !== "allow") {
 					throw new Error("Patch syntax checking is no longer allowed for this secondary.");
 				}
@@ -342,10 +345,12 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				const livePaths = direct && !durable ? chosen.livePaths : undefined;
 				const listDirectories = direct && !durable && binary && isAbsolute(binary) ? chosen.listDirectories : undefined;
 				const listing = listDirectories ? scopedSecondaryListing(verified, home, agent, listDirectories, policy.limits) : undefined;
+				const searchDirectories = direct && !durable && binary && isAbsolute(binary) ? chosen.searchDirectories : undefined;
+				const search = searchDirectories ? scopedSecondarySearch(verified, home, agent, searchDirectories, policy.limits) : undefined;
 				const patchSyntax = direct && await policy.check("patch.syntax", ["patch"], active) === "allow";
 				const child = preparedChild?.journal;
 				const childHistory = preparedChild?.history ?? [];
-				const scope = { policy, paths, jsonPaths, livePaths, listing, patchSyntax, guidanceRevision: guidance.revision, matchesWorker: matchesApprovedWorker,
+				const scope = { policy, paths, jsonPaths, livePaths, listing, search, patchSyntax, guidanceRevision: guidance.revision, matchesWorker: matchesApprovedWorker,
 					...(round ? { session: { round, task: params.task, child } } : {}), knowledge, disclosed, declinedReads: new Set<string>(),
 				};
 				matchesWorker = matchesApprovedWorker;
@@ -426,6 +431,8 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 						];
 					}),
 					...(files.length ? [] : ["No project files included in the prompt."]),
+					...(searchDirectories ? ["The secondary can recursively find names and receive grep matches only inside these exact directories, subject to Discover, Read and .gitignore:",
+						...searchDirectories.map(path => quote(path))] : []),
 					...(listDirectories ? ["The secondary can list only these exact directories, subject to Discover and Read policy:",
 						...listDirectories.map(path => quote(path))] : []),
 					...(patchSyntax ? ["The secondary can check patch grammar locally. This cannot open or change files."] : []),
@@ -547,7 +554,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 							check();
 						}
 					} : knowledge ? dispatchSignal => current.hasDispatched()
-						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined, { list: bound.listing?.list, read: liveRead, checkPatchSyntax })
+						? knowledge.verifyPins(dispatchSignal) : knowledge.prepareHeadings(dispatchSignal) : undefined, { list: bound.listing?.list, search: bound.search, read: liveRead, checkPatchSyntax })
 					.finally(() => checks.close(true));
 				assertCurrent();
 				if (result.kind === "awaiting_operator") {
