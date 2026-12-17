@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { skillReloads } from "../../src/agents/primary/reload-notice.ts";
-import { AgentId } from "../../src/agents/definitions/definition.ts";
+import { SKILL_TOOL as SKILL, SkillParameters as SkillParams } from "../../src/skills/contract.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Transcript } from "../../src/interaction/delivery.ts";
 import { quotedField as quote } from "../../src/interaction/quote.ts";
 import { reviewActions, reviewPages } from "../../src/interaction/review.ts";
@@ -19,11 +19,9 @@ import { ExternalDirectoryConsent, directoryKey } from "../../src/permissions/ex
 import { notifyOperator } from "../../src/tui/host/operator.ts";
 import { JsonlSessionClient } from "../../src/transport/session.ts";
 
-const SKILL = "harmony_skill";
 const EXTERNAL = "harmony_read_external";
 const Marker = "harmony_source_delivery";
 const Withheld = "[Harmony: reviewed source was not retained.]";
-const SkillParams = Type.Object({ id: AgentId }, { additionalProperties: false });
 const ExternalParams = Type.Object({ path: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false });
 const FileIdentity = Type.String({ pattern: "^[0-9]+:[0-9]+$" });
 const Prepared = Type.Object({

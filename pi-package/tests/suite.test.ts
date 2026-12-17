@@ -92,6 +92,8 @@ import "./integration/secondary/catalog-wire.ts";
 import "./integration/secondary/policy-wire.ts";
 import "./integration/secondary/revocation-wire.ts";
 import "./integration/secondary/sessions-wire.ts";
+import "./integration/secondary/effects-wire.ts";
+import "./integration/secondary/skills-wire.ts";
 import "./integration/smoke.ts";
 import "./integration/terminal/stop-widget.ts";
 import "./integration/sessions/retention.ts";

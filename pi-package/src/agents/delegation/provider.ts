@@ -1,3 +1,4 @@
+import { SKILL_TOOL, SkillParameters } from "../../skills/contract.ts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { isScratchInput, type ScratchInput } from "../../scratch/operations.ts";
@@ -8,7 +9,7 @@ import { FindParameters, GrepParameters, type FindRequest, type GrepRequest } fr
 import { exactSecondaryPath } from "./artifact.ts";
 import { ReadKnowledge, WriteKnowledge, WriteKnowledgeParameters, type KnowledgeCall } from "./knowledge-contract.ts";
 import type { SecondaryControls } from "./generation.ts";
-import { sharedAgentTools, SecondaryReadParameters, MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
+import { sharedAgentTools, SecondaryPatchPreview, SecondaryPatchApply, SecondaryTerminal, SecondaryReadParameters, MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
 export { MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
 
 const MAX_RESPONSE = 32 * 1024;
@@ -17,7 +18,8 @@ const MAX_TOOL_ARGUMENT_BYTES = 2048;
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
 		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
-			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files")]),
+			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files"),
+			Type.Literal("harmony_preview_patch"), Type.Literal("harmony_apply_patch"), Type.Literal("harmony_exec_command"), Type.Literal(SKILL_TOOL)]),
 		arguments: Type.String({ maxLength: MAX_RESPONSE }),
 	}) });
 const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Type.Tuple([Type.Object({
@@ -44,7 +46,7 @@ const WorkerOnlyTools = [
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files"; arguments: string };
+	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user" | "assistant"; content: string }
@@ -60,6 +62,9 @@ export type Reply =
 	| { kind: "grep"; call: ToolCall; args: GrepRequest }
 	| { kind: "patch-syntax"; call: ToolCall; patchText: string }
 	| { kind: "patch-syntax-limit"; call: ToolCall }
+	| { kind: "scoped-patch"; call: ToolCall; args: { patchText: string } | { revision: string } }
+	| { kind: "skill"; call: ToolCall; id: string }
+	| { kind: "isolated-terminal"; call: ToolCall; command: string }
 	| (KnowledgeCall & { call: ToolCall })
 	| { kind: "scratch"; call: ToolCall; args: ScratchInput };
 
@@ -86,9 +91,26 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 		if (Buffer.byteLength(args.patchText) > MAX_SECONDARY_PATCH_BYTES) return oversizedPatch();
 		return { kind: "patch-syntax", call, patchText: args.patchText };
 	}
+	if (call.function.name === "harmony_preview_patch") {
+		if (bytes > MAX_SECONDARY_PATCH_ARGUMENT_BYTES) throw new Error("Secondary Patch exceeds its argument budget.");
+		const args: unknown = JSON.parse(call.function.arguments);
+		if (!Value.Check(SecondaryPatchPreview, args) || Buffer.byteLength(args.patchText) > MAX_SECONDARY_PATCH_BYTES) {
+			throw new Error("Invalid secondary Patch input.");
+		}
+		return { kind: "scoped-patch", call, args };
+	}
 	if (bytes > MAX_TOOL_ARGUMENT_BYTES) throw new Error("Secondary tool arguments exceed their byte limit.");
 	const args: unknown = JSON.parse(call.function.arguments);
 	switch (call.function.name) {
+		case SKILL_TOOL:
+			if (Value.Check(SkillParameters, args)) return { kind: "skill", call, id: args.id };
+			break;
+		case "harmony_apply_patch":
+			if (Value.Check(SecondaryPatchApply, args)) return { kind: "scoped-patch", call, args };
+			break;
+		case "harmony_exec_command":
+			if (Value.Check(SecondaryTerminal, args)) return { kind: "isolated-terminal", call, command: args.command };
+			break;
 		case "scratch_files":
 			if (isScratchInput(args)) return { kind: "scratch", call, args };
 			break;
@@ -145,7 +167,7 @@ async function boundedJson(response: globalThis.Response): Promise<unknown> {
 	return JSON.parse(text);
 }
 
-export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true; liveRead?: true; patchSyntax?: true; list?: true; search?: true }
+export interface AvailableTools { read: boolean; question: boolean; jsonCheck?: true; knowledgeRead?: true; knowledgeWrite?: true; scratch?: true; liveRead?: true; patchSyntax?: true; scopedPatch?: true; isolatedTerminal?: true; skill?: true; list?: true; search?: true }
 
 export function askSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls?: SecondaryControls): Promise<Reply> {
@@ -176,7 +198,11 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 		...(controls?.topP !== undefined ? { top_p: controls.topP } : {}),
 		...(controls?.reasoningEffort !== undefined ? { reasoning_effort: controls.reasoningEffort } : {}),
 	});
-	return parseReply(await requestBoundedCompletion(endpoint, body, signal, admit), verifyModel ? endpoint.model : undefined);
+	const reply = parseReply(await requestBoundedCompletion(endpoint, body, signal, admit), verifyModel ? endpoint.model : undefined);
+	if (reply.kind !== "answer" && !tools.some(tool => tool.function.name === reply.call.function.name)) {
+		throw new Error("The secondary requested a tool that was not offered for this turn.");
+	}
+	return reply;
 }
 
 export async function requestBoundedCompletion(endpoint: Endpoint, body: string, signal: AbortSignal, admit?: (bytes: number) => void): Promise<unknown> {

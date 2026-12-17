@@ -4,6 +4,7 @@ import { LIST_TOOL, ListParameters } from "../discovery/schema.ts";
 import { PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL } from "../patch/syntax-contract.ts";
 import { ScratchParameters } from "../scratch/operations.ts";
 import { SCRATCH_TOOL } from "../scratch/errors.ts";
+import { SKILL_TOOL, SkillParameters } from "../skills/contract.ts";
 import { Type } from "typebox";
 import { FindParameters, GrepParameters } from "./delegation/search.ts";
 
@@ -16,7 +17,19 @@ export const SecondaryReadParameters = Type.Object({
 	path: Type.String({ minLength: 1, maxLength: 512 }),
 }, { additionalProperties: false });
 
+export const SecondaryPatchPreview = Type.Object({
+	patchText: Type.String({ minLength: 1, maxLength: MAX_SECONDARY_PATCH_BYTES }),
+}, { additionalProperties: false });
+export const SecondaryPatchApply = Type.Object({
+	revision: Type.String({ pattern: "^[0-9a-f]{64}(?![\\s\\S])" }),
+}, { additionalProperties: false });
+export const SecondaryTerminal = Type.Object({
+	command: Type.String({ minLength: 1, maxLength: 1024 }),
+}, { additionalProperties: false });
+
 const definitions = [
+	{ name: SKILL_TOOL, actions: ["skill"], gate: "skill", parameters: SkillParameters,
+		description: "Request reviewed guidance from one exact assigned Harmony SKILL.md. No bundled files, scripts, or new permissions." },
 	{ name: "harmony_find", actions: ["read", "discover"], gate: "search", parameters: FindParameters,
 		description: "Find paths recursively by glob inside one exact approved directory. Up to 16 visible files, no file contents. Hidden files and unapproved subtrees are excluded." },
 	{ name: "harmony_grep", actions: ["read", "discover"], gate: "search", parameters: GrepParameters,
@@ -25,6 +38,12 @@ const definitions = [
 		description: "List one exact operator-approved project directory without recursion. Default and maximum 16 entries per page; pass next_after as after. No file contents." },
 	{ name: PATCH_SYNTAX_TOOL, actions: ["patch.syntax"], gate: "patchSyntax", parameters: SecondaryPatchSyntaxParameters,
 		description: PATCH_SYNTAX_DESCRIPTION + ` Secondary limits: ${MAX_SECONDARY_PATCH_BYTES} UTF-8 bytes of patch text and ${MAX_SECONDARY_PATCH_ARGUMENT_BYTES} bytes of JSON arguments.` },
+	{ name: "harmony_preview_patch", actions: ["patch.apply"], gate: "scopedPatch", parameters: SecondaryPatchPreview,
+		description: "Prepare one update to an existing exact permitted project file. Returns a revision, not the diff. No writes." },
+	{ name: "harmony_apply_patch", actions: ["patch.apply"], gate: "scopedPatch", parameters: SecondaryPatchApply,
+		description: "Request operator review and apply the exact pending revision from harmony_preview_patch. Only one application attempt; do not retry uncertainty." },
+	{ name: "harmony_exec_command", actions: ["terminal.exec"], gate: "isolatedTerminal", isolation: true, parameters: SecondaryTerminal,
+		description: "Request one preconfigured exact command in a private isolated terminal. No project files, network, stdin or background jobs. Requires operator review." },
 	{ name: "harmony_read", actions: ["read"], gate: "liveRead", parameters: SecondaryReadParameters,
 		description: "Read a permitted relative project text file (up to 4096 bytes). Live content requires operator review." },
 	{ name: SCRATCH_TOOL, workerName: "scratch_files", actions: [], gate: "scratch", parameters: ScratchParameters,

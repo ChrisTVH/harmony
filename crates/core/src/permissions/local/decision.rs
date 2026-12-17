@@ -98,6 +98,11 @@ impl LocalPolicy {
     ) -> Effect {
         let action = canonical_action(action);
         if !self.is_named()
+            || (!allow_separate_baseline
+                && matches!(
+                    action,
+                    "skill" | "patch.apply" | "terminal.exec" | "terminal.observe"
+                ))
             || !SECONDARY_ACTIONS.contains(&action)
             || resources
                 .iter()
@@ -134,7 +139,13 @@ impl LocalPolicy {
             )
         } else {
             (
-                self.effect_with_saved(action, resources, false),
+                if action == "terminal.exec" {
+                    // Only the opted-in isolated secondary route uses this
+                    // decision. The normal named-profile shell remains denied.
+                    self.evaluate(action, resources, Effect::Ask, false)
+                } else {
+                    self.effect_with_saved(action, resources, false)
+                },
                 self.actor.len() + self.session.len(),
             )
         };

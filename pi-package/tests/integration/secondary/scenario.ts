@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,13 @@ export interface Scenario {
 	prepare(paths: { agents: string; cwd: string }): Promise<void>;
 	steps: readonly ((previous: string, raw: string) => object | void)[];
 	worker?: (raw: string) => string | Promise<string>;
+	workerChoice?: (raw: string) => object | Promise<object>;
+	effects?: true;
+	savedEffect?: true;
+	skills?: true;
+	beforeSkillApproval?(): Promise<void>;
+	beforePatchApproval?(cwd: string): Promise<void>;
+	verify?(cwd: string, sessions: string): Promise<void>;
 	revokeAtDelivery?: string;
 	switchRecipient?: true;
 	cancelAsOperator?: true;
@@ -38,9 +45,11 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 	const temp = await mkdtemp(join(tmpdir(), "harmony-secondary-scenario-"));
 	const home = join(temp, "home");
 	const project = join(temp, "project");
-	const cwd = join(project, "src");
+	const cwd = scenario.effects ? project : join(project, "src");
 	const agents = join(home, ".pi", "harmony", "agents");
-	const sessions = join(temp, "sessions");
+	const sessions = scenario.savedEffect ? join(home, ".pi", "harmony", "sessions") : join(temp, "sessions");
+	const lease = "writer.0123456789";
+	const leaseDir = join(sessions, ".retention-writers");
 	let approvals = 0;
 	let calls = 0;
 	let phase = 0;
@@ -51,10 +60,13 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			const { model, messages } = checked(Request, JSON.parse(raw));
 			if (req.url === "/worker/chat/completions") {
 				calls++;
-				assert.ok(scenario.worker, "Unexpected worker call");
-				const content = await scenario.worker(raw);
+				const choice = scenario.workerChoice ? await scenario.workerChoice(raw) : await (async () => {
+					assert.ok(scenario.worker, "Unexpected worker call");
+					const content = await scenario.worker(raw);
+					return { finish_reason: "stop", message: { role: "assistant", content } };
+				})();
 				res.writeHead(200, { "Content-Type": "application/json" })
-					.end(JSON.stringify({ model, choices: [{ finish_reason: "stop", message: { role: "assistant", content } }] }));
+					.end(JSON.stringify({ model, choices: [choice] }));
 				return;
 			}
 			assert.equal(req.url, "/primary/chat/completions");
@@ -72,13 +84,20 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 		} catch (error) { failure ??= error; res.writeHead(500).end(); }
 	});
 	try {
-		await Promise.all([mkdir(cwd, { recursive: true }), mkdir(agents, { recursive: true }), mkdir(sessions)]);
+		await Promise.all([mkdir(cwd, { recursive: true }), mkdir(agents, { recursive: true }), mkdir(sessions, { recursive: true, mode: 0o700 })]);
+		if (scenario.savedEffect) {
+			await mkdir(leaseDir, { mode: 0o700 });
+			await Promise.all(["gate", lease].map(name => writeFile(join(leaseDir, name), "", { mode: 0o600 })));
+		}
 		await scenario.prepare({ agents, cwd });
 		await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
 		const address = provider.address();
 		assert.ok(address && typeof address === "object");
 		const origin = "http://127.0.0.1:" + address.port;
-		const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
+		const program = scenario.savedEffect ? "/bin/sh" : process.execPath;
+		const prefix = scenario.savedEffect ? ["-c", 'exec 9< "$HARMONY_FIXTURE_LEASE_FILE"; /usr/bin/flock -n -x 9 || exit 1; exec "$@"',
+			"lease-fixture", process.execPath] : [];
+		const child = spawn(program, [...prefix, piCli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools", "--no-skills",
 			"--no-context-files", "--no-prompt-templates", "--session-dir", sessions,
 			"-e", fileURLToPath(new URL("./wire-pi.ts", import.meta.url)), "--provider", "primary-fixture", "--model", "primary", ...(scenario.switchRecipient ? ["--thinking", "high"] : [])], {
 			cwd, stdio: ["pipe", "pipe", "inherit"],
@@ -89,12 +108,16 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 				HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions",
 				HARMONY_SECONDARY_PROFILES: JSON.stringify(scenario.profiles),
 				HARMONY_PERMISSION_RULES: JSON.stringify(scenario.policy),
+				...(scenario.savedEffect ? { HARMONY_RETENTION_LEASE: lease, HARMONY_FIXTURE_LEASE_FILE: join(leaseDir, lease) } : {}),
+				...(scenario.skills ? { HARMONY_SKILLS_ENABLED: "1" } : {}),
+				...(scenario.effects ? { HARMONY_APPLY_PATCH_ROOT: project, HARMONY_APPLY_PATCH_TRUSTED: "1",
+					HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_ROOT: project } : {}),
 				...(scenario.switchRecipient ? { HARMONY_FIXTURE_SWITCH_RECIPIENT: "1" } : {}),
 				...(scenario.revokeAtDelivery ? { HARMONY_FIXTURE_REVOKE_AT_DELIVERY: join(agents, scenario.revokeAtDelivery) } : {}),
 			},
 		});
 		const closed = once(child, "close");
-		const limit = setTimeout(() => child.kill("SIGKILL"), 40_000);
+		const limit = setTimeout(() => child.kill("SIGKILL"), scenario.effects || scenario.skills ? 65_000 : 40_000);
 		const lines = createInterface({ input: child.stdout });
 		const send = (data: object): boolean => child.stdin.write(JSON.stringify(data) + "\n");
 		try {
@@ -133,11 +156,16 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 					send({ type: "extension_ui_response", id: event.id, confirmed: ++cancelPrompts === 2 });
 					continue;
 				}
-				assert.equal(event.method, "select");
+				if (scenario.effects && event.method === "notify" && (line.includes("Applied the reviewed secondary patch") || line.includes("The secondary patch is stale."))) continue;
+				assert.equal(event.method, "select", line);
 				assert.ok(event.id);
 				const option = event.options?.at(-1);
-				assert.ok(option === "Next page" || option === "Approve this delegation");
+				assert.ok(option === "Next page" || option === "Approve this delegation" ||
+					(scenario.effects && (option === "Run exactly this command" || option === "Apply this exact secondary patch")) ||
+					(scenario.skills && option === "Share this exact skill"), line);
 				if (option === "Approve this delegation") approvals++;
+				if (option === "Apply this exact secondary patch") await scenario.beforePatchApproval?.(cwd);
+				if (option === "Share this exact skill") await scenario.beforeSkillApproval?.();
 				send({ type: "extension_ui_response", id: event.id, value: option });
 			}
 			if (failure) throw failure;
@@ -153,6 +181,7 @@ export async function runScenario(scenario: Scenario): Promise<{ approvals: numb
 			await closed;
 			clearTimeout(stop);
 		}
+		await scenario.verify?.(cwd, sessions);
 		const journal = (await readdir(sessions)).find(name => name.endsWith(".jsonl"));
 		assert.ok(journal);
 		return { approvals, calls, journal: await readFile(join(sessions, journal), "utf8") };

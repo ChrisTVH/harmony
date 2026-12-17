@@ -36,10 +36,10 @@ type Catalogue = Static<typeof Catalogue>;
 interface ToolRequirement { all: readonly Action[]; any?: readonly Action[]; isolation?: true }
 
 const tools = new Map<string, ToolRequirement>([
-	...sharedAgentTools.map(({ name, actions }): [string, ToolRequirement] => [name, { all: actions }]),
+	...sharedAgentTools.map((entry): [string, ToolRequirement] => [entry.name,
+		{ all: entry.actions, ...("isolation" in entry && { isolation: entry.isolation }) }]),
 	["harmony_delegate", { all: ["delegate"] }],
 	[ORCHESTRATION_TOOL, { all: ["delegate"] }],
-	["harmony_skill", { all: ["skill"] }],
 	["harmony_read_external", { all: ["external_directory", "read"] }],
 	[EXTERNAL_PATCH_TOOL, { all: ["external_directory", "read", "patch.apply"] }],
 	[EXTERNAL_TERMINAL_TOOL, { all: ["external_directory", "read", "terminal.exec"] }],
@@ -47,9 +47,6 @@ const tools = new Map<string, ToolRequirement>([
 	[SCRIPT_READ, { all: ["read"] }],
 	["harmony_view", { all: ["read", "view"] }],
 	[SCRIPT_LIST, { all: ["read", "discover"] }],
-	["harmony_preview_patch", { all: ["patch.apply"] }],
-	["harmony_apply_patch", { all: ["patch.apply"] }],
-	["harmony_exec_command", { all: ["terminal.exec"], isolation: true }],
 	["harmony_terminal_status", { all: ["terminal.exec", "terminal.observe"], isolation: true }],
 	["harmony_write_stdin", { all: ["terminal.exec"], any: ["terminal.observe", "terminal.input", "terminal.cancel"], isolation: true }],
 	["harmony_websearch", { all: ["web.search"] }],

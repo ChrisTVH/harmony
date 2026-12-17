@@ -1194,3 +1194,95 @@ fn delegated_alias_uses_canonical_denials_and_only_applicable_resource_patterns(
         }
     }
 }
+
+#[test]
+fn secondary_terminal_requires_its_isolated_policy_path() {
+    let rules = json!({
+        "profile": "primary",
+        "profiles": {
+            "primary": [
+                {"action":"terminal.exec","resource":"printf fixture","effect":"ask"},
+                {"action":"terminal.observe","resource":"printf fixture","effect":"allow"}
+            ],
+            "reviewer": [
+                {"action":"terminal.exec","resource":"*","effect":"deny"}
+            ]
+        },
+        "hard_deny":[{"action":"terminal.exec","resource":"printf blocked","effect":"deny"}]
+    });
+    let call = |action: &str, resource: &str, context: Option<(&str, Value)>| {
+        let mut params = json!({"action":action,"resources":[resource]});
+        if let Some((key, limits)) = context {
+            params[key] = limits;
+        }
+        run_policy(
+            &rules.to_string(),
+            json!({"id":"secondary-effects","version":1,"operation":"permissions.check","params":params}),
+        )["result"]["effect"]
+            .clone()
+    };
+    let cmd = "printf fixture";
+    assert_eq!(call("terminal.exec", cmd, None), "deny");
+    assert_eq!(
+        call("terminal.exec", cmd, Some(("secondary", json!({})))),
+        "ask"
+    );
+    assert_eq!(
+        call("terminal.exec", cmd, Some(("primary_child", json!({})))),
+        "deny"
+    );
+    assert_eq!(
+        call(
+            "terminal.exec",
+            cmd,
+            Some(("secondary", json!({"profile":"reviewer"})))
+        ),
+        "deny"
+    );
+    assert_eq!(
+        call(
+            "terminal.observe",
+            cmd,
+            Some((
+                "secondary",
+                json!({
+                    "deny":[{"action":"terminal.observe","resource":"*"}]
+                })
+            ))
+        ),
+        "deny"
+    );
+}
+
+#[test]
+fn named_secondary_skill_is_exact_and_not_forwarded_to_child_primaries() {
+    let rules = json!({
+        "profile":"primary",
+        "secondary_baseline":"project",
+        "profiles":{
+            "primary":[{"action":"skill","resource":"worksheet","effect":"allow"}],
+            "project":[{"action":"skill","resource":"worksheet","effect":"ask"}],
+            "worker":[{"action":"skill","resource":"worksheet","effect":"allow"}]
+        }
+    });
+    let call = |resource: &str, context: &str, deny: Value| {
+        let mut params = json!({"action":"skill","resources":[resource]});
+        params[context] = json!({"profile":"worker","deny":deny});
+        run_policy(
+            &rules.to_string(),
+            json!({"id":"skill","version":1,"operation":"permissions.check","params":params}),
+        )["result"]["effect"]
+            .clone()
+    };
+    assert_eq!(call("worksheet", "secondary", json!([])), "ask");
+    assert_eq!(call("private", "secondary", json!([])), "deny");
+    assert_eq!(call("worksheet", "primary_child", json!([])), "deny");
+    assert_eq!(
+        call(
+            "worksheet",
+            "secondary",
+            json!([{"action":"skill","resource":"worksheet"}])
+        ),
+        "deny"
+    );
+}

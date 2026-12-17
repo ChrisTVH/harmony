@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { readOperatorFile, withOperatorDirectory } from "../agents/operator-files.ts";
 import { isAgentId } from "../agents/definitions/definition.ts";
 
 const LIMIT = 8192;
@@ -65,4 +66,14 @@ export async function loadSkill(id: string, home = homedir()): Promise<string> {
 	} finally {
 		await file.close();
 	}
+}
+
+
+/** Linux secondary route: walk pinned, operator-owned directory handles. */
+export async function loadScopedSkill(id: string, home: string): Promise<string> {
+	if (!isAgentId(id)) throw new Error("Invalid Harmony skill ID.");
+	const text = await withOperatorDirectory(home, [...GLOBAL_SKILL_COMPONENTS, id], false,
+		dir => readOperatorFile(dir, "SKILL.md", LIMIT, false));
+	if (!text?.trim()) throw new Error("Harmony skill must contain plain UTF-8 instructions.");
+	return text;
 }

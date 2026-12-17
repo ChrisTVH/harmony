@@ -10,11 +10,15 @@ export function isSecondaryModelId(model: string): boolean {
 	return MODEL_ID.test(model);
 }
 const PathList = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 32, uniqueItems: true });
+const CommandList = Type.Array(Type.String({ minLength: 1, maxLength: 1024 }), { maxItems: 8, uniqueItems: true });
 const Profile = Type.Object({
 	id: AgentId,
 	files: PathList,
 	live_read: Type.Optional(Type.Boolean()),
 	saved_knowledge: Type.Optional(Type.Boolean()),
+	skill_ids: Type.Optional(Type.Array(AgentId, { maxItems: 16, uniqueItems: true })),
+	patch_targets: Type.Optional(PathList),
+	terminal_commands: Type.Optional(CommandList),
 	list_directories: Type.Optional(PathList),
 	search_directories: Type.Optional(PathList),
 	question: Type.Boolean(),
@@ -32,8 +36,10 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 	try {
 		const value: unknown = JSON.parse(raw);
 		if (!Value.Check(ProfileList, value) || new Set(value.map(profile => profile.id)).size !== value.length ||
-			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? [])]
+			value.some(profile => [...profile.files, ...(profile.proposal_targets ?? []), ...(profile.patch_targets ?? [])]
 				.some(path => !exactSecondaryPath(path)) ||
+				(profile.terminal_commands ?? []).some(command => !command.trim() || Buffer.byteLength(command) > 1024 ||
+					/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command)) ||
 				(profile.list_directories ?? []).some(path => path !== "." && !exactSecondaryPath(path)) ||
 				(profile.search_directories ?? []).some(path => path !== "." &&
 					(!exactSecondaryPath(path) || path.split("/").some(part => part.startsWith(".")))))) return;
@@ -43,13 +49,16 @@ export function secondarySelection(raw: string | undefined): Selection | undefin
 
 export function selectSecondary(selection: Selection, id: string | undefined, requested: readonly string[], capability?: { kind: "propose"; targets: readonly string[] } | { kind: "review" },
 	jsonCheck = false): {
-	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
+	id: string; question: boolean; permission_profile?: string; livePaths?: readonly string[]; savedKnowledge?: true; skillIds?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[]; listDirectories?: readonly string[]; searchDirectories?: readonly string[];
 } {
 	const profile = selection.profiles.find(candidate => candidate.id === id);
 	if (profile && requested.every(path => profile.files.includes(path)) && (!jsonCheck || profile.json_check === true) &&
 		(!capability || (capability.kind === "review" ? profile.review === true :
 			capability.targets.length > 0 && capability.targets.every(path => profile.proposal_targets?.includes(path) === true)))) {
 		return { id: profile.id, question: profile.question,
+			...(profile.patch_targets?.length ? { patchTargets: profile.patch_targets } : {}),
+			...(profile.terminal_commands?.length ? { terminalCommands: profile.terminal_commands } : {}),
+			...(profile.skill_ids?.length ? { skillIds: profile.skill_ids } : {}),
 			...(profile.saved_knowledge === true ? { savedKnowledge: true as const } : {}),
 			...(profile.live_read === true && profile.files.length ? { livePaths: profile.files } : {}),
 			...(profile.list_directories?.length ? { listDirectories: profile.list_directories } : {}),
