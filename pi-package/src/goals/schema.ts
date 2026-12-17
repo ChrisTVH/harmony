@@ -25,14 +25,19 @@ const List = Type.Array(Status, { maxItems: 64 });
 export type Goal = Static<typeof Record>;
 type GoalStatus = Static<typeof Status>;
 
-function displayable(value: string): boolean {
-	return value.trim().length > 0 && !/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(value);
+export function validGoalText(value: string, maxBytes: number): boolean {
+	return value.trim().length > 0 && Buffer.byteLength(value, "utf8") <= maxBytes &&
+		!/[\p{Cc}\p{Cs}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(value);
+}
+
+export function validGoalReference(value: string): boolean {
+	return validGoalText(value, 256) && !/[^a-zA-Z0-9 ._:/#@+()-]/u.test(value);
 }
 
 export function parseGoal(value: unknown): Goal {
-	if (!Value.Check(Record, value) || !displayable(value.objective) ||
+	if (!Value.Check(Record, value) || !validGoalText(value.objective, 512) ||
 		(value.archived && (value.state === "open" || value.state === "paused")) ||
-		value.criteria.some(row => !displayable(row.text) || (row.evidence === null ? row.current : !displayable(row.evidence)))) {
+		value.criteria.some(row => !validGoalText(row.text, 240) || (row.evidence === null ? row.current : !validGoalReference(row.evidence)))) {
 		throw new Error("Invalid Harmony goal record.");
 	}
 	return value;

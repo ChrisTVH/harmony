@@ -199,9 +199,9 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 		}
 		await session([
 			{ text: "/harmony-goal new PRIVATE verify goal replay", note: "This Harmony command moved. Use /harmony goal." },
-			{ text: "/harmony goal new", input: [OBJECTIVE, CRITERION, ""], note: "Created and attached" },
+			{ text: "/harmony goal new", input: ["é".repeat(257), OBJECTIVE, "é".repeat(121), CRITERION, ""], note: "Created and attached" },
 			{ text: "/harmony goal complete", note: "evidence for every criterion" },
-			{ text: "/harmony goal evidence", input: [EVIDENCE], choose: `1. ${CRITERION}`, note: "revision 2" },
+			{ text: "/harmony goal evidence", input: ["référence 1", EVIDENCE], choose: `1. ${CRITERION}`, note: "revision 2" },
 		]);
 		await session([
 			{ text: "/harmony goal show", note: "Attach a goal first" },

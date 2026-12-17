@@ -2,7 +2,7 @@ import { inputText, notifyOperator, selectOption } from "../tui/host/operator.ts
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewChoice } from "../interaction/review.ts";
 import { HarmonyError, requestLocalGoal } from "../transport/request.ts";
-import { parseGoal, parseGoals, parseGoalScope, type Goal } from "./schema.ts";
+import { parseGoal, parseGoals, parseGoalScope, validGoalText, validGoalReference, type Goal } from "./schema.ts";
 
 import { positiveId, type CommandRoute, type CommandChoice } from "../commands/router.ts";
 
@@ -103,6 +103,16 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 			return requestLocalGoal("goal", { scope, input }, ctx.cwd, signal, mutate);
 		};
 		const notify = (message: string): void => { if (current()) notifyOperator(ctx.ui, message, "info"); };
+		const field = async (label: string, valid: (value: string) => boolean,
+			guidance: string, optional = false): Promise<string | undefined> => {
+			while (current()) {
+				const value = await inputText(ctx.ui, label, undefined, { signal });
+				if (value === undefined || !current()) return undefined;
+				if (optional && !value.trim()) return "";
+				if (valid(value)) return value;
+				notifyOperator(ctx.ui, guidance, "warning");
+			}
+		};
 		switch (command) {
 			case "detach":
 				attached = undefined;
@@ -119,16 +129,17 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 				// Prompt through the operator UI, not the model-facing prompt or history.
 				await invoke({ command: "list" });
 				check();
-				const objective = await inputText(ctx.ui, "Goal objective (non-secret, one line)", undefined, { signal });
-				if (!objective?.trim() || !current()) return;
+				const objective = await field("Goal objective (non-secret, one line; 512 UTF-8 bytes)",
+					value => validGoalText(value, 512), "Enter a one-line objective of 1–512 UTF-8 bytes.");
+				if (objective === undefined || !current()) return;
 				const criteria: string[] = [];
 				for (let i = 1; i <= 8; i++) {
-					const value = await inputText(ctx.ui, `Criterion ${i}${i === 1 ? " (required)" : " (empty to finish)"}`, undefined, { signal });
+					const value = await field(`Criterion ${i}${i === 1 ? " (required)" : " (empty to finish)"}`,
+						text => validGoalText(text, 240), "Enter a one-line criterion of 1–240 UTF-8 bytes.", i !== 1);
 					if (value === undefined || !current()) return;
-					if (!value.trim()) break;
+					if (value === "") break;
 					criteria.push(value);
 				}
-				if (criteria.length === 0) { notify("Add at least one acceptance criterion."); return; }
 				const goal = parseGoal(await invoke({ command: "new", objective, criteria }, true));
 				if (!current()) return;
 				attached = goal.id;
@@ -177,8 +188,9 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 					const choice = await selectOption(ctx.ui, "Add an evidence reference for:", ["Cancel", ...labels], { signal });
 					const criterion = labels.indexOf(choice ?? "") + 1;
 					if (criterion === 0 || !current()) return;
-					const reference = await inputText(ctx.ui, "Short reference (e.g. commit abc123: tests passed)", undefined, { signal });
-					if (!reference?.trim() || !current()) return;
+					const reference = await field("Short reference (e.g. commit abc123: tests passed)", validGoalReference,
+						"Use up to 256 ASCII bytes: letters, digits, spaces, and ._:/#@-+().");
+					if (reference === undefined || !current()) return;
 					change = { kind: "evidence", criterion, reference };
 				} else if (command === "complete" || command === "abandon") {
 					if (command === "complete" && (goal.state !== "open" || goal.criteria.some(row => !row.current))) {
