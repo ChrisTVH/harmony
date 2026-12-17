@@ -55,6 +55,10 @@ import "./unit/secondary/child-journal.ts";
 import "./unit/secondary/child-inspector.ts";
 import "./unit/sessions/retention.ts";
 import "./unit/sessions/retention-archive.ts";
+import "./unit/sessions/family-bundle.ts";
+import "./unit/sessions/family-retention.ts";
+import "./unit/sessions/family-commands.ts";
+import "./unit/sessions/family-inventory.ts";
 import "./unit/sessions/child-browser.ts";
 import "./unit/tui/child-selector.ts";
 import "./unit/sessions/retention-restore.ts";
@@ -89,6 +93,7 @@ import "./integration/secondary/sessions-wire.ts";
 import "./integration/smoke.ts";
 import "./integration/terminal/stop-widget.ts";
 import "./integration/sessions/retention.ts";
+import "./integration/sessions/family-wire.ts";
 import "./integration/sessions/restore.ts";
 
 import "./integration/goals/wire.ts";

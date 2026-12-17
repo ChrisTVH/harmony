@@ -1,13 +1,15 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { createSessionDashboard } from "../../src/sessions/dashboard.ts";
+import { createFamilyCommands } from "../../src/sessions/family-commands.ts";
 import { hasHarmonyLauncherPresentation } from "../../src/tui/host/launch.ts";
 
 export function registerSessionDashboard(pi: ExtensionAPI): CommandRoute[] {
 	if (process.platform !== "linux" || !hasHarmonyLauncherPresentation()) return [];
 	const dashboard = createSessionDashboard();
-	pi.on("session_start", (_event, ctx) => dashboard.onSessionStart(ctx));
-	pi.on("session_shutdown", () => dashboard.onSessionShutdown());
+	const families = createFamilyCommands();
+	pi.on("session_start", (_event, ctx) => { families.reset(); dashboard.onSessionStart(ctx); });
+	pi.on("session_shutdown", () => { families.reset(); dashboard.onSessionShutdown(); });
 	pi.on("input", ({ text, source }, ctx) => dashboard.onInput(text, source, ctx));
-	return dashboard.routes;
+	return [...dashboard.routes, ...families.routes];
 }

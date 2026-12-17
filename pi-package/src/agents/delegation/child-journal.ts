@@ -160,21 +160,43 @@ async function useDirectory<T>(home: string, identity: ChildJournalIdentity, cre
 	return result.value;
 }
 
+function decodeSegments(segments: readonly string[], identity: ChildJournalIdentity, phase: ChildJournalPhase) {
+	const round = segments.length;
+	fileName(round, phase);
+	for (const [index, text] of segments.entries()) {
+		const current = index + 1;
+		const progress = current === round ? phase : "completed";
+		const expectedLines = (current === 1 ? 3 : 0) + (progress === "completed" ? 2 : 1);
+		if (Buffer.byteLength(text) > segmentLimit(current) || !text.endsWith("\n") || text.split("\n").length !== expectedLines + 1) {
+			throw new Error("Invalid child journal segment.");
+		}
+	}
+	// Only the first segment has the native Pi header and pin markers. Each
+	// later segment has just the next user message and optional assistant reply.
+	return decode(segments.join(""), identity, round, phase);
+}
+
+/** Validate exact completed segment bytes without materializing an archive on disk. */
+export function verifyChildJournalSegments(identity: ChildJournalIdentity, segments: readonly Buffer[]): ChildJournal {
+	validateIdentity(identity);
+	fileName(segments.length, "completed");
+	const decoded = segments.map((bytes, index) => {
+		if (!Buffer.isBuffer(bytes) || bytes.length > segmentLimit(index + 1)) throw new Error("Child journal segment exceeds its byte limit.");
+		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+	});
+	return decodeSegments(decoded, identity, "completed").journal;
+}
+
 async function read(dir: FileHandle, identity: ChildJournalIdentity, round: number, phase: ChildJournalPhase) {
 	fileName(round, phase);
 	const segments: string[] = [];
 	for (let current = 1; current <= round; current++) {
 		const progress = current === round ? phase : "completed";
 		const text = await readOperatorFile(dir, fileName(current, progress), segmentLimit(current), false, true);
-		const expectedLines = (current === 1 ? 3 : 0) + (progress === "completed" ? 2 : 1);
-		if (text === undefined || !text.endsWith("\n") || text.split("\n").length !== expectedLines + 1) {
-			throw new Error("Invalid child journal segment.");
-		}
+		if (text === undefined) throw new Error("Missing child journal segment.");
 		segments.push(text);
 	}
-	// Only the first segment has the native Pi header and pin markers. Each
-	// later segment has just the next user message and optional assistant reply.
-	return decode(segments.join(""), identity, round, phase);
+	return decodeSegments(segments, identity, phase);
 }
 
 function snapshot(manager: SessionManager, round: number, phase: ChildJournalPhase): { projection: string; segment: string } {
