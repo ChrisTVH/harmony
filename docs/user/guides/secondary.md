@@ -224,6 +224,21 @@ primary checkpoint before publishing the private report; a checkpoint
 missing its private record cannot be resumed. The first version caps
 each session at 32 rounds and does not delete or archive them automatically.
 
+### Browse child sessions
+
+From the owning primary, run `/session children` or choose **Child sessions…**
+in `/session`. In RPC, run `/harmony sessions children`. Select a verified
+child to see its own prompts and replies. Use **Earlier text**, **Later text**,
+**Previous child**, **Next child**, or **Back to child sessions** to navigate.
+In a compact terminal, use ←/→ to page through wrapped text and ↑/↓
+to reach the available actions.
+The view opens at the newest saved text. Closing it returns to the primary
+without selecting a different model, appending messages, or dispatching work.
+The picker checks the 64 most recently updated child candidates on the
+current primary branch. It shows only acknowledged history: if a later
+turn was interrupted, the last completed exchange remains viewable.
+It does not open unverified or interrupted turns as writable sessions.
+
 ### Child session lifecycle
 
 Direct child sessions use separate, per-turn Pi journal segments under
@@ -232,9 +247,8 @@ primary session and originating branch, even after later turns. The primary's tr
 link, not the full child history. Pi can also record the original prompt
 as an argument in the primary's delegation call. Use the same child ID to continue it
 after reopening the parent. The current pilot protects linked sessions
-from individual deletion and archival; browsing children in the UI,
-family retention, and recovery after an interrupted admitted turn are
-not yet available. Reopening a session never dispatches work by itself.
+from individual deletion and archival. Family retention and recovery after
+an interrupted admitted turn are not yet available. Reopening a session never dispatches work by itself.
 A checkpoint created before native child journals can still use `task` with
 the original profile, recipient, and snapshot scope. It is not automatically
 imported. To start a native child, use a new `prompt` without that old ID.

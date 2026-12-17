@@ -69,6 +69,15 @@ and thinking level for the child. To change that worker, create a new child.
 The current parent model is only the approved recipient of the current reply;
 changing it cannot change the worker or receive an in-flight reply.
 
+[OpenCode's TUI](https://opencode.ai/docs/cli/keybinds/) offers a subagent
+picker and sibling/parent navigation. Harmony follows that structure
+inside the owning primary's operator command, but renders the selected
+child as read-only: switching Pi's active session would otherwise bypass
+the dedicated worker and its scoped tool handlers. The picker uses
+authenticated parent checkpoints for its inventory and opens only the
+selected child's verified text history. It never browses child files by
+arbitrary user/model-supplied paths and never sends session text to a model.
+
 Harmony stores each turn as native Pi entries in its own private segment,
 rather than copying all earlier turns into every revision. Reopening
 reconstructs the linear journal and validates its digest against the
@@ -105,7 +114,7 @@ This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
 journal limit and restores only the bounded recent window to the model.
-Child browsing, grouped retention and cancellation recovery are still
+Grouped retention and cancellation recovery are still
 pending. The backend currently
 retains the selected primary profile as a ceiling; separating that
 ceiling from the primary's own overrides is part of the remaining work.
