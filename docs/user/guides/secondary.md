@@ -12,7 +12,7 @@ For a follow-up, send another `start` with the same agent, a new `prompt`,
 and the returned `session_id`. Harmony normally sends a bounded window of the
 child's approved exchanges, never the parent's transcript or raw tool buffers.
 For profiles with live Read, saved Knowledge, scoped Patch, isolated
-Terminal, Skills or Web enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
+Terminal, Skills, Web or Code Mode enabled, previous child prompts and reports stay in the local journal. A new approved prompt does not resend
 them, even if a report quoted a file or record. Include any newly assigned
 inputs with the new prompt.
 The child keeps its original worker model and thinking level. The current
@@ -60,6 +60,25 @@ child sessions do not yet expose these search tools.
 If the effective policy allows `patch.syntax` on `patch`, both ephemeral
 and saved direct jobs may use `harmony_check_patch_syntax` to check patch
 grammar. This does not open, validate or change project files.
+
+## Scoped Code Mode
+
+With `HARMONY_CODEMODE=1`, a direct secondary profile can opt in via
+`code_mode` and the launcher policy action `code.execute` on the resource
+`secondary`. Pi reviews the exact script separately, even if the rule
+says Allow. One foreground JavaScript execution per assignment is
+supported, with up to 4 KiB of source, five seconds of runtime and
+2 KiB of script output. Primary `@options`, background jobs and stored
+checkpoints are not available.
+
+The only optional script tool is `tools.harmony_read({path})`. It can
+make at most two read attempts, limited to file text already approved through live
+Read in the current child assignment. It cannot open another file or
+request another review from inside the script. Harmony rechecks Read
+permission, file identity and text, and cancels execution if the scope
+changes. No shell, network, project writes, MCP, credentials, scratch,
+or subdelegation is exposed in the script. Prior script results are not
+sent again when a child session is resumed.
 
 ## Scoped Web
 

@@ -222,8 +222,18 @@ This is not an exactly-once guarantee for external effects.
    and Search passes only reviewed direct provider IDs, never Codex.
    It withholds evidence if policy or provider scope changes and does not
    project earlier Web exchanges when a saved child resumes.
-10. **Pending:** Add remaining scoped handlers. Do not expose these effects
-   through Code Mode workers, MCP, or pyramidal routes without equivalent
+10. **Implemented:** Opted-in direct children can run one reviewed,
+    bounded foreground Code Mode script. [OpenCode 2.5.1 registers each
+    nested call under the execute call's permission scope](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/codemode/tool.ts#L735-L755).
+    Harmony also rechecks nested authority, but its secondary broker
+    projects only the exact live Read receipts already approved in the
+    same assignment. It never calls the parent tool registry. Each nested
+    read revalidates policy and matches the current identity and bytes
+    to its receipt. Admission is checked again after waiting for a sandbox
+    worker slot. Revocation aborts the sandbox even if the script
+    catches the nested error. There are no nested effects or durable runs.
+11. **Pending:** Add remaining scoped handlers. Do not expose these effects
+   through delegated Code Mode workers, MCP, or pyramidal routes without equivalent
    enforcement.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
