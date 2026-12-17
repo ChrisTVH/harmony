@@ -70,6 +70,9 @@ enum Request {
     Verify {
         checks: Vec<Check>,
     },
+    CheckOverrides {
+        checks: Vec<Check>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -77,6 +80,22 @@ enum Request {
 struct Check {
     slot: ProjectSlot,
     revision: String,
+}
+
+fn check_revisions(checks: Vec<Check>) -> Result<Vec<(ProjectSlot, Revision)>> {
+    if checks.is_empty()
+        || checks.len() > ProjectSlot::ALL.len()
+        || checks
+            .iter()
+            .enumerate()
+            .any(|(index, item)| checks[..index].iter().any(|prior| prior.slot == item.slot))
+    {
+        return Err(Error::Limit);
+    }
+    checks
+        .into_iter()
+        .map(|check| Ok((check.slot, Revision::parse(&check.revision)?)))
+        .collect()
 }
 
 fn required_revision<'de, D: Deserializer<'de>>(
@@ -189,22 +208,13 @@ fn dispatch(
             })
         }
         Request::Verify { checks } => {
-            if checks.is_empty()
-                || checks.len() > ProjectSlot::ALL.len()
-                || checks.iter().enumerate().any(|(index, item)| {
-                    checks[..index].iter().any(|prior| prior.slot == item.slot)
-                })
-            {
-                return Err(Error::Limit);
-            }
+            let checks = check_revisions(checks)?;
             let store = open(home, false, true)?.ok_or(Error::Conflict)?;
             let records = store.preferences(project)?;
             records.snapshot(|| {
                 check()?;
-                for item in checks {
-                    let expected = Revision::parse(&item.revision)?;
-                    let current =
-                        provenance::load_scoped(&records, Some(project), item.slot.into())?;
+                for (slot, expected) in checks {
+                    let current = provenance::load_scoped(&records, Some(project), slot.into())?;
                     if current.is_none_or(|record| record.revision != expected) {
                         return Err(Error::Conflict);
                     }
@@ -212,6 +222,35 @@ fn dispatch(
                 check()
             })?;
             Ok(json!({"verified": true}))
+        }
+        Request::CheckOverrides { checks } => {
+            let checks = check_revisions(checks)?;
+            let mut results = Vec::with_capacity(checks.len());
+            if let Some(store) = open(home, false, true)? {
+                let records = store.preferences(project)?;
+                records.snapshot(|| {
+                    check()?;
+                    for (slot, expected) in checks {
+                        let status =
+                            match provenance::load_scoped(&records, Some(project), slot.into()) {
+                                Ok(Some(record)) if record.revision == expected => "current",
+                                Ok(_) => "changed",
+                                Err(Error::InvalidDatabase | Error::InvalidRevision) => {
+                                    "unavailable"
+                                }
+                                Err(error) => return Err(error),
+                            };
+                        results.push(json!({ "slot": slot, "status": status }));
+                    }
+                    check()
+                })?;
+            } else {
+                for (slot, _) in checks {
+                    results.push(json!({ "slot": slot, "status": "changed" }));
+                }
+            }
+            check()?;
+            Ok(json!({ "results": results }))
         }
         Request::InspectDamaged { slot } => {
             let store = open(home, false, true)?.ok_or(Error::Conflict)?;

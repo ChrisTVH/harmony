@@ -39,6 +39,13 @@ const Summary = Type.Object({
 const Recovery = Type.Object({
 	revisions: Type.Array(Type.String({ pattern: "^[a-f0-9]{32}(?![\\s\\S])" }), { minItems: 1, maxItems: 1 }),
 }, closed);
+const OverrideStatus = Type.Union([Type.Literal("current"), Type.Literal("changed"), Type.Literal("unavailable")]);
+const OverrideChecks = Type.Object({
+	results: Type.Array(Type.Object({
+		slot: Type.Union([Type.Literal("test-scope"), Type.Literal("review-order"), Type.Literal("reference-order")]),
+		status: OverrideStatus,
+	}, closed), { minItems: 1, maxItems: projectSlots.length }),
+}, closed);
 const Verified = Type.Object({ verified: Type.Literal(true) }, closed);
 const Saved = Type.Object({ saved: Type.Literal(true) }, closed);
 const Forgotten = Type.Object({ forgotten: Type.Literal(true) }, closed);
@@ -69,7 +76,16 @@ export function projectMemoryAccess(binary: string, home: string, rules: string 
 		}
 		return state;
 	};
-	const verify = async (ctx: ExtensionContext, checks: readonly { slot: ProjectSlot; revision: string }[]) => {
+	type Check = { slot: ProjectSlot; revision: string };
+	const checkOverrides = async (ctx: ExtensionContext, checks: readonly Check[]) => {
+		const state = await request(ctx, { action: "check_overrides", checks });
+		if (!current() || !Value.Check(OverrideChecks, state) || state.results.length !== checks.length ||
+			!state.results.every((entry, index) => entry.slot === checks[index]?.slot)) {
+			throw new Error("Invalid project Memory verification.");
+		}
+		return new Map(state.results.map(({ slot, status }) => [slot, status]));
+	};
+	const verify = async (ctx: ExtensionContext, checks: readonly Check[]) => {
 		const state = await request(ctx, { action: "verify", checks });
 		if (!current() || !Value.Check(Verified, state)) throw new Error("Invalid project Memory verification.");
 	};
@@ -82,7 +98,7 @@ export function projectMemoryAccess(binary: string, home: string, rules: string 
 		}
 		return state.entries;
 	};
-	return { root, current, request, inspect, verify, summary };
+	return { root, current, request, inspect, checkOverrides, verify, summary };
 }
 
 export type ProjectMemoryAccess = NonNullable<ReturnType<typeof projectMemoryAccess>>;

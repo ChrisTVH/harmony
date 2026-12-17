@@ -55,6 +55,7 @@ test("The local draft picks only operator-reviewable facts, never surrounding te
 		"I prefer official documentation first.",
 		"Recuerda: review-order=file-by-file",
 		"> Recuerda que prefiero pruebas dirigidas.",
+		"",
 		"[inferred] I prefer brief responses.",
 		"Remember: health=DRAFT-SYNTHETIC-PRIVATE",
 	].join("\n");
@@ -97,4 +98,14 @@ test("the draft editor rejects a whole paste before insertion when its UTF-8 bud
 test("a one-turn Memory opt-out also excludes capture even with a supported statement", () => {
 	assert.deepEqual(extractMemoryRequest("Sin Memory:\nRemember: detail=brief"),
 		{ preferences: [], omitted: false });
+});
+
+test("Memory capture shares the conservative quoted-text boundary", () => {
+	assert.deepEqual(extractMemoryRequest([
+		"> The operator quoted an example:",
+		"Remember: detail=brief",
+		"",
+		"Remember: writing-format=bullets",
+		'Remember: detail=brief "in this example"',
+	].join("\n")), { preferences: [{ slot: "writing-format", value: "bullets" }], omitted: false });
 });

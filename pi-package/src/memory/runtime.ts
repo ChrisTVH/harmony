@@ -202,25 +202,35 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 		const current = grant(ctx);
 		const scoped: ProjectGrant[] = [];
 		if (project && turn && messages[0]?.role === "system") {
-			for (const slot of turn.relevantProjectSlots) {
+			const candidates = [...turn.relevantProjectSlots].flatMap(slot => {
 				const candidate = projectGrant(ctx, slot);
-				if (!candidate) continue;
+				return candidate ? [candidate] : [];
+			});
+			if (candidates.length) {
 				try {
-					const state = await project.inspect(ctx, slot);
-					if (projectGrant(ctx, slot) === candidate && turns.get(owner) === turn &&
-						sameOverride(state.override, candidate.preference)) scoped.push(candidate);
-					else if (turns.get(owner) === turn) forgetProjectGrant(owner, candidate);
+					const verified = await project.checkOverrides(ctx, candidates.map(
+						({ slot, preference }) => ({ slot, revision: preference.revision })));
+					if (turns.get(owner) === turn) for (const candidate of candidates) {
+						const slot = candidate.slot;
+						if (projectGrant(ctx, slot) !== candidate) continue;
+						const status = verified.get(slot);
+						if (status === "current") scoped.push(candidate);
+						else {
+							if (status === "unavailable") turn.failedProjectSlots.add(slot);
+							forgetProjectGrant(owner, candidate);
+						}
+					}
 				} catch (error) {
 					// Failure is not evidence that the override is absent.
 					const approved = projectGrants.get(owner);
-					if (turns.get(owner) === turn && approved?.get(slot) === candidate) {
-						turn.failedProjectSlots.add(slot);
+					if (turns.get(owner) === turn && approved) {
 						if (error instanceof MemoryProjectUnavailable) {
 							for (const field of turn.relevantProjectSlots) if (approved.has(field)) turn.failedProjectSlots.add(field);
 							projectGrants.delete(owner);
-							break;
+						} else for (const candidate of candidates) if (approved.get(candidate.slot) === candidate) {
+							turn.failedProjectSlots.add(candidate.slot);
+							forgetProjectGrant(owner, candidate);
 						}
-						forgetProjectGrant(owner, candidate);
 					}
 				}
 			}

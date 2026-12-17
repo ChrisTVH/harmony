@@ -1425,3 +1425,54 @@ fn recovering_one_of_two_invalid_slots_withholds_the_index_and_keeps_good_facts(
     assert_eq!(current["ok"]["entries"], json!([good["ok"]["entry"]]));
     assert!(current["ok"]["document"].is_object());
 }
+
+#[test]
+fn project_override_checks_bind_a_private_snapshot_without_returning_values() {
+    use harmony_memory::serve_project;
+
+    let home = Home::new();
+    let a = "c".repeat(64);
+    let b = "d".repeat(64);
+    let call = |project: &str, body: Value| -> Value {
+        let mut response = Vec::new();
+        serve_project(
+            &home.0,
+            project,
+            || true,
+            Cursor::new(body.to_string()),
+            &mut response,
+        )
+        .unwrap();
+        serde_json::from_slice(&response).unwrap()
+    };
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"set", "slot":"review-order", "value":"file-by-file", "expected":null})
+        ),
+        json!({"ok":{"saved":true}})
+    );
+    let saved = call(&a, json!({"action":"inspect", "slot":"review-order"}));
+    let revision = saved["ok"]["override"]["revision"].as_str().unwrap();
+    let check = json!({"slot":"review-order", "revision":revision});
+    let both = json!({"action":"check_overrides", "checks":[check.clone(), {"slot":"test-scope", "revision":"0".repeat(32)}]});
+    assert_eq!(
+        call(&a, both.clone()),
+        json!({"ok":{"results":[
+            {"slot":"review-order","status":"current"}, {"slot":"test-scope","status":"changed"}
+        ]}})
+    );
+    assert_eq!(
+        call(&b, both),
+        json!({"ok":{"results":[
+            {"slot":"review-order","status":"changed"}, {"slot":"test-scope","status":"changed"}
+        ]}})
+    );
+    assert_eq!(
+        call(
+            &a,
+            json!({"action":"check_overrides", "checks":[check.clone(), check]})
+        ),
+        json!({"error":"unsupported_preference"})
+    );
+}

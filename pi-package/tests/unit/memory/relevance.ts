@@ -58,3 +58,14 @@ test("reference order follows the current request, not quoted or tool-like text"
 		assert.ok(!relevantProjectPreferences(prompt).has("reference-order"), prompt);
 	}
 });
+
+test("Memory recognizes integral review requests outside quotes in both selectors", () => {
+	for (const prompt of ["Haremos una revisión integral de calidad y seguridad.", "Do a comprehensive quality and security review."]) {
+		assert.deepEqual([...relevantMemoryTopics(prompt)], ["workflow"]);
+		assert.deepEqual([...relevantProjectPreferences(prompt)], ["review-order"]);
+	}
+	for (const prompt of ["Count: «revision integral\nde calidad y seguridad»", "Count: 'code review'", "Fix the source code."]) {
+		assert.equal(relevantMemoryTopics(prompt).has("workflow"), false);
+		assert.equal(relevantProjectPreferences(prompt).has("review-order"), false);
+	}
+});

@@ -1,3 +1,4 @@
+import { instructionLines } from "./instructions.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
 import { createHash } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -59,17 +60,8 @@ function extract(text: string, draft: boolean): Extraction {
 	let omitted = false;
 	let sensitiveNotice: NoticeLanguage | undefined;
 	if (Buffer.byteLength(text) > MAX_MEMORY_DRAFT_BYTES) return { preferences: [], omitted };
-	let fence: { marker: string; length: number } | undefined;
-	for (const line of text.split(/\r?\n/u)) {
-		const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
-		if (delimiter?.[1]) {
-			const marker = delimiter[1][0] ?? "";
-			const length = delimiter[1].length;
-			if (!fence) fence = { marker, length };
-			else if (fence.marker === marker && length >= fence.length && !delimiter[2]?.trim()) fence = undefined;
-			continue;
-		}
-		if (fence || !line.trim() || /^[ \t>]/u.test(line)) continue;
+	for (const line of instructionLines(text, "\0")) {
+		if (!line.trim() || line.includes("\0") || /^[ \t>]/u.test(line)) continue;
 		if (!draft && !/^(?:recuerda|remember)(?:[: ]|$)/iu.test(line)) continue;
 		const notice = explicitSensitiveNotice(line);
 		if (notice) { sensitiveNotice ??= notice; omitted = true; continue; }
