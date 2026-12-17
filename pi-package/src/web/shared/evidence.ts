@@ -1,6 +1,6 @@
 export const UNTRUSTED_WEB = "untrusted_external" as const;
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-const MAX_PRESENTED_BYTES = 36 * 1024;
+export const MAX_PRESENTED_BYTES = 36 * 1024;
 const scalarEscape = (char: string): string => "\\u{" + (char.codePointAt(0) ?? 0).toString(16) + "}";
 
 export function visibleWebField(value: string | undefined): string | undefined {

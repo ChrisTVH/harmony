@@ -38,6 +38,14 @@ test("find and grep reject paths outside their requested subtree and invalid exc
 	assert.throws(() => parseSearch("fs.grep", { ...result, matches: [{ ...row, path: "docs-other/a" }] }, scope), /Invalid/);
 	assert.throws(() => parseSearch("fs.grep", { ...result, matches: [{ ...row, match: { ...match, match_end_byte: 3 } }] }, scope), /Invalid/);
 	assert.throws(() => parseSearch("fs.grep", result, { ...scope, context: 0 }), /Invalid/);
+	const excerpt = (start: number, end: number) => ({ ...result, matches: [{
+		...row, match: { ...match, text: "a🦀b", match_start_byte: start, match_end_byte: end },
+	}] });
+	assert.deepEqual(parseSearch("fs.grep", excerpt(9, 30), scope), excerpt(9, 30)); // End can be outside.
+	assert.deepEqual(parseSearch("fs.grep", excerpt(10, 10), scope), excerpt(10, 10)); // Empty match at EOF.
+	for (const [start, end] of [[6, 9], [10, 11], [11, 12]] as const) {
+		assert.throws(() => parseSearch("fs.grep", excerpt(start, end), scope), /Invalid/);
+	}
 });
 
 test.skipIf(process.platform !== "linux")("find and grep validate results from the real Rust backend", async () => {
@@ -64,6 +72,12 @@ test.skipIf(process.platform !== "linux")("find and grep validate results from t
 			assert.equal(partial.truncated, true);
 			assert.equal(partial.truncation_reason, "result_limit");
 		}
+		await writeFile(join(cwd, "docs", "long.txt"), "🦀".repeat(3000) + "target:" + "é".repeat(3000));
+		const clipped = { path: "docs/long.txt", pattern: "target:.+" };
+		const backend: unknown = await request("fs.grep", cwd, undefined, { params: clipped });
+		const result = parseSearch("fs.grep", backend, clipped);
+		assert.ok("matches" in result);
+		assert.equal(result.matches[0]?.match.line_truncated, true);
 	} finally {
 		if (previous === undefined) delete process.env.HARMONY_BIN;
 		else process.env.HARMONY_BIN = previous;

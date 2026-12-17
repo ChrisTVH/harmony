@@ -69,6 +69,9 @@ test("the raster frame must describe the exact requested detail and prepared for
 		raster: { source_width: 1600, source_height: 900, width: 960, height: 540, detail: "standard" },
 	};
 	assert.deepEqual(parseImagePage(raw), raw);
+	const embedded = { ...raw, embedded: { format: "docx", name: "word/media/approved.webp", count: 2, index: 1 } };
+	assert.deepEqual(parseImagePage(embedded, undefined, undefined, 1, "word/media/approved.webp"), embedded);
+	assert.throws(() => parseImagePage(embedded, undefined, undefined, 1, "word/media/different.webp"), /different embedded image/);
 	assert.throws(() => parseImagePage(raw, undefined, "high"), /raster preparation/);
 	assert.throws(() => parseImagePage({ ...raw, mime: "image/jpeg" }), /raster preparation/);
 	assert.throws(() => parseImagePage({ ...raw, raster: { ...raw.raster, width: 961 } }), /raster preparation/);

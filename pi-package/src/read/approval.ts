@@ -36,7 +36,7 @@ const Review = Type.Object({
 interface ReadRecipient { label: () => string; assertCurrent: () => void; destination?: Destination }
 interface ReadResponse { result: unknown; active: AbortSignal }
 type ReadOutcome = (ReadResponse & { kind: "ordinary" }) |
-	(ReadResponse & { kind: "reviewed"; reviewId: string; remember?: () => void });
+	(ReadResponse & { kind: "reviewed"; reviewId: string; assetName?: string; remember?: () => void });
 
 export function parseReadReview(value: unknown, input: ReadRequest, workspace: string): Static<typeof Review> {
 	const expected = input.path.split("/").filter(part => !!part && part !== ".").join("/");
@@ -100,7 +100,7 @@ export async function readWithApproval(
 	recipient?.assertCurrent();
 	const active = timedRead(signal);
 	const result = await client.request("read.approve", { review_id: preview.review_id }, active);
-	return { kind: "reviewed", result, active, reviewId: preview.review_id, remember: choice === "remember" ? () => {
+	return { kind: "reviewed", result, active, reviewId: preview.review_id, assetName: preview.asset_name, remember: choice === "remember" ? () => {
 		signal?.throwIfAborted();
 		ctx.signal?.throwIfAborted();
 		recipient.assertCurrent();

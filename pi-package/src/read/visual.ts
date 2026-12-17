@@ -66,7 +66,8 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 						}
 						return { kind: "catalog" as const, catalog, reviewed: read.kind === "reviewed", signal: read.active };
 					}
-					const frame = parseImagePage(read.result, params.page, params.detail, params.image_index);
+					const frame = parseImagePage(read.result, params.page, params.detail, params.image_index,
+						read.kind === "reviewed" ? read.assetName : undefined);
 					assertCurrent();
 					const image = await assembleImage(frame, client, params.path, read.active,
 						read.kind === "reviewed" ? read.reviewId : undefined);

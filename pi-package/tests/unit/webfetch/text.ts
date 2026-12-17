@@ -37,3 +37,18 @@ test("Webfetch negotiates presentation without activating links or HTML", () => 
 	assert.deepEqual(formatFetched("text/html", html, "html", url), { mode: "html", text: html });
 	assert.deepEqual(formatFetched("text/plain", "plain", "html", url), { mode: "text", text: "plain" });
 });
+
+test("HTML excerpt bounds Markdown URL expansion and reports its truncation", () => {
+	const base = "https://example.org/" + "a".repeat(1850) + "/";
+	const html = '<h2>Résumé</h2>' + '<a href="item">🦀</a>'.repeat(100) + "<p>Beyond the excerpt</p>";
+	const markdown = formatFetched("text/html", html, "markdown", base);
+	assert.equal(markdown.truncated, true);
+	assert.match(markdown.text, /^## Résumé\n🦀/u);
+	assert.ok(Buffer.byteLength(markdown.text, "utf8") <= 36 * 1024);
+	assert.doesNotMatch(markdown.text, /Beyond the excerpt/u);
+	const plain = formatFetched("text/html", html, "text", base);
+	assert.equal(plain.truncated, undefined);
+	assert.match(plain.text, /Beyond the excerpt/u);
+	const whitespace = formatFetched("text/html", "<p>Visible</p>" + " ".repeat(40_000), "text", base);
+	assert.deepEqual(whitespace, { text: "Visible", mode: "text" });
+});

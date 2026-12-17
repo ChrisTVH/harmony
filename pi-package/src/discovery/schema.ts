@@ -99,6 +99,14 @@ export function parseListing(value: unknown, input: ListRequest): ListingResult 
 	return value;
 }
 
+function validMatchExcerpt(match: Extract<Static<typeof Snippet>, { line_truncated: true }>): boolean {
+	const bytes = Buffer.from(match.text, "utf8");
+	const start = match.match_start_byte - match.excerpt_byte_offset;
+	return start >= 0 && match.match_start_byte <= match.match_end_byte &&
+		(start < bytes.length ? ((bytes[start] ?? 0) & 0xc0) !== 0x80 :
+			start === bytes.length && match.match_start_byte === match.match_end_byte);
+}
+
 export function parseSearch(operation: SearchOperation, value: unknown, input: SearchScope): SearchResult {
 	const root = normalized(input.path);
 	const within = (path: string): boolean => path !== "." && validPath(path) &&
@@ -113,8 +121,7 @@ export function parseSearch(operation: SearchOperation, value: unknown, input: S
 			const context = input.context ?? 0;
 			if (Value.Check(Grep, value) && (value.truncated || !value.truncation_reason) && value.matches.length <= limit &&
 				value.matches.every(({ path, before, after, match }) => within(path) && before.length <= context &&
-					after.length <= context && (!match.line_truncated ||
-					(match.excerpt_byte_offset <= match.match_start_byte && match.match_start_byte <= match.match_end_byte)))) return value;
+					after.length <= context && (!match.line_truncated || validMatchExcerpt(match)))) return value;
 			throw new Error("Invalid Harmony grep result.");
 		}
 	}

@@ -83,8 +83,8 @@ export async function executeWebFetch(
 		seen.add(destination);
 	}
 	const result = parseFetched(response, destination);
-	const { text, mode } = formatFetched(result.content_type, result.text, format, destination);
-	const evidence = webEvidence(destination, text);
+	const { text, mode, truncated } = formatFetched(result.content_type, result.text, format, destination);
+	const evidence = webEvidence(destination, text, truncated);
 	if (captureMediatedWeb(ctx, tool, destination, evidence.text)) {
 		return { content: [{ type: "text", text: "Reviewed web evidence delivered privately to the foreground script." }], details: {} };
 	}

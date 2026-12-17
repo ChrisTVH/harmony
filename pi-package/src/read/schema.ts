@@ -101,7 +101,7 @@ const Image = Type.Union([
 ]);
 export type ImagePage = Static<typeof Image>;
 
-export function parseImagePage(value: unknown, requestedPage?: number, detail?: RasterDetail, index?: number): ImagePage {
+export function parseImagePage(value: unknown, requestedPage?: number, detail?: RasterDetail, index?: number, reviewedAssetName?: string): ImagePage {
 	if (!Value.Check(Image, value)) throw new Error("Invalid Harmony image page.");
 	if (value.source_mime === "application/pdf") {
 		if (!validPdfPosition(value) || value.page !== (requestedPage ?? 1)) {
@@ -109,7 +109,8 @@ export function parseImagePage(value: unknown, requestedPage?: number, detail?: 
 		}
 	} else if (requestedPage !== undefined) throw new Error("Harmony returned a non-PDF image for a PDF page request.");
 	const embedded = "embedded" in value ? value.embedded : undefined;
-	if (embedded?.index !== index || (embedded && embedded.index > embedded.count)) {
+	if (embedded?.index !== index || (embedded && embedded.index > embedded.count) ||
+		(reviewedAssetName !== undefined && embedded?.name !== reviewedAssetName)) {
 		throw new Error("Harmony returned a different embedded image than requested.");
 	}
 	if ("raster" in value) {
