@@ -6,8 +6,29 @@ is capped at 16 KiB. Unknown fields and invalid entries prevent activation.
 Follow the [launcher guide](../guides/secondary.md) to select a model and
 grant job permissions.
 
+- [Separate workspace baseline](#separate-workspace-baseline)
 - [Profile fields](#profile-fields)
 - [Example](#example)
+
+## Separate workspace baseline
+
+In the trusted launcher JSON `HARMONY_PERMISSION_RULES`, set
+`secondary_baseline` to the name of an existing entry in `profiles`.
+With that option, the worker's supported actions inherit `rules` and the
+selected baseline profile, not the primary's own profile and session
+overrides. The specialist's named profile and Markdown denials can only
+restrict that ceiling. Managed denials and mandatory reviews still apply.
+Saved approvals from the primary are never inherited.
+
+The primary must still be allowed to delegate to that specialist or use
+its specialized delegation mode. Direct secondary jobs and existing
+Code Mode delegation use the same baseline for their snapshot reads.
+Pyramidal child-primary workflows still use their existing parent
+ceiling, including delegated Knowledge. Omitting `secondary_baseline`
+keeps the existing primary-policy ceiling for ordinary secondary jobs. An unknown baseline name fails closed.
+This setting does not expose any new tool or expand approved file roots.
+Start a new primary session after changing the launch policy; saved
+sessions remain bound to their original policy.
 
 ## Profile fields
 
@@ -19,7 +40,7 @@ grant job permissions.
 | `list_directories` | array<string> | no | — | Up to 32 exact directories relative to Pi's working directory for nonrecursive `harmony_ls` in ephemeral direct jobs. Use `.` for the Pi working directory. Both Read and Discover must allow the directory, its ancestors and each visible entry; saved approvals do not count. |
 | `search_directories` | array<string> | no | — | Up to 32 exact, non-hidden roots for recursive `harmony_find` and `harmony_grep` in ephemeral direct jobs. Use `.` to search recursively from Pi's working directory, not `*`. This permission is independent of `list_directories`. |
 | `question` | boolean | yes | — | Whether a job may ask one operator question. Primary policy must also permit it. |
-| `permission_profile` | string | no | — | Named launcher rule set that further restricts the primary policy. Must match the Markdown field when declared. |
+| `permission_profile` | string | no | — | Named launcher rule set that further restricts the active delegation ceiling. Must match the Markdown field when declared. |
 | `proposal_targets` | array<string> | no | — | Up to 32 unique paths eligible for an inert patch proposal. Requires `delegate.propose` and `patch.syntax`. |
 | `review` | boolean | no | `false` | Permit textual review of an exact candidate, subject to `delegate.review` and operator approval. |
 | `json_check` | boolean | no | `false` | Permit the native JSON syntax check on separately selected snapshots, subject to `delegate.check`. |

@@ -167,16 +167,26 @@ This is not an exactly-once guarantee for external effects.
    to exact approved roots, and rechecks paths, ignore rules and grep
    revisions before delivery. Ignore files must remain stable while read;
    unreadable nested ignore rules fail closed.
-5. **Pending:** Move remaining tools into scoped handlers and separate the
-   global/project permission baseline from primary overrides. Validate
-   read-only and implementer profiles independently. Do not enable Terminal,
-   Code Mode, MCP or nested effects without equivalent enforcement
-   through their indirect routes.
+5. **Implemented:** Share catalogue declarations for Read, List, Find,
+   Grep, Check Patch Syntax and Scratch while retaining separate secondary
+   handlers. The trusted launcher can select a named `secondary_baseline`
+   for worker actions. Global rules and managed limits apply; the parent
+   still authorizes delegation itself. Older launch configurations retain
+   the existing primary ceiling. The Read backend rechecks the secondary
+   scope when opening approved files, including existing Code Mode
+   snapshots. Child-primary and nested pyramidal Knowledge routes remain
+   bound to their original parent ceiling.
+6. **Pending:** Add remaining scoped handlers. Validate read-only and
+   implementer profiles independently. Do not enable Terminal, Code Mode,
+   MCP or nested effects without equivalent enforcement through indirect
+   routes.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions until they move to the common
 registry. A child persists full approved text turns within the 32-round
 journal limit and restores only the bounded recent window to the model.
-Automatic family purge and background execution remain out of scope. The backend currently
-retains the selected primary profile as a ceiling; separating that
-ceiling from the primary's own overrides is part of the remaining work.
+Automatic family purge and background execution remain out of scope.
+[OpenCode](https://opencode.ai/docs/permissions/#agents) appends an agent's
+own permission rules after the global rules. Harmony's separated mode
+keeps the workspace baseline as a ceiling that specialist permissions
+cannot widen.
