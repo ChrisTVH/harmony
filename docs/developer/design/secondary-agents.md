@@ -264,9 +264,44 @@ This is not an exactly-once guarantee for external effects.
     leaf can add a denial. The outgoing task and returning report still
     require separate reviews. No parent history or project files reach
     the leaf, and its grammar receipt stays in its own exchange.
-15. **Pending:** Add remaining scoped handlers. Do not expose additional
+15. **Implemented:** A direct profile can opt into one independently
+    reviewed first-page check of an assigned local MCP server. [OpenCode
+    2.5.1 lists resources and templates for a permitted server or all
+    permitted servers](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/mcp-resource.ts#L19-L54).
+    Harmony requires an exact server and the applicable Read policy.
+    It projects only exact assigned text URIs in the returned page,
+    not server-supplied titles, descriptions, cursors, or other URI
+    matches. Malformed or inconsistent entries for an assigned URI are
+    withheld. Listing does not consume or replace the separate reviewed
+    Read. The tool is not projected to Code Mode or pyramidal workers.
+16. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
+
+## Route-specific safety checks
+
+[OpenCode applies configured rules per agent](https://opencode.ai/docs/permissions/#agents)
+and supports [remembering approvals in the session](https://opencode.ai/docs/permissions/#approvals).
+Harmony additionally checks a hard tool ceiling at the provider boundary,
+before an indirect request is sent. It checks both the requested feature
+and the exact projected tool names. The ceiling does not grant any tool;
+the caller still needs the exact approved assignment and current policy.
+
+| Indirect route | Maximum model-facing tool set |
+| --- | --- |
+| Code Mode model-only call | None. |
+| Code Mode delegated agent | Read already assigned snapshots. |
+| Pyramidal report-only agent | Optional bounded Patch Syntax. |
+| Pyramidal Knowledge agent | Assigned project Knowledge read/write only; no plan approval. |
+
+The direct worker continues to get only its separately scoped handlers.
+Rust denies root-only Secret actions, generic MCP calls, and Knowledge
+approval/cleanup on both delegated policy surfaces even with wildcard
+Allow. Remembered primary approvals cannot resolve a delegated Ask.
+Worker transport uses only its dedicated credential when explicitly
+configured; it does not copy the root credential or put the worker
+credential in the model transcript. Personal Memory remains outside
+these tool projections.
 
 This is not full catalogue parity. Existing snapshot, Knowledge and
 pyramidal routes keep their restrictions outside explicitly enabled handlers. A child persists full approved text turns within the 32-round

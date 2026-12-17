@@ -102,13 +102,13 @@ Grant `mcp.resource.read` for the exact resource `manual:docs://manual/start`
 in the applicable workspace baseline and worker policy. This action is
 independent of `mcp.call` and is denied by default. The operator reviews both
 the exact request and the returned text, even with Allow. The child gets at
-most one request and up to 4 KiB of plain text, not a live connection.
+most one read and up to 4 KiB of plain text, not a live connection.
 
 Use a **dedicated, trusted, read-only local MCP server** at
 `http://127.0.0.1:<port>/mcp`, with JSON responses and no MCP session ID
 (protocol version `2025-03-26`). Do not point it at a privileged or
 credential-backed server. The child cannot supply a port, start a server,
-list resources, expand templates, call MCP tools, or follow redirects.
+expand templates, call MCP tools, or follow redirects.
 The pilot accepts only exact `docs://` URIs and a single UTF-8 text item (optional
 MIME type `text/plain`).
 It does not support SSE, authentication, remote or stdio servers, native Pi
@@ -116,6 +116,15 @@ MCP configuration, live requests from Code Mode, or pyramidal routes.
 With both features enabled, Code Mode can consume the exact approved
 same-assignment snapshot without a new MCP request. Nothing is replayed
 on resume.
+
+Set `"mcp_list": true` and allow `mcp.resource.list` on the exact server
+name to also offer one `harmony_list_mcp_resources({server})` call.
+Harmony separately reviews the listing request and returns only the
+already-assigned, currently readable text URIs found on the first page.
+No titles, descriptions, counts of other entries, templates, or pagination
+tokens are returned. Not finding a URI on that page does not mean the
+resource is absent. Listing never grants read permission or replaces the
+two reviews for opening a resource.
 
 ## Scoped Web
 
