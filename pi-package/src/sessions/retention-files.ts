@@ -8,6 +8,7 @@ import { SESSION_DIRECTORY } from "./retention-lock.ts";
 const MAX_ENTRIES = 2048;
 export const MAX_BYTES = 128 * 1024 * 1024;
 export const MAX_ARCHIVE_SOURCE_NAME = 255 - "0000000000000_.gz".length;
+export const SESSION_ID_INPUT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,219}$/u;
 export const NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\.jsonl(?![\s\S])/u;
 export const ARCHIVED = /^([1-9]\d{12})_(.+\.jsonl)\.gz(?![\s\S])/u;
 export const OPEN_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -49,10 +50,14 @@ export async function statOptional(path: string): Promise<BigIntStats | undefine
 export async function transcriptHeader(file: FileHandle): Promise<{ id: string; parent?: string; version: unknown; cwd: unknown }> {
 	const buf = Buffer.alloc(8192);
 	const { bytesRead } = await file.read(buf, 0, buf.length, 0);
-	const end = buf.subarray(0, bytesRead).indexOf(10);
+	return decodeTranscriptHeader(buf.subarray(0, bytesRead));
+}
+
+export function decodeTranscriptHeader(prefix: Buffer): { id: string; parent?: string; version: unknown; cwd: unknown } {
+	const end = prefix.indexOf(10);
 	if (end < 0) throw new SessionFormatError("Unreadable session header.");
 	let data: { type?: unknown; id?: unknown; parentSession?: unknown; version?: unknown; cwd?: unknown } | null;
-	try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, end))); }
+	try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(prefix.subarray(0, end))); }
 	catch { throw new SessionFormatError("Invalid session header encoding."); }
 	if (data?.type !== "session" || typeof data.id !== "string" ||
 		(data.parentSession !== undefined && typeof data.parentSession !== "string")) throw new SessionFormatError("Invalid session header.");

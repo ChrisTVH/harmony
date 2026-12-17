@@ -81,7 +81,7 @@ export default function (pi: ExtensionAPI): void {
 				async reload() { throw new Error("Unexpected reload."); },
 			};
 			await commandOptions.handler("plan show\nterminal stop 2", operator);
-			assert.equal(notices.at(-1), "Use a single Harmony command, up to 256 characters.");
+			assert.match(notices.at(-1) ?? "", /Use a single Harmony command/);
 			await commandOptions.handler("plan show 2", operator);
 			assert.equal(notices.at(-1), "Usage: /harmony plan show");
 			await commandOptions.handler("plan show", operator);

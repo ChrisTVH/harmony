@@ -1,28 +1,55 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { lstat, link, open, unlink, type FileHandle } from "node:fs/promises";
-import { basename } from "node:path";
+import { lstat, link, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform, Writable } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
-import { anchored } from "../agents/operator-files.ts";
+import { anchored, readOperatorFile } from "../agents/operator-files.ts";
 import type { SessionRetentionPreferences } from "../preferences/schema.ts";
 import { ARCHIVED, fileSink, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
 	removeIfUnchanged, restorableSessionHeader, sameCopy, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
 
-const DAY = 86_400_000;
+import { removeCodeModeSessionState } from "../codemode/checkpoints/session-state.ts";
+import { SESSION_DIRECTORY } from "./retention-lock.ts";
 
+const DAY = 86_400_000;
 const MAX_ACTIONS = 16;
 const MAX_LINK_SCAN_BYTES = 256 * 1024 * 1024;
+const SECONDARY = "harmony-secondary-session";
+const CURSOR = ".retention-scan";
+const MAX_LINE_BYTES = 1024 * 1024;
 
-const SECONDARY = Buffer.from("harmony-secondary-session");
+async function scanCursor(root: FileHandle): Promise<string | undefined> {
+	const text = await readOperatorFile(root, CURSOR, 255, true, true);
+	return text && NAME.test(text) ? text : undefined;
+}
 
-export interface RetentionPlan { archive: RetentionFile[]; purge: RetentionFile[]; more: boolean; protected: number }
+async function recordCursor(root: FileHandle, after: string | undefined): Promise<void> {
+	if (after === await scanCursor(root)) return;
+	if (after === undefined) {
+		await unlink(anchored(root, CURSOR));
+		await root.sync();
+		return;
+	}
+	const path = anchored(root, ".retention-cursor-" + randomUUID());
+	const file = await open(path, "wx", 0o600);
+	try {
+		try { await file.writeFile(after); await file.sync(); }
+		finally { await file.close(); }
+		await rename(path, anchored(root, CURSOR));
+		await root.sync();
+	} finally {
+		await unlink(path).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+	}
+}
+
+export interface RetentionPlan { archive: RetentionFile[]; purge: RetentionFile[]; more: boolean; protected: number; after?: string; next?: string; scanBytes: number }
 export interface RetentionActive { id: string; filename: string }
-export interface CleanupResult { archived: number; deleted: number; skipped: number; stopped: boolean }
+export interface CleanupResult { archived: number; deleted: number; skipped: number; stopped: boolean; auxiliaryPending?: number; scanPending?: boolean }
 
 async function inspect(root: FileHandle, archived: FileHandle | undefined, active: RetentionActive,
-	policy: SessionRetentionPreferences, now: number): Promise<RetentionPlan> {
+	policy: SessionRetentionPreferences, now: number, after: string | undefined, scanBytes: number): Promise<RetentionPlan> {
 	const files = await names(root, ".jsonl");
 	const present = new Set(files);
 	const linked = new Set<string>();
@@ -68,34 +95,76 @@ async function inspect(root: FileHandle, archived: FileHandle | undefined, activ
 	const archive: RetentionFile[] = [];
 	let more = purge.length > MAX_ACTIONS;
 	let scannedBytes = 0;
+	let last: string | undefined;
+	let next: string | undefined;
 	for (const { item, size } of old) {
+		if (after !== undefined && item.name <= after) continue;
 		if (linked.has(item.name) || copies.has(item.name)) { protectedCount++; continue; }
-		if (archive.length >= MAX_ACTIONS || scannedBytes + size > MAX_LINK_SCAN_BYTES) { more = true; break; }
+		if (archive.length >= MAX_ACTIONS || (scannedBytes > 0 && scannedBytes + size > scanBytes)) {
+			more = true;
+			next = last;
+			break;
+		}
+		last = item.name;
 		scannedBytes += size;
 		if (await usesReusableSecondary(root, item, size)) { protectedCount++; continue; }
 		archive.push(item);
 	}
-	return { archive, purge: purge.slice(0, MAX_ACTIONS), more, protected: protectedCount };
+	return { archive, purge: purge.slice(0, MAX_ACTIONS), more, protected: protectedCount, after, next, scanBytes };
 }
 
-export function planRetention(home: string, active: RetentionActive, policy: SessionRetentionPreferences, now: number): Promise<RetentionPlan> {
-	return withDirectories(home, false, (root, archived) => inspect(root, archived, active, policy, now));
+/** Use the private scan cursor only when the caller holds the exclusive retention guard. */
+export function planRetention(home: string, active: RetentionActive, policy: SessionRetentionPreferences, now: number,
+	scanBytes = MAX_LINK_SCAN_BYTES): Promise<RetentionPlan> {
+	return withDirectories(home, false, async (root, archived) =>
+		inspect(root, archived, active, policy, now, await scanCursor(root), Math.max(1, Math.min(MAX_LINK_SCAN_BYTES, scanBytes))));
+}
+
+export async function advanceEmptyRetentionScan(home: string, plan: RetentionPlan, current: () => boolean): Promise<void> {
+	if (plan.archive.length || plan.purge.length || plan.after === plan.next || !current()) return;
+	await withDirectories(home, false, async root => {
+		if (await scanCursor(root) === plan.after && current()) await recordCursor(root, plan.next);
+		return null;
+	});
+}
+
+function secondaryRecord(bytes: Buffer): boolean {
+	if (!bytes.length) return false;
+	try {
+		const entry: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+		return entry !== null && typeof entry === "object" && "type" in entry && entry.type === "custom" &&
+			"customType" in entry && entry.customType === SECONDARY;
+	} catch {
+		// Preserve ambiguous older/corrupt entries mentioning a secondary,
+		// without treating ordinary, valid message text as linkage.
+		return bytes.includes(SECONDARY);
+	}
 }
 
 export async function usesReusableSecondary(root: FileHandle, item: RetentionFile, size: number): Promise<boolean> {
 	const source = await open(anchored(root, item.name), OPEN_FLAGS);
 	try {
 		if (identity(await source.stat({ bigint: true })) !== item.identity) throw new Error("Session changed during scan.");
-		let tail = Buffer.alloc(0), count = 0;
-		for await (const chunk of transcriptChunks(source)) {
+		let count = 0, pendingBytes = 0;
+		let pending: Buffer[] = [];
+		for await (const chunk of transcriptChunks(source, MAX_BYTES)) {
 			count += chunk.length;
 			if (count > size) throw new Error("Session grew during scan.");
-			const span = Buffer.concat([tail, chunk]);
-			if (span.includes(SECONDARY)) return true;
-			tail = span.subarray(Math.max(0, span.length - SECONDARY.length + 1));
+			for (let start = 0; start < chunk.length;) {
+				const end = chunk.indexOf(10, start);
+				const piece = chunk.subarray(start, end === -1 ? chunk.length : end);
+				pendingBytes += piece.length;
+				if (pendingBytes > MAX_LINE_BYTES) return true; // Unverified entry: keep the session.
+				pending.push(piece);
+				if (end === -1) break;
+				if (secondaryRecord(Buffer.concat(pending, pendingBytes))) return true;
+				pending = [];
+				pendingBytes = 0;
+				start = end + 1;
+			}
 		}
 		if (count !== size || identity(await source.stat({ bigint: true })) !== item.identity) throw new Error("Session changed during scan.");
-		return false;
+		return pendingBytes > 0 && secondaryRecord(Buffer.concat(pending, pendingBytes));
 	} finally { await source.close(); }
 }
 
@@ -156,10 +225,10 @@ export async function archiveOne(root: FileHandle, archive: FileHandle, item: Re
 
 export async function applyRetention(home: string, active: RetentionActive, policy: SessionRetentionPreferences,
 	now: number, approved: RetentionPlan, current: () => boolean): Promise<CleanupResult> {
-	const counts = { archived: 0, deleted: 0, skipped: 0, stopped: false };
+	const counts: CleanupResult = { archived: 0, deleted: 0, skipped: 0, stopped: false };
 	if (!current() || !approved.archive.length && !approved.purge.length) return counts;
 	return withDirectories(home, approved.archive.length > 0, async (root, archived) => {
-		const live = await inspect(root, archived, active, policy, now);
+		const live = await inspect(root, archived, active, policy, now, await scanCursor(root), approved.scanBytes);
 		if (!archived || !current() || JSON.stringify(live) !== JSON.stringify(approved)) return { ...counts, stopped: true };
 		for (const item of approved.purge) {
 			if (!current()) return { ...counts, stopped: true };
@@ -167,6 +236,15 @@ export async function applyRetention(home: string, active: RetentionActive, poli
 				if (!await statOptional(anchored(root, item.source)) && removeIfUnchanged(archived, item, current)) {
 					counts.deleted++;
 					await archived.sync();
+					const sessionId = NAME.exec(item.source)?.[1];
+					if (sessionId) {
+						try {
+							// Another archive may still be restorable as this exact session.
+							const recoverable = (await names(archived, ".gz")).some(name =>
+								NAME.exec(ARCHIVED.exec(name)?.[2] ?? "")?.[1] === sessionId);
+							if (!recoverable) await removeCodeModeSessionState(home, sessionId, join(home, ...SESSION_DIRECTORY, item.source));
+						} catch { counts.auxiliaryPending = (counts.auxiliaryPending ?? 0) + 1; }
+					}
 				} else counts.skipped++;
 			} catch { counts.skipped++; }
 		}
@@ -176,6 +254,9 @@ export async function applyRetention(home: string, active: RetentionActive, poli
 				if (await archiveOne(root, archived, item, current)) counts.archived++;
 				else counts.skipped++;
 			} catch { counts.skipped++; }
+		}
+		if (current() && approved.next !== approved.after) {
+			try { await recordCursor(root, approved.next); } catch { counts.scanPending = true; }
 		}
 		return counts;
 	});

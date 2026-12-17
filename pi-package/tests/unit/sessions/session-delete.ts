@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, sessionRemovalEligible, suggestSessionIds } from "../../../src/sessions/session-delete.ts";
 
-import { findRestoreCandidateById, restoreSession } from "../../../src/sessions/retention-restore.ts";
+import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "../../../src/sessions/retention-restore.ts";
 
 test.skipIf(process.platform !== "linux")("manual session removal protects current, linked, foreign and changed files", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-delete-"));
@@ -68,6 +68,10 @@ test.skipIf(process.platform !== "linux")("exact session IDs round-trip through 
 		assert.equal(await archiveReviewedSession(home, cwd, selected, active, current), true);
 		assert.equal(await findRemovableSession(home, cwd, selected.id), undefined);
 		assert.deepEqual(await suggestSessionIds(home, cwd, "saved", active), []);
+		const restoreSuggestions = createRestoreSuggestions(home);
+		assert.deepEqual(await restoreSuggestions(cwd, "saved", active), ["saved-exact"]);
+		assert.deepEqual(await restoreSuggestions("/other", "saved", active), []);
+		assert.deepEqual(await restoreSuggestions(cwd, "saved-", active), ["saved-exact"]);
 		const archive = await findRestoreCandidateById(home, selected.id);
 		assert.ok(archive);
 		assert.equal(await restoreSession(home, archive, active, current, "/other"), "invalid");
@@ -76,7 +80,28 @@ test.skipIf(process.platform !== "linux")("exact session IDs round-trip through 
 		assert.equal(await restoreSession(home, archive, active, current, cwd), "restored");
 		assert.equal(await readFile(file, "utf8"), raw);
 		assert.deepEqual(await readdir(join(root, "archived")), []);
+		assert.deepEqual(await restoreSuggestions(cwd, "saved", active), []);
 	} finally {
 		await rm(home, { recursive: true, force: true });
 	}
+});
+
+test.skipIf(process.platform !== "linux")("an old active session appears once across deletion pages", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-delete-pages-"));
+	const root = join(home, ".pi", "harmony", "sessions");
+	try {
+		await mkdir(root, { recursive: true, mode: 0o700 });
+		const filenames = Array.from({ length: 20 }, (_, i) => "2026-12-16T00-00-00-000Z_saved-" + String(i).padStart(2, "0") + ".jsonl");
+		for (const filename of filenames) {
+			await writeFile(join(root, filename), JSON.stringify({ type: "session", version: 3, id: filename.slice(25, -6), cwd: "/project" }) + "\n", { mode: 0o600 });
+		}
+		const active = { id: "saved-00", filename: filenames[0]! };
+		const first = await listRemovableSessions(home, "/project", active);
+		assert.equal(first.entries[0]?.id, active.id);
+		assert.ok(first.next);
+		const second = await listRemovableSessions(home, "/project", active, first.next);
+		assert.equal(second.next, undefined);
+		assert.equal(new Set([...first.entries, ...second.entries].map(entry => entry.id)).size, 20);
+		assert.equal(first.entries.length + second.entries.length, 20);
+	} finally { await rm(home, { recursive: true, force: true }); }
 });

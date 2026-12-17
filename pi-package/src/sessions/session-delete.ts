@@ -1,13 +1,17 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { anchored } from "../agents/operator-files.ts";
 import { ARCHIVED, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, restorableSessionHeader, statOptional, withDirectories, type RetentionFile } from "./retention-files.ts";
+	removeIfUnchanged, restorableSessionHeader, statOptional, withDirectories, SESSION_ID_INPUT, type RetentionFile } from "./retention-files.ts";
+import { removeCodeModeSessionState } from "../codemode/checkpoints/session-state.ts";
+import { SESSION_DIRECTORY } from "./retention-lock.ts";
 import { archiveOne, usesReusableSecondary, type RetentionActive } from "./retention-archive.ts";
 
 const PAGE_SIZE = 16;
 const TITLE_TAIL = 8 * 1024;
-export const SESSION_ID_INPUT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,219}$/u;
+export { SESSION_ID_INPUT } from "./retention-files.ts";
+
+export class SessionAuxiliaryCleanupError extends Error {}
 
 export interface RemovableSession extends RetentionFile {
 	id: string;
@@ -95,9 +99,10 @@ export function listRemovableSessions(home: string, cwd: string, active: Retenti
 	Promise<{ entries: RemovableSession[]; next?: string }> {
 	return withDirectories(home, false, async (root, archive) => {
 		const sorted = (await inspect(root, archive, cwd)).sort((a, b) => a.name < b.name ? 1 : a.name > b.name ? -1 : 0);
-		const eligible = after === undefined ? sorted : sorted.filter(item => item.name < after);
-		const selected = after === undefined ? eligible.find(item => item.id === active.id && item.name === active.filename) : undefined;
-		const page = eligible.filter(item => item !== selected).slice(0, PAGE_SIZE);
+		const isCurrent = (item: RemovableSession) => item.id === active.id && item.name === active.filename;
+		const selected = after === undefined ? sorted.find(isCurrent) : undefined;
+		const eligible = sorted.filter(item => !isCurrent(item) && (after === undefined || item.name < after));
+		const page = eligible.slice(0, PAGE_SIZE);
 		const entries: RemovableSession[] = [];
 		for (const item of selected ? [selected, ...page] : page) {
 			// This listing doesn't change files. Full dependency/content checks run
@@ -105,7 +110,7 @@ export function listRemovableSessions(home: string, cwd: string, active: Retenti
 			entries.push({ ...item, title: await safeTitle(root, item) });
 		}
 		const last = page.at(-1);
-		return { entries, ...(last && eligible.length > page.length + Number(!!selected) ? { next: last.name } : {}) };
+		return { entries, ...(last && eligible.length > page.length ? { next: last.name } : {}) };
 	});
 }
 
@@ -125,6 +130,8 @@ export function deleteReviewedSession(home: string, cwd: string, reviewed: Remov
 		if (item?.identity !== reviewed.identity || await usesReusableSecondary(root, item, item.size)) return false;
 		if (!removeIfUnchanged(root, reviewed, current)) return false;
 		await root.sync();
+		try { await removeCodeModeSessionState(home, reviewed.id, join(home, ...SESSION_DIRECTORY, reviewed.name)); }
+		catch { throw new SessionAuxiliaryCleanupError(); }
 		return true;
 	});
 }

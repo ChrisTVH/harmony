@@ -3,9 +3,9 @@ import { basename, dirname, join } from "node:path";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../commands/router.ts";
-import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, SESSION_ID_INPUT, sessionRemovalEligible, suggestSessionIds, type RemovableSession } from "./session-delete.ts";
+import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, SESSION_ID_INPUT, SessionAuxiliaryCleanupError, sessionRemovalEligible, suggestSessionIds, type RemovableSession } from "./session-delete.ts";
 import { withExclusiveRetention, SessionWritersBusy } from "./retention-lock.ts";
-import { findRestoreCandidateById, restoreSession } from "./retention-restore.ts";
+import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "./retention-restore.ts";
 import { sessionMetrics } from "./metrics.ts";
 import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
 import { sessionAutocomplete } from "../tui/editor/session-autocomplete.ts";
@@ -29,12 +29,20 @@ export function createSessionDashboard(home = homedir()) {
 	function onSessionStart(ctx: ExtensionContext): void {
 		++generation;
 		if (ctx.mode !== "tui") return;
-		addAutocomplete(ctx.ui, base => sessionAutocomplete(base, async prefix => {
+		const archived = createRestoreSuggestions(home);
+		const suggest = async (prefix: string, restore: boolean): Promise<string[]> => {
+			const token = generation;
 			const owner = ctx.sessionManager;
 			const file = owner.getSessionFile();
 			if (running || !ctx.isIdle() || !file || owner.getSessionDir() !== root || dirname(file) !== root) return [];
-			return suggestSessionIds(home, owner.getCwd(), prefix, { id: owner.getSessionId(), filename: basename(file) });
-		}, () => ctx.sessionManager.getSessionId()));
+			const active = { id: owner.getSessionId(), filename: basename(file) };
+			const cwd = owner.getCwd();
+			const ids = await (restore ? archived(cwd, prefix, active) : suggestSessionIds(home, cwd, prefix, active));
+			return token === generation && ctx.sessionManager === owner && owner.getSessionFile() === file &&
+				owner.getSessionId() === active.id && owner.getCwd() === cwd && ctx.isIdle() && !running ? ids : [];
+		};
+		addAutocomplete(ctx.ui, base => sessionAutocomplete(base, prefix => suggest(prefix, false),
+			() => ctx.sessionManager.getSessionId(), prefix => suggest(prefix, true)));
 		// Pi resolves its exact /session command before dispatching extension
 		// commands. Rewrite only interactive submission of these exact aliases.
 		ctx.ui.onTerminalInput(data => {
@@ -177,7 +185,9 @@ export function createSessionDashboard(home = homedir()) {
 						? (deletingCurrent ? "New session started. " : "") + (archiving ? "Session archived." : "Session deleted.")
 						: "Session kept because it changed or is protected.", removed ? "info" : "warning");
 				} catch (error) {
-					reportFailure(target, error);
+					if (error instanceof SessionAuxiliaryCleanupError) {
+						notifyOperator(target.ui, "Session deleted, but its Code Mode state could not be removed.", "warning");
+					} else reportFailure(target, error);
 				}
 			};
 			if (!deletingCurrent) {

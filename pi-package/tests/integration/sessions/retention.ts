@@ -37,7 +37,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi retention confirms start
 		child.stderr.setEncoding("utf8").on("data", data => { diagnostics += data; });
 		const stream = createInterface({ input: child.stdout });
 		const lines = stream[Symbol.asyncIterator]();
-		const timeout = setTimeout(() => child.kill("SIGKILL"), 15_000);
+		// A successful native startup must remain a live writer while the
+		// second Pi starts; host load must not silently release its lease.
+		const timeout = setTimeout(() => child.kill("SIGKILL"), args.includes("--native") ? 45_000 : 15_000);
 		return {
 			child,
 			async until(match: (event: any) => boolean) {

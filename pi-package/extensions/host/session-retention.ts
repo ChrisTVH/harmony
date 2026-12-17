@@ -4,9 +4,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { readSessionRetentionPreferences } from "../../src/preferences/operator.ts";
 import { previewRetention } from "../../src/sessions/retention.ts";
-import { applyRetention, planRetention } from "../../src/sessions/retention-archive.ts";
+import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../src/sessions/retention-archive.ts";
 import { SessionWritersBusy, withExclusiveRetention } from "../../src/sessions/retention-lock.ts";
 import { listRestoreCandidates, restoreSession, validArchiveName, type RestoreResult } from "../../src/sessions/retention-restore.ts";
+import { confirmYesNo } from "../../src/tui/components/confirm-yes-no.ts";
 import { confirmChoice, notifyOperator, selectOption } from "../../src/tui/host/operator.ts";
 
 export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
@@ -48,7 +49,9 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			const plan = await withExclusiveRetention(home, async () => {
 				if (!current()) return;
 				if (startup && !await previewRetention(home, exclude, policy, now, current)) return;
-				return planRetention(home, exclude, policy, now);
+				const planned = await planRetention(home, exclude, policy, now);
+				await advanceEmptyRetentionScan(home, planned, current);
+				return planned;
 			});
 			if (!current() || !plan) return;
 			const summary = `Archive ${plan.archive.length} inactive session(s); permanently delete ${plan.purge.length} expired archive(s).`
@@ -60,15 +63,21 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 				return;
 			}
 			if ((!startup || policy.confirm_auto_cleanup) &&
-				!await confirmChoice(ctx.ui, "Clean up Harmony sessions?", summary)) return;
+				!await (ctx.mode === "tui" && plan.purge.length
+					? confirmYesNo(ctx.ui, "Clean up Harmony sessions?", [{ label: "", value: summary }], ctx.signal)
+					: confirmChoice(ctx.ui, "Clean up Harmony sessions?", summary, { signal: ctx.signal }))) return;
 			if (!current()) return;
 			const result = await withExclusiveRetention(home, async () => {
 				const fresh = await readSessionRetentionPreferences(ctx.cwd);
 				if (!current() || JSON.stringify(fresh) !== JSON.stringify(policy)) {
-					return { archived: 0, deleted: 0, skipped: 0, stopped: true };
+					return { archived: 0, deleted: 0, skipped: 0, stopped: true, auxiliaryPending: undefined, scanPending: undefined };
 				}
 				return applyRetention(home, exclude, policy, now, plan, current);
 			});
+			if (result.auxiliaryPending && current()) {
+				notifyOperator(ctx.ui, "Some Code Mode state could not be removed after the archives were permanently deleted.", "warning");
+			}
+			if (result.scanPending && current()) notifyOperator(ctx.ui, "Could not save the next retention scan position.", "warning");
 			const skipped = result.skipped ? ` ${result.skipped} action(s) skipped; protected or changed files were kept.` : "";
 			if (result.stopped && current()) notifyOperator(ctx.ui, "Session cleanup stopped because the reviewed state changed.", "warning");
 			if (!startup || (policy.notify_auto_deletion && result.deleted > 0)) {
@@ -145,7 +154,7 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 		{ group: "sessions", action: "cleanup", description: "Review and clean up expired Harmony sessions.",
 			async run(ctx) { await run(ctx, "cleanup"); } },
 		{ group: "sessions", action: "restore", description: "Review and restore one Harmony gzip archive.",
-			argument: { usage: "[archive filename]", valid: validArchiveName },
+			argument: { usage: "[archive filename]", maxLength: 255, valid: validArchiveName },
 			async run(ctx, exact) { await runRestore(ctx, exact); } },
 	];
 }

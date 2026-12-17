@@ -30,3 +30,15 @@ test("Harmony completes entire argument prefixes, groups, actions and live IDs",
 	assert.ok(positiveId("2"));
 	assert.ok(!positiveId("9007199254740993"));
 });
+
+test("only the restore route permits its full long archive argument", async () => {
+	const name = "a".repeat(255);
+	const extended = [...routes, { group: "sessions", action: "restore", description: "Restore a session", run, argument: {
+		usage: "Archive", maxLength: 255, valid: (value: string) => value.length <= 255,
+		choices: () => [{ value: name, label: name }],
+	} }];
+	assert.deepEqual(await completeCommands(extended, "sessions restore " + name.slice(0, -1)),
+		[{ value: "sessions restore " + name, label: name }]);
+	assert.equal(await completeCommands(extended, "sessions restore " + name + "a"), null);
+	assert.equal(await completeCommands(extended, "goal attach " + name), null);
+});

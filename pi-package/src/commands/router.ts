@@ -11,6 +11,7 @@ export interface CommandChoice {
 export interface CommandArgument {
 	usage: string;
 	required?: boolean;
+	maxLength?: number;
 	valid(value: string): boolean;
 	acceptsPrefix?(value: string): boolean;
 	choices?(): readonly CommandChoice[] | Promise<readonly CommandChoice[]>;
@@ -43,6 +44,11 @@ function words(input: string): string[] {
 	return input.match(/[^\s]+/gu) ?? [];
 }
 
+function inputLimit(route: CommandRoute | undefined): number {
+	if (!route?.argument?.maxLength) return MAX_INPUT;
+	return Math.max(MAX_INPUT, route.group.length + route.action.length + 2 + route.argument.maxLength);
+}
+
 function nonempty(items: CommandChoice[]): CommandChoice[] | null {
 	return items.length === 0 ? null : items;
 }
@@ -56,7 +62,7 @@ export function positiveId(value: string): boolean {
 }
 
 export async function completeCommands(routes: readonly CommandRoute[], input: string): Promise<CommandChoice[] | null> {
-	if (input.length > MAX_INPUT || /[\r\n]/u.test(input)) return null;
+	if (input.length > Math.max(MAX_INPUT, ...routes.map(inputLimit)) || /[\r\n]/u.test(input)) return null;
 	const chunks = words(input);
 	const prefix = /\s$/u.test(input) ? "" : chunks.pop() ?? "";
 	const [group, action] = chunks;
@@ -71,8 +77,10 @@ export async function completeCommands(routes: readonly CommandRoute[], input: s
 		})));
 	}
 	if (chunks.length !== 2) return null;
-	const argument = routes.find(route => route.group === group && route.action === action)?.argument;
-	if (!argument?.choices || (prefix && argument.acceptsPrefix && !argument.acceptsPrefix(prefix))) return null;
+	const route = routes.find(route => route.group === group && route.action === action);
+	if (input.length > inputLimit(route)) return null;
+	const argument = route?.argument;
+	if (!argument?.choices || (argument.maxLength !== undefined && prefix.length > argument.maxLength) || (prefix && argument.acceptsPrefix && !argument.acceptsPrefix(prefix))) return null;
 	try {
 		const options = await argument.choices();
 		return nonempty(options.filter(item => matches(item.value) && argument.valid(item.value)).map(item => ({
@@ -99,8 +107,8 @@ export function registerHarmonyCommands(pi: ExtensionAPI, routes: readonly Comma
 		getArgumentCompletions: input => completeCommands(routes, input),
 		async handler(input, ctx) {
 			if (!ctx.hasUI) return;
-			if (input.length > MAX_INPUT || /[\r\n]/u.test(input)) {
-				notifyOperator(ctx.ui, "Use a single Harmony command, up to 256 characters.", "warning");
+			if (input.length > Math.max(MAX_INPUT, ...routes.map(inputLimit)) || /[\r\n]/u.test(input)) {
+				notifyOperator(ctx.ui, "Use a single Harmony command within its argument limit.", "warning");
 				return;
 			}
 			const [group, action, argument, ...extra] = words(input);
@@ -111,7 +119,8 @@ export function registerHarmonyCommands(pi: ExtensionAPI, routes: readonly Comma
 				notifyOperator(ctx.ui, available.map(usage).join("\n"), action === undefined ? "info" : "warning");
 				return;
 			}
-			if (extra.length || (argument === undefined ? route.argument?.required : !route.argument?.valid(argument))) {
+			if (input.length > inputLimit(route) || extra.length ||
+				(argument === undefined ? route.argument?.required : !route.argument?.valid(argument))) {
 				notifyOperator(ctx.ui, `Usage: ${usage(route)}`, "warning");
 				return;
 			}

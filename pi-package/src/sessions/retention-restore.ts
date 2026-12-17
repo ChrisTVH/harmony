@@ -3,11 +3,11 @@ import { lstatSync } from "node:fs";
 import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+import { constants, createGunzip } from "node:zlib";
 import { anchored } from "../agents/operator-files.ts";
 import type { RetentionActive } from "./retention-archive.ts";
-import { ARCHIVED, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, restorableSessionHeader, sameCopy, SessionFormatError, SessionSizeError, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
+import { ARCHIVED, decodeTranscriptHeader, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
+	removeIfUnchanged, restorableSessionHeader, sameCopy, SessionFormatError, SessionSizeError, SESSION_ID_INPUT, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
 
 const MAX_ARCHIVE_BYTES = MAX_BYTES + 1_048_576;
 const MAX_CHOICES = 16;
@@ -41,6 +41,68 @@ export async function findRestoreCandidateById(home: string, id: string): Promis
 		});
 		return matches.length === 1 && matches[0] ? (await restoreCandidate(archive, matches[0])) ?? null : null;
 	}).then(item => item ?? undefined);
+}
+
+/** Autocomplete reads a bounded gzip prefix, never the transcript, and
+ * caches header identity for this dashboard. Restore must still verify all bytes. */
+export function createRestoreSuggestions(home: string) {
+	const cached = new Map<string, Promise<ReturnType<typeof decodeTranscriptHeader> | undefined>>();
+	return async (cwd: string, prefix: string, active: RetentionActive): Promise<string[]> => {
+		if (prefix && !SESSION_ID_INPUT.test(prefix)) return [];
+		return withDirectories(home, false, async (root, archive) => {
+			if (!archive) return [];
+			const live = new Set((await names(root, ".jsonl")).map(name => NAME.exec(name)?.[1]));
+			const copies = new Map<string, string | null>();
+			for (const name of (await names(archive, ".gz")).reverse()) {
+				const id = NAME.exec(archiveSource(name) ?? "")?.[1];
+				if (!id || id === active.id || !id.startsWith(prefix) || live.has(id)) continue;
+				copies.set(id, copies.has(id) ? null : name);
+			}
+			const ids: string[] = [];
+			let checked = 0;
+			for (const [id, name] of copies) {
+				if (!name) continue;
+				if (++checked > 32 || ids.length >= MAX_CHOICES) break;
+				const item = await restoreCandidate(archive, name);
+				if (!item) continue;
+				let found = cached.get(item.identity);
+				if (!found) {
+					if (cached.size >= 128) cached.delete(cached.keys().next().value!);
+					found = archivedHeader(archive, item).catch(() => undefined);
+					cached.set(item.identity, found);
+				}
+				const metadata = await found;
+				if (metadata && restorableSessionHeader(metadata, item.source, cwd)) ids.push(id);
+			}
+			return ids;
+		});
+	};
+}
+
+async function archivedHeader(dir: FileHandle, item: RetentionFile): Promise<ReturnType<typeof decodeTranscriptHeader>> {
+	const file = await open(anchored(dir, item.name), OPEN_FLAGS);
+	try {
+		if (identity(await file.stat({ bigint: true })) !== item.identity) throw new Error("Archive changed.");
+		const compressed = Buffer.alloc(64 * 1024);
+		const { bytesRead } = await file.read(compressed, 0, compressed.length, 0);
+		const gunzip = createGunzip({ chunkSize: 8192, finishFlush: constants.Z_SYNC_FLUSH });
+		const stream = Readable.from([compressed.subarray(0, bytesRead)]);
+		try {
+			const pieces: Buffer[] = [];
+			let bytes = 0;
+			for await (const chunk of stream.pipe(gunzip) as AsyncIterable<Buffer>) {
+				const end = chunk.indexOf(10);
+				const prefix = chunk.subarray(0, end === -1 ? chunk.length : end + 1);
+				bytes += prefix.length;
+				if (bytes > 8192) break;
+				pieces.push(prefix);
+				if (end !== -1 && identity(await file.stat({ bigint: true })) === item.identity) {
+					return decodeTranscriptHeader(Buffer.concat(pieces, bytes));
+				}
+			}
+			throw new SessionFormatError("Unverified archive header.");
+		} finally { stream.destroy(); gunzip.destroy(); }
+	} finally { await file.close(); }
 }
 
 /** Metadata only. No archives are opened until a specific one is approved. */
