@@ -173,8 +173,11 @@ while [ "$pending" -gt 0 ]; do
     esac
 done
 
+# A caller-supplied empty root is intentional and differs from Git auto-discovery.
 HARMONY_REQUIRE_READ_ROOT=1
+HARMONY_DEFAULT_READ_ROOT=0
 if [ "${HARMONY_READ_ROOT+x}" != x ]; then
+    HARMONY_DEFAULT_READ_ROOT=1
     HARMONY_READ_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null) || HARMONY_READ_ROOT=
 fi
 HARMONY_BIN=${HARMONY_BIN-"$HOME/.local/bin/harmony"}
@@ -276,7 +279,7 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
             {"action":"web.search","resource":"*","effect":"ask"}
         ]}'"${patch_review}"'}'
 fi
-export HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
+export HARMONY_DEFAULT_READ_ROOT HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
 export HARMONY_MCP_ONLY HARMONY_MCP_DEFAULT
 
 session_writer_guard || exit 1

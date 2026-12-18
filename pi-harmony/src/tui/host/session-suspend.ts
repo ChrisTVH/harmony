@@ -3,27 +3,54 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TUI } from "@earendil-works/pi-tui";
 import { replaceMethod } from "./presentation-binding.ts";
+import { acquireSuspendSlot, onForegroundResume } from "./suspend-slot.ts";
 
 type Release = () => void;
 type SuspendRenderer = Pick<TUI, "mode" | "stop" | "terminal">;
-type SuspendHost = { renderer?: SuspendRenderer; handleCtrlZ(): void };
+type SuspendHost = { renderer?: SuspendRenderer; handleCtrlZ(): void; showStatus?(message: string): void };
 const installed = Symbol.for("harmony.tui.cleanSuspend");
 
 /** Keep Pi's job control and SIGCONT handler. Only change the fullscreen
  * renderer hand-off during this synchronous native suspension action. */
-export function bindCleanSuspend(prototype: SuspendHost, notice: () => string): Release | undefined {
+export function bindCleanSuspend(prototype: SuspendHost, notice: () => string,
+	acquire = acquireSuspendSlot, watchResume = onForegroundResume): Release | undefined {
 	const previous = prototype.handleCtrlZ;
 	if (typeof previous !== "function" || installed in previous) return;
 	function suspend(this: SuspendHost) {
 		const renderer = this.renderer;
-		if (renderer?.mode !== "fullscreen") return previous.call(this);
+		if (!renderer || typeof renderer.stop !== "function") return previous.call(this);
+		const slot = acquire();
+		if (typeof slot === "string") {
+			this.showStatus?.(slot === "busy" ?
+				"Another Pi is suspended in this terminal. Quit this one, then use fg in the shell to resume it." :
+				"Pi cannot verify the terminal's suspension slot. No session was suspended.");
+			return;
+		}
+
+		let unwatch: Release | undefined;
+		const release = () => { unwatch?.(); slot.release(); };
+		let stopped = false, succeeded = false;
 		const stop = renderer.stop;
 		const restore = replaceMethod(renderer, "stop", options => {
-			stop.call(renderer, { ...options, preserveScreen: true });
-			try { renderer.terminal.write(notice() + "\n"); } catch { /* Never interfere with suspension. */ }
+			if (renderer.mode === "fullscreen") {
+				stop.call(renderer, { ...options, preserveScreen: true });
+				try { renderer.terminal.write(notice() + "\n"); } catch { /* Never interfere with suspension. */ }
+			} else stop.call(renderer, options);
+			stopped = true;
 		});
-		try { previous.call(this); }
-		finally { restore?.(); }
+		if (!restore) {
+			release();
+			this.showStatus?.("Pi cannot track the suspension of this renderer.");
+			return;
+		}
+		try {
+			unwatch = watchResume(release);
+			previous.call(this);
+			succeeded = true;
+		} finally {
+			restore();
+			if (!succeeded || !stopped) release();
+		}
 	}
 	Object.defineProperty(suspend, installed, { value: true });
 	return replaceMethod(prototype, "handleCtrlZ", suspend);

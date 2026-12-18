@@ -49,7 +49,7 @@ test("quit notice shortens only the persisted Harmony session in its original fo
 test("resume hints retain MCP-only restrictions and never print a downgraded custom launch", () => {
 	const args = ["--no-builtin-tools", "--exclude-tools", "read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search"];
 	const env = { HARMONY_PRIMARY_AGENT: "harmony", HARMONY_MCP_DEFAULT: "1", HARMONY_MCP_ONLY: "0",
-		HARMONY_REQUIRE_READ_ROOT: "1", HARMONY_READ_ROOT: cwd, HARMONY_BIN: home + "/.local/bin/harmony" };
+		HARMONY_REQUIRE_READ_ROOT: "1", HARMONY_DEFAULT_READ_ROOT: "1", HARMONY_READ_ROOT: cwd, HARMONY_BIN: home + "/.local/bin/harmony" };
 	assert.equal(resumeProfile(args, env, home, cwd), "standard");
 	assert.equal(resumeProfile([...args, "--tui-mode", "fullscreen"], env, home, cwd), "standard");
 	assert.equal(resumeProfile([...args, "--tui-mode", "--no-mcp"], env, home, cwd), "custom");
@@ -68,12 +68,34 @@ test("resume hints retain MCP-only restrictions and never print a downgraded cus
 		resumeProfile([...mcpArgs, "--no-context-files"], only, home, cwd),
 		resumeProfile(args, { ...env, HARMONY_MCP_DEFAULT: "0" }, home, cwd),
 		resumeProfile(args, { ...env, HARMONY_PRIMARY_AGENT: "other" }, home, cwd),
+		resumeProfile(args, { ...env, HARMONY_DEFAULT_READ_ROOT: "0", HARMONY_READ_ROOT: "" }, home, cwd),
+		resumeProfile(args, { ...env, HARMONY_DEFAULT_READ_ROOT: undefined }, home, cwd),
+		resumeProfile(args, { ...env, HARMONY_CODEMODE_UNKNOWN: "1" }, home, cwd),
 		resumeProfile(args, { ...env, HARMONY_CODEMODE: "0" }, home, cwd),
 	]) {
 		assert.equal(profile, "custom");
 		const output = formatHarmonyExitNotice(notice + command, heading, root, { ...standard, profile })!;
 		assert.ok(output.includes("restrictions") && !output.includes("pi --") && !output.includes("private"));
 	}
+});
+
+test("resume recognizes the full launcher defaults but not altered tools or project bundles", () => {
+	const args = ["--no-builtin-tools", "--exclude-tools", "read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search"];
+	const env = { HARMONY_PRIMARY_AGENT: "harmony", HARMONY_MCP_DEFAULT: "1", HARMONY_MCP_ONLY: "0",
+		HARMONY_REQUIRE_READ_ROOT: "1", HARMONY_DEFAULT_READ_ROOT: "1", HARMONY_READ_ROOT: "", HARMONY_BIN: home + "/.local/bin/harmony",
+		HARMONY_WEBFETCH_ENABLED: "1", HARMONY_ORCHESTRATION_ENABLED: "1", HARMONY_SKILLS_ENABLED: "1",
+		HARMONY_SECRET_LOCAL_SUDO: "1", HARMONY_SECRET_API: "1", HARMONY_SECRET_SSH: "1" };
+	assert.equal(resumeProfile(args, env, home, cwd), "standard");
+	const project = { ...env, HARMONY_READ_ROOT: cwd, HARMONY_PROJECT_KNOWLEDGE: "1",
+		HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_ROOT: cwd, HARMONY_TERMINAL_FILES: "[]",
+		HARMONY_APPLY_PATCH_TRUSTED: "1", HARMONY_APPLY_PATCH_ROOT: cwd };
+	assert.equal(resumeProfile(args, project, home, cwd), "standard");
+	for (const override of [
+		{ HARMONY_FULL_TOOLSET: "0" }, { HARMONY_WEBFETCH_ENABLED: "0" }, { HARMONY_SECRET_SSH: "0" },
+		{ HARMONY_TERMINAL_ROOT: "/other" }, { HARMONY_TERMINAL_FILES: '["note.txt"]' },
+		{ HARMONY_APPLY_PATCH_ROOT: undefined }, { HARMONY_PROJECT_KNOWLEDGE: "0" },
+		{ HARMONY_SECONDARY_ENABLED: "1" }, { HARMONY_SESSION_SINGLE_WRITER: "1" },
+	]) assert.equal(resumeProfile(args, { ...project, ...override }, home, cwd), "custom");
 });
 
 test("clean exit default is reversible, respects explicit settings and never stacks", () => {
@@ -109,17 +131,42 @@ test("fullscreen suspension leaves one shell hint and restores native stop immed
 		handleCtrlZ() { this.renderer.stop(); events.push("native suspend"); },
 	};
 	const original = prototype.handleCtrlZ;
+	let resumed: (() => void) | undefined;
+	let releases = 0;
 	const release = bindCleanSuspend(prototype as unknown as Parameters<typeof bindCleanSuspend>[0],
-		() => "Harmony suspended · Run fg to return.");
+		() => "Harmony suspended · Run fg to return.", () => ({ release: () => { releases++; } }),
+		callback => { resumed = callback; return () => { resumed = undefined; }; });
 	assert.ok(release);
 	assert.equal(bindCleanSuspend(prototype as unknown as Parameters<typeof bindCleanSuspend>[0], () => ""), undefined);
 	prototype.handleCtrlZ();
 	assert.deepEqual(events, [{ preserveScreen: true }, "Harmony suspended · Run fg to return.\n", "native suspend"]);
 	assert.equal(renderer.stop, stop);
+	assert.equal(releases, 0);
+	resumed?.();
+	assert.equal(releases, 1);
 	events.length = 0;
 	renderer.mode = "regular";
 	prototype.handleCtrlZ();
 	assert.deepEqual(events, ["native stop", "native suspend"]);
+	resumed?.();
+	assert.equal(releases, 2);
 	release();
 	assert.equal(prototype.handleCtrlZ, original);
+});
+
+test("a busy or unverified suspension slot leaves the current Pi in the foreground", () => {
+	for (const state of ["busy", "unavailable"] as const) {
+		const notices: string[] = [];
+		const target = {
+			renderer: { mode: "fullscreen", stop: () => assert.fail("renderer stopped") },
+			handleCtrlZ: () => assert.fail("native suspension started"),
+			showStatus: (message: string) => notices.push(message),
+		};
+		const release = bindCleanSuspend(target as unknown as Parameters<typeof bindCleanSuspend>[0],
+			() => "", () => state, () => assert.fail("resume listener installed"));
+		assert.ok(release);
+		target.handleCtrlZ();
+		assert.match(notices[0]!, state === "busy" ? /Another Pi is suspended/u : /cannot verify/u);
+		release();
+	}
 });

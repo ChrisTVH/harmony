@@ -42,20 +42,52 @@ export async function installCleanExitDefault(entry = process.argv[1]): Promise<
 type Profile = "standard" | "mcp-only" | "custom";
 const excluded = "read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search";
 const mcpTools = "mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource";
+const codeModeDefaults = new Set([
+	"HARMONY_CODEMODE", "HARMONY_CODEMODE_WEB", "HARMONY_CODEMODE_PATCH", "HARMONY_CODEMODE_PATCH_STATUS",
+	"HARMONY_CODEMODE_TERMINAL", "HARMONY_CODEMODE_DELEGATE", "HARMONY_CODEMODE_COMPOSE",
+	"HARMONY_CODEMODE_WORKER", "HARMONY_CODEMODE_REPL", "HARMONY_CODEMODE_CONTINUATION",
+]);
+const fullToolsetDefaults = [
+	"HARMONY_FULL_TOOLSET",
+	"HARMONY_WEBFETCH_ENABLED", "HARMONY_ORCHESTRATION_ENABLED", "HARMONY_SKILLS_ENABLED",
+	"HARMONY_SECRET_LOCAL_SUDO", "HARMONY_SECRET_API", "HARMONY_SECRET_SSH",
+] as const;
+
+function matchesLauncherDefaults(env: NodeJS.ProcessEnv, only: boolean, cwd: string): ReadonlyMap<string, string> {
+	const defaults = new Map<string, string>();
+	if (only) return defaults;
+	for (const key of fullToolsetDefaults) defaults.set(key, "1");
+	if (env.HARMONY_READ_ROOT !== cwd || cwd === "/") return defaults;
+	defaults.set("HARMONY_PROJECT_KNOWLEDGE", "1");
+	const bundles = [
+		[["HARMONY_TERMINAL_MODE", "isolated"], ["HARMONY_TERMINAL_ROOT", cwd], ["HARMONY_TERMINAL_FILES", "[]"]],
+		[["HARMONY_APPLY_PATCH_TRUSTED", "1"], ["HARMONY_APPLY_PATCH_ROOT", cwd]],
+	] as const;
+	for (const bundle of bundles) {
+		if (bundle.every(([key, value]) => env[key] === value)) {
+			for (const [key, value] of bundle) defaults.set(key, value);
+		}
+	}
+	return defaults;
+}
+
 
 // Pi's printed resume command omits restrictions. Recognize the launcher
 // prefix, not arbitrary --tools values, and never print argv or environment data.
 export function resumeProfile(args: readonly string[], env: NodeJS.ProcessEnv, home: string, cwd: string): Profile {
 	if (env.HARMONY_PRIMARY_AGENT !== "harmony" || env.HARMONY_MCP_DEFAULT !== "1" ||
-		env.HARMONY_REQUIRE_READ_ROOT !== "1" || env.HARMONY_BIN !== join(home, ".local/bin/harmony") ||
+		env.HARMONY_REQUIRE_READ_ROOT !== "1" || env.HARMONY_DEFAULT_READ_ROOT !== "1" || env.HARMONY_BIN !== join(home, ".local/bin/harmony") ||
 		(env.HARMONY_READ_ROOT && env.HARMONY_READ_ROOT !== cwd) ||
 		(env.HARMONY_MCP_ONLY !== "0" && env.HARMONY_MCP_ONLY !== "1")) return "custom";
-	for (const key of Object.keys(env)) {
-		if (!key.startsWith("HARMONY_")) continue;
-		if (key.startsWith("HARMONY_CODEMODE") && env[key] === "1") continue;
-		if (!/^HARMONY_(PRIMARY_AGENT|MCP_DEFAULT|MCP_ONLY|BIN|READ_ROOT|REQUIRE_READ_ROOT|PERMISSION_RULES|RETENTION_LEASE)$/u.test(key)) return "custom";
-	}
 	const only = env.HARMONY_MCP_ONLY === "1";
+	// The launcher exports these even when the operator supplies no options.
+	// Accept only its exact defaults, not arbitrary feature flags or roots.
+	const defaults = matchesLauncherDefaults(env, only, cwd);
+	for (const key of Object.keys(env)) {
+		if (!key.startsWith("HARMONY_") || env[key] === undefined) continue;
+		if (defaults.get(key) === env[key] || (codeModeDefaults.has(key) && env[key] === "1")) continue;
+		if (!/^HARMONY_(PRIMARY_AGENT|MCP_DEFAULT|MCP_ONLY|BIN|READ_ROOT|REQUIRE_READ_ROOT|DEFAULT_READ_ROOT|PERMISSION_RULES|RETENTION_LEASE)$/u.test(key)) return "custom";
+	}
 	const prefix = ["--no-builtin-tools", "--exclude-tools", excluded, ...(only ? ["--tools", mcpTools] : [])];
 	if (prefix.some((value, index) => args[index] !== value)) return "custom";
 	for (let index = prefix.length; index < args.length; index++) {
