@@ -93,6 +93,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 		let sawCompaction = false;
 		let sawSearch = false;
 		let sawDisabled = false;
+			let sawToggleOff = false;
 		const notices: string[] = [];
 		let done = false;
 		try {
@@ -147,6 +148,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 				if (event?.type === "extension_ui_request" && event.method === "notify") {
 					if (line.includes("Writing ·") && line.includes("writing-examples several")) sawSearch = true;
 					if (line.includes("Memory is disabled in Harmony preferences.")) sawDisabled = true;
+					if (line.includes("Harmony Memory disabled for this session.")) sawToggleOff = true;
 					if (line.includes("Sensitive details are not saved in Memory.")) notices.push("en");
 					if (line.includes("Los datos sensibles no se guardan en Memory.")) notices.push("es");
 					assert.doesNotMatch(line, /SYNTHETIC-PRIVATE/);
@@ -161,9 +163,17 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					if (event.id === "draft") {
 						assert.equal((await memory.inspect("reference-order"))?.source, "pi-draft");
 						assert.equal(await memory.inspect("test-scope"), null);
-						ask("enable", "/harmony memory enable");
+						ask("enable", "/harmony memory toggle");
 					}
 					if (event.id === "enable") ask("model", "What writing guidance applies?");
+					if (event.id === "toggle-off") {
+						assert.ok(sawToggleOff, "the toggle revokes an active grant without requesting enable consent");
+						ask("toggle-on", "/harmony memory toggle");
+					}
+					if (event.id === "toggle-on") {
+						await writeFile(preferences, "version = 1\n[features]\nmemory = false\n", { mode: 0o600 });
+						ask("reload-off", "/harmony preferences reload");
+					}
 					if (event.id === "reload-off") ask("show-off", "/harmony memory show");
 					if (event.id === "show-off") ask("model-off", "Remember: detail=detailed");
 					if (event.id === "reload-on") ask("requires-consent", "What writing guidance applies?");
@@ -181,10 +191,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Memory is disclosed only af
 					if (++promptNumber === 1) ask("unrelated", "Count the characters in this quote:\n> writing documentation");
 					else if (promptNumber === 2) ask("skip", "Sin Memory: What writing guidance applies?\nRemember: coding-explanation=summary");
 					else if (promptNumber === 3) ask("resume", "What is 2 plus 2?");
-					else if (promptNumber === 4) {
-						await writeFile(preferences, "version = 1\n[features]\nmemory = false\n", { mode: 0o600 });
-						ask("reload-off", "/harmony preferences reload");
-					} else if (promptNumber === 5) {
+					else if (promptNumber === 4) ask("toggle-off", "/harmony memory toggle");
+					else if (promptNumber === 5) {
 						await writeFile(preferences, "version = 1\n[features]\nmemory = true\n", { mode: 0o600 });
 						ask("reload-on", "/harmony preferences reload");
 					}

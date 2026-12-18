@@ -52,6 +52,7 @@ export function permissionCommands(): CommandRoute[] {
 	return [{
 		group: "permissions", action: "list",
 		description: "List saved Harmony permissions without changing them.",
+		menu: () => ({ label: "Saved approvals", stayOpen: true }),
 		async run(ctx) {
 			try {
 				const labels = permissionLabels(grantStore().list());
@@ -62,6 +63,7 @@ export function permissionCommands(): CommandRoute[] {
 	}, {
 		group: "permissions", action: "revoke",
 		description: "Select a saved permission and confirm revocation.",
+		menu: () => ({ label: "Revoke a saved approval", stayOpen: true }),
 		async run(ctx) {
 			try {
 				const store = grantStore();

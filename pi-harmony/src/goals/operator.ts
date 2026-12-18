@@ -4,7 +4,7 @@ import { reviewChoice } from "../interaction/review.ts";
 import { HarmonyError, requestLocalGoal } from "../transport/request.ts";
 import { parseGoal, parseGoals, parseGoalScope, validGoalText, validGoalReference, type Goal } from "./schema.ts";
 
-import { positiveId, type CommandRoute, type CommandChoice } from "../commands/router.ts";
+import { positiveId, protectLocalCommand, type CommandChoice } from "../commands/router.ts";
 
 const commands = {
 	new: "Create and attach a private goal.",
@@ -17,10 +17,39 @@ const commands = {
 	complete: "Review and complete the attached goal.",
 	abandon: "Review and abandon the attached goal.",
 	archive: "Review and archive a closed goal.",
-	detach: "Detach without changing the saved goal.",
+	clear: "Clear this session’s attachment without deleting the saved goal.",
 } as const;
 type GoalCommand = keyof typeof commands;
-const actionNames: readonly GoalCommand[] = ["new", "list", "attach", "show", "evidence", "pause", "resume", "complete", "abandon", "archive", "detach"];
+const actionNames: readonly GoalCommand[] = ["new", "list", "attach", "show", "evidence", "pause", "resume", "complete", "abandon", "archive", "clear"];
+
+const USAGE = 'Usage: /goal <objective> | pause | resume | clear. Quote an objective that starts with a command, e.g. /goal "Show weekly progress".';
+const idCommands = ["attach", "show", "archive"] as const;
+type IdCommand = typeof idCommands[number];
+const takesId = (value: string): value is IdCommand => idCommands.some(name => name === value);
+type GoalInput = { command: GoalCommand; id?: number; objective?: string } | "status" | undefined;
+
+export function parseGoalInput(input: string): GoalInput {
+	if (/[\r\n]/u.test(input) || Buffer.byteLength(input, "utf8") > 514) return;
+	const text = input.trim();
+	if (!text) return "status";
+	if (text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0]) {
+		const objective = text.slice(1, -1).trim();
+		return validGoalText(objective, 512) ? { command: "new", objective } : undefined;
+	}
+	const match = /^(\S+)(?:\s+(.*))?$/u.exec(text);
+	const action = match?.[1]?.toLowerCase();
+	if (!action) return;
+	if (takesId(action)) {
+		const id = goalId(match?.[2]);
+		if (id === undefined && (action !== "show" || match?.[2] !== undefined)) return;
+		return { command: action, id };
+	}
+	if (match?.[2] === undefined && actionNames.some(name => name === action)) {
+		return { command: action as GoalCommand };
+	}
+	if (!validGoalText(text, 512)) return;
+	return { command: "new", objective: text };
+}
 
 const LOCKED_ENV = ["HOME", "HARMONY_READ_ROOT", "HARMONY_PERMISSION_RULES", "HARMONY_BIN"];
 
@@ -40,7 +69,8 @@ function goalId(value: string | undefined): number | undefined {
 	return id <= 4_294_967_295 ? id : undefined;
 }
 
-export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
+export function registerGoals(pi: ExtensionAPI): void {
+	protectLocalCommand(pi, "goal");
 	const launcher = LOCKED_ENV.map(name => process.env[name]);
 	let attached: number | undefined;
 	let scope: string | undefined;
@@ -61,7 +91,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 	pi.on("session_tree", clear);
 	pi.on("session_shutdown", () => { clear(); workspace = undefined; });
 
-	async function goalChoices(command: "attach" | "archive" | "show"): Promise<CommandChoice[]> {
+	async function goalChoices(command: IdCommand): Promise<CommandChoice[]> {
 		const ctx = workspace;
 		if (!ctx?.hasUI || !sameLauncher() || pending) return [];
 		const turn = generation;
@@ -87,7 +117,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 		} catch { return []; }
 	}
 
-	async function run(command: GoalCommand, id: number | undefined, ctx: ExtensionCommandContext, signal: AbortSignal): Promise<void> {
+	async function run(command: GoalCommand, id: number | undefined, ctx: ExtensionCommandContext, signal: AbortSignal, suppliedObjective?: string): Promise<void> {
 		const turn = generation;
 		const current = (): boolean => generation === turn && !signal.aborted && sameLauncher();
 		const check = (): void => {
@@ -114,9 +144,10 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 			}
 		};
 		switch (command) {
-			case "detach":
+			case "clear":
+				if (attached === undefined) { notify("No goal is attached to this session."); return; }
 				attached = undefined;
-				notify("Goal detached from this session.");
+				notify("Goal cleared from this session. Its local record was kept.");
 				return;
 			case "list": {
 				const entries = parseGoals(await invoke({ command: "list" }));
@@ -129,7 +160,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 				// Prompt through the operator UI, not the model-facing prompt or history.
 				await invoke({ command: "list" });
 				check();
-				const objective = await field("Goal objective (non-secret, one line; 512 UTF-8 bytes)",
+				const objective = suppliedObjective ?? await field("Goal objective (non-secret, one line; 512 UTF-8 bytes)",
 					value => validGoalText(value, 512), "Enter a one-line objective of 1–512 UTF-8 bytes.");
 				if (objective === undefined || !current()) return;
 				const criteria: string[] = [];
@@ -182,6 +213,8 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 				const goal = parseGoal(await invoke({ command: "attach", id: attached }));
 				if (!current()) return;
 				let change: Change;
+				if (command === "pause" && goal.state !== "open") { notify("No active goal to pause."); return; }
+				if (command === "resume" && goal.state !== "paused") { notify("No paused goal to resume."); return; }
 				if (command === "evidence") {
 					if (goal.state !== "open") { notify("Resume the goal before recording evidence."); return; }
 					const labels = goal.criteria.map((row, i) => `${i + 1}. ${row.text}`);
@@ -212,17 +245,38 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 		}
 	}
 
-	return actionNames.map(command => ({
-		group: "goal", action: command, description: commands[command],
-		...((command === "attach" || command === "archive" || command === "show") && {
-			argument: {
-				usage: command === "show" ? "[ID]" : "ID", required: command !== "show",
-				valid: (value: string): boolean => goalId(value) !== undefined,
-				acceptsPrefix: positiveId,
-				choices: () => goalChoices(command),
-			},
-		}),
-		async run(ctx, id) {
+	pi.registerCommand("goal", {
+		description: "Set or manage a private session goal [pause|resume|clear]",
+		async getArgumentCompletions(input) {
+			if (input.length > 64 || /[\r\n]/u.test(input)) return null;
+			const match = /^(\S+)(?:\s+(\S*))?$/u.exec(input.trimStart());
+			const token = match?.[1]?.toLowerCase() ?? "";
+			const prefix = match?.[2];
+			if (input.trim() && !match) return null;
+			if (prefix === undefined) {
+				if (actionNames.some(action => action === token)) return null;
+				const options = actionNames.filter(action => action.startsWith(token)).map(action => ({
+					value: takesId(action) ? action + " " : action,
+					label: action, description: commands[action],
+				}));
+				return options.length ? options : null;
+			}
+			if (!takesId(token) || (prefix && !positiveId(prefix))) return null;
+			const choices = await goalChoices(token);
+			if (choices.some(item => item.value === prefix)) return null;
+			const options = choices.filter(item => item.value.startsWith(prefix))
+				.map(item => ({ ...item, value: token + " " + item.value }));
+			return options.length ? options : null;
+		},
+		async handler(input, ctx) {
+			if (!ctx.hasUI) return;
+			const parsed = parseGoalInput(input);
+			if (!parsed) { notifyOperator(ctx.ui, USAGE, "warning"); return; }
+			const current: Exclude<GoalInput, "status" | undefined> = parsed === "status" ? { command: "show" } : parsed;
+			if (parsed === "status" && attached === undefined) {
+				notifyOperator(ctx.ui, "No goal is attached to this session. " + USAGE, "info");
+				return;
+			}
 			if (pending || !ctx.isIdle()) {
 				notifyOperator(ctx.ui, "Finish the current interaction before managing a goal.", "warning");
 				return;
@@ -230,7 +284,7 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 			const controller = new AbortController();
 			pending = controller;
 			const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
-			try { await run(command, goalId(id), ctx, signal); }
+			try { await run(current.command, current.id, ctx, signal, current.objective); }
 			catch (error) {
 				if (!signal.aborted) notifyOperator(ctx.ui, error instanceof HarmonyError ? error.message :
 					"Could not verify the local goal operation. Inspect the goal before retrying any change.", "warning");
@@ -239,5 +293,5 @@ export function registerGoals(pi: ExtensionAPI): CommandRoute[] {
 				if (pending === controller) pending = undefined;
 			}
 		},
-	}));
+	});
 }

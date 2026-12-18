@@ -1,6 +1,6 @@
 import { inputText, notifyOperator } from "../tui/host/operator.ts";
 import type { AgentEndEvent, BeforeAgentStartEvent, BeforeProviderRequestEvent,
-	CacheWarmingDecisionEvent, ContextWithSystemEvent, ExtensionAPI, ExtensionContext,
+	CacheWarmingDecisionEvent, ContextWithSystemEvent, ExtensionAPI, ExtensionCommandContext, ExtensionContext,
 	InputEvent, ToolCallEvent, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { quotedField } from "../interaction/quote.ts";
@@ -50,6 +50,7 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	const projectGrants = new WeakMap<object, Map<ProjectSlot, ProjectGrant>>();
 	const projectDisclosure = new MemoryDisclosure<readonly ProjectGrant[]>();
 	const epochs = new WeakMap<object, object>();
+	const projectEpochs = new WeakMap<object, object>();
 	const disclosure = new MemoryDisclosure<Grant>();
 	const forced = new WeakSet<object>();
 	const warnedDegraded = new WeakSet<object>();
@@ -72,11 +73,12 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	const eligible = (ctx: ExtensionContext, bind = false) =>
 		sameLaunch() && featurePreferences(ctx).memory && ctx.hasUI && !!profile && !!agent &&
 		primary.check(ctx, bind) && !ctx.signal?.aborted;
-	const currentGrant = <G extends Grant>(ctx: ExtensionContext, current: G | undefined): G | undefined => {
-		return current && current.session === ctx.sessionManager.getSessionId() && current.cwd === ctx.cwd &&
-			!forced.has(ctx.sessionManager) && !skipped.has(ctx.sessionManager) &&
+	const matchingGrant = <G extends Grant>(ctx: ExtensionContext, current: G | undefined): G | undefined =>
+		current && current.session === ctx.sessionManager.getSessionId() && current.cwd === ctx.cwd &&
 			sameDestination(ctx.model, current.recipient) && eligible(ctx) ? current : undefined;
-	};
+	const currentGrant = <G extends Grant>(ctx: ExtensionContext, current: G | undefined): G | undefined =>
+		forced.has(ctx.sessionManager) || skipped.has(ctx.sessionManager) ? undefined : matchingGrant(ctx, current);
+	const sharing = (ctx: ExtensionContext) => !!matchingGrant(ctx, grants.get(ctx.sessionManager));
 	const grant = (ctx: ExtensionContext) => currentGrant(ctx, grants.get(ctx.sessionManager));
 	const forgetProjectGrant = (owner: object, expected: ProjectGrant) => {
 		const current = projectGrants.get(owner);
@@ -100,6 +102,7 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 		const owner = ctx.sessionManager;
 		grants.delete(owner);
 		projectGrants.delete(owner);
+		projectEpochs.set(owner, {});
 		prepared.delete(owner);
 		turns.delete(owner);
 		skipped.delete(owner);
@@ -174,20 +177,18 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 			projectDisclosure.pending(owner) && projectDisclosure.current(owner, projected.grants) &&
 			turns.get(owner) === projected.turn &&
 			projected.grants.every(value => projectGrant(ctx, value.slot) === value);
+		let projectVerified = !projectDisclosure.pending(owner);
 		try {
-			if (globalCurrent()) {
-				if (!projectDisclosure.pending(owner)) return;
-				if (project && projected && projectCurrent()) {
-					await project.verify(ctx, projected.grants.map(({ slot, preference }) => ({ slot, revision: preference.revision })));
-					if (globalCurrent() && projectCurrent()) return;
-				}
+			if (!projectVerified && project && projected && projectCurrent()) {
+				await project.verify(ctx, projected.grants.map(({ slot, preference }) => ({ slot, revision: preference.revision })));
+				projectVerified = Boolean(projectCurrent());
 			}
+			if (projectVerified && globalCurrent()) return;
 		} catch (error) {
 			if (error instanceof MemoryProjectUnavailable || !project?.current()) projectGrants.delete(owner);
-			// A failed authorization check may not release the payload.
 		}
-		// Do not let a failed projection become consent on a later request.
-		for (const value of projected?.grants ?? []) forgetProjectGrant(owner, value);
+		// A revoked global payload blocks this request, not a verified project grant.
+		if (!projectVerified) for (const value of projected?.grants ?? []) forgetProjectGrant(owner, value);
 		try { ctx.abort(); } catch { /* Still strip the payload if the session is closing. */ }
 		return {};
 	};
@@ -359,36 +360,56 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 			error instanceof MemorySearchError ? error.message :
 			"Local Memory could not complete the operation. No details were sent to the model.", "warning");
 	}
-	const routes: CommandRoute[] = [{
-		group: "memory", action: "enable", description: "Share supported Memory with the current primary model until this session closes or changes.",
-		async run(ctx) {
-			const model = physicalDestination(ctx.model);
-			if (!model || !eligible(ctx, true)) {
-				notifyOperator(ctx.ui, "Memory disclosure needs a verified Harmony primary session and model.", "warning");
-				return;
+	async function enableMemory(ctx: ExtensionCommandContext): Promise<void> {
+		const model = physicalDestination(ctx.model);
+		if (!model || !eligible(ctx, true)) {
+			notifyOperator(ctx.ui, "Memory disclosure needs a verified Harmony primary session and model.", "warning");
+			return;
+		}
+		const owner = ctx.sessionManager;
+		const epoch = epochs.get(owner);
+		const session = owner.getSessionId();
+		try {
+			const snapshot = await client.snapshot(ctx.signal);
+			if (snapshot.degraded) {
+				warnedDegraded.add(owner);
+				notifyOperator(ctx.ui, degradedNotice, "warning");
 			}
-			const owner = ctx.sessionManager;
-			const epoch = epochs.get(owner);
-			const session = owner.getSessionId();
-			try {
-				const snapshot = await client.snapshot(ctx.signal);
-				if (snapshot.degraded) {
-					warnedDegraded.add(owner);
-					notifyOperator(ctx.ui, degradedNotice, "warning");
-				}
-				const accepted = await reviewChoice(ctx, "Enable Memory for this primary?",
-					`Recipient: ${recipientLabel(model)}\nGlobal profile and preferences will accompany this session's model requests.\n` +
-					"Relevant topics can be loaded on demand. This does not authorize writes or delegation.", "Enable for this session", ctx.signal);
-				if (accepted && ctx.sessionManager === owner && epochs.get(owner) === epoch &&
-					eligible(ctx) && sameDestination(ctx.model, model) && owner.getSessionId() === session) {
-					grants.set(owner, { session, recipient: model, cwd: ctx.cwd });
-					notifyOperator(ctx.ui, "Harmony Memory enabled for this primary session.", "info");
-				}
-			} catch (error) { failure(ctx, error); }
+			const accepted = await reviewChoice(ctx, "Enable Memory for this primary?",
+				`Recipient: ${recipientLabel(model)}\nGlobal profile and preferences will accompany this session's model requests.\n` +
+				"Relevant topics can be loaded on demand. This does not authorize writes or delegation.", "Enable for this session", ctx.signal);
+			if (accepted && ctx.sessionManager === owner && epochs.get(owner) === epoch &&
+				eligible(ctx) && sameDestination(ctx.model, model) && owner.getSessionId() === session) {
+				grants.set(owner, { session, recipient: model, cwd: ctx.cwd });
+				notifyOperator(ctx.ui, "Harmony Memory enabled for this primary session.", "info");
+			}
+		} catch (error) { failure(ctx, error); }
+	}
+	async function disableMemory(ctx: ExtensionCommandContext): Promise<void> {
+		const owner = ctx.sessionManager;
+		grants.delete(owner);
+		epochs.set(owner, {});
+		delivery.clear(ctx);
+		if (disclosure.pending(owner) && !ctx.isIdle()) ctx.abort();
+		notifyOperator(ctx.ui, "Harmony Memory disabled for this session.", "info");
+	}
+	const routes: CommandRoute[] = [{
+		group: "memory", action: "toggle", description: "Toggle Memory sharing with the current primary model.",
+		menu(ctx) {
+			const enabled = sharing(ctx);
+			return { label: "Global sharing: " + (enabled ? "On" : "Off"), stayOpen: true, detail: enabled
+				? "Stop sharing Memory for this session."
+				: "Review sharing global Memory with the current primary model for this session." };
 		},
+		async run(ctx) { await (sharing(ctx) ? disableMemory(ctx) : enableMemory(ctx)); },
+	}, {
+		// Keep the explicit commands available for existing operator shortcuts,
+		// without offering two opposite actions in the browser or completion.
+		group: "memory", action: "enable", description: "Share supported Memory with the current primary model until this session closes or changes.",
+		menu: false, run: enableMemory,
 	}, {
 		group: "memory", action: "disable", description: "Stop sharing Memory with the current model.",
-		async run(ctx) { clear(ctx, true); notifyOperator(ctx.ui, "Harmony Memory disabled for this session.", "info"); },
+		menu: false, run: disableMemory,
 	}, {
 		group: "memory", action: "show", description: "Inspect the supported Memory entries locally, without sending them to a model.",
 		async run(ctx) {
@@ -504,10 +525,11 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 			} catch (error) { failure(ctx, error); }
 		},
 	}];
-	const projectRoutes = project ? projectMemoryRoutes(project, eligible, ctx => epochs.get(ctx.sessionManager), failure) : [];
+	const projectRoutes = project ? projectMemoryRoutes(project, eligible, ctx => projectEpochs.get(ctx.sessionManager), failure) : [];
 	if (project) {
 		projectRoutes.push({
-			group: "memory", action: "project-enable", description: "Share the exact current project preference with this primary for relevant turns.",
+			group: "memory", action: "project-enable",
+			menu: () => ({ section: "Project Memory", label: "Share one preference" }), description: "Share the exact current project preference with this primary for relevant turns.",
 			argument: projectSlotArgument,
 			async run(ctx, argument) {
 				const slot = argument ?? defaultProjectSlot;
@@ -517,10 +539,10 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 					notifyOperator(ctx.ui, "Project Memory needs an idle, verified Harmony primary and model.", "warning");
 					return;
 				}
-				const owner = ctx.sessionManager, epoch = epochs.get(owner), cwd = ctx.cwd;
+				const owner = ctx.sessionManager, epoch = projectEpochs.get(owner), cwd = ctx.cwd;
 				const session = owner.getSessionId(), leaf = owner.getLeafId();
 				const current = () => ctx.sessionManager === owner && owner.getSessionId() === session &&
-					owner.getLeafId() === leaf && ctx.cwd === cwd && epochs.get(owner) === epoch &&
+					owner.getLeafId() === leaf && ctx.cwd === cwd && projectEpochs.get(owner) === epoch &&
 					ctx.isIdle() && sameDestination(ctx.model, model) && eligible(ctx) && project.current();
 				try {
 					const state = await project.inspect(ctx, slot);
@@ -545,9 +567,11 @@ Only relevant turns. A change requires a new approval.`,
 				} catch (error) { if (current()) failure(ctx, error); }
 			},
 		}, {
-			group: "memory", action: "project-disable", description: "Stop sharing this project's preference.",
+			group: "memory", action: "project-disable",
+			menu: () => ({ section: "Project Memory", label: "Stop all project sharing" }), description: "Stop sharing this project's preference.",
 			async run(ctx) {
 				projectGrants.delete(ctx.sessionManager);
+				projectEpochs.set(ctx.sessionManager, {});
 				if (projectDisclosure.pending(ctx.sessionManager) && !ctx.isIdle()) ctx.abort();
 				notifyOperator(ctx.ui, "Project Memory sharing disabled. Global consent was not changed.", "info");
 			},

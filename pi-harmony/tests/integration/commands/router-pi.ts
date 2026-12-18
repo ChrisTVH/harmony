@@ -5,11 +5,11 @@ import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import harmony from "../../../index.ts";
 import { harmonyAutocomplete, skillsAutocomplete } from "../../../src/tui/editor/autocomplete.ts";
 
-export default function (pi: ExtensionAPI): void {
+export default async function (pi: ExtensionAPI): Promise<void> {
 	const names: string[] = [];
 	let skillsOptions: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
 	let commandOptions: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
-	harmony({
+	await harmony({
 		...pi,
 		getCommands() {
 			return [...pi.getCommands(), {
@@ -27,7 +27,7 @@ export default function (pi: ExtensionAPI): void {
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
-			assert.deepEqual(names, ["skills", "harmony"]);
+			assert.deepEqual(names, ["skills", "goal", "harmony"]);
 			assert.ok(skillsOptions?.getArgumentCompletions);
 			assert.ok(commandOptions?.getArgumentCompletions);
 			const native = new CombinedAutocompleteProvider([
@@ -52,7 +52,7 @@ export default function (pi: ExtensionAPI): void {
 			assert.ok(groups);
 			const memory = process.platform === "linux" && isAbsolute(process.env.HARMONY_BIN ?? "") ? ["memory"] : [];
 			const sessions = process.platform === "linux" ? ["sessions"] : [];
-			assert.deepEqual(groups.items.map(item => item.label), ["goal", "permissions", "preferences", ...sessions, "plan", ...memory]);
+			assert.deepEqual(groups.items.map(item => item.label).sort(), ["permissions", "preferences", ...sessions, "plan", ...memory].sort());
 			if (memory.length) {
 				const values = "/harmony memory set language=";
 				const matches = await editor.getSuggestions([values], 0, values.length, options);
@@ -63,7 +63,7 @@ export default function (pi: ExtensionAPI): void {
 			assert.ok(actions?.items[0]);
 			const applied = editor.applyCompletion([line], 0, line.length, actions.items[0], actions.prefix);
 			assert.deepEqual(applied.lines, ["/harmony plan show"]);
-			const multiline = ["A normal prompt", "/harmony goal attach "];
+			const multiline = ["A normal prompt", "/harmony memory set "];
 			assert.deepEqual(await editor.getSuggestions(multiline, 1, 21, options),
 				await native.getSuggestions(multiline, 1, 21, options));
 			assert.equal(await editor.getSuggestions(["/harmony ", "more text"], 0, 9, { ...options, force: false }), null);
@@ -80,6 +80,10 @@ export default function (pi: ExtensionAPI): void {
 				async switchSession() { throw new Error("Unexpected session switch."); },
 				async reload() { throw new Error("Unexpected reload."); },
 			};
+			await commandOptions.handler("goal new", operator);
+			assert.equal(notices.at(-1), "This Harmony command moved. Use /goal.");
+			await commandOptions.handler("sessions restore fixture", operator);
+			assert.equal(notices.at(-1), "This Harmony command moved. Use /session restore.");
 			await commandOptions.handler("plan show\nterminal stop 2", operator);
 			assert.match(notices.at(-1) ?? "", /Use a single Harmony command/);
 			await commandOptions.handler("plan show 2", operator);

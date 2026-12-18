@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { RestoreArchive } from "../../src/sessions/dashboard.ts";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { readSessionRetentionPreferences } from "../../src/preferences/operator.ts";
 import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../src/sessions/families/auto-retention.ts";
@@ -9,16 +10,28 @@ import { quotedField } from "../../src/interaction/quote.ts";
 import { previewRetention } from "../../src/sessions/retention/policy.ts";
 import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../src/sessions/retention/archive.ts";
 import { SessionWritersBusy, withExclusiveRetention } from "../../src/sessions/retention/lock.ts";
-import { listRestoreCandidates, restoreSession, validArchiveName, type RestoreResult } from "../../src/sessions/retention/restore.ts";
+import { listRestoreCandidates, restoreSession, type RestoreResult } from "../../src/sessions/retention/restore.ts";
 import { confirmYesNo } from "../../src/tui/components/confirm-yes-no.ts";
 import { confirmChoice, notifyOperator, selectOption } from "../../src/tui/host/operator.ts";
 
-export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
-	if (process.platform !== "linux") return [];
+async function waitForStartupScan(pending: Promise<void>, signal?: AbortSignal): Promise<void> {
+	const stop = AbortSignal.any([AbortSignal.timeout(3_000), ...(signal ? [signal] : [])]);
+	if (stop.aborted) return;
+	const interrupted = Promise.withResolvers<void>();
+	const cancel = () => interrupted.resolve();
+	stop.addEventListener("abort", cancel, { once: true });
+	try { await Promise.race([pending, interrupted.promise]); }
+	finally { stop.removeEventListener("abort", cancel); }
+}
+
+export function registerSessionRetention(pi: ExtensionAPI): { routes: CommandRoute[]; restore?: RestoreArchive } {
+	if (process.platform !== "linux") return { routes: [] };
 	let generation = 0;
+	let lifetime = new AbortController();
 	const home = homedir();
 	const root = join(home, ".pi", "harmony", "sessions");
 	let running = false;
+	let startupScan: Promise<void> | undefined;
 	async function run(ctx: ExtensionContext, mode: "startup" | "preview" | "cleanup"): Promise<void> {
 		if (!ctx.hasUI || running) return;
 		const startup = mode === "startup";
@@ -35,6 +48,8 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			owner.getSessionId() === active && owner.getSessionFile() === file && owner.getSessionDir() === root && ctx.cwd === cwd;
 		const exclude = { id: active, filename: basename(file) };
 		const now = Date.now();
+		const initial = startup ? Promise.withResolvers<void>() : undefined;
+		if (initial) startupScan = initial.promise;
 		running = true;
 		try {
 			if (startup) {
@@ -79,6 +94,9 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 					: "No eligible sessions or archives. Linked or otherwise protected sessions are kept.", "info");
 				return;
 			}
+			// A real retention operation may ask for review. Do not make another
+			// operator command wait indefinitely for that review to finish.
+			initial?.resolve();
 			if ((!startup || policy.confirm_auto_cleanup) &&
 				!await (ctx.mode === "tui" && plan.purge.length
 					? confirmYesNo(ctx.ui, "Clean up Harmony sessions?", [{ label: "", value: summary }], ctx.signal)
@@ -121,40 +139,50 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			if (!startup || (!(error instanceof SessionWritersBusy) && process.env.HARMONY_RETENTION_LEASE)) {
 				notifyOperator(ctx.ui, `Session cleanup unavailable. ${warning}`, "warning");
 			}
-		} finally { running = false; }
+		} finally {
+			running = false;
+			if (initial) {
+				startupScan = undefined;
+				initial.resolve();
+			}
+		}
 	}
 	async function runRestore(ctx: ExtensionContext, exact?: string): Promise<void> {
-		if (!ctx.hasUI) return;
+		if (!ctx.hasUI || !ctx.isIdle()) return;
+		const token = generation, owner = ctx.sessionManager, id = owner.getSessionId();
+		const file = owner.getSessionFile(), cwd = ctx.cwd, leaf = owner.getLeafId();
+		const original = ctx.signal;
+		const signal = original ? AbortSignal.any([original, lifetime.signal]) : lifetime.signal;
+		if (owner.getSessionDir() !== root || !file || dirname(file) !== root || owner.getCwd() !== cwd) {
+			notifyOperator(ctx.ui, "Session restore requires a saved session in Harmony's default directory.", "warning");
+			return;
+		}
+		const current = () => !signal.aborted && token === generation && ctx.isIdle() && ctx.sessionManager === owner &&
+			ctx.cwd === cwd && owner.getCwd() === cwd && owner.getSessionDir() === root && owner.getLeafId() === leaf &&
+			owner.getSessionId() === id && owner.getSessionFile() === file;
+		if (startupScan) await waitForStartupScan(startupScan, signal);
+		if (!current()) return;
 		if (running) {
 			notifyOperator(ctx.ui, "A session retention operation is already in progress.", "warning");
 			return;
 		}
-		const token = generation;
-		const owner = ctx.sessionManager;
-		const id = owner.getSessionId();
-		const file = owner.getSessionFile();
-		if (owner.getSessionDir() !== root || !file || dirname(file) !== root) {
-			notifyOperator(ctx.ui, "Session restore requires a saved session in Harmony's default directory.", "warning");
-			return;
-		}
-		const current = () => token === generation && owner.getSessionId() === id && owner.getSessionFile() === file;
 		running = true;
 		try {
-			const { entries, more } = await withExclusiveRetention(home, () => listRestoreCandidates(home, exact));
+			const { entries, more } = await withExclusiveRetention(home, () => listRestoreCandidates(home, exact, { cwd, current }));
 			if (!current()) return;
 			if (!entries.length) {
-				notifyOperator(ctx.ui, exact ? "That Harmony archive is unavailable." : "No Harmony session archives are available.", "info");
+				notifyOperator(ctx.ui, exact ? "That Harmony archive is unavailable." : more ? "No archives for this project in the recent scan. Enter the exact archive filename for an older one." : "No Harmony session archives are available for this project.", "info");
 				return;
 			}
 			const choice = exact ?? await selectOption(ctx.ui, more
 				? "Restore a recent archive (pass the exact filename for an older archive)"
-				: "Restore a Harmony session archive", [...entries.map(item => item.name), "Cancel"]);
+				: "Restore a Harmony session archive", [...entries.map(item => item.name), "Cancel"], { signal });
 			const item = entries.find(candidate => candidate.name === choice);
 			if (!current() || !item ||
 				!await confirmChoice(ctx.ui, "Restore this Harmony session?",
-					`Restore ${item.source} to Harmony's sessions. The gzip is removed only after the restored copy is safe. No existing session is replaced.`)) return;
+					`Restore ${item.source} for project ${quotedField(cwd)}. The gzip is removed only after the restored copy is safe. No existing session is replaced.`, { signal })) return;
 			if (!current()) return;
-			const result = await withExclusiveRetention(home, () => restoreSession(home, item, { id, filename: basename(file) }, current));
+			const result = await withExclusiveRetention(home, () => restoreSession(home, item, { id, filename: basename(file) }, current, cwd));
 			const messages: Record<RestoreResult, string> = {
 				restored: "Session restored. Open it from Pi's session picker when ready.",
 				conflict: "Restore refused: a session with that name or ID already exists.",
@@ -174,16 +202,15 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 
 	pi.on("session_start", (event, ctx) => {
 		++generation;
+		lifetime.abort();
+		lifetime = new AbortController();
 		if (event.reason === "startup") void run(ctx, "startup");
 	});
-	pi.on("session_shutdown", () => { ++generation; });
-	return [
+	pi.on("session_shutdown", () => { ++generation; lifetime.abort(); });
+	return { restore: runRestore, routes: [
 		{ group: "sessions", action: "retention-preview", description: "Preview inactive Harmony sessions without changing them.",
 			async run(ctx) { await run(ctx, "preview"); } },
 		{ group: "sessions", action: "cleanup", description: "Review and clean up expired Harmony sessions.",
 			async run(ctx) { await run(ctx, "cleanup"); } },
-		{ group: "sessions", action: "restore", description: "Review and restore one Harmony gzip archive.",
-			argument: { usage: "[archive filename]", maxLength: 255, valid: validArchiveName },
-			async run(ctx, exact) { await runRestore(ctx, exact); } },
-	];
+	] };
 }

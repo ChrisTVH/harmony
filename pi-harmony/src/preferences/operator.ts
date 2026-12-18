@@ -1,10 +1,14 @@
-import { notifyOperator } from "../tui/host/operator.ts";
+import { interact } from "../interaction/lifecycle.ts";
+import { reviewChoice } from "../interaction/review.ts";
+import { preferencesMenu, showPreferenceValue, type PreferenceMode, type PreferenceValue } from "../tui/screens/preferences.ts";
+import { showSessionLibrary } from "../tui/screens/session-library.ts";
+import { inputText, notifyOperator } from "../tui/host/operator.ts";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../commands/router.ts";
-import { loadPreferences as loadOperatorFile } from "./load.ts";
-import { defaultSnapshot, disabledFeatures, strictApprovals, type FeaturePreferences, type ApprovalMode, type ReviewTool, type ApprovalPreferences, type ToolPreferences, type HarnessPreferences, type PreferenceSnapshot } from "./schema.ts";
+import { bindPreferenceEditor, loadPreferences as loadOperatorFile } from "./load.ts";
+import { defaultSnapshot, disabledFeatures, parsePreferences, strictApprovals, type FeaturePreferences, type ApprovalMode, type ReviewTool, type ApprovalPreferences, type ToolPreferences, type HarnessPreferences, type PreferenceSnapshot } from "./schema.ts";
 
 interface Effective {
 	snapshot: PreferenceSnapshot;
@@ -39,7 +43,10 @@ function projectRoot(cwd: string): string | undefined {
 }
 
 async function loadPreferences(cwd: string, initialize = false): Promise<PreferenceSnapshot> {
-	const snapshot = await loadOperatorFile(initialize);
+	return validateProjects(cwd, await loadOperatorFile(initialize));
+}
+
+function validateProjects(cwd: string, snapshot: PreferenceSnapshot): PreferenceSnapshot {
 	if (!snapshot.projects.length) return snapshot;
 	const canonicalDirectory = (path: string): boolean => {
 		try { return realpathSync(path) === path && statSync(path).isDirectory(); }
@@ -99,6 +106,12 @@ export function permissiveWorkspace(ctx: PreferenceContext & { cwd: string }, ro
 	return permissive(ctx, tool) && projectRoot(ctx.cwd) === root;
 }
 
+function approvalSource(ctx: PreferenceContext): string {
+	const record = loadedState(ctx);
+	return !record || record.snapshot.source === "invalid" ? "safe fallback" : record.sessionMode ? "session override" :
+		record.project?.mode ? "project override" : "global";
+}
+
 function summary(ctx: PreferenceContext): string {
 	const snapshot = preferences(ctx);
 	const record = loadedState(ctx);
@@ -150,12 +163,15 @@ const modeChoices = ["strict", "permissive", "inherit"] as const;
 export function registerPreferences(pi: ExtensionAPI, welcomeVisible = () => false): CommandRoute[] {
 	if (process.platform !== "linux") return [];
 	let generation = 0;
-	async function load(ctx: ExtensionContext, initialize = false): Promise<PreferenceSnapshot | undefined> {
+	async function load(ctx: ExtensionContext, initialize = false,
+		afterSave?: { read: () => Promise<PreferenceSnapshot>; sameSession: () => boolean },
+	): Promise<PreferenceSnapshot | undefined> {
 		const token = ++generation;
 		const owner = ctx.sessionManager;
 		const session = owner.getSessionId();
-		const snapshot = await loadPreferences(ctx.cwd, initialize);
-		if (token !== generation || ctx.sessionManager !== owner || owner.getSessionId() !== session) return;
+		const snapshot = afterSave ? validateProjects(ctx.cwd, await afterSave.read()) : await loadPreferences(ctx.cwd, initialize);
+		if (token !== generation || ctx.sessionManager !== owner || owner.getSessionId() !== session ||
+			(afterSave && !afterSave.sameSession())) return;
 		const previous = approvalPreferences(ctx).mode;
 		const root = projectRoot(ctx.cwd);
 		const mode = loadedState(ctx)?.sessionMode;
@@ -170,26 +186,110 @@ export function registerPreferences(pi: ExtensionAPI, welcomeVisible = () => fal
 		}
 		return snapshot;
 	}
+	function setMode(ctx: ExtensionContext, value: PreferenceMode): void {
+		const record = loadedState(ctx);
+		if (!record || record.snapshot.source === "invalid") {
+			notifyOperator(ctx.ui, "Fix and reload the preferences before changing the session mode.", "warning");
+			return;
+		}
+		record.sessionMode = value === "strict" || value === "permissive" ? value : undefined;
+		notifyOperator(ctx.ui, "Harmony approval mode: " + approvalPreferences(ctx).mode + (record.sessionMode ? " (this session)" : " (inherited)"), "info");
+	}
+	async function configure(ctx: ExtensionCommandContext, permissionsOnly = false): Promise<void> {
+		if (ctx.mode !== "tui" || !ctx.isIdle()) return;
+		const owner = ctx.sessionManager;
+		const session = owner.getSessionId();
+		const leaf = owner.getLeafId();
+		const cwd = ctx.cwd;
+		let token = generation;
+		let focus: { group: string; row: string } | undefined;
+		const editor = bindPreferenceEditor();
+		const sameSession = () => ctx.sessionManager === owner && owner.getSessionId() === session && ctx.cwd === cwd;
+		const current = () => generation === token && !ctx.signal?.aborted && ctx.isIdle() && sameSession() && owner.getLeafId() === leaf;
+		try {
+			while (current()) {
+				const file = await editor?.inspect(ctx.signal);
+				if (!current()) return;
+				const mode = loadedState(ctx)?.sessionMode ?? "inherit";
+				const approvals = approvalPreferences(ctx);
+				const menu = preferencesMenu(approvals.mode, mode, file?.snapshot,
+					permissionsOnly ? { canSkipReview: tool => permissive(ctx, tool), source: approvalSource(ctx) } : undefined);
+				const selected = menu.rows.find(row => row.label === focus?.group);
+				const branch = selected && "branch" in selected ? selected.branch : undefined;
+				const action = await interact(ctx, ctx.signal, signal =>
+					showSessionLibrary(ctx.ui, menu, signal, branch, focus?.row));
+				if (!current() || !action) return;
+				if ("mode" in action) {
+					focus = { group: "Approval mode · this session", row: action.mode };
+					if (action.mode !== mode) setMode(ctx, action.mode);
+					continue;
+				}
+				if (!file || !editor) return;
+				const { setting, before } = action;
+				focus = { group: action.group, row: setting.label };
+				let after: PreferenceValue | undefined = action.after;
+				if (setting.range) {
+					const [min, max] = setting.range;
+					const entered = await interact(ctx, ctx.signal, signal => inputText(ctx.ui, setting.label + " (" + min + "–" + max + ")",
+						String(before), { signal }));
+					if (entered === undefined || !current()) continue;
+					const value = entered.trim();
+					const n = Number(value);
+					if (!/^[0-9]{1,8}$/u.test(value) || !Number.isSafeInteger(n) || n < min || n > max) {
+						notifyOperator(ctx.ui, "Enter a whole number from " + min + " to " + max + ".", "warning");
+						continue;
+					}
+					after = n;
+				}
+				if (after === undefined || before === after || !current()) continue;
+				if (/^(?:approvals|session_retention|knowledge_retention)\./u.test(setting.field)) {
+					const decision = await reviewChoice(ctx, "Save this Harmony preference?",
+						setting.label + ": " + showPreferenceValue(before) + " → " + showPreferenceValue(after) +
+						"\nScope: all projects unless overridden. Project overrides are unchanged.",
+						"Save preference", ctx.signal);
+					if (decision !== "once" || !current()) continue;
+				}
+				const result = await editor.save(file.revision, setting.field, after, ctx.signal);
+				if (generation !== token || !sameSession()) return;
+				// A missing receipt does not mean the write was rolled back. Reconcile
+				// once through the same pinned backend. Global settings apply across
+				// branches, even though an edit must start on its reviewed branch.
+				const revision = generation + 1;
+				const loaded = await load(ctx, false, { sameSession,
+					read: async () => (await editor.inspect())?.snapshot ?? parsePreferences(undefined),
+				});
+				if (generation !== revision || !loaded) return;
+				token = revision;
+				if (!current() || loaded.source === "invalid") return;
+				if (result !== "saved") {
+					notifyOperator(ctx.ui, result === "changed" ? "The preferences file changed. Review the current value before editing." :
+						"The save was not confirmed. Current preferences were reloaded.", "warning");
+				} else notifyOperator(ctx.ui, "Harmony preference saved.", "info");
+			}
+		} catch {
+			if (current()) notifyOperator(ctx.ui, "Could not open the preferences editor.", "warning");
+		}
+	}
 	pi.on("session_start", async (_event, ctx) => { await load(ctx, true); });
 	pi.on("session_shutdown", (_event, ctx) => { ++generation; states.delete(ctx.sessionManager); });
 	return [{
-		group: "preferences", action: "show", description: "Show effective approval, tool and harness preferences.",
+		group: "preferences", action: "configure", description: "Edit saved Harmony preferences and this session’s approval mode.",
+		menu: () => ({ label: "Configure", directGroup: true }),
+		run: ctx => configure(ctx),
+	}, {
+		group: "permissions", action: "defaults", description: "See how Harmony handles routine approvals and configure its defaults.",
+		menu: () => ({ label: "Default permissions", stayOpen: true }),
+		run: ctx => configure(ctx, true),
+	}, {
+		group: "preferences", action: "show", menu: false, description: "Show effective approval, tool and harness preferences.",
 		async run(ctx) { notifyOperator(ctx.ui, summary(ctx), "info"); },
 	}, {
-		group: "preferences", action: "mode", description: "Override the approval mode for this open Pi session only.",
+		group: "preferences", action: "mode", menu: false, description: "Override the approval mode for this open Pi session only.",
 		argument: { usage: "<strict|permissive|inherit>", required: true, valid: value => modeChoices.some(mode => mode === value),
 			choices: () => modeChoices.map(value => ({ value, label: value })) },
-		async run(ctx, value) {
-			const record = loadedState(ctx);
-			if (!record || record.snapshot.source === "invalid") {
-				notifyOperator(ctx.ui, "Fix and reload the preferences before changing the session mode.", "warning");
-				return;
-			}
-			record.sessionMode = value === "strict" || value === "permissive" ? value : undefined;
-			notifyOperator(ctx.ui, "Harmony approval mode: " + approvalPreferences(ctx).mode + (record.sessionMode ? " (this session)" : " (inherited)"), "info");
-		},
+		async run(ctx, value) { setMode(ctx, value === "strict" || value === "permissive" ? value : "inherit"); },
 	}, {
-		group: "preferences", action: "validate", description: "Check preferences.toml without applying or changing it.",
+		group: "preferences", action: "validate", menu: false, description: "Check preferences.toml without applying or changing it.",
 		async run(ctx) {
 			const snapshot = await loadPreferences(ctx.cwd);
 			if (snapshot.source === "invalid") notifyOperator(ctx.ui, diagnosis(snapshot), "warning");
@@ -204,7 +304,7 @@ export function registerPreferences(pi: ExtensionAPI, welcomeVisible = () => fal
 			}
 		},
 	}, {
-		group: "preferences", action: "reload", description: "Reload the operator's preferences.toml without changing permissions.",
+		group: "preferences", action: "reload", menu: false, description: "Reload the operator's preferences.toml without changing permissions.",
 		async run(ctx) {
 			const snapshot = await load(ctx);
 			if (snapshot && snapshot.source !== "invalid") notifyOperator(ctx.ui, "Harmony preferences reloaded (" + snapshot.source + ").", "info");

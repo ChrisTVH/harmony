@@ -13,7 +13,9 @@ const probe = fileURLToPath(new URL("./open-project-pi.ts", import.meta.url));
 const launcher = fileURLToPath(new URL("../../../launcher/pi", import.meta.url));
 const down = "\x1b[B", enter = "\r", right = "\x1b[C";
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi /session restores a named archive and requires confirmation to delete it", async () => {
+for (const fallback of [false, true]) test.skipIf(!piCli || process.platform !== "linux")(fallback
+	? "Pi keeps native session statistics and exposes a browser fallback on an unsupported CLI layout"
+	: "Pi /session restores a named archive and requires confirmation to delete it", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-session-ui-"));
 	const bin = join(home, ".bun", "bin"), agent = join(home, ".pi", "agent");
 	const root = join(home, ".pi", "harmony", "sessions"), archiveDir = join(root, "archived");
@@ -37,7 +39,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi /session restores a name
 		await Promise.all([mkdir(bin, { recursive: true }), mkdir(extensions, { recursive: true, mode: 0o700 }),
 			mkdir(archiveDir, { recursive: true, mode: 0o700 }), mkdir(cwd)]);
 		await mkdir(meta, { mode: 0o700 });
-		await Promise.all([symlink(process.execPath, join(bin, "bun")), symlink(piCli!, join(bin, "pi")),
+		const entry = fallback ? join(home, "unrecognized-cli.mjs") : piCli!;
+		if (fallback) await writeFile(entry, "import " + JSON.stringify(piCli) + ";\n", { mode: 0o700 });
+		await Promise.all([symlink(process.execPath, join(bin, "bun")), symlink(entry, join(bin, "pi")),
 			writeFile(join(extensions, "library-test.ts"), "export { default } from " + JSON.stringify(probe) + ";\n"),
 			writeFile(join(root, "..", "preferences.toml"), "version = 1\n[session_retention]\nauto_cleanup = false\n", { mode: 0o600 }),
 			writeFile(join(archiveDir, archive), gzipSync(contents), { mode: 0o600 }),
@@ -65,6 +69,14 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi /session restores a name
 			await wait("Saved sessions");
 		};
 		await wait("SWITCH_FIXTURE_READY: project", 20_000);
+		if (fallback) {
+			await press("/session", enter);
+			await wait("Cache Warming");
+			await press("/harmony sessions manage", enter);
+			await wait("Current project · project");
+			await press("\x1b");
+			return;
+		}
 		// Pi chooses the selected command on Enter, after the terminal-input
 		// hook would see only /ses. No Tab or already-expanded input here.
 		await press("/ses");

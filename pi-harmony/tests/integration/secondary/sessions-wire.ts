@@ -271,7 +271,7 @@ async function reuseSavedSecondary(scoped?: "read" | "knowledge" | "visual"): Pr
 							assert.ok(primary);
 							primaryBeforeBrowse = await readFile(primary, "utf8");
 							parentId = JSON.parse(line).data.sessionId;
-							send({ type: "prompt", id: "inspect-prompt", message: "/harmony sessions children" });
+							send({ type: "prompt", id: "inspect-prompt", message: "/session children" });
 						}
 						else if (selected === "reuse-again") send({ type: "set_model", id: "changed-model", provider: "primary-fixture", modelId: "alternate" });
 						else send({ type: "prompt", message: "Run the PARENT-ONLY-FIXTURE." });

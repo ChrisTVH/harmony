@@ -69,6 +69,19 @@ test("restore refuses corrupt, mismatched, stale or duplicate sessions and never
 	});
 });
 
+test("archive picker and exact filenames respect the current project", async () => {
+	await fixture(async (home, _root, dir) => {
+		await writeFile(join(dir, archived), gzipSync(bytes), { mode: 0o600 });
+		const scope = { cwd: "/another-project", current: live };
+		assert.deepEqual((await listRestoreCandidates(home, undefined, scope)).entries, []);
+		assert.deepEqual((await listRestoreCandidates(home, archived, scope)).entries, []);
+		const { entries: [selected] } = await listRestoreCandidates(home, archived, { cwd: "/tmp", current: live });
+		assert.ok(selected);
+		assert.equal(await restoreSession(home, selected, active, live, scope.cwd), "invalid");
+		assert.deepEqual(await readdir(dir), [archived]);
+	});
+});
+
 test("restore interrupted after publication keeps the gzip for recovery", async () => {
 	await fixture(async (home, root, dir) => {
 		const copy = join(dir, archived);

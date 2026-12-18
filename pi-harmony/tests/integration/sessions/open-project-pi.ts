@@ -10,8 +10,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export default async function (pi: ExtensionAPI): Promise<void> {
 	const file = process.env.SESSION_SWITCH_WITNESS;
 	if (!file) return;
-	const retention = process.env.SESSION_PRUNE_FIXTURE === "1" ? registerSessionRetention(pi) : [];
-	registerHarmonyCommands(pi, [...retention, ...await registerSessionDashboard(pi)]);
+	const retention = process.env.SESSION_PRUNE_FIXTURE === "1" ? registerSessionRetention(pi) : undefined;
+	registerHarmonyCommands(pi, [...(retention?.routes ?? []), ...await registerSessionDashboard(pi, retention?.restore)]);
 	pi.on("session_start", async (_event, ctx) => {
 		const home = process.env.HOME!;
 		if (ctx.sessionManager.getSessionId() === process.env.SESSION_CHILD_FIXTURE) {

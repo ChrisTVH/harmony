@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { parseGoalInput } from "../../../src/goals/operator.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { decodeResponse, encodeRequest } from "../../../src/transport/frame.ts";
 
@@ -56,6 +57,20 @@ async function backend(runtime: NodeJS.ProcessEnv, cwd: string, operation: strin
 	assert.equal(line.at(-1), 10);
 	return decodeResponse(line.subarray(0, -1), "test");
 }
+
+test("standalone goal parses OpenCode-style objectives and bounded local controls", () => {
+	assert.equal(parseGoalInput(" "), "status");
+	assert.deepEqual(parseGoalInput(' "Ship the release" '), { command: "new", objective: "Ship the release" });
+	assert.deepEqual(parseGoalInput("Ship the release"), { command: "new", objective: "Ship the release" });
+	assert.deepEqual(parseGoalInput("PAUSE"), { command: "pause" });
+	assert.deepEqual(parseGoalInput('"pause"'), { command: "new", objective: "pause" });
+	assert.deepEqual(parseGoalInput("show 1"), { command: "show", id: 1 });
+	assert.deepEqual(parseGoalInput('"Show weekly progress"'), { command: "new", objective: "Show weekly progress" });
+	assert.equal(parseGoalInput("attach 0"), undefined);
+	assert.equal(parseGoalInput("archive 1 extra"), undefined);
+	assert.equal(parseGoalInput("é".repeat(257)), undefined);
+	assert.equal(parseGoalInput("a\nb"), undefined);
+});
 
 test("goals stay outside the tool router and reject stale, replaced or foreign scope", async () => {
 	await fixture(async (home, cwd) => {
@@ -141,7 +156,7 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 			try {
 				next();
 				for await (const line of lines) {
-					if (line === "HARMONY_GOAL_PROVIDER_OK") { providerCalls++; continue; }
+					if (line === "HARMONY_GOAL_PROVIDER_CALLED") { providerCalls++; continue; }
 					let raw: unknown;
 					try { raw = JSON.parse(line); } catch { continue; }
 					if (!Value.Check(Event, raw)) continue;
@@ -167,7 +182,7 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 							send({ type: "extension_ui_response", id: event.id, value });
 						}
 					}
-					const modelPrompt = !action.text.startsWith("/") && action.text !== "switch";
+					const modelPrompt = !action.text.trimStart().startsWith("/") && action.text !== "switch";
 					if (action.switchBranch) {
 						if (event.type !== "response" || (event.id !== "branch" && event.id !== String(index))) continue;
 						assert.ok(event.success, event.error);
@@ -198,30 +213,45 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 			}
 		}
 		await session([
-			{ text: "/harmony-goal new PRIVATE verify goal replay", note: "This Harmony command moved. Use /harmony goal." },
-			{ text: "/harmony goal new", input: ["é".repeat(257), OBJECTIVE, "é".repeat(121), CRITERION, ""], note: "Created and attached" },
-			{ text: "/harmony goal complete", note: "evidence for every criterion" },
-			{ text: "/harmony goal evidence", input: ["référence 1", EVIDENCE], choose: `1. ${CRITERION}`, note: "revision 2" },
+			{ text: "/goal\tFormat the handbook", note: "The local command was not run" },
+			{ text: "  /harmony fixture test", note: "The local command was not run" },
+			{ text: "/goal\nFormat the handbook", note: "The local command was not run" },
+			{ text: "/goal show weekly progress", note: "Quote an objective" },
+			{ text: "/goal", note: "No goal is attached" },
+			{ text: "/goal new", input: ["é".repeat(257), OBJECTIVE, "é".repeat(121), CRITERION, ""], note: "Created and attached" },
+			{ text: "/goal complete", note: "evidence for every criterion" },
+			{ text: "/goal evidence", input: ["référence 1", EVIDENCE], choose: `1. ${CRITERION}`, note: "revision 2" },
 		]);
 		await session([
-			{ text: "/harmony goal show", note: "Attach a goal first" },
-			{ text: "/harmony goal attach 1", note: "No work was started" },
+			{ text: "/goal show", note: "Attach a goal first" },
+			{ text: "/goal attach 1", note: "No work was started" },
+			{ text: "/goal clear", note: "Its local record was kept" },
+			{ text: "/goal clear", note: "No goal is attached" },
+			{ text: "/goal attach 1", note: "No work was started" },
 			{ text: "/goal-fixture-suggestions open", note: "Verified scoped goal suggestions" },
-			{ text: "/harmony goal show", choose: "Done" },
+			{ text: "/goal show", choose: "Done" },
 			{ text: "switch" },
 			{ text: "Check local isolation." },
-			{ text: "/harmony goal complete", choose: "Cancel" },
-			{ text: "/harmony goal complete", choose: "Complete goal", note: "completed, revision 3" },
-			{ text: "/harmony goal attach 1", note: "goal_closed" },
-			{ text: "/harmony goal archive 1", choose: "Cancel" },
+			{ text: "/goal complete", choose: "Cancel" },
+			{ text: "/goal complete", choose: "Complete goal", note: "completed, revision 3" },
+			{ text: "/goal attach 1", note: "goal_closed" },
+			{ text: "/goal archive 1", choose: "Cancel" },
 			{ text: "/goal-fixture-suggestions completed", note: "Verified scoped goal suggestions" },
-			{ text: "/harmony goal archive 1", choose: "Archive goal", note: "Archived goal #1" },
-			{ text: "/harmony goal archive 1", note: "already archived" },
+			{ text: "/goal archive 1", choose: "Archive goal", note: "Archived goal #1" },
+			{ text: "/goal archive 1", note: "already archived" },
 			{ text: "/goal-fixture-suggestions archived", note: "Verified scoped goal suggestions" },
-			{ text: "/harmony goal list", note: "No local goals" },
-			{ text: "/harmony goal show 1", choose: "Done" },
-			{ text: "/harmony goal new", switchBranch: true },
-			{ text: "/harmony goal list", note: "No local goals" },
+			{ text: "/goal list", note: "No local goals" },
+			{ text: "/goal show 1", choose: "Done" },
+			{ text: "/goal new", switchBranch: true },
+			{ text: "/goal list", note: "No local goals" },
+		]);
+		await session([
+			{ text: '/goal "Objective from the command"', input: ["Synthetic local criterion", ""], note: "Created and attached goal #2" },
+			{ text: "/goal PAUSE", note: "paused, revision 2" },
+			{ text: "/goal resume", note: "open, revision 3" },
+			{ text: "/goal", choose: "Done" },
+			{ text: "/goal clear", note: "Its local record was kept" },
+			{ text: "/goal show 2", choose: "Done" },
 		]);
 		const scope = await backend(env(home, cwd), cwd, "goal.scope");
 		assert.equal(scope.status, "ok");

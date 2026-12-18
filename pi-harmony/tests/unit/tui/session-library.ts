@@ -102,3 +102,28 @@ test("leaving a loading branch discards its late result and keeps the parent ope
 	shown.handleInput?.("\x1b");
 	assert.equal(await result, undefined);
 });
+
+test("long descriptions use the rest of the terminal and the selected one wraps when narrow", async () => {
+	const first = "Inspect the supported Memory entries locally, without sending them to a model.";
+	const second = "Search saved preferences locally, without sending the query or results to the model.";
+	const { shown, result } = start(undefined, {
+		title: "Memory",
+		rows: [
+			{ label: "Show", detail: first, value: "show" },
+			{ label: "Search", detail: second, value: "search" },
+		],
+	});
+	const wide = shown.render(100).join("\n");
+	assert.ok(wide.includes("› Show    " + first));
+	assert.ok(wide.includes("  Search  " + second));
+	assert.ok(!wide.includes("…"));
+	for (const width of [24, 44]) {
+		const lines = shown.render(width);
+		assert.match(lines.join(" ").replace(/\s+/gu, " "), /to a model\./u);
+		assert.ok(lines.every(line => visibleWidth(line) <= width));
+	}
+	shown.handleInput?.("\x1b[B");
+	assert.match(shown.render(50).join(" ").replace(/\s+/gu, " "), /results to the model\./u);
+	shown.handleInput?.("\r");
+	assert.equal(await result, "search");
+});

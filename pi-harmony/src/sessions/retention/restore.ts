@@ -105,16 +105,22 @@ async function archivedHeader(dir: FileHandle, item: RetentionFile): Promise<Ret
 	} finally { await file.close(); }
 }
 
-/** Metadata only. No archives are opened until a specific one is approved. */
-export async function listRestoreCandidates(home: string, exact?: string): Promise<{ entries: RetentionFile[]; more: boolean }> {
+/** An operator picker can restrict suggestions to verified headers for its project. */
+export async function listRestoreCandidates(home: string, exact?: string, scope?: { cwd: string; current: () => boolean }): Promise<{ entries: RetentionFile[]; more: boolean }> {
 	return withDirectories(home, false, async (_root, archive) => {
 		const entries: RetentionFile[] = [];
 		if (!archive) return { entries, more: false };
 		const possible = exact === undefined ? (await names(archive, ".gz")).reverse() : [exact];
+		let checked = 0;
 		for (const name of possible) {
+			if (scope && !scope.current()) return { entries: [], more: false };
 			const item = await restoreCandidate(archive, name);
 			if (!item) continue;
-			if (entries.length >= MAX_CHOICES) return { entries, more: true };
+			if (entries.length >= MAX_CHOICES || (scope && ++checked > 32)) return { entries, more: true };
+			if (scope) {
+				const header = await archivedHeader(archive, item).catch(() => undefined);
+				if (!header || !restorableSessionHeader(header, item.source, scope.cwd)) continue;
+			}
 			entries.push(item);
 		}
 		return { entries, more: false };

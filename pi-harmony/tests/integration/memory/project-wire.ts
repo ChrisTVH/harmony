@@ -32,7 +32,9 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory shares each 
 			const allScoped = refFixture && prompt.includes("all scoped");
 			const asksGlobal = reviewFixture || refFixture || prompt.includes("What workflow preferences") || prompt.includes("Check the project tests");
 			const continued = body.messages.at(-1)?.role === "tool";
-			const projectTests = allScoped || prompt.includes("Check the project tests") || (reviewFixture && prompt.includes("both scoped"));
+			const onlyProject = prompt.includes("Only local preferences");
+			if (onlyProject) assert.doesNotMatch(payload, /Operator-stated Memory/);
+			const projectTests = onlyProject || allScoped || prompt.includes("Check the project tests") || (reviewFixture && prompt.includes("both scoped"));
 			const projectReview = allScoped || reviewFixture && (prompt.includes("only scoped") || prompt.includes("both scoped"));
 			if (projectTests) {
 				assert.match(payload, /Operator-stated preference for the current project: test-scope = full-suite/);
@@ -138,12 +140,13 @@ test.skipIf(!piCli || process.platform !== "linux")("Project Memory shares each 
 			"/harmony memory project-show", "/harmony memory enable", "What workflow preferences apply?",
 			"/harmony memory project-enable", "Check the project tests.", "What is 2 plus 2?",
 			"Count the phrase: “Run tests.”", "Count these lines: 'Run\ntests'.", "Sin Memory: ejecuta las pruebas.",
+			"/harmony memory toggle", "Only local preferences: run tests.", "/harmony memory enable",
 			"/harmony memory project-disable", "Check tests with sharing disabled.", "/harmony memory project-enable",
 			"/harmony memory project-set test-scope=targeted-tests", "Check tests after a revision.",
 			"/harmony memory project-set test-scope=full-suite", "Check tests without a renewed grant."]);
 		assert.match(first.join("\n"), /No project override. Global default: targeted-tests/);
 		assert.match(first.join("\n"), /test-scope = full-suite/);
-		assert.equal(calls, 11, "only ordinary prompts and their tool continuations contact the provider");
+		assert.equal(calls, 12, "only ordinary prompts and their tool continuations contact the provider");
 		const beforeRevocation = calls;
 		await run(a, [
 			"/harmony memory project-enable", "/harmony memory project-set reference-order=official-first",

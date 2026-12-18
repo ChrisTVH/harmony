@@ -14,8 +14,11 @@ export default function (pi: ExtensionAPI): void {
 	const interaction = registerInteraction(pi);
 	const memory = process.env.HARMONY_MEMORY_ISOLATION_FIXTURE === "1" ? registerMemory(pi) : [];
 	const delegation = secondary(pi, process.env.HARMONY_FIXTURE_SCRATCH_ROOT);
-	const sessions = process.env.HARMONY_FIXTURE_CHILD_BROWSER === "1" ? createSessionDashboard().routes : [];
-	registerHarmonyCommands(pi, [...interaction, ...memory, ...delegation, ...sessions]);
+	if (process.env.HARMONY_FIXTURE_CHILD_BROWSER === "1") {
+		const dashboard = createSessionDashboard();
+		pi.registerCommand("session", { description: "Fixture session commands", handler: dashboard.command });
+	}
+	registerHarmonyCommands(pi, [...interaction, ...memory, ...delegation]);
 
 	const Start = Type.Object({ action: Type.Literal("start"), task: Type.Literal("Revoke before wait") });
 	const Wait = Type.Object({ action: Type.Literal("wait") });

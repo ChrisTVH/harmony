@@ -1,7 +1,7 @@
 import type { AutocompleteProvider } from "@earendil-works/pi-tui";
 
-function isHarmonyArgument(lines: string[], row: number, column: number): boolean {
-	return /^\s*\/harmony /u.test((lines[row] ?? "").slice(0, column));
+function isOperatorArgument(lines: string[], row: number, column: number): boolean {
+	return /^\s*\/(?:harmony|goal) /u.test((lines[row] ?? "").slice(0, column));
 }
 
 // Pi sends forced file completion when Tab starts a new menu after a slash
@@ -9,11 +9,11 @@ function isHarmonyArgument(lines: string[], row: number, column: number): boolea
 export function harmonyAutocomplete(current: AutocompleteProvider): AutocompleteProvider {
 	return {
 		shouldTriggerFileCompletion(lines, row, column) {
-			return (lines.length === 1 && row === 0 && isHarmonyArgument(lines, row, column)) ||
+			return (lines.length === 1 && row === 0 && isOperatorArgument(lines, row, column)) ||
 				(current.shouldTriggerFileCompletion?.(lines, row, column) ?? true);
 		},
 		getSuggestions(lines, row, column, options) {
-			if (!isHarmonyArgument(lines, row, column)) return current.getSuggestions(lines, row, column, options);
+			if (!isOperatorArgument(lines, row, column)) return current.getSuggestions(lines, row, column, options);
 			// An operator command goes on its own line. Never suggest private
 			// local IDs in a multiline prompt that could go to the model.
 			if (lines.length !== 1 || row !== 0) {

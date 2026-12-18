@@ -3,17 +3,19 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { recordLibraryOpen, recordLibraryTitle } from "../../src/sessions/library.ts";
 import { registerCrossProjectOpen } from "../../src/sessions/open.ts";
-import { createSessionDashboard } from "../../src/sessions/dashboard.ts";
+import { createSessionDashboard, SESSION_USAGE, type RestoreArchive } from "../../src/sessions/dashboard.ts";
 import { createOrphanCommands } from "../../src/sessions/children/orphan-commands.ts";
 import { createFamilyCommands } from "../../src/sessions/families/commands.ts";
-import { installSessionCommand } from "../../src/tui/host/session-command.ts";
+import { installSessionCommand, markSessionCommand } from "../../src/tui/host/session-command.ts";
+import { notifyOperator } from "../../src/tui/host/operator.ts";
 import { hasHarmonyLauncherPresentation } from "../../src/tui/host/launch.ts";
 
-export async function registerSessionDashboard(pi: ExtensionAPI): Promise<CommandRoute[]> {
+export async function registerSessionDashboard(pi: ExtensionAPI, restoreArchive?: RestoreArchive): Promise<CommandRoute[]> {
 	if (process.platform !== "linux" || !hasHarmonyLauncherPresentation()) return [];
-	await installSessionCommand();
+	const bridge = await installSessionCommand();
 	const home = homedir();
-	const dashboard = createSessionDashboard(home, registerCrossProjectOpen(pi));
+	const dashboard = createSessionDashboard(home, registerCrossProjectOpen(pi), restoreArchive);
+	pi.registerCommand("session", { description: "Browse and manage saved sessions", handler: markSessionCommand(dashboard.command) });
 	const families = createFamilyCommands();
 	const orphans = createOrphanCommands();
 	let pendingOpen: { owner: ExtensionContext["sessionManager"]; id: string; file: string | undefined; at: number } | undefined;
@@ -30,7 +32,10 @@ export async function registerSessionDashboard(pi: ExtensionAPI): Promise<Comman
 		pendingOpen = undefined;
 		families.reset();
 		orphans.reset();
-		dashboard.onSessionStart(ctx);
+		dashboard.onSessionStart(ctx, bridge);
+		if (!bridge && ctx.mode === "tui" && ctx.hasUI) {
+			notifyOperator(ctx.ui, "Pi keeps its native /session command. Use /harmony sessions manage to browse saved sessions.", "info");
+		}
 		if (ctx.mode === "tui" && reason !== "reload") {
 			const owner = ctx.sessionManager;
 			pendingOpen = { owner, id: owner.getSessionId(), file: owner.getSessionFile(), at: Date.now() };
@@ -51,6 +56,18 @@ export async function registerSessionDashboard(pi: ExtensionAPI): Promise<Comman
 		await flushOpen(ctx);
 		pendingOpen = undefined;
 	});
-	pi.on("input", ({ text, source }, ctx) => dashboard.onInput(text, source, ctx));
-	return [...dashboard.routes, ...families.routes, ...orphans.routes];
+	// Only malformed or ambiguous operator inputs can reach normal prompt
+	// hooks; never let those fall through to model requests in Harmony.
+	pi.on("input", ({ text, source }, ctx) => {
+		if (source === "extension" || !/^\s*\/session(?:\s|$)/u.test(text)) return;
+		try { if (ctx.hasUI) notifyOperator(ctx.ui, SESSION_USAGE, "info"); }
+		catch { /* A failed notice must not turn a reserved command into a model prompt. */ }
+		return { action: "handled" };
+	});
+	const routes = [...families.routes, ...orphans.routes];
+	if (!bridge) routes.unshift({
+		group: "sessions", action: "manage", description: "Browse saved Harmony sessions.",
+		run: ctx => dashboard.command("", ctx),
+	});
+	return routes;
 }

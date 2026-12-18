@@ -46,8 +46,15 @@ class SessionLibrary<T> implements Component {
 
 	constructor(root: SessionMenu<T>, private readonly theme: Styles, private readonly keys: KeybindingsManager,
 		private readonly redraw: () => void, private readonly done: (value: T | undefined) => void,
-		private readonly signal?: AbortSignal) {
-		this.levels = [this.state(root)];
+		private readonly signal?: AbortSignal, initialBranch?: SessionMenu<T>, initialRow?: string) {
+		const parent = this.state(root);
+		this.levels = [parent];
+		if (initialBranch) {
+			parent.selected = Math.max(0, root.rows.findIndex(row => "branch" in row && row.branch === initialBranch));
+			const child = this.state(initialBranch);
+			child.selected = Math.max(0, initialBranch.rows.findIndex(row => row.label === initialRow));
+			this.levels.push(child);
+		}
 		signal?.addEventListener("abort", this.cancel, { once: true });
 		if (signal?.aborted) queueMicrotask(this.cancel);
 	}
@@ -91,22 +98,52 @@ class SessionLibrary<T> implements Component {
 			color("accent", this.levels.map(level => clean(level.menu.title)).join(" › ")),
 			"",
 		];
-		for (const [index, row] of rows.slice(first, first + PAGE).entries()) {
+		// Align details just after the widest label in this filtered branch.
+		// A long label must not take most of the space from every description.
+		const prefixWidth = 2;
+		const gap = 2;
+		const columns = width >= 26;
+		const shown = rows.slice(first, first + PAGE);
+		const available = width - prefixWidth - gap;
+		let widestLabel = 1;
+		let widestDetail = 0;
+		for (const row of shown) {
+			if (!row.detail) continue;
+			widestLabel = Math.max(widestLabel, visibleWidth(clean(row.label)));
+			widestDetail = Math.max(widestDetail, visibleWidth(clean(row.detail)));
+		}
+		const labelWidth = Math.max(1, Math.min(widestLabel, Math.max(Math.floor(available / 3), available - widestDetail)));
+		const detailStart = prefixWidth + labelWidth + gap;
+		const appendDetail = (detail: string, cells: number, active: boolean): string[] => {
+			if (!active || visibleWidth(detail) <= cells) return [fit(detail, cells)];
+			// For narrow windows show the selected description over additional
+			// lines, not every row's long description or path at once.
+			const wrapped = wrapTextWithAnsi(detail, cells);
+			const limit = 5;
+			if (wrapped.length <= limit) return wrapped.map(line => fit(line, cells));
+			return [...wrapped.slice(0, limit - 1).map(line => fit(line, cells)),
+				truncateToWidth(wrapped[limit - 1]!, cells - 1, "") + "…"];
+		};
+		for (const [index, row] of shown.entries()) {
 			const active = first + index === selected;
 			const prefix = active ? "› " : "  ";
 			const label = clean(row.label);
 			const detail = row.detail && clean(row.detail);
 			const shade = active ? "accent" : "text";
-			const rest = width - visibleWidth(prefix);
-			if (!detail || rest < 20) {
+			if (!detail || !columns) {
 				lines.push(color(shade, prefix + label));
+				if (detail && active && width >= 8) {
+					for (const part of appendDetail(detail, width - prefixWidth, true)) {
+						lines.push(" ".repeat(prefixWidth) + this.theme.fg("muted", part));
+					}
+				}
 				continue;
 			}
-			const detailWidth = Math.max(8, Math.min(visibleWidth(detail), Math.floor(rest / 2)));
-			const labelWidth = rest - 2 - detailWidth;
 			const primary = fit(label, labelWidth);
-			lines.push(color(shade, prefix + primary + " ".repeat(labelWidth - visibleWidth(primary))) +
-				"  " + this.theme.fg("muted", fit(detail, detailWidth)));
+			const [head, ...tail] = appendDetail(detail, width - detailStart, active);
+			const padding = " ".repeat(labelWidth - visibleWidth(primary) + gap);
+			lines.push(color(shade, prefix + primary) + padding + this.theme.fg("muted", head!));
+			for (const part of tail) lines.push(" ".repeat(detailStart) + this.theme.fg("muted", part));
 		}
 		if (menu.body?.length && !input.getValue()) {
 			for (const part of menu.body) {
@@ -181,9 +218,9 @@ class SessionLibrary<T> implements Component {
 
 /** Use Pi's inline extension dialog slot, the same region occupied by /settings. */
 export async function showSessionLibrary<T>(ui: Pick<ExtensionUIContext, "custom">, root: SessionMenu<T>,
-	signal?: AbortSignal): Promise<T | undefined> {
+	signal?: AbortSignal, initialBranch?: SessionMenu<T>, initialRow?: string): Promise<T | undefined> {
 	if (signal?.aborted) return undefined;
 	return ui.custom<T | undefined>((tui, theme, keys, done) =>
-		new SessionLibrary(root, theme, keys, () => tui.requestRender(), done, signal),
+		new SessionLibrary(root, theme, keys, () => tui.requestRender(), done, signal, initialBranch, initialRow),
 	{ overlay: false });
 }

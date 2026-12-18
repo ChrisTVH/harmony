@@ -111,6 +111,9 @@ export function projectMemoryRoutes(access: ProjectMemoryAccess,
 
 	const route = (action: "show" | "set" | "forget" | "summary"): CommandRoute => ({
 		group: "memory", action: `project-${action}`,
+		menu: () => ({ section: "Project Memory", label: {
+			summary: "Saved preferences", show: "Inspect a preference", set: "Set a preference", forget: "Remove a preference",
+		}[action] }),
 		description: action === "summary" ? "Show a read-only summary of this project's saved preferences." :
 			action === "show" ? "Inspect a local preference for this project." :
 			action === "set" ? "Review and save a preference for this project, without granting model access." :

@@ -317,7 +317,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi verifies both agent role
 			const prompt = (): void => send({ type: "prompt", id: "run", message: "PRIMARY-USER-FIXTURE" });
 			try {
 				if (session) prompt();
-				else send({ type: "prompt", id: "goal", message: "/harmony goal new" });
+				else send({ type: "prompt", id: "goal", message: "/goal new" });
 				for await (const line of lines) {
 					const event = parseRpcEvent(line);
 					if (!event) continue;

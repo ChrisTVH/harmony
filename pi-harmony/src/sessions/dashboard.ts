@@ -1,10 +1,9 @@
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { CommandRoute } from "../commands/router.ts";
 import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, SESSION_ID_INPUT, SessionAuxiliaryCleanupError, sessionRemovalEligible, suggestSessionIds } from "./session-delete.ts";
 import { withExclusiveRetention, SessionWritersBusy } from "./retention/lock.ts";
-import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "./retention/restore.ts";
+import { createRestoreSuggestions, findRestoreCandidateById, restoreSession, validArchiveName } from "./retention/restore.ts";
 import { createChildBrowser } from "./children/browser.ts";
 import { childLibrary } from "./children/library.ts";
 import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
@@ -15,13 +14,15 @@ import { quotedField } from "../interaction/quote.ts";
 import { showSessionLibrary } from "../tui/screens/session-library.ts";
 import { listLibrarySessions, revalidateLibrarySession, type LibrarySession } from "./library.ts";
 import { libraryMenu } from "./library-menu.ts";
-import { SESSION_MUTATIONS } from "../tui/host/session-command.ts";
 
 type CrossProjectOpen = (ctx: ExtensionCommandContext, session: LibrarySession) => boolean;
 
-type SessionMutation = keyof typeof SESSION_MUTATIONS;
+export const SESSION_USAGE = "Usage: /session, /session stats, /session children, /session {delete|archive} <ID>, or /session restore [ID|archive filename].";
 
-export function createSessionDashboard(home = homedir(), openOtherProject?: CrossProjectOpen) {
+type SessionMutation = "delete" | "archive" | "restore";
+export type RestoreArchive = (ctx: ExtensionCommandContext, exact?: string) => Promise<void>;
+
+export function createSessionDashboard(home = homedir(), openOtherProject?: CrossProjectOpen, restoreArchive?: RestoreArchive) {
 	const root = join(home, ".pi", "harmony", "sessions");
 	let generation = 0;
 	let running = false;
@@ -41,9 +42,9 @@ export function createSessionDashboard(home = homedir(), openOtherProject?: Cros
 		});
 	};
 
-	function onSessionStart(ctx: ExtensionContext): void {
+	function onSessionStart(ctx: ExtensionContext, autocomplete = true): void {
 		++generation;
-		if (ctx.mode !== "tui") return;
+		if (ctx.mode !== "tui" || !autocomplete) return;
 		const archived = createRestoreSuggestions(home);
 		const suggest = async (prefix: string, restore: boolean) => {
 			const token = generation;
@@ -63,12 +64,6 @@ export function createSessionDashboard(home = homedir(), openOtherProject?: Cros
 		addAutocomplete(ctx.ui, base => sessionAutocomplete(base, prefix => suggest(prefix, false),
 			() => ctx.sessionManager.getSessionId(), prefix => suggest(prefix, true)));
 
-	}
-
-	function onInput(text: string, source: string, ctx: ExtensionContext) {
-		if (ctx.mode !== "tui" || source === "extension" || !/^\s*\/session(?:[ \t]|$)/u.test(text)) return;
-		notifyOperator(ctx.ui, "Usage: /session, /session stats, /session children, or /session {delete|archive|restore} <ID>.", "info");
-		return { action: "handled" as const };
 	}
 
 	async function run(ctx: ExtensionCommandContext, requestedId?: string, mutation: SessionMutation = "delete"): Promise<void> {
@@ -231,18 +226,18 @@ export function createSessionDashboard(home = homedir(), openOtherProject?: Cros
 			: "The session change could not be verified. Check the session list before trying again.", "warning");
 	}
 
-	const routes: CommandRoute[] = [
-		{ group: "sessions", action: "manage", description: "Browse and manage saved sessions by project.", run },
-		{ group: "sessions", action: "children", description: "Browse verified child session history without running a model.", run: ctx => children(ctx) },
-		...([
-			["delete", "Review deletion of an unarchived session by ID."],
-			["archive", "Archive a saved session by ID."],
-			["restore", "Restore an archived session by ID."],
-		] as const).map(([mutation, description]): CommandRoute => ({
-			group: "sessions", action: SESSION_MUTATIONS[mutation], description,
-			argument: { usage: "<ID>", required: true, valid: value => SESSION_ID_INPUT.test(value) },
-			run: (ctx, id) => run(ctx, id, mutation),
-		})),
-	];
-	return { routes, onSessionStart, onInput, onSessionShutdown: () => { ++generation; } };
+	async function command(input: string, ctx: ExtensionCommandContext): Promise<void> {
+		if (!ctx.hasUI) return;
+		const [action, target, ...rest] = input.trim().split(/[ \t]+/u);
+		if (input.length <= 270 && !/[\r\n]/u.test(input) && rest.length === 0) {
+			if (!action) return run(ctx);
+			if (!target && action === "children") return children(ctx);
+			if (action === "restore" && (!target || validArchiveName(target)) && restoreArchive) return restoreArchive(ctx, target);
+			if (target && SESSION_ID_INPUT.test(target) && (action === "delete" || action === "archive" || action === "restore")) {
+				return run(ctx, target, action);
+			}
+		}
+		notifyOperator(ctx.ui, SESSION_USAGE, "info");
+	}
+	return { command, onSessionStart, onSessionShutdown: () => { ++generation; } };
 }

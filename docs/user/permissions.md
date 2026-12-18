@@ -19,6 +19,9 @@ inspect or remove saved approvals:
 /harmony permissions revoke
 ```
 
+Use `/harmony permissions defaults` to see the current approval behavior and
+edit the global defaults.
+
 Saved approvals do not remove mandatory reviews or transfer to child agents.
 [Permissive mode](preferences.md) skips routine prompts for project changes,
 including deletions, but does not bypass [policy](policies.md). An external

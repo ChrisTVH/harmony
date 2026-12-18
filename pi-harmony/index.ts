@@ -49,14 +49,14 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	registerHarmonyResultRenderers(pi);
 	const preferences = registerPreferences(pi, welcomeVisible);
 	const retention = registerSessionRetention(pi);
-	const sessions = await registerSessionDashboard(pi);
+	const sessions = await registerSessionDashboard(pi, retention.restore);
 	const broker = scriptBroker(pi);
 	const sources = authorizedSources(pi);
 	registerSkillCommand(pi);
 	const scratchQuery: ScratchQuery = (...args) => scratch.query(...args);
 	const queries = workspaceQueryGroup();
 	discovery(broker.host, scratchQuery, queries);
-	const goals = registerGoals(pi);
+	registerGoals(pi);
 	guidance(pi);
 	const memory = registerMemory(pi);
 	const code: CommandRoute[] = [];
@@ -75,6 +75,6 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge]);
+	registerHarmonyCommands(pi, [...preferences, ...permissions, ...sources, ...retention.routes, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge]);
 	await installStartupPresentation();
 }
