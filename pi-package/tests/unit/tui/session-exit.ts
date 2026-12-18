@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { bindCleanSuspend } from "../../../src/tui/host/session-suspend.ts";
 import { bindCleanExitDefault, formatHarmonyExitNotice, resumeContext, resumeProfile } from "../../../src/tui/host/session-exit.ts";
 
 const home = "/home/example";
@@ -96,4 +97,29 @@ test("clean exit default is reversible, respects explicit settings and never sta
 	prototype.getFullscreenExitOutput = replacement;
 	reload();
 	assert.equal(prototype.getFullscreenExitOutput, replacement);
+});
+
+test("fullscreen suspension leaves one shell hint and restores native stop immediately", () => {
+	const events: unknown[] = [];
+	const stop = (options?: { preserveScreen?: boolean }) => { events.push(options ?? "native stop"); };
+	const renderer = { mode: "fullscreen" as "fullscreen" | "regular", stop,
+		terminal: { write(text: string) { events.push(text); } } };
+	const prototype = {
+		renderer,
+		handleCtrlZ() { this.renderer.stop(); events.push("native suspend"); },
+	};
+	const original = prototype.handleCtrlZ;
+	const release = bindCleanSuspend(prototype as unknown as Parameters<typeof bindCleanSuspend>[0],
+		() => "Harmony suspended · Run fg to return.");
+	assert.ok(release);
+	assert.equal(bindCleanSuspend(prototype as unknown as Parameters<typeof bindCleanSuspend>[0], () => ""), undefined);
+	prototype.handleCtrlZ();
+	assert.deepEqual(events, [{ preserveScreen: true }, "Harmony suspended · Run fg to return.\n", "native suspend"]);
+	assert.equal(renderer.stop, stop);
+	events.length = 0;
+	renderer.mode = "regular";
+	prototype.handleCtrlZ();
+	assert.deepEqual(events, ["native stop", "native suspend"]);
+	release();
+	assert.equal(prototype.handleCtrlZ, original);
 });
