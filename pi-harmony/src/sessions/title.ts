@@ -81,23 +81,81 @@ export async function titleObservers(entry = process.argv[1]): Promise<Observers
 	} catch { return; }
 }
 
-export function confirmedTitleInput(payload: unknown, model: string, prompt: string): boolean {
-	if (!payload || typeof payload !== "object" || !("model" in payload) || payload.model !== model) return false;
-	const messages = "messages" in payload ? payload.messages : "input" in payload ? payload.input : undefined;
-	if (!Array.isArray(messages)) return false;
-	const last = messages.at(-1);
-	if (last?.role !== "user") return false;
-	if (last.content === prompt) return true;
-	if (!Array.isArray(last.content) || last.content.length !== 1) return false;
+const MAX_TOOL_IDS = 128;
+
+function terminalRows(payload: unknown, model: string) {
+	if (!payload || typeof payload !== "object" || !("model" in payload) || payload.model !== model) return;
+	const key = "messages" in payload ? "messages" : "input";
+	const rows = Reflect.get(payload, key);
+	if (!Array.isArray(rows)) return;
+	let index = rows.length - 1;
+	const last = rows[index];
+	if (key === "input" && last?.type === "configuration_update" && Object.keys(last).length === 2 &&
+		last.reasoning && Object.keys(last.reasoning).length === 1 && typeof last.reasoning.effort === "string") {
+		index--;
+	}
+	return { key, rows, index };
+}
+
+function titleUserRow(payload: unknown, model: string, prompt: string) {
+	const terminal = terminalRows(payload, model);
+	const last = terminal?.rows[terminal.index];
+	if (!terminal || last?.role !== "user") return;
+	if (last.content === prompt) return terminal;
+	if (!Array.isArray(last.content) || last.content.length !== 1) return;
 	const part = last.content[0];
-	return (part?.type === "text" || part?.type === "input_text") && part.text === prompt;
+	if ((part?.type === "text" || part?.type === "input_text") && part.text === prompt) return terminal;
+}
+
+export function confirmedTitleInput(payload: unknown, model: string, prompt: string): boolean {
+	return Boolean(titleUserRow(payload, model, prompt));
+}
+
+/** Identify a complete new tool batch without retaining any of its contents. */
+export function titleToolContinuation(payload: unknown, model: string): string[] | undefined {
+	const terminal = terminalRows(payload, model);
+	if (!terminal) return;
+	const { key, rows } = terminal;
+	let { index } = terminal;
+	const last = rows[index];
+	// Pi 1.10.0 lifts Chat Completions tool images into a synthetic user
+	// message. The physical observer also verifies the native tool batch.
+	if (key === "messages" && last?.role === "user" && Array.isArray(last.content) && last.content.length > 1 &&
+		last.content[0]?.type === "text" && last.content[0].text === "Attached image(s) from tool result:" &&
+		last.content.slice(1).every((part: { type?: string; image_url?: { url?: unknown } } | null) =>
+			part?.type === "image_url" && typeof part.image_url?.url === "string" && part.image_url.url.startsWith("data:"))) {
+		const previous = rows[--index];
+		if (previous?.role === "assistant" && previous.content === "I have processed the tool results." && !previous.tool_calls) {
+			index--;
+		}
+	}
+
+	const ids: string[] = [];
+	for (; index >= 0; index--) {
+		const row = rows[index];
+		const tool = key === "messages" ? row?.role === "tool" :
+			row?.type === "function_call_output" || row?.type === "custom_tool_call_output";
+		if (!tool) break;
+		const id = key === "messages" ? row.tool_call_id : row.call_id;
+		if (typeof id !== "string" || !id || id.length > 512 || ids.length >= MAX_TOOL_IDS) return;
+		ids.push(id);
+	}
+	if (ids.length) return ids.reverse();
+}
+
+/** Replay or an unusually long turn disables optional metadata generation. */
+export function newTitleTools(seen: Set<string>, ids: string[] | undefined): boolean {
+	if (!ids?.length || ids.length + seen.size > MAX_TOOL_IDS || new Set(ids).size !== ids.length ||
+		ids.some(id => seen.has(id))) return false;
+	for (const id of ids) seen.add(id);
+	return true;
 }
 
 // Pi 1.10.0's SDK drops the physical model argument before emitting its
 // extension event. Observe the native session stream too, after auth and all
 // payload transforms; an unrelated stream or a second attempt is not proof.
 export function watchTitleTransport(registry: ExtensionContext["modelRegistry"], session: string,
-	observe: (payload: unknown, model: unknown) => void): (() => void) | undefined {
+	observe: (payload: unknown, model: unknown, nativeTools: string[]) => void): (() => void) | undefined {
 	try {
 		const runtime = Reflect.get(registry, "runtime") as Pick<typeof registry, "streamSimple"> | undefined;
 		if (!runtime || Object.hasOwn(runtime, "streamSimple") || typeof runtime.streamSimple !== "function") return;
@@ -105,9 +163,18 @@ export function watchTitleTransport(registry: ExtensionContext["modelRegistry"],
 		const wrapped: typeof original = function (this: typeof runtime, model, context, options) {
 			if (options?.sessionId !== session || !options.onPayload) return original.call(this, model, context, options);
 			const native = options.onPayload;
+			const nativeTools: string[] = [];
+			for (let i = context.messages.length - 1; i >= 0; i--) {
+				const message = context.messages[i];
+				if (message?.role !== "toolResult") break;
+				if (nativeTools.length >= MAX_TOOL_IDS || message.toolCallId.length > 512) { nativeTools.length = 0; break; }
+				const id = model.api === "openai-completions" ? message.toolCallId : message.toolCallId.split("|", 1)[0]!;
+				nativeTools.push(id);
+			}
+			nativeTools.reverse();
 			return original.call(this, model, context, { ...options, async onPayload(payload, actual) {
 				const result = await native(payload, actual);
-				try { observe(result === undefined ? payload : result, actual); } catch { /* Never interrupt Pi. */ }
+				try { observe(result === undefined ? payload : result, actual, nativeTools); } catch { /* Never interrupt Pi. */ }
 				return result;
 			} });
 		};
@@ -119,15 +186,13 @@ export function watchTitleTransport(registry: ExtensionContext["modelRegistry"],
 const titlePlaceholder = "Harmony title input";
 function authorizeTitlePayload(payload: unknown, model: unknown, expected: NonNullable<ReturnType<typeof physicalDestination>>,
 	prompt: string, current: () => boolean): unknown {
-	if (!current() || !sameDestination(model, expected) || !confirmedTitleInput(payload, expected.id, titlePlaceholder)) {
-		throw new Error("Title scope changed.");
-	}
-	const key = "messages" in (payload as object) ? "messages" : "input";
-	const rows = (payload as Record<string, Record<string, unknown>[]>)[key]!;
-	const last = rows.at(-1)!;
+	const match = titleUserRow(payload, expected.id, titlePlaceholder);
+	if (!current() || !sameDestination(model, expected) || !match) throw new Error("Title scope changed.");
+	const { key, rows, index } = match;
+	const last = rows[index];
 	const text = JSON.stringify({ request: prompt });
 	const content = Array.isArray(last.content) ? [{ ...last.content[0], text }] : text;
-	return { ...(payload as object), [key]: [...rows.slice(0, -1), { ...last, content }] };
+	return { ...(payload as object), [key]: [...rows.slice(0, index), { ...last, content }, ...rows.slice(index + 1)] };
 }
 
 export async function generateSessionTitle(

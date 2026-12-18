@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { piCli } from "../../fixtures/paths.ts";
 
-for (const redacted of [false, true]) test.skipIf(!piCli || process.platform !== "linux")(
-	redacted ? "A native provider filter never leaks removed text to a title request" : "Pi saves a new session opening time and title after its first prompt", async () => {
+for (const { redacted, useTool } of [{ redacted: false, useTool: false }, { redacted: false, useTool: true }, { redacted: true, useTool: true }]) test.skipIf(!piCli || process.platform !== "linux")(
+	redacted ? "A native provider filter never leaks removed text to a title request" : useTool ? "Pi names a session after the first turn calls a tool" : "Pi saves a new session opening time and title after its first prompt", async () => {
 	assert.ok(piCli);
 	const home = await mkdtemp(join(tmpdir(), "harmony-title-"));
 	const project = join(home, "project");
@@ -27,7 +27,11 @@ for (const redacted of [false, true]) test.skipIf(!piCli || process.platform !==
 				id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture",
 				choices: [{ index: 0, delta, finish_reason }],
 			});
-			return new Response(`data: ${chunk({ role: "assistant", content: title ? topic : "Respuesta de prueba" }, null)}\n\ndata: ${chunk({}, "stop")}\n\ndata: [DONE]\n\n`,
+			const firstToolRequest = useTool && !title && requests.length === 1;
+			const delta = firstToolRequest ? { role: "assistant", tool_calls: [{
+				index: 0, id: "call_title_fixture", type: "function", function: { name: "title_fixture_tool", arguments: "{}" },
+			}] } : { role: "assistant", content: title ? topic : "Respuesta de prueba" };
+			return new Response(`data: ${chunk(delta, null)}\n\ndata: ${chunk({}, firstToolRequest ? "tool_calls" : "stop")}\n\ndata: [DONE]\n\n`,
 				{ headers: { "content-type": "text/event-stream" } });
 		},
 	});
@@ -47,12 +51,12 @@ for (const redacted of [false, true]) test.skipIf(!piCli || process.platform !==
 		},
 	});
 	try {
-		const waitFor = async (predicate: () => boolean) => {
-			const until = performance.now() + 10_000;
+		const waitFor = async (predicate: () => boolean, timeout = 10_000) => {
+			const until = performance.now() + timeout;
 			while (!predicate() && child.exitCode === null && performance.now() < until) await Bun.sleep(25);
 			assert.ok(predicate(), `Output tail: ${JSON.stringify(screen.slice(-1600))}; requests: ${requests.length}`);
 		};
-		await waitFor(() => screen.includes("TITLE_FIXTURE_READY"));
+		await waitFor(() => screen.includes("TITLE_FIXTURE_READY"), 30_000);
 		assert.deepEqual(await readdir(sessions), []);
 		await Bun.sleep(40);
 		const sentAt = Date.now();
@@ -60,17 +64,21 @@ for (const redacted of [false, true]) test.skipIf(!piCli || process.platform !==
 		if (redacted) {
 			await waitFor(() => screen.includes("Respuesta de prueba"));
 			await Bun.sleep(100);
-			assert.equal(requests.length, 1);
+			assert.equal(requests.length, 2);
+			assert.equal(requests[1]!.messages.at(-1)?.role, "user");
 			assert.ok(!JSON.stringify(requests).includes("SYNTHETIC_MARKER"));
 			return;
 		}
 		await waitFor(() => /Project: project\s+·\s+Session: Plan de migración/u.test(
 			screen.replace(/\x1b\[[0-?]*[ -/]*[@-~]/gu, ""),
 		));
-		assert.equal(requests.length, 2);
-		assert.deepEqual(requests[1]!.messages.map(message => message.role), ["system", "user"]);
-		assert.equal(requests[1]!.messages[1]!.content, JSON.stringify({ request: prompt }));
-		assert.ok(!requests[1]!.tools?.length);
+		assert.equal(requests.length, useTool ? 3 : 2);
+		if (useTool) assert.match(JSON.stringify(requests[1]!.messages.at(-1)), /Attached image\(s\) from tool result:/u);
+		const titleRequest = requests.at(-1)!;
+		assert.deepEqual(titleRequest.messages.map(message => message.role), ["system", "user"]);
+		assert.equal(titleRequest.messages[1]!.content, JSON.stringify({ request: prompt }));
+		assert.ok(!titleRequest.tools?.length);
+		assert.doesNotMatch(JSON.stringify(titleRequest), /SYNTHETIC_TOOL_OUTPUT|data:image/u);
 		const log = (await readdir(sessions)).filter(name => name.endsWith(".jsonl"));
 		assert.equal(log.length, 1);
 		const metaDir = join(sessions, ".library");
@@ -93,4 +101,4 @@ for (const redacted of [false, true]) test.skipIf(!piCli || process.platform !==
 		server.stop(true);
 		await rm(home, { recursive: true, force: true });
 	}
-}, 25_000);
+}, 45_000);

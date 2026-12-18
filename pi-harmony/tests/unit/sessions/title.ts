@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { cleanSessionTitle, confirmedTitleInput, generateSessionTitle, titleInput, titleObservers } from "../../../src/sessions/title.ts";
+import { cleanSessionTitle, confirmedTitleInput, generateSessionTitle, newTitleTools, titleInput, titleObservers, titleToolContinuation } from "../../../src/sessions/title.ts";
 import { registerSessionTitles } from "../../../extensions/host/session-titles.ts";
 
 test("title input and display are bounded and plain", () => {
@@ -25,6 +25,7 @@ test("title scheduling honors source, session and a manual rename during the req
 	const observers: NonNullable<Awaited<ReturnType<typeof titleObservers>>> = new WeakMap();
 	const signals: AbortSignal[] = [];
 	let resolve: (name: string) => void = () => {};
+	let inspect: Parameters<NonNullable<Parameters<typeof registerSessionTitles>[3]>>[2];
 	try {
 		process.env.HARMONY_REQUIRE_READ_ROOT = "1";
 		process.env.HARMONY_PRIMARY_AGENT = "harmony";
@@ -33,8 +34,9 @@ test("title scheduling honors source, session and a manual rename during the req
 			signals.push(signal);
 			return await new Promise<string>(done => { resolve = done; });
 		}, async () => observers, (_registry, _id, record) => {
+			inspect = record;
 			record({ model: "fixture", messages: [{ role: "user", content: "Name a safe fixture" }] },
-				{ provider: "fixture", id: "fixture", api: "openai-completions", baseUrl: "https://example.invalid" });
+				{ provider: "fixture", id: "fixture", api: "openai-completions", baseUrl: "https://example.invalid" }, []);
 			return () => {};
 		});
 	} finally {
@@ -55,10 +57,11 @@ test("title scheduling honors source, session and a manual rename during the req
 		sessionManager: manager, isIdle: () => true,
 	} as unknown as ExtensionContext;
 	const emit = (name: string, event = {}) => hooks.get(name)?.(event, ctx);
-	const turn = (source: string) => {
+	const turn = (source: string, beforeEnd?: () => void) => {
 		emit("input", { source, text: "Name a safe fixture" });
 		emit("before_agent_start", { messageType: "user", prompt: "Name a safe fixture" });
 		observers.get(manager)?.record({ model: "fixture", messages: [{ role: "user", content: "Name a safe fixture" }] }, () => true);
+		beforeEnd?.();
 		emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop", provider: "fixture", api: "openai-completions", model: "fixture" }] });
 	};
 	await emit("session_start", { reason: "startup" });
@@ -88,6 +91,32 @@ test("title scheduling honors source, session and a manual rename during the req
 	turn("interactive");
 	assert.equal(signals.length, 2);
 	assert.deepEqual(names, ["One natural title"]);
+	const imageSuffix = { role: "user", content: [
+		{ type: "text", text: "Attached image(s) from tool result:" },
+		{ type: "image_url", image_url: { url: "data:image/png;base64,fixture" } },
+	] };
+	const batch = (...ids: string[]) => ({ model: "fixture",
+		messages: [...ids.map(id => ({ role: "tool", tool_call_id: id })), imageSuffix],
+	});
+	const emitRound = (payload: ReturnType<typeof batch>, nativeIds: string[]) => {
+		observers.get(manager)?.record(payload, () => true);
+		inspect(payload, ctx.model, nativeIds);
+	};
+	id = "session-e";
+	await emit("session_start", { reason: "new" });
+	turn("interactive", () => emitRound(batch("a"), []));
+	assert.equal(signals.length, 2, "a genuine user row with matching image syntax isn't native tool proof");
+	id = "session-f";
+	await emit("session_start", { reason: "new" });
+	turn("interactive", () => {
+		emitRound(batch("a", "b"), ["a", "b"]);
+		emitRound(batch("a"), ["a"]);
+	});
+	assert.equal(signals.length, 2, "replaying any member of a batch prevents naming");
+	id = "session-g";
+	await emit("session_start", { reason: "new" });
+	turn("interactive", () => emitRound(batch("a", "b"), ["a"]));
+	assert.equal(signals.length, 2, "the transformed tool batch must match the native tool IDs");
 });
 
 
@@ -103,6 +132,15 @@ test("title authorization requires exact user text in a recognized provider payl
 	] as const) assert.equal(confirmedTitleInput(payload, "a", prompt), false);
 });
 
+
+test("title continuations require a tool result from the expected model", () => {
+	const input = [{ type: "function_call_output", call_id: "call_fixture", output: "private" }];
+	assert.deepEqual(titleToolContinuation({ model: "fixture", input }, "fixture"), ["call_fixture"]);
+	assert.equal(titleToolContinuation({ model: "other", input }, "fixture"), undefined);
+	assert.equal(titleToolContinuation({ model: "fixture", input: [{ ...input[0], type: "function_call" }] }, "fixture"), undefined);
+	assert.deepEqual(titleToolContinuation({ model: "fixture", messages: [{ role: "tool", tool_call_id: "call_chat" }] },
+		"fixture"), ["call_chat"]);
+});
 
 test("title transport is single-shot and rechecks permission immediately before disclosure", async () => {
 	let current = true;
@@ -145,4 +183,39 @@ test("an auth-rerouted or unobserved provider cannot receive the title input", a
 	assert.equal(await generateSessionTitle(registry, model as NonNullable<ExtensionContext["model"]>,
 		marker, new AbortController().signal, () => true), undefined);
 	assert.ok(checked);
+});
+
+test("tool proof rejects replay, including a nonadjacent repeat", () => {
+	const ids = new Set<string>();
+	assert.equal(newTitleTools(ids, ["a", "b"]), true);
+	assert.equal(newTitleTools(ids, ["c"]), true);
+	assert.equal(newTitleTools(ids, ["a", "d"]), false);
+	assert.deepEqual([...ids], ["a", "b", "c"]);
+});
+
+test("Responses permits one native effort update after a tool result but not a new user", () => {
+	const tool = { type: "function_call_output", call_id: "call", output: "private" };
+	const config = { type: "configuration_update", reasoning: { effort: "low" } };
+	const check = (...input: object[]) => titleToolContinuation({ model: "fixture", input }, "fixture");
+	assert.deepEqual(check(tool, config), ["call"]);
+	assert.equal(check(tool, { role: "user", content: "new" }, config), undefined);
+	assert.equal(check(tool, config, config), undefined);
+});
+
+test("Responses title authorization replaces only the user row before the effort suffix", async () => {
+	const model = { provider: "fixture", id: "fixture", api: "openai-responses", baseUrl: "https://fixture.invalid" };
+	const effort = { type: "configuration_update", reasoning: { effort: "low" } };
+	const row = (text: string) => ({ role: "user", content: [{ type: "input_text", text }] });
+	assert.ok(confirmedTitleInput({ model: model.id, input: [row("prompt"), effort] }, model.id, "prompt"));
+	assert.ok(!confirmedTitleInput({ model: model.id, input: [row("prompt"), { ...effort, content: "new" }] }, model.id, "prompt"));
+	const registry = {
+		streamSimple(_model: unknown, ctx: { messages: { content: string }[] },
+			opts: { onPayload: (payload: unknown, model: unknown) => unknown }) {
+			const payload = { model: model.id, input: [row(ctx.messages[0]!.content), effort] };
+			assert.deepEqual(opts.onPayload(payload, model), { ...payload, input: [row('{"request":"prompt"}'), effort] });
+			return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "Topic" }] }) };
+		},
+	} as unknown as ExtensionContext["modelRegistry"];
+	assert.equal(await generateSessionTitle(registry, model as NonNullable<ExtensionContext["model"]>,
+		"prompt", new AbortController().signal, () => true), "Topic");
 });

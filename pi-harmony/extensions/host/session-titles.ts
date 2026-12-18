@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { physicalDestination, sameDestination } from "../../src/interaction/delivery.ts";
-import { confirmedTitleInput, generateSessionTitle, titleInput, titleObservers, watchTitleTransport } from "../../src/sessions/title.ts";
+import { confirmedTitleInput, generateSessionTitle, newTitleTools, titleInput, titleObservers, titleToolContinuation, watchTitleTransport } from "../../src/sessions/title.ts";
 import { hasHarmonyLauncherPresentation } from "../../src/tui/host/launch.ts";
 
 function hasNameHistory(ctx: ExtensionContext): boolean {
@@ -15,7 +15,7 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 	let observers: Awaited<ReturnType<typeof observe>>;
 	let fresh: string | undefined;
 	let input: string | undefined;
-	let candidate: { id: string; prompt: string; safe?: () => boolean; seen?: boolean; marker?: boolean; physical?: boolean; destination: NonNullable<ReturnType<typeof physicalDestination>> } | undefined;
+	let candidate: { id: string; prompt: string; safe?: () => boolean; seen?: boolean; observedTools: Set<string>; marker?: boolean; physical?: boolean; physicalTools: Set<string>; destination: NonNullable<ReturnType<typeof physicalDestination>> } | undefined;
 	let release: (() => void) | undefined;
 	let owner: ExtensionContext["sessionManager"] | undefined;
 	let running: AbortController | undefined;
@@ -57,20 +57,32 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 		const prompt = raw === event.prompt ? titleInput(raw) : undefined;
 		const destination = physicalDestination(ctx.model);
 		if (!observers || !prompt || !destination || event.images?.length || hasNameHistory(ctx)) return;
-		candidate = { id, prompt, destination };
+		candidate = { id, prompt, destination, physicalTools: new Set(), observedTools: new Set() };
 		const next = candidate;
-		release = watch(ctx.modelRegistry, id, (payload, actual) => {
-			if (candidate === next) next.physical = next.physical === undefined && sameDestination(actual, destination) &&
-				confirmedTitleInput(payload, destination.id, prompt);
+		release = watch(ctx.modelRegistry, id, (payload, actual, nativeTools) => {
+			if (candidate !== next || next.physical === false) return;
+			if (!sameDestination(actual, destination)) { next.physical = false; return; }
+			if (next.physical === undefined) {
+				next.physical = confirmedTitleInput(payload, destination.id, prompt);
+			} else {
+				const tools = titleToolContinuation(payload, destination.id);
+				next.physical = Boolean(tools && tools.length === nativeTools.length &&
+					tools.every((id, index) => id === nativeTools[index]) && newTitleTools(next.physicalTools, tools));
+			}
 		});
 		if (!release) { candidate = undefined; return; }
 		owner = ctx.sessionManager;
 		observers.set(owner, { markerRan: () => Boolean(next.marker), record(payload, permitted) {
 			if (candidate !== next) return;
-			// A second request (tool turn, retry or overlap) is ambiguous. Never revive a rejected input.
-			if (next.seen || !confirmedTitleInput(payload, destination.id, prompt)) next.safe = undefined;
-			else next.safe = permitted;
-			next.seen = true;
+			// Only the first request can authorize the text. Later tool calls
+			// may continue the turn, but cannot revive a rejected first request.
+			if (!next.seen) {
+				next.seen = true;
+				if (confirmedTitleInput(payload, destination.id, prompt)) next.safe = permitted;
+			} else if (next.safe) {
+				const tools = titleToolContinuation(payload, destination.id);
+				if (!newTitleTools(next.observedTools, tools) || !permitted()) next.safe = undefined;
+			}
 		} });
 	});
 	pi.on("agent_end", (event, ctx) => {
