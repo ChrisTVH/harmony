@@ -260,7 +260,9 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 		...(controls?.topP !== undefined ? { top_p: controls.topP } : {}),
 		...(controls?.reasoningEffort !== undefined ? { reasoning_effort: controls.reasoningEffort } : {}),
 	});
-	const reply = parseReply(await requestBoundedCompletion(endpoint, body, signal, admit), verifyModel ? endpoint.model : undefined);
+	const value = await requestBoundedCompletion(endpoint, body, signal, admit);
+	signal.throwIfAborted();
+	const reply = parseReply(value, verifyModel ? endpoint.model : undefined);
 	if (reply.kind !== "answer" && !tools.some(tool => tool.function.name === reply.call.function.name)) {
 		throw new Error("The secondary requested a tool that was not offered for this turn.");
 	}
@@ -272,6 +274,7 @@ export async function requestBoundedCompletion(endpoint: Endpoint, body: string,
 	if (bytes > MAX_REQUEST) throw new Error("Secondary context exceeds its byte limit.");
 	signal.throwIfAborted();
 	admit?.(bytes);
+	signal.throwIfAborted();
 	const response = await fetch(endpoint.url, {
 		method: "POST", redirect: "error", signal,
 		headers: {
@@ -284,5 +287,7 @@ export async function requestBoundedCompletion(endpoint: Endpoint, body: string,
 		void response.body?.cancel().catch(() => {});
 		throw new Error("The secondary endpoint rejected the request.");
 	}
-	return boundedJson(response);
+	const result = await boundedJson(response);
+	signal.throwIfAborted();
+	return result;
 }

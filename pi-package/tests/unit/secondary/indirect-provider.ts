@@ -104,3 +104,40 @@ test("indirect worker requests enforce their own tool ceilings before dispatch",
 		await new Promise<void>(resolve => server.close(() => resolve()));
 	}
 });
+
+test("indirect cancellation blocks dispatch after admission and withholds a partial response", async () => {
+	const started = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	let requests = 0;
+	const server = createServer(async (_req, res) => {
+		requests++;
+		res.writeHead(200, { "Content-Type": "application/json" });
+		res.write('{"model":"fixture",');
+		started.resolve();
+		await finish.promise;
+		res.end('"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"discarded"}}]}');
+	});
+	try {
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const address = server.address();
+		assert.ok(address && typeof address === "object");
+		const endpoint = { url: "http://127.0.0.1:" + address.port + "/chat/completions", label: "fixture", model: "fixture" };
+		const ask = verifiedSecondaryFor("code-model");
+		const before = new AbortController();
+		await assert.rejects(ask(endpoint, [], before.signal, closed, undefined, () => before.abort()), { name: "AbortError" });
+		assert.equal(requests, 0);
+
+		const during = new AbortController();
+		const rejected = assert.rejects(ask(endpoint, [], during.signal, closed), { name: "AbortError" });
+		await started.promise;
+		during.abort();
+		finish.resolve();
+		await rejected;
+		assert.equal(requests, 1);
+	} finally {
+		finish.resolve();
+		server.closeAllConnections();
+		if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+	}
+});
