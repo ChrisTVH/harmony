@@ -13,7 +13,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$scratch/home"
-HOME="$scratch/home" bun test --timeout 20000 pi-package/tests/suite.test.ts >"$scratch/result" 2>&1 || {
+HOME="$scratch/home" bun test --timeout 20000 pi-harmony/tests/suite.test.ts >"$scratch/result" 2>&1 || {
     cat "$scratch/result"
     exit 1
 }

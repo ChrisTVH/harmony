@@ -28,7 +28,7 @@ target_dir=${CARGO_TARGET_DIR:-"$repo/target"}
 host=$(rustup run stable rustc --print host-tuple)
 rustup run stable cargo build --release --locked --target "$host" \
     --target-dir "$target_dir" -p harmony --bin harmony
-(cd "$repo/pi-package" && bun install --frozen-lockfile --ignore-scripts)
+(cd "$repo/pi-harmony" && bun install --frozen-lockfile --ignore-scripts)
 
 # Stage on the same filesystem; a failed build or Pi install leaves the old binary intact.
 mkdir -p -- "$bin_dir"
@@ -36,7 +36,7 @@ staged=$(mktemp "$bin_dir/.harmony-build.XXXXXXXX")
 trap 'rm -f -- "$staged"' EXIT
 trap 'exit 1' HUP INT TERM
 install -m 755 -- "$target_dir/$host/release/harmony" "$staged"
-pi install "$repo/pi-package"
+pi install "$repo/pi-harmony"
 mv -fT -- "$staged" "$destination"
-printf 'Installed %s and registered %s in Pi.\n' "$destination" "$repo/pi-package"
+printf 'Installed %s and registered %s in Pi.\n' "$destination" "$repo/pi-harmony"
 printf '%s\n' 'Start a new Pi process to load the updated package and binary.'
