@@ -22,6 +22,7 @@ destination="$bin_dir/harmony"
 launcher="$bin_dir/pi"
 source_launcher="$repo/pi-harmony/launcher/pi"
 receipt="$bin_dir/.harmony-launcher.sha256"
+backend_receipt="$bin_dir/.harmony-backend.receipt"
 lock="$bin_dir/.harmony-build.lock"
 operator=$(id -u)
 
@@ -55,12 +56,20 @@ mkdir -p -- "$bin_dir"
 refuse_nonregular "$lock"
 exec 9>>"$lock"
 flock -x 9
+if [ -e "$backend_receipt" ] || [ -L "$backend_receipt" ]; then
+    if ! owned_regular "$backend_receipt" || [ "$(stat -c %a -- "$backend_receipt")" != 600 ] ||
+        [ "$(sed -n '2,$p' "$backend_receipt")" != "$(printf '%s\n%s' "$repo/pi-harmony" "${PI_CODING_AGENT_DIR:-"$HOME/.pi/agent"}")" ]; then
+        printf '%s\n' 'Refusing to replace the backend of a different checkout or Pi agent directory, or an invalid receipt.' >&2
+        exit 1
+    fi
+fi
 refuse_nonregular "$destination"
 stage=
 backup=
 backend_changed=no
 launcher_changed=no
 receipt_changed=no
+backend_receipt_changed=no
 committed=no
 cleanup() {
     status=$?
@@ -68,6 +77,13 @@ cleanup() {
     trap '' HUP INT TERM
     rollback_failed=no
     if [ "$committed" = no ]; then
+        if [ "$backend_receipt_changed" = yes ]; then
+            if [ -f "$stage/old-backend-receipt" ]; then
+                mv -fT -- "$stage/old-backend-receipt" "$backend_receipt" || rollback_failed=yes
+            else
+                rm -f -- "$backend_receipt" || rollback_failed=yes
+            fi
+        fi
         if [ "$receipt_changed" = yes ]; then
             if [ -f "$stage/old-receipt" ]; then
                 mv -fT -- "$stage/old-receipt" "$receipt" || rollback_failed=yes
@@ -112,6 +128,8 @@ elif owned_regular "$launcher"; then
     previous=$(fingerprint "$launcher")
     if [ "$previous" = "$new_digest" ]; then
         if [ -x "$launcher" ]; then mode=current; else mode=replace; fi
+    elif [ -f "$repo/tools/utils/pi-bun" ] && cmp -s -- "$launcher" "$repo/tools/utils/pi-bun"; then
+        mode=replace
     elif owned_regular "$receipt" && [ "$(stat -c %a -- "$receipt")" = 600 ] &&
         [ "$(cat -- "$receipt")" = "$previous" ]; then
         mode=replace
@@ -148,6 +166,13 @@ new|current|replace)
     ;;
 esac
 if [ -f "$destination" ]; then cp -p -- "$destination" "$stage/old-backend"; fi
+refuse_nonregular "$backend_receipt"
+if [ -f "$backend_receipt" ]; then
+    cp -p -- "$backend_receipt" "$stage/old-backend-receipt"
+fi
+backend_digest=$(fingerprint "$stage/backend")
+(umask 077; printf '%s\n%s\n%s\n' "$backend_digest" "$repo/pi-harmony" \
+    "${PI_CODING_AGENT_DIR:-"$HOME/.pi/agent"}" > "$stage/backend-receipt")
 
 case "$mode" in
     new)
@@ -174,6 +199,8 @@ fi
 trap ':' HUP INT TERM
 mv -fT -- "$stage/backend" "$destination"
 backend_changed=yes
+mv -fT -- "$stage/backend-receipt" "$backend_receipt"
+backend_receipt_changed=yes
 case "$mode" in
     new|replace)
         mv -fT -- "$stage/launcher" "$launcher"

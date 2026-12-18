@@ -12,17 +12,20 @@ You need:
 
 - Linux with a C compiler, linker, and standard build tools.
 - [Rustup](https://rustup.rs/) with the stable Rust toolchain.
-- [Bun](https://bun.sh/) and an installed Pi executable, both on your `PATH`.
+- `curl`, `unzip`, and `flock` for setup.
 - The SQLite shared library (`libsqlite3.so.0`). Memory needs SQLite 3.37+;
   Project Knowledge needs SQLite 3.42+ with FTS5 support.
 
 From the Harmony checkout:
 
 ```sh
-./tools/build.sh
+./tools/setup.sh
 ```
 
-The script builds a release, installs the package's locked dependencies,
+Setup installs or updates Bun and the supported Pi version, then runs
+`./tools/build.sh`. Use `./tools/setup.sh --help` for uninstall options.
+
+The build script installs the package's locked dependencies,
 registers this checkout with Pi, and installs the backend in
 `~/.local/bin/harmony`. With Bun and native Pi in `~/.bun/bin`, it also installs
 `~/.local/bin/pi` if absent and

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Standalone Pi launcher, retained when Harmony is uninstalled.
+exec "$HOME/.bun/bin/bun" run --bun "$HOME/.bun/bin/pi" "$@"

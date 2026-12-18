@@ -14,8 +14,11 @@
 
 # Release tooling
 !/tools/build.sh
+!/tools/setup.sh
+!/tools/utils/pi-bun
 !/tools/utils/release-version.sh
 !/tools/ci/check-build-install.sh
+!/tools/ci/check-setup.sh
 
 # README artwork
 !/.github/assets/harmony-banner.svg
