@@ -72,9 +72,9 @@ test("welcome distinguishes the project from an agent with the same name", () =>
 
 test("startup resources share a row and native warnings are still displayed verbatim", () => {
 	const data = ["", "[Context]", "  AGENTS.md", "", "[Skills]", "  catalog-docs, commit-standard, documentation-writer, managing-gitignores", "",
-		"[Extensions]", "  pi-package", "", "[Skill warnings]", "  Fixture warning"];
+		"[Extensions]", "  pi-harmony", "", "[Skill warnings]", "  Fixture warning"];
 	const compact = compactWelcomeResources(data, 75, 115, theme);
-	assert.equal(compact[0]?.trim(), "Context: AGENTS.md  ·  Skills: 4  ·  Extensions: pi-package");
+	assert.equal(compact[0]?.trim(), "Context: AGENTS.md  ·  Skills: 4  ·  Extensions: pi-harmony");
 	assert.equal(compact[0]?.search(/\S/u), Math.floor((115 - visibleWidth(compact[0]!.trimStart())) / 2));
 	assert.deepEqual(compact.slice(1).map(row => row.trim()), ["", "[Skill warnings]", "Fixture warning"]);
 	const block = centerWelcomeBlock(["[Skills]", "  user", "    fixture-skill"], 75, 115);
@@ -96,14 +96,14 @@ test("expanded inventory is flush left and uses short names", () => {
 	const lines = ["[Context]", "  " + prefix + "AGENTS.md", "", "[Skills]", "  project",
 		"    " + prefix + "catalog-docs/SKILL.md", "    " + prefix + "documentation-writer/SKILL.md", "",
 		"[Extensions]", "  user", "    git:https://example.test/owner/package",
-		"      " + prefix + "pi-package/index.ts", "", "[Prompts]", "  user", "    /review"];
+		"      " + prefix + "pi-harmony/index.ts", "", "[Prompts]", "  user", "    /review"];
 	const rows = renderNamedStartupResources(lines, 75, theme, true, 115);
 	assert.deepEqual(rows.filter(row => row.trimStart().startsWith("[")), ["[Context]", "[Skills]", "[Extensions]", "[Prompts]"]);
 	assert.ok(rows.filter(row => row.trim() && !row.startsWith("[")).every(row => row.search(/\S/u) === 2));
 	const named = rows.join("\n");
 	assert.match(named, /AGENTS\.md/u);
 	assert.match(named, /catalog-docs  ·  documentation-writer/u);
-	assert.match(named, /pi-package/u);
+	assert.match(named, /pi-harmony/u);
 	assert.match(named, /review/u);
 	assert.doesNotMatch(named, /a-very-long-path|SKILL\.md|https:|index\.ts/u);
 	assert.ok(named.split("\n").every(row => visibleWidth(row) <= 115));

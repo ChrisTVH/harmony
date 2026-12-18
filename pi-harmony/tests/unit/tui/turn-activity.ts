@@ -120,10 +120,10 @@ function fixture(chat: Container) {
 test("active session leaves one row between startup resources and the first prompt", () => {
 	const chat = new Container();
 	const { document, resources, setWelcome, setExpanded, mount } = fixture(chat);
-	resources.children = [line("[Extensions]"), line("  pi-package")];
+	resources.children = [line("[Extensions]"), line("  pi-harmony")];
 	const release = mount();
 	assert.ok(release);
-	assert.equal(resources.render(115).at(-1), "  pi-package", "no extra row before the session starts");
+	assert.equal(resources.render(115).at(-1), "  pi-harmony", "no extra row before the session starts");
 	setWelcome(true);
 	for (const expanded of [false, true]) {
 		setExpanded(expanded);
@@ -134,7 +134,7 @@ test("active session leaves one row between startup resources and the first prom
 	for (const expanded of [false, true]) {
 		setExpanded(expanded);
 		assert.deepEqual(document.render(115).slice(-6), [
-			"[Extensions]", "  pi-package", "", "first prompt", "answer", "next prompt",
+			"[Extensions]", "  pi-harmony", "", "first prompt", "answer", "next prompt",
 		]);
 	}
 	resources.children = [];
