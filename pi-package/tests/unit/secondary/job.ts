@@ -29,6 +29,20 @@ test("secondary accepts only a dedicated endpoint, Markdown profile and fixed op
 	} }] }));
 });
 
+test("secondary Questions accepts only the worker name and one visible free-text prompt", () => {
+	const parse = (name: string, args: object) => parseReply({ choices: [{ finish_reason: "tool_calls", message: {
+		role: "assistant", content: null,
+		tool_calls: [{ id: "fixture", type: "function", function: { name, arguments: JSON.stringify(args) } }],
+	} }] });
+	assert.equal(parse("ask_operator", { question: "Which item?" }).kind, "question");
+	assert.throws(() => parse("harmony_ask_question", { question: "Which item?" }), /Invalid secondary model response/u);
+	for (const args of [
+		{ question: "Which item?", options: ["A", "B"] },
+		{ questions: [{ question: "Which item?" }] },
+		{ question: "   " }, { question: "Which\u202E item?" }, { question: "x".repeat(401) },
+	]) assert.throws(() => parse("ask_operator", args), /Invalid secondary tool arguments/u);
+});
+
 test("secondary pauses for an answer and releases captured input when it completes", async () => {
 	const job = make();
 	const token = new AbortController();

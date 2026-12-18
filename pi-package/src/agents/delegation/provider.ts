@@ -2,6 +2,7 @@ import { SECONDARY_FETCH_TOOL, SECONDARY_SEARCH_TOOL, SecondaryFetchParameters, 
 import { SECONDARY_MCP_LIST_TOOL, SECONDARY_MCP_TOOL, SecondaryMcpListParameters, SecondaryMcpParameters, secondaryMcpResource } from "./mcp-contract.ts";
 import { CODE_TOOL } from "../../codemode/policy.ts";
 import { SECONDARY_CODE_BYTES, SecondaryCodeParameters } from "./code-contract.ts";
+import { SECONDARY_QUESTION_TOOL, SecondaryQuestionParameters } from "../../questions/contract.ts";
 import { SKILL_TOOL, SkillParameters } from "../../skills/contract.ts";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -21,7 +22,7 @@ const MAX_REQUEST = 80 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES = 2048;
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
-		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal("ask_operator"), Type.Literal("check_snapshot_json"),
+		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal(SECONDARY_QUESTION_TOOL), Type.Literal("check_snapshot_json"),
 			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files"),
 			Type.Literal("harmony_preview_patch"), Type.Literal("harmony_apply_patch"), Type.Literal("harmony_exec_command"), Type.Literal(SKILL_TOOL), Type.Literal(SECONDARY_FETCH_TOOL), Type.Literal(SECONDARY_SEARCH_TOOL), Type.Literal(CODE_TOOL), Type.Literal(SECONDARY_MCP_TOOL), Type.Literal(SECONDARY_MCP_LIST_TOOL)]),
 		arguments: Type.String({ maxLength: MAX_RESPONSE }),
@@ -34,7 +35,6 @@ const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Typ
 	}),
 })]) });
 const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 }) }, { additionalProperties: false });
-const QuestionArgs = Type.Object({ question: Type.String({ minLength: 1, maxLength: 400 }) }, { additionalProperties: false });
 const SharedTools = sharedAgentTools.map(tool => ({
 	type: "function", gate: tool.gate,
 	function: { name: "workerName" in tool ? tool.workerName : tool.name, parameters: tool.parameters, description: tool.description },
@@ -44,13 +44,12 @@ const WorkerOnlyTools = [
 	{ type: "function", function: { name: "write_project_knowledge", description: "Create with draft and no expected revision. Edit an owned record at its current revision. Prefer changes to preserve the rest: set title or task state, replace one uniquely matching substring with {before,after}, or append text. A full draft replacement requires reading the whole short record. Plans remain drafts.", parameters: WriteKnowledgeParameters } },
 	{ type: "function", function: { name: "check_snapshot_json", description: "Validate one approved numbered JSON snapshot (at most 4,096 UTF-8 bytes and 32 levels of nesting). Returns a typed syntax result, not file content.", parameters: SnapshotArgs } },
 	{ type: "function", function: { name: "read_snapshot", description: "Read a sealed input snapshot by its index, not a live file.", parameters: SnapshotArgs } },
-	{ type: "function", function: { name: "ask_operator", description: "Pause for one operator answer. This cannot authorize any other effect.", parameters: QuestionArgs } },
 ];
 
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | "ask_operator" | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL | typeof SECONDARY_FETCH_TOOL | typeof SECONDARY_SEARCH_TOOL | typeof CODE_TOOL | typeof SECONDARY_MCP_TOOL | typeof SECONDARY_MCP_LIST_TOOL; arguments: string };
+	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | typeof SECONDARY_QUESTION_TOOL | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL | typeof SECONDARY_FETCH_TOOL | typeof SECONDARY_SEARCH_TOOL | typeof CODE_TOOL | typeof SECONDARY_MCP_TOOL | typeof SECONDARY_MCP_LIST_TOOL; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user" | "assistant"; content: string }
@@ -164,8 +163,8 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 		case "check_snapshot_json":
 			if (Value.Check(SnapshotArgs, args)) return { kind: "json-check", call, index: args.index };
 			break;
-		case "ask_operator":
-			if (Value.Check(QuestionArgs, args) && args.question.trim() &&
+		case SECONDARY_QUESTION_TOOL:
+			if (Value.Check(SecondaryQuestionParameters, args) && args.question.trim() &&
 				!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(args.question)) return { kind: "question", call, question: args.question };
 	}
 	throw new Error("Invalid secondary tool arguments.");
@@ -239,7 +238,6 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 			case "read_snapshot": return available.read;
 			case "read_project_knowledge": return available.knowledgeRead === true;
 			case "write_project_knowledge": return available.knowledgeWrite === true;
-			case "ask_operator": return available.question;
 			case "check_snapshot_json": return available.jsonCheck === true;
 			default: return false;
 		}

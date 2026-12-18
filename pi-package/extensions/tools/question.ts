@@ -7,6 +7,7 @@ import { policyDecision, interact, stopTurn } from "../../src/interaction/lifecy
 import { modelIdentity, physicalDestination, recipientLabel, sameDestination } from "../../src/interaction/delivery.ts";
 import { decideStanding, saveStanding, standingEnabled, useStanding } from "../../src/permissions/operator.ts";
 import { exactGrant } from "../../src/permissions/store.ts";
+import { QUESTION_ACTION, QUESTION_RESOURCE, QUESTION_TOOL } from "../../src/questions/contract.ts";
 import { questions, validateQuestions, type Answer, type Prompt } from "../../src/questions/form.ts";
 
 const CANCEL = "Cancel question";
@@ -61,7 +62,7 @@ function response(details: Details): AgentToolResult<Details> {
 
 export function registerQuestion(pi: ExtensionAPI): void {
 	pi.registerTool({
-		name: "harmony_ask_question",
+		name: QUESTION_TOOL,
 		label: "Questions",
 		executionMode: "sequential",
 		description: "Ask the operator one or more questions when user input is needed. Use questions with stable IDs and optional choices. The operator can select choices, type an answer, review and submit. Call alone. Answers do not authorize other tools.",
@@ -88,24 +89,24 @@ export function registerQuestion(pi: ExtensionAPI): void {
 				return response({ status: "cancelled" });
 			};
 			if (!current()) return cancel();
-			const decision = await interact(ctx, signal, active => policyDecision(ctx, "question", ["operator"], active));
+			const decision = await interact(ctx, signal, active => policyDecision(ctx, QUESTION_ACTION, [QUESTION_RESOURCE], active));
 			if (!decision || !current()) return cancel();
 			const { effect } = decision;
 			const standing = decision.effect === "ask" ? decision.standing : undefined;
 			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
-			const grant = effect === "ask" && destination && standingEnabled(ctx, "remember_questions") ? exactGrant(standing, ctx.cwd, "question",
-				["operator", destination], recipientLabel(destination)) : undefined;
+			const grant = effect === "ask" && destination && standingEnabled(ctx, "remember_questions") ? exactGrant(standing, ctx.cwd, QUESTION_ACTION,
+				[QUESTION_RESOURCE, destination], recipientLabel(destination)) : undefined;
 			const choice = grant && await decideStanding(ctx, "Allow this model to present questionnaires?", [
 				grant.label, "Allows opening questionnaires only. Answers still require an explicit submission.",
 			].join("\n"), "Present this questionnaire once", "remember_questions", signal, grant);
 			if (!current() || (grant && !choice)) return cancel();
 			const stillAllowed = async (active: AbortSignal): Promise<boolean> => {
 				if (active.aborted || !current()) return false;
-				const fresh = await policyDecision(ctx, "question", ["operator"], active);
+				const fresh = await policyDecision(ctx, QUESTION_ACTION, [QUESTION_RESOURCE], active);
 				if (active.aborted || !current() || fresh.effect !== effect) return false;
 				if (!grant) return true;
 				return fresh.effect === "ask" && !!destination && standingEnabled(ctx, "remember_questions") &&
-					exactGrant(fresh.standing, cwd, "question", ["operator", destination], recipientLabel(destination))?.key === grant.key &&
+					exactGrant(fresh.standing, cwd, QUESTION_ACTION, [QUESTION_RESOURCE, destination], recipientLabel(destination))?.key === grant.key &&
 					(choice !== "saved" || useStanding(ctx, "remember_questions", grant));
 			};
 			const answerQuestion = async (active: AbortSignal) => {

@@ -1,4 +1,5 @@
 import { projectKnowledgeEnabled } from "../knowledge/contract.ts";
+import { QUESTION_ACTION } from "../questions/contract.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mediatedSecondaryEnabled } from "../codemode/effects/secondary/mediated-secondary.ts";
@@ -22,7 +23,7 @@ const Action = Type.Union([
 	Type.Literal("delegate"), Type.Literal("delegate.propose"), Type.Literal("delegate.review"), Type.Literal("delegate.check"),
 	Type.Literal("status"), Type.Literal("patch.syntax"), Type.Literal("code.execute"), Type.Literal("plan.read"), Type.Literal("plan.write"),
 	Type.Literal("knowledge.read"), Type.Literal("knowledge.write"), Type.Literal("knowledge.approve"), Type.Literal("knowledge.cleanup"),
-	Type.Literal("question"), Type.Literal("secret.probe"), Type.Literal("secret.sudo"), Type.Literal("secret.api"), Type.Literal("secret.ssh"), Type.Literal("secret.ssh.command"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
+	Type.Literal(QUESTION_ACTION), Type.Literal("secret.probe"), Type.Literal("secret.sudo"), Type.Literal("secret.api"), Type.Literal("secret.ssh"), Type.Literal("secret.ssh.command"), Type.Literal("read"), Type.Literal("view"), Type.Literal("discover"),
 	Type.Literal("patch.apply"), Type.Literal("terminal.exec"), Type.Literal("terminal.observe"),
 	Type.Literal("terminal.input"), Type.Literal("terminal.cancel"), Type.Literal("web.fetch"), Type.Literal("web.search"),
 ]);
@@ -53,7 +54,6 @@ const tools = new Map<string, ToolRequirement>([
 	["harmony_notepad", { all: ["knowledge.read"] }],
 	["harmony_todo", { all: ["knowledge.read"] }],
 	["harmony_knowledge_search", { all: ["knowledge.read"] }],
-	["harmony_ask_question", { all: ["question"] }],
 	[SECRET_TOOL, { all: [], any: ["secret.probe", "secret.ssh", "secret.api", "secret.sudo"] }],
 ]);
 

@@ -38,6 +38,7 @@ test("indirect worker requests enforce their own tool ceilings before dispatch",
 		for (const { route, available, expected, unavailable } of scenarios) {
 			const ask = verifiedSecondaryFor(route);
 			const before = projected.length;
+			await assert.rejects(ask(endpoint, [], signal, { ...available, question: true }), /outside this secondary route/u);
 			await assert.rejects(ask(endpoint, [], signal, { ...available, ...unavailable }), /outside this secondary route/u);
 			// This represents a caller adding an unknown gate through a future integration.
 			const extra = { ...available, operatorOnly: true } satisfies AvailableTools & { operatorOnly: boolean };

@@ -1,3 +1,4 @@
+import { QUESTION_TOOL } from "../../src/questions/contract.ts";
 import { PROJECT_TOOLS, projectKnowledgeEnabled } from "../../src/knowledge/contract.ts";
 import { allowsMediatedPatch } from "../../src/codemode/effects/patch/mediated-patch.ts";
 import { allowsMediatedWeb } from "../../src/codemode/effects/web/mediated-web.ts";
@@ -27,7 +28,7 @@ const guarded = new Set([
 	SECRET_TOOL,
 	ORCHESTRATION_TOOL,
 	EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL,
-	CODE_TOOL, JOB_TOOL, "harmony_delegate", "harmony_ask_question", "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
+	CODE_TOOL, JOB_TOOL, "harmony_delegate", QUESTION_TOOL, "harmony_skill", "harmony_read_external", "harmony_apply_patch", "harmony_exec_command",
 	"harmony_write_stdin", TERMINAL_STATUS_TOOL, "harmony_websearch", "harmony_webfetch", "harmony_view",
 ]);
 

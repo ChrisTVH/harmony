@@ -4,6 +4,7 @@ import { LIST_TOOL, ListParameters } from "../discovery/schema.ts";
 import { MAX_SECONDARY_PATCH_ARGUMENT_BYTES, MAX_SECONDARY_PATCH_BYTES, PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL } from "../patch/syntax-contract.ts";
 import { ScratchParameters } from "../scratch/operations.ts";
 import { SCRATCH_TOOL } from "../scratch/errors.ts";
+import { QUESTION_ACTION, QUESTION_TOOL, SECONDARY_QUESTION_TOOL, SecondaryQuestionParameters } from "../questions/contract.ts";
 import { SKILL_TOOL, SkillParameters } from "../skills/contract.ts";
 import { SECONDARY_FETCH_TOOL, SECONDARY_SEARCH_TOOL, SecondaryFetchParameters, SecondarySearchParameters } from "./delegation/web-contract.ts";
 import { CODE_TOOL } from "../codemode/policy.ts";
@@ -61,6 +62,9 @@ const definitions = [
 		description: "Read a permitted relative project text file (up to 4096 bytes). Live content requires operator review." },
 	{ name: SCRATCH_TOOL, workerName: "scratch_files", actions: [], gate: "scratch", parameters: ScratchParameters,
 		description: "Use private temporary text files for this assignment only. list needs no path; read, write and remove need an exact /tmp/harmony/ path; only write takes text. The whole tool argument object is limited to 2 KiB. No secrets, project files, shell or network. Nothing is automatically shared or saved when the assignment ends." },
+	{ name: QUESTION_TOOL, workerName: SECONDARY_QUESTION_TOOL, actions: [QUESTION_ACTION], gate: "question",
+		parameters: SecondaryQuestionParameters,
+		description: "Pause for one private free-text operator answer. The answer is not authorization for any other effect." },
 ] as const;
 
 export const sharedAgentTools = definitions;

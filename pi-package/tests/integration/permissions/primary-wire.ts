@@ -13,6 +13,17 @@ import { Type } from "typebox";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
 import { checked } from "../../fixtures/pi.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
+import { parsePrimaryCatalogue, primaryToolAllowed } from "../../../src/permissions/primary.ts";
+
+test("the primary catalogue requires question permission and never projects the worker name", () => {
+	const permitted = parsePrimaryCatalogue({ profile: "primary", actions: ["question"] });
+	const denied = parsePrimaryCatalogue({ profile: "primary", actions: ["read"] });
+	for (const isolated of [false, true]) {
+		assert.equal(primaryToolAllowed(permitted, "harmony_ask_question", isolated), true);
+		assert.equal(primaryToolAllowed(denied, "harmony_ask_question", isolated), false);
+		assert.equal(primaryToolAllowed(permitted, "ask_operator", isolated), false);
+	}
+});
 
 const ModelRequest = Type.Object({
 	model: Type.String(),

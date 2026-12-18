@@ -91,7 +91,7 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi delegates read-only snap
 				if (turn < 3) {
 					assert.equal(body.parallel_tool_calls, turn < 2 ? false : undefined);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),
-						turn < 2 ? ["scratch_files", "read_snapshot", "ask_operator"] : undefined);
+						turn < 2 ? ["scratch_files", "ask_operator", "read_snapshot"] : undefined);
 				} else if (turn >= 5) {
 					assert.equal(body.parallel_tool_calls, turn === 5 || turn === 7 ? false : undefined);
 					assert.deepEqual(body.tools?.map(tool => tool.function.name),

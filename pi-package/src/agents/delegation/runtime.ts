@@ -48,6 +48,7 @@ import { secondaryMcpResource, type McpResource } from "./mcp-contract.ts";
 import { scopedSecondaryCode } from "./scoped-code.ts";
 import type { SecondaryWebAction } from "./web-contract.ts";
 import { scopedSecondaryWeb, secondaryWebSearchEnabled } from "./scoped-web.ts";
+import { QUESTION_ACTION, QUESTION_RESOURCE } from "../../questions/contract.ts";
 import { scopedSecondarySkills } from "./scoped-skills.ts";
 import { scopedSecondaryPatch } from "./scoped-patch.ts";
 import { isolatedSecondaryTerminalEnabled, runIsolatedSecondaryTerminal } from "./isolated-terminal.ts";
@@ -275,7 +276,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				if (scope.patchSyntax && await scope.policy.check("patch.syntax", ["patch"], signal) !== "allow") {
 					throw new Error("Patch syntax checking is no longer allowed for this secondary.");
 				}
-				if (mayAsk && await scope.policy.check("question", ["operator"], signal) === "deny") {
+				if (mayAsk && await scope.policy.check(QUESTION_ACTION, [QUESTION_RESOURCE], signal) === "deny") {
 					throw new Error("Operator questions are no longer allowed for this delegation.");
 				}
 				await scope.knowledge?.verify(ctx, signal);
@@ -526,7 +527,7 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 				}
 				await authorize(scope, agent, intent);
 				await knowledge?.verifyPins(active);
-				const mayAsk = !durable && chosen.question && await policy.check("question", ["operator"], active) !== "deny";
+				const mayAsk = !durable && chosen.question && await policy.check(QUESTION_ACTION, [QUESTION_RESOURCE], active) !== "deny";
 				const files: Snapshot[] = [];
 				for (const [offset, path] of paths.entries()) {
 					const response = await request("read.delegated", ctx.cwd, active, { params: { path, agent, secondary: policy.limits } });
