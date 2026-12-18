@@ -299,7 +299,18 @@ This is not an exactly-once guarantee for external effects.
     it from Code Mode](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/question.ts#L49-L86).
     Harmony likewise keeps questions out of Code Mode and pyramidal routes,
     and keeps the parent's richer form separate.
-19. **Pending:** Add remaining scoped handlers. Do not expose additional
+19. **Implemented:** The catalogue groups the primary's project
+    Knowledge tools and the two distinct secondary record tools, without
+    aliasing the primary operations. [OpenCode 2.5.1's Todo updates a whole
+    session checklist and is excluded from Code Mode](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/todo.ts#L49-L72).
+    Harmony's project records keep exact assignments and revision checks:
+    saved direct children stay read-only, unsaved writers cannot govern
+    plans, and Code Mode has neither record tool. The existing pyramidal
+    Knowledge route retains its own exact two-tool ceiling. The provider
+    refuses a write-only catalogue before model dispatch; the owning route
+    still checks that required records were read. The primary session
+    checklist keeps its separate permission.
+20. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 
