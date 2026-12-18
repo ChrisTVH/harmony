@@ -60,6 +60,8 @@ pub(super) fn dispatch(
         #[cfg(target_os = "linux")]
         "--operator-init-preferences" => preferences::run(args, true),
         #[cfg(target_os = "linux")]
+        "--operator-edit-preferences" => preferences::edit(args),
+        #[cfg(target_os = "linux")]
         "--operator-init-websearch-keys" => {
             if args.into_iter().next().is_some() {
                 Err(io::Error::new(

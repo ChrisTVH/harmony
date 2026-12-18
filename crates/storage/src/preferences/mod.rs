@@ -1,11 +1,13 @@
 //! Operator-owned TOML preferences, independent of SQLite.
 mod diagnostic;
+mod edit;
 pub(crate) mod file;
 mod schema;
 
 use std::path::Path;
 
 pub use diagnostic::PreferenceDiagnostic;
+pub use edit::{PreferenceValue, edit_preferences, editable_preferences};
 use file::{create_default, preferences_directory, read_file};
 use schema::invalid_preferences;
 pub use schema::{ApprovalMode, KnowledgeRetention, Preferences, PreferencesSource};

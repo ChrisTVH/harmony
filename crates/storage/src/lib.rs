@@ -32,7 +32,8 @@ pub use location::StoragePaths;
 pub use memory::{MemoryStore, ProjectMemoryStore, search_ephemeral};
 #[cfg(feature = "preferences")]
 pub use preferences::{
-    ApprovalMode, KnowledgeRetention, Preferences, PreferencesSource, initialize_preferences,
+    ApprovalMode, KnowledgeRetention, PreferenceDiagnostic, PreferenceValue, Preferences,
+    PreferencesSource, edit_preferences, editable_preferences, initialize_preferences,
     inspect_preferences, load_preferences,
 };
 

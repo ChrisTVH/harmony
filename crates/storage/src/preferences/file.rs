@@ -14,8 +14,8 @@ use super::{
 };
 use crate::location::effective_user;
 
-const MAX_BYTES: usize = 16 * 1024;
-const FILE_NAME: &str = "preferences.toml";
+pub(super) const MAX_BYTES: usize = 16 * 1024;
+pub(super) const FILE_NAME: &str = "preferences.toml";
 const TEMPLATE: &str = include_str!("../templates/preferences.default.toml");
 
 fn trusted_directory(directory: &OwnedFd) -> io::Result<()> {
@@ -108,7 +108,23 @@ pub(crate) fn publish_private_default(
     }
 }
 
-pub(super) fn read_file(directory: &OwnedFd) -> Result<Option<Preferences>, PreferenceDiagnostic> {
+fn revision(metadata: &std::fs::Metadata) -> String {
+    format!(
+        "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec()
+    )
+}
+
+pub(super) fn read_text(
+    directory: &OwnedFd,
+    for_edit: bool,
+) -> Result<Option<(String, String)>, PreferenceDiagnostic> {
     let flags =
         fs::OFlags::RDONLY | fs::OFlags::CLOEXEC | fs::OFlags::NOFOLLOW | fs::OFlags::NONBLOCK;
     let file = match fs::openat(directory, FILE_NAME, flags, fs::Mode::empty()) {
@@ -121,6 +137,7 @@ pub(super) fn read_file(directory: &OwnedFd) -> Result<Option<Preferences>, Pref
     if !metadata.is_file()
         || metadata.uid() != effective_user()
         || metadata.mode() & 0o022 != 0
+        || (for_edit && metadata.mode() & 0o200 == 0)
         || metadata.nlink() != 1
     {
         return Err(PreferenceDiagnostic::code("unsafe_location"));
@@ -129,7 +146,8 @@ pub(super) fn read_file(directory: &OwnedFd) -> Result<Option<Preferences>, Pref
         return Err(PreferenceDiagnostic::code("size"));
     }
     let mut text = String::new();
-    file.take(limit + 1)
+    (&file)
+        .take(limit + 1)
         .read_to_string(&mut text)
         .map_err(|error| {
             if error.kind() == io::ErrorKind::InvalidData {
@@ -141,5 +159,51 @@ pub(super) fn read_file(directory: &OwnedFd) -> Result<Option<Preferences>, Pref
     if text.len() > MAX_BYTES {
         return Err(PreferenceDiagnostic::code("size"));
     }
-    parse(&text).map(Some)
+    let stamp = revision(&metadata);
+    if revision(&file.metadata()?) != stamp || text.len() as u64 != metadata.len() {
+        return Err(PreferenceDiagnostic::code("changed"));
+    }
+    Ok(Some((text, stamp)))
+}
+
+pub(super) fn read_file(directory: &OwnedFd) -> Result<Option<Preferences>, PreferenceDiagnostic> {
+    read_text(directory, false)?
+        .map(|(text, _)| parse(&text))
+        .transpose()
+}
+
+pub(super) fn replace_file(
+    directory: &OwnedFd,
+    stamp: &str,
+    text: &str,
+) -> Result<(), PreferenceDiagnostic> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let temp = format!(".preferences-{}-{nonce}.tmp", std::process::id());
+    let fd = fs::openat(
+        directory,
+        temp.as_str(),
+        fs::OFlags::WRONLY
+            | fs::OFlags::CREATE
+            | fs::OFlags::EXCL
+            | fs::OFlags::CLOEXEC
+            | fs::OFlags::NOFOLLOW,
+        fs::Mode::RUSR | fs::Mode::WUSR,
+    )
+    .map_err(io::Error::from)?;
+    let result = (|| -> Result<(), PreferenceDiagnostic> {
+        let mut file = File::from(fd);
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        if read_text(directory, true)?.is_none_or(|(_, current)| current != stamp) {
+            return Err(PreferenceDiagnostic::code("changed"));
+        }
+        fs::renameat(directory, temp.as_str(), directory, FILE_NAME).map_err(io::Error::from)?;
+        fs::fsync(directory).map_err(io::Error::from)?;
+        Ok(())
+    })();
+    let _ = fs::unlinkat(directory, temp.as_str(), fs::AtFlags::empty());
+    result
 }

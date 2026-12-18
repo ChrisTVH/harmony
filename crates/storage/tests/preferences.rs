@@ -407,3 +407,88 @@ fn knowledge_retention_keeps_defaults_and_rejects_out_of_range_fields() {
         );
     }
 }
+
+#[test]
+fn preference_edits_refuse_stale_revisions_and_symlink_replacements() {
+    use harmony_storage::{PreferenceValue, edit_preferences, editable_preferences};
+    let home = Home::new();
+    let source = Home::new();
+    let root = home.path().join(".pi/harmony");
+    let file = root.join("preferences.toml");
+    let unrelated = source.path().join("example.toml");
+    fs::create_dir_all(&root).unwrap();
+    let original = format!(
+        "version = 1\n[tools.read]\ndefault_lines = 80 # preserve\n[[projects]]\nroot = {:?}\nmode = \"strict\"\n",
+        source.path().to_str().unwrap(),
+    );
+    fs::write(&file, &original).unwrap();
+    let (rev, _) = editable_preferences(home.path()).unwrap();
+    edit_preferences(
+        home.path(),
+        &rev,
+        "tools.read.default_lines",
+        PreferenceValue::Integer(120),
+    )
+    .unwrap();
+    let updated = original.replace("80 #", "120 #");
+    assert_eq!(fs::read_to_string(&file).unwrap(), updated);
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        edit_preferences(
+            home.path(),
+            &rev,
+            "tools.read.default_lines",
+            PreferenceValue::Integer(200)
+        )
+        .unwrap_err()
+        .code,
+        "changed",
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), updated);
+    let (rev, _) = editable_preferences(home.path()).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::write(&unrelated, &original).unwrap();
+    symlink(&unrelated, &file).unwrap();
+    assert!(
+        edit_preferences(
+            home.path(),
+            &rev,
+            "tools.read.default_lines",
+            PreferenceValue::Integer(200)
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(&unrelated).unwrap(), original);
+}
+
+#[test]
+fn preference_editor_respects_an_owner_read_only_file() {
+    use harmony_storage::{PreferenceValue, edit_preferences, editable_preferences};
+    let home = Home::new();
+    let root = home.path().join(".pi/harmony");
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("preferences.toml");
+    let original = "version = 1\n";
+    fs::write(&file, original).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).unwrap();
+    let (revision, _) = editable_preferences(home.path()).unwrap();
+    assert_eq!(
+        edit_preferences(
+            home.path(),
+            &revision,
+            "features.memory",
+            PreferenceValue::Boolean(false)
+        )
+        .unwrap_err()
+        .code,
+        "unsafe_location"
+    );
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+}
