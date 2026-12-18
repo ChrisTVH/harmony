@@ -3,6 +3,7 @@
 !.gitignore
 
 !/README.md
+!/ACKNOWLEDGEMENTS.md
 !/AGENTS.md
 !/LICENSE
 !/NOTICE
