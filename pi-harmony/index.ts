@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyThemeDefault } from "./src/tui/themes/default.ts";
+import { installStartupPresentation } from "./src/tui/host/startup-presentation.ts";
 import { registerSkillCommand } from "./src/skills/command.ts";
 import type { SessionChromeHost } from "./src/tui/host/welcome-banner.ts";
 import { registerHarmonyFooter } from "./extensions/host/footer.ts";
@@ -36,7 +37,7 @@ import { registerPreferences } from "./src/preferences/operator.ts";
 import { workspaceQueryGroup } from "./src/interaction/workspace-query-group.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
-export default function (pi: ExtensionAPI): void {
+export default async function (pi: ExtensionAPI): Promise<void> {
 	registerHarmonyThemeDefault(pi);
 	registerHarmonySessionExit(pi);
 	const sessionChrome: SessionChromeHost = {};
@@ -73,4 +74,5 @@ export default function (pi: ExtensionAPI): void {
 	webfetch(pi);
 	websearch(pi);
 	registerHarmonyCommands(pi, [...goals, ...permissions, ...sources, ...preferences, ...retention, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge]);
+	await installStartupPresentation();
 }

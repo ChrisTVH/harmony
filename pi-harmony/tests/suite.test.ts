@@ -7,6 +7,7 @@ import "./unit/tui/tool-results.ts";
 import "./unit/tui/footer-colors.ts";
 import "./unit/tui/theme-default.ts";
 import "./unit/tui/startup-header.ts";
+import "./unit/tui/startup-presentation.ts";
 import "./unit/tui/welcome.ts";
 import "./unit/tui/session-chrome.ts";
 import "./unit/tui/session-exit.ts";
