@@ -333,6 +333,34 @@ foreground secondary Code Mode, within each route's limits.
 
 ### First candidate: direct visual Read
 
+The first backend slice prepares one bounded static PNG for local review.
+It is disabled by default and not exposed to any model. Its exact project
+path must pass both delegated Read and View with ordinary Allow; it does
+not use standing approvals. The raster worker strips metadata and returns
+a preview (at most 32 KiB) plus the source revision and digests. It does not
+return the original or infer support for image delivery.
+
+Pi's local review component accepts only a validated, digest-bound PNG.
+It has no RPC or text fallback: the terminal must support Kitty graphics,
+and the preview and recipient must fit before approval is possible. It
+deletes the terminal image on exit and rechecks authority and the exact
+preview after approval. This is a host-only component, not yet wired into
+a secondary tool. The local destination check requires exactly one matching
+Chat Completions model in Pi's registry with image input explicitly declared.
+It binds the dedicated endpoint, model and credential, and invalidates the
+review if the route changes or the capability is withdrawn. The label
+never includes credentials. Approval yields a host-only permit that holds
+one preview in memory. Redeeming it reserves the sole use before awaiting
+checks, compares the source and preview again, and fails closed on
+cancellation, revocation or any mismatch. Discarding the permit also
+cancels in-flight revalidation. The caller must discard unused permits
+when the assignment ends. This check performs no provider probe or upload;
+sending a one-shot attachment in production remains pending. A synthetic
+1×1 PNG fixture verifies one Chat Completions packet to an IPv4 loopback
+server without credentials, tools, or forwarding. The fixture is not a
+model-facing route and does not establish live provider compatibility.
+OpenCode's media attachment projection does not replace this operator review.
+
 Start with one explicitly assigned, static project image. The secondary's
 existing endpoint and model identifiers do not establish image support.
 Only offer the tool when the configured endpoint/model pair is explicitly
