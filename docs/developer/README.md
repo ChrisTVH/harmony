@@ -1,18 +1,13 @@
 # Develop Harmony
 
-Start with [Architecture](design/architecture.md) to find the owner of a
-change, then run the relevant checks in [Testing](guides/testing.md).
+Start with the ownership map, then follow a request or a child session
+through the code. The [user guide](../user/README.md) explains how to use
+these features.
 
-## Integrate the backend
-
-- [JSONL envelope and operations](reference/protocol.md)
-- [Permission protocol](reference/policy-protocol.md)
-- [Read](reference/read.md), [Discovery](reference/discovery.md), [Patch](reference/patch.md), and [Terminal](reference/terminal.md)
-- [Web search](reference/websearch.md), [Web fetch](reference/webfetch.md), and [secondary checks](reference/secondary-checks.md)
-
-## Understand the design
-
-- [Project Knowledge](design/project-knowledge.md) and [Memory admission](design/memory-expansion.md)
-- [Primary orchestration](design/primary-orchestration.md) and [secondary reports](design/secondary-effects.md)
-- [Code Mode composition](design/codemode-composition.md)
-- [External workspace access and scratch space](design/external-work.md)
+| Read | To understand |
+| --- | --- |
+| [Architecture](design/architecture.md) | Which layer owns a change and which dependencies are allowed. |
+| [Concepts](design/concepts.md) | Agents, sessions, authority, and where local data belongs. |
+| [Request lifecycle](design/request-lifecycle.md) | How a Read crosses Pi, the Rust backend, and the delivery check. |
+| [Session lifecycle](design/session-lifecycle.md) | How a saved child opens, continues, stops, and is archived. |
+| [Testing](guides/testing.md) | Which checks to run and how to exercise a real Pi entry point. |

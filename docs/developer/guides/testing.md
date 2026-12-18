@@ -1,151 +1,56 @@
-# Verify Harmony offline
+# Test a Harmony change
 
-Run these commands from the repository root. Cargo's offline mode requires
-the dependencies to be available in its local cache.
+Test the layer you changed. If a request crosses layers, add or run a check
+through the public entry point instead of relying on a mock at every boundary.
 
-```sh
-cargo fmt --all --check
-cargo test --workspace --locked --offline
-cargo clippy --workspace --all-targets --locked --offline -- -D warnings
-bun test pi-package/tests/suite.test.ts
-```
+| Changed area | What to verify |
+| --- | --- |
+| Rust tool | Valid and invalid arguments; results and limits; permission and error behavior. |
+| JSONL contract | The real CLI accepts the request and reports the expected result or error. |
+| Pi adapter or policy | A real Pi process sees the expected tool, review, and result. |
+| Child history | A reopened child can handle a new prompt without replaying reviewed evidence. |
+| TUI | Layout at the affected terminal sizes; display changes must not alter the model-facing result. |
 
-The Bun entry point also works as `bun run test` from `pi-package`.
-Without `HARMONY_PI_CLI`, Bun runs the unit tests and reports the Pi
-integrations as skipped, not passed.
+From the repository root, run the Rust checks with dependencies already cached:
 
-## Check the local binary
+~~~sh
+cargo fmt --all -- --check
+cargo test --offline --workspace
+cargo test --offline -p harmony --test read
+~~~
 
-From the checkout, build with an edition 2024 toolchain and run:
+## Check a saved child through Pi
 
-```sh
-cargo build --locked -p harmony
-printf '%s\n' '{"id":"ready","version":1,"operation":"status"}' \
-  | ./target/debug/harmony
-```
+With the project's locked Bun dependencies already installed, set
+`HARMONY_PI_CLI` to the absolute path of the installed Pi package's
+JavaScript CLI entry (the file its package manifest lists for the `pi`
+command). The fixture runs that file with Bun. A shell launcher or standalone
+binary is not a JavaScript entry. Do not derive this path from `command -v pi`:
+it may return the Harmony wrapper.
 
-Expect `ready: true` and protocol version 1. The check does not need a
-model account or make a network request at runtime.
+~~~sh
+(
+  set -eu
+  : "${HARMONY_PI_CLI:?Set the absolute path to the installed Pi JavaScript CLI entry}"
+  case "$HARMONY_PI_CLI" in /*) ;; *) echo 'Expected an absolute Pi CLI path' >&2; exit 1;; esac
+  test -f "$HARMONY_PI_CLI" && test -r "$HARMONY_PI_CLI" || exit 1
+  export HARMONY_PI_CLI
+  cargo build --offline -p harmony
+  export HARMONY_BIN="$PWD/target/debug/harmony"
+  if [ -d pi-harmony ]; then cd pi-harmony; else cd pi-package; fi
+  bun node_modules/typescript/bin/tsc --noEmit
+  bun test --timeout 120000 ./tests/suite.test.ts \
+    --test-name-pattern 'Pi reads a reviewed live file in a saved child'
+)
+~~~
 
-## Exercise the real Pi adapter
-
-```sh
-cargo build --locked --offline -p harmony --bin harmony --example websearch_fixture
-HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts
-```
-
-Point `HARMONY_PI_CLI` at the base Pi JavaScript entry point and keep Bun
-on your `PATH`. The example assumes Pi was installed under `~/.bun/bin`;
-do not substitute the Harmony shell launcher. The suite uses isolated workspaces, an offline Rust search fixture,
-and local mock model providers; it does not need a provider key or call a
-live model. The Linux PDF tests require `/usr/bin/bwrap`, working user
-namespaces, and `pdfinfo`, `pdftotext`, and `pdftoppm` in `/usr/bin`.
-Raster integration fixtures also require ImageMagick 7 (`/usr/bin/magick`). The Office Pi fixture uses `catdoc` for RTF. Legacy DOC and XLS use the catdoc suite; PPT uses 7-Zip.
-The isolated terminal Pi test also requires Bubblewrap and namespaces; it
-uses a temporary project, a local socket, and synthetic credentials.
-
-| Override | Default | Purpose |
-| --- | --- | --- |
-| `HARMONY_BIN` | `target/debug/harmony` | Backend used by the integration suite. |
-| `HARMONY_WEBSEARCH_FIXTURE_BIN` | `target/debug/examples/websearch_fixture` | Offline fixture executable for search. |
-
-For a Linux CI runner with the prerequisites above, use the strict entry
-point after the offline build. It uses a disposable HOME, enables the
-Bubblewrap integration, and fails if Bun skips any registered case:
-
-```sh
-HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" ./tools/ci/check-pi-integration.sh
-```
-
-Filter by test name with Bun's `-t`. For example:
-
-```sh
-HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts -t "Pi offline smoke: web search"
-```
-
-## Verify the external access pilot
-
-The tests use a named policy, disposable sibling directories, and a local
-mock model for Pi. The optional Bubblewrap checks require functioning Linux
-user namespaces; the ordinary suite still verifies the operation tickets
-and denial paths if those checks are off.
-
-```sh
-cargo test --locked --offline -p harmony --test external_read --test external_effects -- --include-ignored
-cargo build --locked --offline -p harmony --bin harmony
-HARMONY_EXTERNAL_BWRAP_TEST=1 HARMONY_PI_CLI="$(readlink -f "$HOME/.bun/bin/pi")" bun test pi-package/tests/suite.test.ts -t 'Pi external Patch'
-```
-
-## Verify the dedicated patch filesystem
-
-Use this explicit CI check on a Linux 6.8+ runner with Bubblewrap and
-working user namespaces. It fails if the fixture cannot run; it does not
-silently skip. With cached dependencies:
-
-```sh
-./tools/ci/check-patch-confinement.sh --offline
-```
-
-The test uses private temporary filesystems in Bubblewrap. It checks
-cross-filesystem rename rejection and applies a reviewed patch only to
-the selected filesystem. It then opens a fresh mount at the same path and
-checks that the old approval is refused without writing. It also checks
-a source edit after preview, a nested mount even outside the paths being
-edited, and strict confinement markers in the preview and receipt. The
-normal suite rejects an ordinary directory when strict mode is requested.
-Pi separately rejects a backend preview that does not attest the requested
-boundary.
-
-## Place new tests
-
-Add pure adapter cases under `pi-package/tests/unit/`, and subprocess or
-protocol cases under `integration/`, grouped by feature. Import test
-declarations once from `suite.test.ts`. Pi-loaded `*-pi.ts` files live beside
-the scenario that loads them; reusable data belongs in `fixtures/`.
-
-Keep Rust unit tests in their owning crate and public CLI contract tests
-under `crates/cli/tests/`. Keep standalone tool fixtures with the owning tool. The offline WebSearch
-fixture lives in `crates/tools/websearch/examples/` and is registered as
-a Cargo example by `crates/cli` because it uses the actual CLI transport.
-It is not an installed command. Test observable outcomes, not help-text wording.
-
-## TypeScript checks for the Pi package
-
-Run from `pi-package/` with Bun:
-
-```sh
-bun install --frozen-lockfile --ignore-scripts
-bunx tsc --noEmit
-bun test
-```
-
-The compiler checks the adapter, extensions, and test fixtures. The local
-TypeBox development version matches Pi 1.10.0 so fixtures and the Pi API
-share the same schema types. For the
-Pi integration tests, use the installed Pi CLI and the local Rust build
-as described above.
-
-### Dependency declaration compatibility
-
-The Bun lockfile applies two version-specific declaration patches from
-`pi-package/patches/`. Neither patch changes executable dependency code.
-
-- Pi 1.10.0 references the unavailable `path.PlatformPath` alias. Its
-  declaration now requires only the three path members its implementation
-  uses: `sep`, `isAbsolute`, and `relative`.
-- Gaxios 7.3.1 checks its instance method against Bun's entire global
-  `fetch` object, which also has `preconnect`. The declaration now checks
-  the call parameters and return type, without claiming that static member
-  exists on the method.
-
-When upgrading either package, test a clean install without its patch.
-Remove the patch only after the strict check and Pi integration tests pass.
-
-
-The Bun lockfile overrides Pi's transitive Undici dependency to 8.14.1 for
-[GHSA-fgj4-8x8v-fqhm](https://github.com/nodejs/undici/security/advisories/GHSA-fgj4-8x8v-fqhm).
-This override covers the external dependency, not the copy embedded in
-Pi 1.10.0's `dist/bundle/cli.js`. To test the patched transport, set
-`HARMONY_PI_CLI` to the unbundled `dist/cli.js` of a Pi installation
-whose dispatcher resolves Undici 8.14.1. The Harmony lockfile does not
-update a separately installed Pi.
+The fixture (`pi-harmony/tests/integration/secondary/sessions-wire.ts`)
+uses a temporary home, a local model stub, and synthetic file data. It does
+not need a real provider credential or a real session. The case can skip if
+the Pi path is missing or the host is not Linux; check the pass/skip totals.
+For a local sweep, run `bun run test` in the package directory; optional
+integrations can skip. For CI, run
+[`tools/ci/check-pi-integration.sh`](../../../tools/ci/check-pi-integration.sh)
+from the repository root with `HARMONY_PI_CLI` exported, the backend built,
+and Linux integration dependencies such as Bubblewrap available. The script
+uses a temporary home, enables the Bubblewrap tests, and rejects skips.

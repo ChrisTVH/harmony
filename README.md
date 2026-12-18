@@ -25,9 +25,10 @@ From the Harmony checkout:
 The script builds a release, installs the package's locked dependencies,
 registers this checkout with Pi, and installs the backend in
 `~/.local/bin/harmony`. Open a new Pi process in your project. If you use Pi
-without the Harmony launcher, start with `HARMONY_BIN="$HOME/.local/bin/harmony" pi`.
-See [Install and verify](docs/user/guides/setup.md) for the first-run check
-and launcher setup.
+without the Harmony launcher, `HARMONY_BIN="$HOME/.local/bin/harmony" pi`
+points the extension at the backend. This is not the launcher setup: native
+Pi tools can still be active and are not governed by Harmony tool approvals.
+See the [user guide](docs/user/README.md) for what to do next.
 
 ## Project Knowledge
 
@@ -36,7 +37,7 @@ and launcher setup.
 Keep decisions in Notepad, track tasks and dependencies in Todo, and review
 durable revisions in Plan. The store belongs to the project. Agents can pass
 exact record IDs and revisions between assignments without sharing an entire
-conversation. [Use Project Knowledge](docs/user/guides/knowledge.md).
+conversation. [Use Project Knowledge](docs/user/tools.md#project-knowledge).
 
 ## Local Memory
 
@@ -45,7 +46,7 @@ conversation. [Use Project Knowledge](docs/user/guides/knowledge.md).
 Save preferences you explicitly state, such as language or review order.
 Memory is private to your operator account and separate from project data.
 Only the user-facing primary can receive it, with your consent.
-[Use Local Memory](docs/user/guides/memory.md).
+[Use Local Memory](docs/user/tools.md#private-memory-and-secret).
 
 ## Normal mode
 
@@ -54,7 +55,7 @@ Only the user-facing primary can receive it, with your consent.
 One primary works with you and can delegate bounded assignments to its
 configured secondaries. It remains responsible for decisions and the final
 result. Normal mode is the default.
-[Choose an agent workflow](docs/user/guides/agent-workflows.md#normal-mode).
+[Choose an agent workflow](docs/user/agents.md).
 
 ## Pyramidal mode
 
@@ -62,12 +63,14 @@ result. Normal mode is the default.
 
 An opt-in root primary coordinates independent child assignments. A child
 can hand off a bounded task to its configured secondary. The root stays in charge of
-the result; permissions, credentials and Memory do not flow down the tree.
-[Understand pyramidal mode](docs/user/guides/agent-workflows.md#pyramidal-mode).
+the result. Each branch works within its own authority. Saved approvals,
+credentials, and private Memory do not flow down the tree.
+[Understand pyramidal mode](docs/user/agents.md).
 
 ## Documentation
 
 - [User guide](docs/user/README.md): setup, workspace tools, sessions, and configuration.
-- [Developer guide](docs/developer/README.md): architecture, testing, and the JSONL contract.
+- [Developer guide](docs/developer/README.md): architecture, concepts, and testing.
+- [Repository instructions](AGENTS.md): conventions for contributors.
 
 [Apache License 2.0](LICENSE) · [Notice](NOTICE)
