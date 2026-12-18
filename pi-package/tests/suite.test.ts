@@ -20,6 +20,7 @@ import "./unit/permissions/external-directory.ts";
 import "./unit/transport/client.ts";
 import "./unit/transport/frame.ts";
 import "./unit/read/response.ts";
+import "./unit/secondary/visual-review.ts";
 import "./unit/discovery/response.ts";
 import "./unit/web/provenance.ts";
 import "./unit/web/schema.ts";

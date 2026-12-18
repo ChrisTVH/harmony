@@ -67,6 +67,31 @@ function matchesRoute(model: Model, endpoint: SecondaryRoute): boolean {
 	} catch { return false; }
 }
 
+/** Attest a visual recipient using local registry metadata only. No probe or delivery. */
+export function pinSecondaryPngRecipient(registry: Pick<Registry, "getAll">, endpoint: Endpoint,
+	currentEndpoint: () => Endpoint): Readonly<{ label: string; verify(signal: AbortSignal): void }> | undefined {
+	const pinned = Object.freeze({ ...endpoint });
+	const candidate = () => {
+		const matches = registry.getAll().filter(model => model.id === pinned.model && matchesRoute(model, pinned));
+		if (matches.length !== 1 || !matches[0]?.input.includes("image")) return undefined;
+		assertDirectRouting(matches[0]);
+		return matches[0];
+	};
+	const selected = candidate();
+	if (!selected || !sameSecondaryEndpoint(pinned, currentEndpoint())) return undefined;
+	const provider = selected.provider;
+	return Object.freeze({
+		label: pinned.url + " · " + pinned.model,
+		verify(signal: AbortSignal) {
+			signal.throwIfAborted();
+			if (!sameSecondaryEndpoint(pinned, currentEndpoint()) || candidate()?.provider !== provider) {
+				throw new Error("The secondary image destination changed.");
+			}
+			signal.throwIfAborted();
+		},
+	});
+}
+
 export function secondaryStepBudget(value = SECONDARY_STEP_LIMIT): number {
 	if (!Number.isInteger(value) || value < 1 || value > SECONDARY_STEP_LIMIT) {
 		throw new Error("The secondary step limit must be between one and six model calls.");

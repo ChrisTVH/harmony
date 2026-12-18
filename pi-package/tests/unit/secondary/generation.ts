@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { Model } from "@earendil-works/pi-ai";
 import { secondaryEndpoint } from "../../../src/agents/delegation/config.ts";
-import { sameSecondaryRun, secondaryRun } from "../../../src/agents/delegation/generation.ts";
+import { pinSecondaryPngRecipient, sameSecondaryRun, secondaryRun } from "../../../src/agents/delegation/generation.ts";
 import { parseReply } from "../../../src/agents/delegation/provider.ts";
 
 const endpoint = secondaryEndpoint({
@@ -111,4 +111,46 @@ test("secondary inheritance preserves the exact active ID and dedicated credenti
 	assert.throws(() => secondaryRun(route, undefined, registry(reasoning), inherited), /exact active primary model/);
 	assert.ok(!sameSecondaryRun(run, secondaryRun(route, undefined, catalogue, { ...inherited, thinking: "off" })));
 	assert.ok(!sameSecondaryRun(run, secondaryRun(route, undefined, registry(active, { ...reasoning, provider: "replacement" }), inherited)));
+});
+
+test("PNG recipient requires one exact image-capable entry on the dedicated route", () => {
+	const visual: CatalogueModel = { ...plain, input: ["text", "image"] };
+	const foreign: CatalogueModel = { ...visual, baseUrl: "http://127.0.0.1:1234/other" };
+	const incompatible: CatalogueModel = { ...visual, api: "openai-codex-responses", compat: undefined };
+	for (const models of [[], [plain], [foreign], [incompatible], [visual, { ...visual, provider: "other" }]]) {
+		assert.equal(pinSecondaryPngRecipient(registry(...models), endpoint, () => endpoint), undefined);
+	}
+	assert.equal(pinSecondaryPngRecipient(registry(visual), endpoint, () => ({
+		...endpoint, model: "alias",
+	})), undefined);
+	assert.throws(() => pinSecondaryPngRecipient(registry({
+		...visual, compat: { openRouterRouting: { only: ["fixture"] } },
+	}), endpoint, () => endpoint), /routing restrictions/u);
+});
+
+test("PNG recipient loses its local attestation if destination or capability changes", () => {
+	const visual: CatalogueModel = { ...plain, input: ["text", "image"] };
+	let models: CatalogueModel[] = [visual];
+	let current = { ...endpoint };
+	const receipt = pinSecondaryPngRecipient({ getAll: () => models }, endpoint, () => current);
+	assert.ok(receipt);
+	assert.equal(receipt.label, endpoint.url + " · " + endpoint.model);
+	assert.doesNotMatch(receipt.label, /fixture-token/u);
+	const signal = new AbortController().signal;
+	receipt.verify(signal);
+	for (const target of [
+		{ ...endpoint, bearer: "rotated" },
+		{ ...endpoint, url: endpoint.url.replace("/worker/", "/other/") },
+		{ ...endpoint, model: "alias" },
+	]) {
+		current = target;
+		assert.throws(() => receipt.verify(signal), /destination changed/u);
+	}
+	current = { ...endpoint };
+	for (const replacement of [[], [plain], [{ ...visual, provider: "replacement" }]]) {
+		models = replacement;
+		assert.throws(() => receipt.verify(signal), /destination changed/u);
+	}
+	models = [visual];
+	assert.throws(() => receipt.verify(AbortSignal.abort()), { name: "AbortError" });
 });
