@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { scopedSecondaryMcpListing } from "../../../src/agents/delegation/scoped-mcp-listing.ts";
 import { scopedSecondaryMcp } from "../../../src/agents/delegation/scoped-mcp.ts";
 import { runScenario, unavailable, waitForJob } from "./scenario.ts";
 
@@ -402,3 +403,117 @@ test.skipIf(unavailable)("a listing-derived report cannot be delivered after its
 	assert.doesNotMatch(outcome.journal, new RegExp(listingReport));
 	assert.deepEqual(calls, ["initialize", "notifications/initialized", "resources/list"]);
 }), 75_000);
+
+const listingInputTool = "harmony_read_mcp_listing";
+const listingMethods = ["initialize", "notifications/initialized", "resources/list"];
+const listingCompositionPolicy = { ...listingPolicy, profiles: {
+	...listingPolicy.profiles,
+	workspace: [...listingPolicy.profiles.workspace, codeRule],
+	worker: [...listingPolicy.profiles.worker, codeRule],
+} };
+const listingCompositionProfiles = (port: number) => listProfiles(port).map(profile => ({ ...profile, code_mode: true }));
+const listingScript = `
+	const names = ALL_TOOLS.map(tool => tool.name);
+	const listing = JSON.parse(await tools.harmony_read_mcp_listing({server: "manual"}));
+	const body = await tools.harmony_read_mcp_resource({server: "manual", uri: listing.uris[0]});
+	let limitReached = false;
+	try { await tools.harmony_read_mcp_listing({server: "manual"}); } catch { limitReached = true; }
+	return { names, listing, wordCount: body.split("_").length, limitReached };
+`;
+
+test.skipIf(unavailable)("secondary Code Mode composes only shared MCP listing and resource text without new requests or replay", () => withServer(async (port, calls) => {
+	let step = 0, session = "";
+	const followup = "Check that the previous listing is no longer available.";
+	const outcome = await runScenario({
+		profiles: listingCompositionProfiles(port), policy: listingCompositionPolicy, prepare, codeMode: true, mcp: {}, savedEffect: true,
+		workerChoice(raw) {
+			assert.doesNotMatch(raw, /SYNTHETIC_PRIVATE_MCP|not-assigned/u);
+			const body = JSON.parse(raw);
+			switch (step++) {
+				case 0: return listCall(step);
+				case 1: return call(step);
+				case 2: return script(step, listingScript);
+				case 3: {
+					assert.deepEqual(calls, [...listingMethods, ...mcpMethods]);
+					const output = JSON.parse(body.messages.at(-1).content);
+					assert.equal(output.ok, true, output.text);
+					assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), {
+						names: [toolName, listingInputTool],
+						listing: { kind: "untrusted_mcp_resource_listing", server, uris: [uri], scope: "first_page_only" },
+						wordCount: text.split("_").length, limitReached: true,
+					});
+					return answer(report);
+				}
+				case 4:
+					assert.deepEqual(body.messages.slice(1), [{ role: "user", content: followup }]);
+					return script(step, "return ALL_TOOLS.map(tool => tool.name);");
+				case 5: {
+					assert.doesNotMatch(JSON.stringify(body.messages.slice(1)), /docs:\/\/manual|untrusted_mcp_resource_listing/u);
+					const output = JSON.parse(body.messages.at(-1).content);
+					assert.equal(output.ok, true, output.text);
+					assert.deepEqual(JSON.parse(output.text.split("\n").at(-1)), []);
+					return answer("No previous listing was available.");
+				}
+				default: return assert.fail("Unexpected worker request.");
+			}
+		},
+		steps: [() => start, previous => {
+			session = JSON.parse(previous).session_id; assert.ok(session); return waitForJob(previous);
+		}, previous => {
+			assert.match(previous, new RegExp(report));
+			return { ...start, prompt: followup, session_id: session };
+		}, waitForJob, previous => { assert.match(previous, /No previous listing/u); }],
+		verify: async (_cwd, sessions) => {
+			const journal = await readFile(join(sessions, "children", session, "1.completed.jsonl"), "utf8");
+			assert.doesNotMatch(journal, /docs:\/\/manual|untrusted_mcp_resource_listing|harmony_read_mcp_listing/u);
+		},
+	});
+	assert.equal(outcome.calls, 6);
+	assert.deepEqual(calls, [...listingMethods, ...mcpMethods]);
+}), 105_000);
+
+test.skipIf(unavailable)("revoking MCP listing authority during script review withholds the shared listing", () => withServer(async (port, calls) => {
+	let step = 0, reviewed = false;
+	let worker = "";
+	const outcome = await runScenario({
+		profiles: listingCompositionProfiles(port), policy: listingCompositionPolicy, codeMode: true, mcp: {},
+		async prepare(paths) { worker = join(paths.agents, "worker.md"); await prepare(paths); },
+		async beforeCodeApproval() {
+			reviewed = true;
+			await writeFile(worker, definition.replace("\n---\n", '\ndeny: [{"action":"mcp.resource.list","resource":"manual"}]\n---\n'));
+		},
+		workerChoice() {
+			if (step++ === 0) return listCall(step);
+			assert.equal(step, 2);
+			return script(step, 'return await tools.harmony_read_mcp_listing({server: "manual"});');
+		},
+		steps: [() => ({ ...start, ephemeral: true }), waitForJob, (previous, raw) => {
+			assert.match(previous, /operation refused/u);
+			assert.doesNotMatch(raw, /docs:\/\/manual|untrusted_mcp_resource_listing/u);
+		}],
+	});
+	assert.equal(reviewed, true);
+	assert.equal(outcome.calls, 2);
+	assert.deepEqual(calls, listingMethods);
+}), 80_000);
+
+test.skipIf(unavailable)("discarding a filtered listing revokes existing readers but preserves the delivery check", () => withServer(async (port, calls) => {
+	const scope = scopedSecondaryMcpListing([{ server, uri, port }], true);
+	const signal = new AbortController().signal;
+	assert.equal(scope.approvedForCode(), undefined);
+	const receipt = await scope.list({} as ExtensionContext, "fixture", server, signal, async () => {}, async () => "once");
+	const input = scope.approvedForCode();
+	assert.ok(input);
+	assert.equal(input.server, server);
+	assert.deepEqual(JSON.parse(await input.read(signal)), receipt);
+	await assert.rejects(input.read(AbortSignal.abort()), { name: "AbortError" });
+	scope.discardCodeInput();
+	assert.equal(scope.approvedForCode(), undefined);
+	await assert.rejects(input.read(signal), /discarded/u);
+	await assert.rejects(scope.verify(signal, async (name, assigned) => {
+		assert.equal(name, server);
+		assert.deepEqual(assigned, [{ server, uri, port }]);
+		throw new Error("Listing scope revoked.");
+	}), /Listing scope revoked/u);
+	assert.deepEqual(calls, listingMethods);
+}));

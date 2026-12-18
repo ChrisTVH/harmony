@@ -6,7 +6,10 @@ import { quotedField } from "../../interaction/quote.ts";
 import { reviewChoice } from "../../interaction/review.ts";
 import { SecondaryReadParameters } from "../tool-catalogue.ts";
 import { SECONDARY_CODE_BYTES } from "./code-contract.ts";
-import { SECONDARY_MCP_TOOL, SecondaryMcpParameters, type ApprovedMcpInput } from "./mcp-contract.ts";
+import {
+	SECONDARY_MCP_LIST_EVIDENCE_TOOL, SECONDARY_MCP_TOOL, SecondaryMcpListParameters, SecondaryMcpParameters,
+	type ApprovedMcpInput, type ApprovedMcpListing,
+} from "./mcp-contract.ts";
 import { SECONDARY_WEB_EVIDENCE_TOOL, SecondaryWebEvidenceParameters, type ApprovedWebInput } from "./web-contract.ts";
 import type { ReviewRead } from "./job.ts";
 
@@ -21,6 +24,10 @@ const approvedMcpRead = {
 	name: SECONDARY_MCP_TOOL, description: "Return the exact MCP text already approved and shared in this assignment, without contacting the server.",
 	parameters: SecondaryMcpParameters,
 };
+const approvedMcpListing = {
+	name: SECONDARY_MCP_LIST_EVIDENCE_TOOL, description: "Return the exact filtered MCP listing already shared for this server as JSON text. No MCP request.",
+	parameters: SecondaryMcpListParameters,
+};
 const approvedWebRead = {
 	name: SECONDARY_WEB_EVIDENCE_TOOL, description: "Read exactly the Web text already shared for this action and URL or query. No network access.",
 	parameters: SecondaryWebEvidenceParameters,
@@ -33,6 +40,7 @@ interface ApprovedReads {
 interface ApprovedInputs {
 	files?: ApprovedReads;
 	mcp?: ApprovedMcpInput;
+	mcpListing?: ApprovedMcpListing;
 	web?: readonly ApprovedWebInput[];
 }
 
@@ -49,6 +57,7 @@ export function scopedSecondaryCode() {
 				/^[ \t]*\/\/[ \t]*@options[ \t]*:/mu.test(code)) return { status: "code_invalid_source" };
 			const reads = inputs?.files;
 			const mcp = inputs?.mcp;
+			const mcpListing = inputs?.mcpListing;
 			const web = new Map(inputs?.web?.map(input => [JSON.stringify([input.action, input.resource]), input]));
 			const permitted = new Set(reads?.paths);
 			const current = async (active: AbortSignal) => {
@@ -67,6 +76,7 @@ export function scopedSecondaryCode() {
 				"Only these previously reviewed files are readable:",
 				...(permitted.size ? [...permitted].map(path => quotedField(path)) : ["None."]),
 				"Previously shared MCP snapshot: " + (mcp ? quotedField(mcp.server + ":" + mcp.uri) : "None."),
+				"Previously shared MCP listing: " + (mcpListing ? quotedField(mcpListing.server) : "None."),
 				"Previously shared Web evidence:",
 				...(web.size ? [...web.values()].map(({ action, resource }) => quotedField(action + ": " + resource)) : ["None."]),
 				"No new files, MCP requests, Web requests, network, shell, delegation, background state or continuation.",
@@ -80,7 +90,8 @@ export function scopedSecondaryCode() {
 			ran = true;
 			const result = await executeScript({
 				source: { code, timeoutMs: EXECUTION_MS, outputBytes: OUTPUT_BYTES, waitMs: EXECUTION_MS, background: false },
-				tools: [...(permitted.size ? [approvedRead] : []), ...(mcp ? [approvedMcpRead] : []), ...(web.size ? [approvedWebRead] : [])], signal: active,
+				tools: [...(permitted.size ? [approvedRead] : []), ...(mcp ? [approvedMcpRead] : []),
+					...(mcpListing ? [approvedMcpListing] : []), ...(web.size ? [approvedWebRead] : [])], signal: active,
 				beforeExecute: current,
 				async call(name, args, callbackSignal) {
 					if (++calls > MAX_INPUT_CALLS) throw new Error("The script input limit was reached.");
@@ -93,6 +104,9 @@ export function scopedSecondaryCode() {
 						args.server === mcp.server && args.uri === mcp.uri) {
 						// No request broker is available here: the reader only sees the approved in-memory copy.
 						read = signal => mcp.read(signal);
+					} else if (name === approvedMcpListing.name && mcpListing &&
+						Value.Check(SecondaryMcpListParameters, args) && args.server === mcpListing.server) {
+						read = signal => mcpListing.read(signal);
 					} else if (name === approvedWebRead.name && Value.Check(SecondaryWebEvidenceParameters, args)) {
 						const input = web.get(JSON.stringify([args.action, args.resource]));
 						if (!input) throw new Error("This Web evidence is not available to the script.");

@@ -2,6 +2,7 @@ import { Type, type Static } from "typebox";
 
 export const SECONDARY_MCP_TOOL = "harmony_read_mcp_resource";
 export const SECONDARY_MCP_LIST_TOOL = "harmony_list_mcp_resources";
+export const SECONDARY_MCP_LIST_EVIDENCE_TOOL = "harmony_read_mcp_listing";
 const ServerId = Type.String({ pattern: "^[a-z][a-z0-9_-]{0,31}$" });
 export const SecondaryMcpListParameters = Type.Object({ server: ServerId }, { additionalProperties: false });
 const Uri = Type.String({ minLength: 1, maxLength: 384 });
@@ -9,6 +10,10 @@ export const SecondaryMcpParameters = Type.Object({ server: ServerId, uri: Uri }
 export const McpResource = Type.Object({ ...SecondaryMcpParameters.properties, port: Type.Integer({ minimum: 1024, maximum: 65535 }) }, { additionalProperties: false });
 export type McpResource = Static<typeof McpResource>;
 export type ApprovedMcpInput = Readonly<Static<typeof SecondaryMcpParameters> & {
+	read(signal: AbortSignal): Promise<string>;
+}>;
+
+export type ApprovedMcpListing = Readonly<Static<typeof SecondaryMcpListParameters> & {
 	read(signal: AbortSignal): Promise<string>;
 }>;
 

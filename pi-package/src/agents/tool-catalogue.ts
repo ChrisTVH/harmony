@@ -36,7 +36,7 @@ const definitions = [
 	{ name: SECONDARY_MCP_TOOL, actions: ["mcp.resource.read"], gate: "mcpResource", parameters: SecondaryMcpParameters,
 		description: "Request an individually reviewed read of one exact assigned MCP text resource by server and URI. No listing, templates, or MCP tool execution." },
 	{ name: CODE_TOOL, actions: ["code.execute"], gate: "codeMode", parameters: SecondaryCodeParameters,
-		description: "Request one reviewed foreground JavaScript calculation. Nested inputs, if offered, are tools.harmony_read({path}) for reviewed file text, tools.harmony_read_mcp_resource({server, uri}) for shared MCP text, and tools.harmony_read_web_evidence({action, resource}) for shared Web text. They cannot approve or fetch new data. No @options, temporary files or new operations." },
+		description: "Request one reviewed foreground JavaScript calculation. Nested inputs, if offered, are tools.harmony_read({path}) for reviewed file text, tools.harmony_read_mcp_resource({server, uri}) for shared MCP text, tools.harmony_read_mcp_listing({server}) for a shared filtered listing, and tools.harmony_read_web_evidence({action, resource}) for shared Web text. They cannot approve or fetch new data. No @options, temporary files or new operations." },
 	{ name: SECONDARY_FETCH_TOOL, actions: ["web.fetch"], gate: "webFetch", parameters: SecondaryFetchParameters,
 		description: "Request a reviewed read of an exact assigned public HTTPS URL. Redirects and links are never followed." },
 	{ name: SECONDARY_SEARCH_TOOL, actions: ["web.search"], gate: "webSearch", parameters: SecondarySearchParameters,

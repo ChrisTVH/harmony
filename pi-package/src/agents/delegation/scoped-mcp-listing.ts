@@ -3,11 +3,11 @@ import { quotedField } from "../../interaction/quote.ts";
 import { reviewChoice } from "../../interaction/review.ts";
 import type { ReviewRead } from "./job.ts";
 import { listSecondaryMcpResources } from "./mcp-resource-client.ts";
-import type { McpResource } from "./mcp-contract.ts";
+import type { ApprovedMcpListing, McpResource } from "./mcp-contract.ts";
 
 type Check = (server: string, resources: readonly McpResource[], signal: AbortSignal) => Promise<void>;
 
-export function scopedSecondaryMcpListing(resources: readonly McpResource[]) {
+export function scopedSecondaryMcpListing(resources: readonly McpResource[], keepCodeInput = false) {
 	const allowed = new Map<string, McpResource[]>();
 	for (const entry of resources) {
 		const scope = allowed.get(entry.server);
@@ -17,7 +17,21 @@ export function scopedSecondaryMcpListing(resources: readonly McpResource[]) {
 	}
 	let attempted = false;
 	let dispatched: string | undefined;
+	let codeInput: string | undefined;
 	return {
+		approvedForCode(): ApprovedMcpListing | undefined {
+			const server = dispatched;
+			if (server === undefined || codeInput === undefined) return;
+			return Object.freeze({ server, async read(signal: AbortSignal) {
+				signal.throwIfAborted();
+				if (codeInput === undefined) throw new Error("The approved MCP listing was discarded.");
+				return codeInput;
+			} });
+		},
+		discardCodeInput() {
+			keepCodeInput = false;
+			codeInput = undefined;
+		},
 		hasDispatch: () => dispatched !== undefined,
 		hasDispatchFor: (server: string) => dispatched === server,
 		async verify(signal: AbortSignal, check: Check) {
@@ -59,7 +73,9 @@ export function scopedSecondaryMcpListing(resources: readonly McpResource[]) {
 				return { status: "mcp_listing_unavailable" };
 			}
 			await current(signal);
-			return { kind: "untrusted_mcp_resource_listing", server, uris: matches, scope: "first_page_only" };
+			const receipt = { kind: "untrusted_mcp_resource_listing", server, uris: matches, scope: "first_page_only" };
+			if (keepCodeInput) codeInput = JSON.stringify(receipt);
+			return receipt;
 		},
 	};
 }
