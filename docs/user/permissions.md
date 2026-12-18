@@ -1,0 +1,25 @@
+# Permissions
+
+Harmony checks both the requested action and what it would affect. Seeing a
+tool does not mean that every use of it is allowed.
+
+| Decision | What happens |
+| --- | --- |
+| Allow | The action can proceed under the current limits. |
+| Ask | Review the action, target, and any data it would share before approving. |
+| Deny | The action stops. Ask for a narrower scope if it fits your task. |
+
+Approve only this request unless you need the exact same scope again.
+A remembered text-read approval can cover new content in the same file and
+range for the same recipient, not just the bytes you first reviewed. You can
+inspect or remove saved approvals:
+
+```text
+/harmony permissions list
+/harmony permissions revoke
+```
+
+Saved approvals do not remove mandatory reviews or transfer to child agents.
+Changing [preferences](preferences.md) to permissive reduces some prompts;
+it does not bypass a [policy](policies.md) or grant access outside the
+workspace.
