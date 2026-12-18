@@ -36,6 +36,7 @@ sessions remain bound to their original policy.
 | --- | --- | --- | --- | --- |
 | `id` | string | yes | — | ID of an operator-owned secondary Markdown definition. |
 | `files` | array<string> | yes | — | Up to 32 unique eligible paths for snapshots or live Read. An empty array exposes no files. Each job selects up to four files, each up to 4 KiB. |
+| `visual_path` | string | no | — | One exact relative `.png` path for the local preview pilot, up to 512 UTF-8 bytes. No globs or traversal. Separate from `files`; does not enable a secondary tool, send an image or grant Read/View. |
 | `live_read` | boolean | no | `false` | Expose `harmony_read` to direct prompts for paths in `files`, in saved or ephemeral jobs; requires ordinary Read allow and operator approval of the exact text. Prior exchanges in saved children stay local. |
 | `saved_knowledge` | boolean | no | `false` | Allow separately approved read-only Project Knowledge assignments in native children. Each record needs its exact latest revision; a different approved plan baseline is out of scope. Prior exchanges stay local, and no write or plan approval is exposed. |
 | `code_mode` | boolean | no | `false` | Allow one reviewed foreground Code Mode calculation per direct assignment, subject to `code.execute` on `secondary`. Nested inputs can only return file text, MCP text or filtered listings, and Web evidence already approved and shared in that assignment. No new MCP or Web request is possible. |

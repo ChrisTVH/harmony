@@ -331,6 +331,31 @@ foreground secondary Code Mode, within each route's limits.
 | Orchestration and external access (`harmony_delegate`, `harmony_primary_child`, reviewed external Read/Patch/Terminal) | Direct secondaries cannot subdelegate or use the primary's external approvals. OpenCode [supports nested subagents subject to its depth and agent checks](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/subagent.ts#L80-L112). | Preserve the current route boundaries. New effects need their own design, cancellation and delivery checks. |
 | Personal Memory, Secret and Knowledge governance | Kept outside the secondary catalogue. | Intentional boundary, not a missing parity item. |
 
+### Deferred catalogue review
+
+No current secondary workflow requires broader access to these tools.
+A primary can run a backend readiness check before delegating; a generic
+backend status query would not help a specialist finish an assignment.
+Keep the following boundaries and revisit each independently:
+
+- **Backend status:** reconsider only if a secondary needs its own
+  capability check to choose between assigned operations. Return only
+  assignment-scoped readiness, not general host information.
+- **Terminal job control:** reconsider for a concrete reviewed command that
+  cannot finish within the existing foreground budget. The job must belong
+  to the same assignment, with separate observation and cancellation
+  permissions and no primary job access. [OpenCode 2.5.1 includes
+  background shell commands in its ordinary shell tool but omits the
+  background option in Code Mode](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/shell.ts#L56-L81).
+- **Background Code Mode:** reconsider for a calculation that needs to
+  survive a turn boundary. Its continuation would need to recheck the
+  same assignment, approved inputs and cancellation before resuming or
+  delivering a result, without replaying effects or inheriting authority.
+
+This decision does not add tools or change the intentional exclusions for
+Memory, Secret, or Knowledge governance. General MCP calls and broader
+indirect routes remain separate work.
+
 ### First candidate: direct visual Read
 
 The first backend slice prepares one bounded static PNG for local review.
@@ -361,6 +386,33 @@ server without credentials, tools, or forwarding. The fixture is not a
 model-facing route and does not establish live provider compatibility.
 OpenCode's media attachment projection does not replace this operator review.
 
+The launcher profile can now name one exact relative `visual_path` ending
+in `.png`, independently of the text snapshot list. The local preview
+adapter requires the backend flag, pins the executable and verified
+workspace, and rechecks Read and View on the assigned path and its ancestors
+without saved grants before and after preparation. It revalidates the
+workspace, live assignment and recipient after the policy checks rather than
+starting a local preview read on a stale decision. The image does not become a text snapshot,
+and configuring the path does not expose a tool or enable any upload.
+The host-only review entry point combines those checks with the live direct
+assignment and a single pinned recipient. An assignment replacement can
+invalidate the permit even if it keeps the same path. Unlike OpenCode
+v2.5.1's [media result](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/read.ts#L383-L397),
+this entry point returns only a local approval permit, not a model attachment.
+
+The offline integration fixture uses the native backend, ImageMagick and
+Bubblewrap on Linux to review a synthetic PNG in a disposable project. It
+also checks source replacement and View revocation after approval. It uses
+local model metadata and a simulated operator UI, not a network request or
+a live Pi session. It runs automatically with the strict Pi suite and uses
+the same backend binary. To run it on its own, from the repository root:
+
+```sh
+cargo build -p harmony --locked --offline
+export HARMONY_TEST_VISUAL_BACKEND="$PWD/target/debug/harmony"
+(cd pi-package && bun test ./tests/unit/secondary/visual-review.ts --test-name-pattern 'uses the native backend')
+```
+
 Start with one explicitly assigned, static project image. The secondary's
 existing endpoint and model identifiers do not establish image support.
 Only offer the tool when the configured endpoint/model pair is explicitly
@@ -388,6 +440,9 @@ Harmony additionally checks a hard tool ceiling at the provider boundary,
 before an indirect request is sent. It checks both the requested feature
 and the exact projected tool names. The ceiling does not grant any tool;
 the caller still needs the exact approved assignment and current policy.
+Cancellation is rechecked after request admission, after reading the
+bounded response body, and before interpreting any reply. An aborted
+response cannot become an indirect tool call or a report.
 
 | Indirect route | Maximum model-facing tool set |
 | --- | --- |
