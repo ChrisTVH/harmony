@@ -44,13 +44,20 @@ it may return the Harmony wrapper.
 )
 ~~~
 
-The fixture (`pi-harmony/tests/integration/secondary/sessions-wire.ts`)
+[The fixture](../../../pi-harmony/tests/integration/secondary/sessions-wire.ts)
 uses a temporary home, a local model stub, and synthetic file data. It does
 not need a real provider credential or a real session. The case can skip if
 the Pi path is missing or the host is not Linux; check the pass/skip totals.
 For a local sweep, run `bun run test` in the package directory; optional
 integrations can skip. For CI, run
 [`tools/ci/check-pi-integration.sh`](../../../tools/ci/check-pi-integration.sh)
-from the repository root with `HARMONY_PI_CLI` exported, the backend built,
-and Linux integration dependencies such as Bubblewrap available. The script
-uses a temporary home, enables the Bubblewrap tests, and rejects skips.
+from the repository root with `HARMONY_PI_CLI` exported and Linux integration
+dependencies such as Bubblewrap available. Build the backend and the local web
+search fixture first:
+
+~~~sh
+cargo build --offline -p harmony
+cargo build --offline -p harmony --example websearch_fixture
+~~~
+
+The script uses a temporary home, enables the Bubblewrap tests, and rejects skips.
