@@ -106,6 +106,7 @@ impl LocalPolicy {
                     "mcp.resource.read"
                         | "mcp.resource.list"
                         | "code.execute"
+                        | "view"
                         | "skill"
                         | "web.fetch"
                         | "web.search"

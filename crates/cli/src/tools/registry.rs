@@ -30,7 +30,7 @@ pub(super) struct Operation<P> {
 
 impl<P: Provider> Session<P> {
     // Discovery and dispatch are derived from the same operation list.
-    pub(super) const OPERATIONS: [Operation<P>; 41 + 5 * cfg!(target_os = "linux") as usize] = [
+    pub(super) const OPERATIONS: [Operation<P>; 42 + 5 * cfg!(target_os = "linux") as usize] = [
         Operation {
             capability: DISCOVERY,
             handler: |_, params| {
@@ -272,6 +272,10 @@ impl<P: Provider> Session<P> {
         Operation {
             capability: harmony_read::DELEGATED,
             handler: |_, params| harmony_read::delegated(params),
+        },
+        Operation {
+            capability: harmony_read::DELEGATED_IMAGE,
+            handler: |_, params| harmony_read::delegated_image(params),
         },
         Operation {
             capability: harmony_read::PREPARE,

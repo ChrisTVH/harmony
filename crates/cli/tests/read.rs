@@ -627,3 +627,164 @@ fn rejects_conflicting_visual_options_before_opening_or_requesting_review() {
         }
     }
 }
+
+#[test]
+fn delegated_png_preview_requires_project_and_current_read_and_view() {
+    let work = Workspace::new();
+    let render = |color: &str| {
+        let result = Command::new("/usr/bin/magick")
+            .args(["-size", "16x16", &format!("xc:{color}"), "png:-"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        result.stdout
+    };
+    fs::write(work.0.join("approved.png"), render("red")).unwrap();
+    fs::write(work.0.join("text.png"), b"synthetic text").unwrap();
+    fs::write(work.0.join("large.png"), vec![0; 2 * 1024 * 1024 + 1]).unwrap();
+    symlink(work.0.join("approved.png"), work.0.join("link.png")).unwrap();
+    let call = |path: &str, limits: Value, enabled: bool, rooted: bool, view: &str| {
+        let policy = json!({
+            "profile":"primary",
+            "secondary_baseline":"baseline",
+            "profiles":{
+                "primary":[{"action":"delegate","resource":"fixture","effect":"allow"}],
+                "baseline":[
+                    {"action":"read","resource":"*","effect":"allow"},
+                    {"action":"view","resource":"*","effect":view}
+                ]
+            }
+        });
+        let mut command = Command::new(env!("CARGO_BIN_EXE_harmony"));
+        command
+            .current_dir(&work.0)
+            .env("HARMONY_PERMISSION_RULES", policy.to_string())
+            .env(
+                "HARMONY_SECONDARY_IMAGE_PREVIEW",
+                if enabled { "1" } else { "0" },
+            )
+            .env_remove("HARMONY_READ_ROOT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if rooted {
+            command.env("HARMONY_READ_ROOT", &work.0);
+        }
+        let mut child = command.spawn().unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({
+                "id":"fixture","version":1,"operation":"read.delegated_image",
+                "params":{"path":path,"agent":"fixture","secondary":limits}
+            })
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.len() <= 65_537);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+
+    for (path, limits, enabled, rooted, view, error) in [
+        (
+            "approved.png",
+            json!({}),
+            false,
+            true,
+            "allow",
+            "permission_denied",
+        ),
+        (
+            "approved.png",
+            json!({}),
+            true,
+            false,
+            "allow",
+            "workspace_required",
+        ),
+        (
+            "approved.png",
+            Value::Null,
+            true,
+            true,
+            "allow",
+            "invalid_request",
+        ),
+        (
+            "approved.png",
+            json!({}),
+            true,
+            true,
+            "deny",
+            "permission_denied",
+        ),
+        (
+            "approved.png",
+            json!({}),
+            true,
+            true,
+            "ask",
+            "permission_denied",
+        ),
+        (
+            "approved.png",
+            json!({"deny":[{"action":"read","resource":"approved.png"}]}),
+            true,
+            true,
+            "allow",
+            "permission_denied",
+        ),
+        (
+            "./approved.png",
+            json!({}),
+            true,
+            true,
+            "allow",
+            "invalid_request",
+        ),
+        ("link.png", json!({}), true, true, "allow", "unsafe_path"),
+        (
+            "text.png",
+            json!({}),
+            true,
+            true,
+            "allow",
+            "unsupported_type",
+        ),
+        (
+            "large.png",
+            json!({}),
+            true,
+            true,
+            "allow",
+            "image_too_large",
+        ),
+    ] {
+        assert_eq!(
+            call(path, limits, enabled, rooted, view)["error"]["code"],
+            error,
+            "{path}"
+        );
+    }
+    let first = call("approved.png", json!({}), true, true, "allow");
+    assert_eq!(
+        first["result"]["kind"], "delegated_image_preview",
+        "{first}"
+    );
+    assert_eq!(first["result"]["mime"], "image/png");
+    assert!(
+        first["result"]["data"]
+            .as_str()
+            .unwrap()
+            .starts_with("iVBORw0KGgo")
+    );
+    fs::write(work.0.join("approved.png"), render("blue")).unwrap();
+    let second = call("approved.png", json!({}), true, true, "allow");
+    assert_eq!(
+        second["result"]["kind"], "delegated_image_preview",
+        "{second}"
+    );
+    for entry in ["revision", "source_sha256", "preview_sha256", "data"] {
+        assert_ne!(first["result"][entry], second["result"][entry], "{entry}");
+    }
+}

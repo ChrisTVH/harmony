@@ -1425,6 +1425,14 @@ fn direct_and_pyramidal_delegation_reject_root_only_actions_and_saved_grants() {
         check(None, "read", "fixture.txt"),
         json!({"effect":"allow"})
     );
+    assert_eq!(
+        check(Some("secondary"), "view", "fixture.png")["effect"],
+        "allow"
+    );
+    assert_eq!(
+        check(Some("primary_child"), "view", "fixture.png")["effect"],
+        "deny"
+    );
     for scope in ["secondary", "primary_child"] {
         assert_eq!(
             check(Some(scope), "read", "fixture.txt"),

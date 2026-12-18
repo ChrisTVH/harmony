@@ -32,6 +32,14 @@ pub(super) fn open_delegated(
     open(path, false, false, Some((agent, limits))).map(|(file, _)| file)
 }
 
+pub(super) fn open_delegated_image(
+    path: &str,
+    agent: &str,
+    limits: &SecondaryLimits,
+) -> Result<File, Error> {
+    open(path, false, true, Some((agent, Some(limits)))).map(|(file, _)| file)
+}
+
 fn open(
     path: &str,
     review: bool,
@@ -71,6 +79,9 @@ fn open(
         }
     } else if let Some((_, Some(limits))) = delegated {
         policy.secondary_workspace_path("read", &resource, limits)?;
+        if visual {
+            policy.secondary_workspace_path("view", &resource, limits)?;
+        }
     } else {
         policy.workspace_path("read", &resource)?;
         if visual {

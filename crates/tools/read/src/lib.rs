@@ -5,6 +5,8 @@ use serde_json::Value;
 #[cfg(target_os = "linux")]
 mod delegated;
 #[cfg(target_os = "linux")]
+mod delegated_image;
+#[cfg(target_os = "linux")]
 pub mod external;
 #[cfg(target_os = "linux")]
 mod filesystem;
@@ -68,6 +70,24 @@ pub fn delegated(input: Option<Value>) -> Result<Value, Error> {
     #[cfg(target_os = "linux")]
     {
         delegated::read(input)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = input;
+        Err(unavailable())
+    }
+}
+
+pub const DELEGATED_IMAGE: Capability = Capability {
+    operation: "read.delegated_image",
+    summary: "Prepare one bounded static PNG for local review under a named secondary policy.",
+    permissions: &["filesystem_read"],
+};
+
+pub fn delegated_image(input: Option<Value>) -> Result<Value, Error> {
+    #[cfg(target_os = "linux")]
+    {
+        delegated_image::prepare(input)
     }
     #[cfg(not(target_os = "linux"))]
     {

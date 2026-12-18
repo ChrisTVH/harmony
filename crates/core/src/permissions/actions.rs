@@ -99,6 +99,7 @@ pub(super) const SECONDARY_ACTIONS: &[&str] = &[
     "terminal.observe",
     "question",
     "read",
+    "view",
     "discover",
     "knowledge.read",
     "knowledge.write",

@@ -29,6 +29,7 @@ pub(crate) fn project_read_allowed(operation: &str, patch_root: Option<&std::pat
         );
     if !(patch || read)
         || (operation != harmony_read::DELEGATED.operation
+            && operation != harmony_read::DELEGATED_IMAGE.operation
             && operation != harmony_discovery::FIND_CHECK_DELIVERY.operation
             && operation != harmony_discovery::LIST_CHECK_DELIVERY.operation
             && operation != harmony_discovery::GREP_CAPTURE.operation
