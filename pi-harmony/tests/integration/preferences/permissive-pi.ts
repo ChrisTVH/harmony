@@ -8,10 +8,11 @@ import { automaticReview } from "../../../src/permissions/policy.ts";
 import { permissive } from "../../../src/preferences/operator.ts";
 import { captureTool, fixtureModel, registeredTool, terminalFixtureCall, toolContext, type FixtureTool } from "../../fixtures/pi.ts";
 
-export default function (pi: ExtensionAPI): void {
+export default async function (pi: ExtensionAPI): Promise<void> {
 	const tools = new Map<string, FixtureTool>();
 	let command: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
-	harmony({ ...pi, registerTool(tool) { tools.set(tool.name, captureTool(tool)); },
+	// Register the real session-start profile guard before the fixture exercises it.
+	await harmony({ ...pi, registerTool(tool) { tools.set(tool.name, captureTool(tool)); },
 		registerCommand(name, definition) { if (name === "harmony") command = definition; } });
 	pi.on("session_start", async (_event, ctx) => {
 		try {

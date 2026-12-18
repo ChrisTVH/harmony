@@ -75,6 +75,8 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi retention confirms start
 		let pi = launch(); scratch.push(pi);
 		let request = await pi.until(isConfirm);
 		assert.match(request.message, /Archive 1.*delete 0/);
+		send(pi.child, { type: "prompt", id: "while-reviewing", message: "/harmony sessions cleanup" });
+		await pi.until(isNotice("A session retention operation is already in progress."));
 		send(pi.child, { type: "extension_ui_response", id: request.id, confirmed: false });
 		await pi.close(); scratch.pop();
 		assert.equal(await readFile(join(root, name), "utf8"), contents);

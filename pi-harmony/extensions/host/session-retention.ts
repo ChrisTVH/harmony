@@ -33,8 +33,8 @@ export function registerSessionRetention(pi: ExtensionAPI): { routes: CommandRou
 	let running = false;
 	let startupScan: Promise<void> | undefined;
 	async function run(ctx: ExtensionContext, mode: "startup" | "preview" | "cleanup"): Promise<void> {
-		if (!ctx.hasUI || running) return;
 		const startup = mode === "startup";
+		if (!ctx.hasUI || (startup && running)) return;
 		const token = generation;
 		const owner = ctx.sessionManager;
 		const active = owner.getSessionId();
@@ -44,8 +44,16 @@ export function registerSessionRetention(pi: ExtensionAPI): { routes: CommandRou
 			if (!startup) notifyOperator(ctx.ui, "Session retention requires a saved session in Harmony's default directory.", "warning");
 			return;
 		}
-		const current = () => token === generation && !ctx.signal?.aborted && ctx.sessionManager === owner &&
+		const original = ctx.signal;
+		const signal = original ? AbortSignal.any([original, lifetime.signal]) : lifetime.signal;
+		const current = () => !signal.aborted && token === generation && ctx.sessionManager === owner &&
 			owner.getSessionId() === active && owner.getSessionFile() === file && owner.getSessionDir() === root && ctx.cwd === cwd;
+		if (!startup && startupScan) await waitForStartupScan(startupScan, signal);
+		if (!current()) return;
+		if (running) {
+			if (!startup) notifyOperator(ctx.ui, "A session retention operation is already in progress.", "warning");
+			return;
+		}
 		const exclude = { id: active, filename: basename(file) };
 		const now = Date.now();
 		const initial = startup ? Promise.withResolvers<void>() : undefined;
@@ -99,8 +107,8 @@ export function registerSessionRetention(pi: ExtensionAPI): { routes: CommandRou
 			initial?.resolve();
 			if ((!startup || policy.confirm_auto_cleanup) &&
 				!await (ctx.mode === "tui" && plan.purge.length
-					? confirmYesNo(ctx.ui, "Clean up Harmony sessions?", [{ label: "", value: summary }], ctx.signal)
-					: confirmChoice(ctx.ui, "Clean up Harmony sessions?", summary, { signal: ctx.signal }))) return;
+					? confirmYesNo(ctx.ui, "Clean up Harmony sessions?", [{ label: "", value: summary }], signal)
+					: confirmChoice(ctx.ui, "Clean up Harmony sessions?", summary, { signal }))) return;
 			if (!current()) return;
 			const result = await withExclusiveRetention(home, async () => {
 				const fresh = await readSessionRetentionPreferences(cwd);
