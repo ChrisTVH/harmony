@@ -25,6 +25,10 @@ export function exactSecondaryPath(path: string): boolean {
 		path.split("/").every(part => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 }
 
+export function exactSecondaryPngPath(path: string): boolean {
+	return exactSecondaryPath(path) && path.endsWith(".png") && !/[\\*?\[\]{}]/u.test(path);
+}
+
 export function proposalText(patch: string): boolean {
 	return patch.length > 0 && Buffer.byteLength(patch) <= MAX_PROPOSAL_BYTES &&
 		!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/u.test(patch);

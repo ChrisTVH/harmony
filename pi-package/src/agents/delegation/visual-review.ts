@@ -4,7 +4,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { quotedField } from "../../interaction/quote.ts";
 import { canReviewSecondaryImage, reviewSecondaryImage } from "../../tui/screens/secondary-image-review.ts";
-import { exactSecondaryPath } from "./artifact.ts";
+import { exactSecondaryPngPath } from "./artifact.ts";
 
 const PREVIEW_LIMIT = 32 * 1024;
 const pngHeader = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -48,7 +48,7 @@ function matchesPreview(fresh: Preview, approved: Preview): boolean {
 export async function reviewDelegatedPng(ctx: ReviewContext, path: string, assignedPath: string,
 	recipient: Recipient, signal: AbortSignal, current: (active: AbortSignal) => Promise<void>,
 	load: (active: AbortSignal) => Promise<unknown>): Promise<Readonly<ReviewedPng> | undefined> {
-	if (!canReviewSecondaryImage(ctx) || path !== assignedPath || !exactSecondaryPath(path) || !path.endsWith(".png")) return;
+	if (!canReviewSecondaryImage(ctx) || path !== assignedPath || !exactSecondaryPngPath(path)) return;
 	const check = async (active: AbortSignal) => {
 		active.throwIfAborted();
 		recipient.verify(active);

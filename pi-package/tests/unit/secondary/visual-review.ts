@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import { secondaryEndpoint } from "../../../src/agents/delegation/config.ts";
 import { pinSecondaryPngRecipient } from "../../../src/agents/delegation/generation.ts";
@@ -10,6 +14,13 @@ import { test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { reviewDelegatedPng } from "../../../src/agents/delegation/visual-review.ts";
+import { reviewAssignedSecondaryPng, scopedVisualSource } from "../../../src/agents/delegation/visual-source.ts";
+import { secondarySelection, selectSecondary } from "../../../src/agents/delegation/config.ts";
+import { backendRules } from "../../../src/codemode/authority.ts";
+import { delegationWorkspace, type DelegationWorkspace } from "../../../src/agents/delegation/workspace.ts";
+import { parsePolicyDecision } from "../../../src/permissions/schema.ts";
+import { request } from "../../../src/transport/request.ts";
+import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X1sAAAAASUVORK5CYII=";
 const path = "fixture.png";
@@ -224,3 +235,236 @@ test("discarding a PNG permit aborts its in-flight local recheck", () => withKit
 	await assert.rejects(permit.take(new AbortController().signal), /no longer available/u);
 	assert.equal(calls, 3);
 }));
+
+test("a launcher assigns one exact PNG per profile without granting text read", () => {
+	const profile = { id: "visual", files: [], question: false, visual_path: "shots/preview.png" };
+	const selection = secondarySelection(JSON.stringify([profile, { id: "report", files: [], question: false }]));
+	assert.ok(selection);
+	assert.deepEqual(selectSecondary(selection, "visual", []), {
+		id: "visual", question: false, visualPath: "shots/preview.png",
+	});
+	assert.equal(selectSecondary(selection, "report", []).visualPath, undefined);
+	assert.throws(() => selectSecondary(selection, "visual", [profile.visual_path]), /not allowed/u);
+	for (const value of ["", ["one.png", "two.png"], "shots/*.png", "screens/../one.png",
+		"/one.png", "shots\\one.png", "shots/.git/one.png", "shots/one.pdf", "shots/one.PNG"]) {
+		assert.equal(secondarySelection(JSON.stringify([{ ...profile, visual_path: value }])), undefined, JSON.stringify(value));
+	}
+});
+
+test("scoped PNG source binds path and project, strips saved grants and checks delivery again", async () => {
+	const previous = { flag: process.env.HARMONY_SECONDARY_IMAGE_PREVIEW, binary: process.env.HARMONY_BIN };
+	const working: DelegationWorkspace = {
+		root: "/fixture", cwd: "/fixture/sub", root_identity: ["1", "2"], cwd_identity: ["1", "3"],
+	};
+	let assigned: string | undefined = "shots/preview.png";
+	let workspace = working;
+	let v: "allow" | "deny" | "ask" = "allow";
+	let dispatches = 0;
+	let revokeOnReply = false;
+	let moveDuringView = false;
+	let revokeDefinitionDuringView = false;
+	let definitionCurrent = true;
+	const limits = { profile: "visual", deny: [] };
+	const scope = {
+		agent: "visual", path: assigned, workspace: working,
+		policy: { limits, async verify() {
+			if (!definitionCurrent) throw new Error("The secondary definition changed.");
+		}, async check(action: string, resources: readonly string[]) {
+			assert.deepEqual(resources, ["sub", "sub/shots", "sub/shots/preview.png"]);
+			assert.deepEqual(JSON.parse(backendRules('{"saved":[{"fixture":true}]}')!).saved, []);
+			if (moveDuringView && action === "view") workspace = { ...working, cwd_identity: ["1", "4"] };
+			if (revokeDefinitionDuringView && action === "view") definitionCurrent = false;
+			return action === "view" ? v : "allow" as const;
+		} },
+	};
+	const install = () => scopedVisualSource({}, scope, () => assigned, async () => workspace, async (operation, cwd, signal, options) => {
+		dispatches++;
+		assert.equal(operation, "read.delegated_image");
+		assert.equal(cwd, working.cwd);
+		assert.equal(signal?.aborted, false);
+		assert.deepEqual(options?.params, { agent: "visual", path: "shots/preview.png", secondary: limits });
+		assert.deepEqual(JSON.parse(backendRules('{"saved":[{"fixture":true}]}')!).saved, []);
+		if (revokeOnReply) assigned = undefined;
+		return { local: "fixture" };
+	});
+	const signal = new AbortController().signal;
+	try {
+		process.env.HARMONY_BIN = process.execPath;
+		process.env.HARMONY_SECONDARY_IMAGE_PREVIEW = "0";
+		assert.equal(install(), undefined);
+		process.env.HARMONY_SECONDARY_IMAGE_PREVIEW = "1";
+		const load = install();
+		assert.ok(load);
+		assigned = "different.png";
+		await assert.rejects(load(signal), /assignment changed/u);
+		assigned = "shots/preview.png";
+		workspace = { ...working, cwd_identity: ["1", "4"] };
+		await assert.rejects(load(signal), /project changed/u);
+		workspace = working;
+		for (v of ["ask", "deny"] as const) await assert.rejects(load(signal), /requires View/u);
+		assert.equal(dispatches, 0);
+		v = "allow";
+		moveDuringView = true;
+		await assert.rejects(load(signal), /project changed/u);
+		assert.equal(dispatches, 0);
+		moveDuringView = false;
+		workspace = working;
+		revokeDefinitionDuringView = true;
+		await assert.rejects(load(signal), /definition changed/u);
+		assert.equal(dispatches, 0);
+		revokeDefinitionDuringView = false;
+		definitionCurrent = true;
+		assert.deepEqual(await load(signal), { local: "fixture" });
+		revokeOnReply = true;
+		await assert.rejects(load(signal), /assignment changed/u);
+		assert.equal(dispatches, 2);
+	} finally {
+		for (const [name, value] of [["HARMONY_SECONDARY_IMAGE_PREVIEW", previous.flag], ["HARMONY_BIN", previous.binary]]) {
+			if (value === undefined) delete process.env[name!];
+			else process.env[name!] = value;
+		}
+	}
+});
+
+test("assigned PNG preflight combines local policy, assignment identity and pinned recipient", () => withKitty(async () => {
+	const previous = { flag: process.env.HARMONY_SECONDARY_IMAGE_PREVIEW, binary: process.env.HARMONY_BIN };
+	try {
+		process.env.HARMONY_SECONDARY_IMAGE_PREVIEW = "1";
+		process.env.HARMONY_BIN = process.execPath;
+		const workspace: DelegationWorkspace = {
+			root: "/fixture", cwd: "/fixture", root_identity: ["1", "2"], cwd_identity: ["1", "2"],
+		};
+		const endpoint = secondaryEndpoint({
+			HARMONY_SECONDARY_ENDPOINT: "https://fixture.invalid/v1/chat/completions",
+			HARMONY_SECONDARY_MODEL: "visual-test",
+		});
+		const model: Model<"openai-completions"> = {
+			id: endpoint.model, name: "Synthetic local model metadata", provider: "fixture", api: "openai-completions",
+			baseUrl: "https://fixture.invalid/v1", input: ["text", "image"], reasoning: false, contextWindow: 4096, maxTokens: 64,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		};
+		const controller = new AbortController();
+		const host = fixture("accept", controller, model.id);
+		let registry = [model];
+		let activeAssignment = 1;
+		let prepares = 0;
+		let replaceDuringView = false;
+		const ctx = { ...host.ctx, modelRegistry: { getAll: () => registry } as ExtensionContext["modelRegistry"] };
+		const compose = (mode = ctx.mode) => reviewAssignedSecondaryPng({ ...ctx, mode }, {}, {
+			agent: "fixture", path, workspace, endpoint, currentEndpoint: () => endpoint,
+			currentPath: () => path, currentWorkspace: async () => workspace,
+			async verifyAssignment() { if (activeAssignment !== 1) throw new Error("Assignment replaced."); },
+			policy: { limits: { profile: "fixture", deny: [] }, async verify() {}, async check(action) {
+				if (replaceDuringView && action === "view") activeAssignment = 2;
+				return "allow";
+			} },
+		}, controller.signal, async () => { prepares++; return frame; });
+
+		registry = [{ ...model, input: ["text"] }];
+		assert.equal(await compose(), undefined);
+		assert.equal(prepares, 0);
+		assert.equal(host.prompts(), 0);
+		registry = [model];
+		assert.equal(await compose("rpc"), undefined);
+		replaceDuringView = true;
+		await assert.rejects(compose(), /Assignment replaced/u);
+		assert.equal(prepares, 0);
+		assert.equal(host.prompts(), 0);
+		replaceDuringView = false;
+		activeAssignment = 1;
+		const original = await compose();
+		assert.ok(original);
+		assert.equal(prepares, 2);
+		assert.equal(host.prompts(), 1);
+		assert.deepEqual(await original.take(controller.signal), frame);
+		assert.equal(prepares, 3);
+		const replaced = await compose();
+		assert.ok(replaced);
+		activeAssignment = 2; // Same path and recipient, but a different job.
+		await assert.rejects(replaced.take(controller.signal), /Assignment replaced/u);
+		assert.equal(prepares, 5);
+		activeAssignment = 1;
+		const cancelled = await compose();
+		assert.ok(cancelled);
+		controller.abort();
+		await assert.rejects(cancelled.take(new AbortController().signal), /no longer available/u);
+		assert.equal(prepares, 7);
+	} finally {
+		for (const [name, value] of [["HARMONY_SECONDARY_IMAGE_PREVIEW", previous.flag], ["HARMONY_BIN", previous.binary]]) {
+			if (value === undefined) delete process.env[name!];
+			else process.env[name!] = value;
+		}
+	}
+}));
+
+// The strict Pi suite already requires the native backend and disallows skips.
+const visualBackend = process.env.HARMONY_TEST_VISUAL_BACKEND || (piCli ? harmonyBin : undefined);
+test.skipIf(!visualBackend)("assigned PNG review uses the native backend and withholds a changed source", () => withKitty(async () => {
+	const project = await mkdtemp(join(tmpdir(), "harmony-png-review-"));
+	const endpoint = secondaryEndpoint({
+		HARMONY_SECONDARY_ENDPOINT: "https://fixture.invalid/v1/chat/completions",
+		HARMONY_SECONDARY_MODEL: "visual-test",
+	});
+	const model: Model<"openai-completions"> = {
+		id: endpoint.model, name: "Offline visual fixture", provider: "fixture", api: "openai-completions",
+		baseUrl: "https://fixture.invalid/v1", input: ["text", "image"], reasoning: false, contextWindow: 4096, maxTokens: 64,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	};
+	const env = {
+		HARMONY_BIN: visualBackend!, HARMONY_SECONDARY_IMAGE_PREVIEW: "1", HARMONY_READ_ROOT: project,
+		HARMONY_PERMISSION_RULES: JSON.stringify({
+			profile: "primary", secondary_baseline: "baseline", profiles: {
+				primary: [{ action: "delegate", resource: "fixture", effect: "allow" }],
+				baseline: [{ action: "read", resource: path, effect: "allow" }, { action: "view", resource: path, effect: "allow" }],
+			},
+		}),
+	};
+	const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+	const controller = new AbortController();
+	const host = fixture("accept", controller, model.id);
+	const ctx = { ...host.ctx, modelRegistry: { getAll: () => [model] } as ExtensionContext["modelRegistry"] };
+	try {
+		Object.assign(process.env, env);
+		const capture = (signal: AbortSignal) => delegationWorkspace(project, signal);
+		const workspace = await capture(controller.signal);
+		const bytes = execFileSync("/usr/bin/magick", ["-size", "16x16", "xc:teal", "png:-"]);
+		const target = join(project, path);
+		await writeFile(target, bytes);
+		const limits = { deny: [] };
+		const compose = () => reviewAssignedSecondaryPng(ctx, {}, {
+			agent: "fixture", path, workspace, endpoint, currentEndpoint: () => endpoint,
+			currentPath: () => path, currentWorkspace: capture, async verifyAssignment() {},
+			policy: { limits, async verify() {}, async check(action, resources, signal) {
+				return parsePolicyDecision(await request("permissions.check", project, signal,
+					{ params: { action, resources, secondary: limits } })).effect;
+			} },
+		}, controller.signal);
+
+		const reviewed = await compose();
+		assert.ok(reviewed);
+		const preview = await reviewed.take(controller.signal);
+		assert.equal(preview.path, path);
+		assert.equal(preview.source_sha256, createHash("sha256").update(bytes).digest("hex"));
+		assert.ok(host.writes.some(text => /a=d,d=I/i.test(text)));
+		const changed = await compose();
+		assert.ok(changed);
+		// Recreate the same bytes under a new inode: the prior approval binds the source revision, not just its hash.
+		await writeFile(join(project, "replacement.png"), bytes);
+		await rename(join(project, "replacement.png"), target);
+		await assert.rejects(changed.take(controller.signal), /approved PNG changed/u);
+		const revoked = await compose();
+		assert.ok(revoked);
+		const denied = JSON.parse(env.HARMONY_PERMISSION_RULES);
+		denied.profiles.baseline[1].effect = "deny";
+		process.env.HARMONY_PERMISSION_RULES = JSON.stringify(denied);
+		await assert.rejects(revoked.take(controller.signal), /requires View/u);
+		assert.equal(host.prompts(), 3);
+	} finally {
+		controller.abort();
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		await rm(project, { recursive: true, force: true });
+	}
+}), 20000);
