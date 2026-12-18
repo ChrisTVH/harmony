@@ -14,7 +14,7 @@
 
 # Release tooling
 !/tools/build.sh
-!/tools/release-version.sh
+!/tools/utils/release-version.sh
 !/tools/ci/check-build-install.sh
 
 # README artwork

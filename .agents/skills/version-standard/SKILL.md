@@ -10,9 +10,9 @@ version from Cargo or Pi package placeholders, an abbreviated hash, or the
 version of the Pi runtime.
 
 ```sh
-bash tools/release-version.sh                 # current UTC month through now, at HEAD
-bash tools/release-version.sh --commit HEAD   # reproducible version for a build or release
-bash tools/release-version.sh --commit <ref>  # version of another commit or branch
+bash tools/utils/release-version.sh                 # current UTC month through now, at HEAD
+bash tools/utils/release-version.sh --commit HEAD   # reproducible version for a build or release
+bash tools/utils/release-version.sh --commit <ref>  # version of another commit or branch
 ```
 
 - `YY.M.N` is the two-digit year, the unpadded month, and the number of

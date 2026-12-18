@@ -149,11 +149,11 @@ test("a stamped package uses its own version inside an unrelated checkout", asyn
 	const root = await mkdtemp(join(tmpdir(), "harmony-stamped-welcome-"));
 	try {
 		const pkg = join(root, "package");
-		await Promise.all([mkdir(join(root, ".git")), mkdir(join(root, "tools")), mkdir(pkg)]);
+		await Promise.all([mkdir(join(root, ".git")), mkdir(join(root, "tools", "utils"), { recursive: true }), mkdir(pkg)]);
 		const manifest = join(pkg, "package.json");
 		await writeFile(manifest, JSON.stringify({ name: "harmony-pi", version: "26.12.17" }));
 		assert.equal(await harmonyWelcomeVersion(pkg), "v26.12.17");
-		const script = join(root, "tools", "release-version.sh");
+		const script = join(root, "tools", "utils", "release-version.sh");
 		await writeFile(script, "exit 1\n");
 		assert.equal(await harmonyWelcomeVersion(pkg), "v26.12.17");
 		await writeFile(script, "printf '26.12.203\\n'\n");

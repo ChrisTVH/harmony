@@ -2,7 +2,7 @@
 # Compute the repository's YY.M.N release version using UTC.
 set -euo pipefail
 export LC_ALL=C TZ=UTC
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 
 ref=HEAD
 case $# in

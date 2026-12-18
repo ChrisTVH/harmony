@@ -41,7 +41,7 @@ export function parseHarmonyReleaseVersion(value: string): string | undefined {
 /** Use the release calculator for this checkout, never the project Pi opened. */
 export async function harmonyWelcomeVersion(pkgRoot = fileURLToPath(new URL("../../../", import.meta.url))): Promise<string> {
 	const repo = join(pkgRoot, "..");
-	const script = join(repo, "tools", "release-version.sh");
+	const script = join(repo, "tools", "utils", "release-version.sh");
 	try {
 		await Promise.all([access(join(repo, ".git")), access(script)]);
 		const { stdout } = await exec("bash", [script, "--commit", "HEAD"], {
