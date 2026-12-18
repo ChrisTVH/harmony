@@ -68,11 +68,14 @@ test("agent permission metadata references profiles and only secondaries may add
 		'permission_profile: review-worker\ndeny: [{"action":"read","resource":"private/*"}]'));
 	assert.equal(parsed.permission_profile, "review-worker");
 	assert.deepEqual(parsed.deny, [{ action: "read", resource: "private/*" }]);
+	assert.deepEqual(parseAgentDefinition("reviewer", extend(secondary,
+		'deny: [{"action":"terminal.exec","resource":"*"}]')).deny,
+		[{ action: "terminal.exec", resource: "*" }]);
 	assert.equal(parseAgentDefinition("coordinator", extend(primary, "permission_profile: primary")).permission_profile, "primary");
 	for (const input of [
 		extend(primary, 'deny: [{"action":"*","resource":"*"}]'),
 		extend(secondary, 'deny: [{"action":"read","resource":"*","effect":"allow"}]'),
-		extend(secondary, 'deny: [{"action":"terminal.exec","resource":"*"}]'),
+		extend(secondary, 'deny: [{"action":"terminal.unknown","resource":"*"}]'),
 		extend(secondary, 'deny: [{"action":"read","resource":"\\n"}]'),
 		extend(secondary, "permission_profile: ../reviewer"),
 		extend(secondary, "permission_profile: reviewer\npermission_profile: other"),
