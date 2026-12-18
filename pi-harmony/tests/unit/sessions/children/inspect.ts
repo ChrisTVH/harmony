@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
+import { writeOldSecondaryFixture } from "../../../fixtures/legacy-secondary.ts";
 import { test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listChildSessions, openChildHistory } from "../../../src/agents/delegation/child-inspector.ts";
-import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
-import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/agents/delegation/sessions.ts";
+import { listChildSessions, openChildHistory } from "../../../../src/sessions/children/inspect.ts";
+import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../../src/sessions/children/journal.ts";
+import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../../src/sessions/children/rounds.ts";
 
 const pin = { provider: "fixture-provider", model: "fixture-model", thinking: "low" as const };
 const seal = "a".repeat(64);
@@ -32,7 +33,7 @@ async function fixture(home: string) {
 		const { child, identity } = await prepare(title);
 		const admitted = await admitChildTurn(home, identity, 1, "Child prompt");
 		const complete = await completeChildTurn(home, identity, admitted, "Child report");
-		await saveSecondaryRound(pi, ctx, home, child, { task: "unused", report: "unused" }, seal, noop, complete.digest);
+		await saveSecondaryRound(pi, ctx, home, child, seal, noop, complete.digest);
 		return { child, identity, completed: join(home, ".pi", "harmony", "sessions", "children", child.sessionId, "1.completed.jsonl") };
 	}
 	return { ctx, parent, pi, prepare, finish, origin };
@@ -45,9 +46,7 @@ test.skipIf(process.platform !== "linux")("child inspector resolves issued rows 
 		const { child, completed } = await finish("Verified child");
 		const orphan = await prepare("Interrupted child");
 		await admitChildTurn(home, orphan.identity, 1, "Interrupted prompt");
-		const legacy = await prepareSecondaryRound(ctx, home, seal, undefined, "Legacy checkpoint");
-		await claimSecondaryRound(ctx, home, legacy, noop);
-		await saveSecondaryRound(pi, ctx, home, legacy, { task: "Legacy prompt", report: "Legacy report" }, seal, noop);
+		await writeOldSecondaryFixture(home, pi);
 		const result = await listChildSessions(ctx, home);
 		assert.equal(result.length, 1);
 		const [row] = result;

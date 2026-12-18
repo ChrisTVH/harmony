@@ -3,12 +3,12 @@ import { basename, dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { readSessionRetentionPreferences } from "../../src/preferences/operator.ts";
-import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../src/sessions/family-auto-retention.ts";
+import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../src/sessions/families/auto-retention.ts";
 import { quotedField } from "../../src/interaction/quote.ts";
-import { previewRetention } from "../../src/sessions/retention.ts";
-import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../src/sessions/retention-archive.ts";
-import { SessionWritersBusy, withExclusiveRetention } from "../../src/sessions/retention-lock.ts";
-import { listRestoreCandidates, restoreSession, validArchiveName, type RestoreResult } from "../../src/sessions/retention-restore.ts";
+import { previewRetention } from "../../src/sessions/retention/policy.ts";
+import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../src/sessions/retention/archive.ts";
+import { SessionWritersBusy, withExclusiveRetention } from "../../src/sessions/retention/lock.ts";
+import { listRestoreCandidates, restoreSession, validArchiveName, type RestoreResult } from "../../src/sessions/retention/restore.ts";
 import { confirmYesNo } from "../../src/tui/components/confirm-yes-no.ts";
 import { confirmChoice, notifyOperator, selectOption } from "../../src/tui/host/operator.ts";
 

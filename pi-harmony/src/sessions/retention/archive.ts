@@ -5,13 +5,13 @@ import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform, Writable } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
-import { anchored, readOperatorFile } from "../agents/operator-files.ts";
-import type { SessionRetentionPreferences } from "../preferences/schema.ts";
+import { anchored, readOperatorFile } from "../../agents/operator-files.ts";
+import type { SessionRetentionPreferences } from "../../preferences/schema.ts";
 import { ARCHIVED, fileSink, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, restorableSessionHeader, sameCopy, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
+	removeIfUnchanged, restorableSessionHeader, sameCopy, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./files.ts";
 
-import { removeCodeModeSessionState } from "../codemode/checkpoints/session-state.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
+import { removeCodeModeSessionState } from "../../codemode/checkpoints/session-state.ts";
+import { SESSION_DIRECTORY } from "./lock.ts";
 
 const DAY = 86_400_000;
 const MAX_ACTIONS = 16;

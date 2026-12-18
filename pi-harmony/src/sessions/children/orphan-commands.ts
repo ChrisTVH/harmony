@@ -1,11 +1,11 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { CommandRoute } from "../commands/router.ts";
-import { quotedField } from "../interaction/quote.ts";
-import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
-import { confirmChoice, notifyOperator } from "../tui/host/operator.ts";
+import type { CommandRoute } from "../../commands/router.ts";
+import { quotedField } from "../../interaction/quote.ts";
+import { confirmYesNo } from "../../tui/components/confirm-yes-no.ts";
+import { confirmChoice, notifyOperator } from "../../tui/host/operator.ts";
 import { NATIVE_CHILD_ID, quarantineOrphanJournal, reviewOrphanJournal } from "./orphan-journals.ts";
-import { SESSION_DIRECTORY, SessionWritersBusy, withExclusiveRetention } from "./retention-lock.ts";
+import { SESSION_DIRECTORY, SessionWritersBusy, withExclusiveRetention } from "../retention/lock.ts";
 
 export function createOrphanCommands(home = homedir()) {
 	const root = join(home, ...SESSION_DIRECTORY);

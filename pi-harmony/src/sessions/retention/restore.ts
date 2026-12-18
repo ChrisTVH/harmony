@@ -4,10 +4,10 @@ import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants, createGunzip } from "node:zlib";
-import { anchored } from "../agents/operator-files.ts";
-import type { RetentionActive } from "./retention-archive.ts";
+import { anchored } from "../../agents/operator-files.ts";
+import type { RetentionActive } from "./archive.ts";
 import { ARCHIVED, decodeTranscriptHeader, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, restorableSessionHeader, sameCopy, SessionFormatError, SessionSizeError, SESSION_ID_INPUT, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./retention-files.ts";
+	removeIfUnchanged, restorableSessionHeader, sameCopy, SessionFormatError, SessionSizeError, SESSION_ID_INPUT, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./files.ts";
 
 const MAX_ARCHIVE_BYTES = MAX_BYTES + 1_048_576;
 const MAX_CHOICES = 16;

@@ -13,14 +13,14 @@ import { checked } from "../../fixtures/pi.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
 import { decodeResponse, encodeRequest } from "../../../src/transport/frame.ts";
-import { readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
+import { readChildJournal } from "../../../src/sessions/children/journal.ts";
 
 const Request = Type.Object({ model: Type.String(), messages: Type.Array(Type.Unknown()),
 	reasoning_effort: Type.Optional(Type.String()) });
 const Content = Type.Object({ content: Type.String() });
 const Ready = Type.Object({ status: Type.Literal("ready"), job_id: Type.String(), session_id: Type.String() });
 
-async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge"): Promise<void> {
+async function reuseSavedSecondary(scoped?: "read" | "knowledge" | "visual"): Promise<void> {
 	assert.ok(piCli);
 	const sandbox = await mkdtemp(join(tmpdir(), "harmony-reusable-secondary-"));
 	const home = join(sandbox, "home");
@@ -31,7 +31,7 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 	const evidence = "SYNTHETIC-SCOPED-CONTENT";
 	const report = "PRIOR-WORKER-REPORT" + (scoped ? " " + evidence : "");
 	const definition = "---\nrole: secondary\nname: Worker\ndescription: Test secondary.\n" +
-		(direct ? 'deny: [{"action":"patch.syntax","resource":"patch"}]\n' : "") + "---\nSummarize.";
+		'deny: [{"action":"patch.syntax","resource":"patch"}]\n' + "---\nSummarize.";
 	let revision = "";
 	const policy = JSON.stringify({ profile: "primary", profiles: { primary: [
 		{ action: "delegate", resource: "*", effect: "ask" },
@@ -48,14 +48,14 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 	const lease = "writer.0123456789";
 	const leaseDir = join(sessions, ".retention-writers");
 	let cutWorker: (() => void) | undefined;
-	const assignment = (text: string) => direct ? {
+	const assignment = (text: string) => ({
 		prompt: text, ...(scoped === "knowledge" && (text === task || mode === "scoped-stale" || mode === "scoped-write") ? {
 			knowledge: { read: ["note:fixture"], revisions: [{ resource: "note:fixture", revision: mode === "scoped-stale" ? "0".repeat(32) : revision }],
 				...(mode === "scoped-write" ? { write: ["note:fixture"] } : {}) },
 		} : {}),
-	} : { task: text, files: ["note.txt"] };
+	});
 	let phase = 0;
-	let mode: "scoped-stale" | "scoped-write" | "scoped-revoked" | "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "repeat-with-recovery" | "recover" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" | "changed-evidence" = "create";
+	let mode: "scoped-stale" | "scoped-write" | "scoped-revoked" | "create" | "reuse" | "reuse-again" | "worker-error" | "retry-interrupted" | "repeat-with-recovery" | "recover" | "inspect" | "tampered-journal" | "wrong-agent" | "foreign" | "wrong-destination" | "rotated-token" | "cancel-before-wait" = "create";
 	let id = "";
 	let calls = 0;
 	let approvals = 0;
@@ -80,6 +80,17 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 					assert.ok(cutWorker);
 					cutWorker();
 					return void res.destroy();
+				}
+				if (scoped === "visual") {
+					assert.ok(mode === "create" || mode === "reuse");
+					assert.equal(calls++, approvals - 1);
+					assert.deepEqual(body.messages.slice(1), [{ role: "user", content: mode === "create" ? task : followUp }]);
+					assert.doesNotMatch(raw, /image_url|input_image|data:image|harmony_view|pilot\.png|SYNTHETIC-SCOPED-CONTENT/u);
+					const content = mode === "create" ? report : "FOLLOWUP-WITHOUT-EVIDENCE";
+					res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+						model: body.model, choices: [{ finish_reason: "stop", message: { role: "assistant", content } }],
+					}));
+					return;
 				}
 				if (scoped) {
 					const requested = scoped === "read" ? "harmony_read" : "read_project_knowledge";
@@ -109,29 +120,26 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 				if (scratchTurn === 0) {
 					assert.equal(calls++, approvals - 1);
 					assert.doesNotMatch(raw, /PRIVATE-SCRATCH-FIXTURE-BYTES/u);
-					if (direct) {
-						assert.equal(body.model, "primary", "The child must retain the original model after a parent switch.");
-						assert.doesNotMatch(raw, /untrusted_previous_assignment|ORIGINAL-SNAPSHOT-BYTES|CHANGED-SNAPSHOT-BYTES|PARENT-ONLY-FIXTURE/u);
-						const prior = mode === "create" ? [] : [
-							{ role: "user", content: task }, { role: "assistant", content: report },
-							...((mode === "reuse-again" || mode === "recover") ? [{ role: "user", content: followUp }, { role: "assistant", content: report }] : []),
-							...(mode === "recover" ? [{ role: "user", content: third }, { role: "assistant", content: report }] : []),
-						];
-						assert.deepEqual(body.messages.slice(1), [...prior,
-							{ role: "user", content: mode === "create" ? task : mode === "reuse-again" ? third : mode === "recover" ? replacement : followUp },
-						]);
-					}
+					assert.equal(body.model, "primary", "The child must retain the original model after a parent switch.");
+					assert.doesNotMatch(raw, /untrusted_previous_assignment|ORIGINAL-SNAPSHOT-BYTES|CHANGED-SNAPSHOT-BYTES|PARENT-ONLY-FIXTURE/u);
+					const prior = mode === "create" ? [] : [
+						{ role: "user", content: task }, { role: "assistant", content: report },
+						...((mode === "reuse-again" || mode === "recover") ? [{ role: "user", content: followUp }, { role: "assistant", content: report }] : []),
+						...(mode === "recover" ? [{ role: "user", content: third }, { role: "assistant", content: report }] : []),
+					];
+					assert.deepEqual(body.messages.slice(1), [...prior,
+						{ role: "user", content: mode === "create" ? task : mode === "reuse-again" ? third : mode === "recover" ? replacement : followUp },
+					]);
 					if (mode === "create") assert.doesNotMatch(raw, /untrusted_previous_assignment/u);
 					else {
 						assert.ok(mode === "reuse" || mode === "reuse-again" || mode === "recover");
 						assert.ok(sawReview);
-						if (!direct) assert.match(raw, /untrusted_previous_assignment/u);
 						assert.ok(raw.includes(task) && raw.includes(report));
 					}
 				}
 				const tools = (JSON.parse(raw).tools as { function: { name: string } }[] | undefined);
 				assert.ok(tools?.some(tool => tool.function.name === "scratch_files"));
-				if (direct) assert.deepEqual(tools?.map(tool => tool.function.name), ["scratch_files"]);
+				assert.deepEqual(tools?.map(tool => tool.function.name), ["scratch_files"]);
 				const call = (args: object) => ({ finish_reason: "tool_calls", message: { role: "assistant", content: null,
 					tool_calls: [{ id: "scratch-" + scratchTurn, type: "function",
 						function: { name: "scratch_files", arguments: JSON.stringify(args) } }] } });
@@ -165,7 +173,7 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 			if (phase === 0) {
 				assert.doesNotMatch(raw, /PRIOR-WORKER-REPORT/u);
 				next = mode === "create" ?
-					{ action: "start", agent: "worker", ...assignment(task), ...(!direct ? { session_title: "Initial title" } : {}) } :
+					{ action: "start", agent: "worker", ...assignment(task) } :
 					{ action: "start", agent: mode === "wrong-agent" ? "other" : "worker", ...assignment(mode === "reuse-again" ? third : mode === "recover" ? replacement :
 						mode === "worker-error" || mode === "repeat-with-recovery" ? failedPrompt : followUp),
 						session_id: id, ...((mode === "recover" || mode === "repeat-with-recovery") ? { recover_interrupted: true } : {}), ...(mode === "reuse" ? { session_title: "Updated title" } : {}) };
@@ -232,11 +240,12 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 					HOME: home, HARMONY_RETENTION_LEASE: lease, HARMONY_FIXTURE_LEASE_FILE: join(leaseDir, lease),
 					...(selected === "recover" ? { HARMONY_FIXTURE_CUT_REPORT: "1" } : {}),
 					HARMONY_FIXTURE_SCRATCH_ROOT: join(home, "scratch"), PATH: process.env.PATH, TERM: "dumb", PI_OFFLINE: "1", HARMONY_BIN: harmonyBin,
-					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1", HARMONY_FIXTURE_SWITCH_RECIPIENT: direct ? "1" : "0", HARMONY_FIXTURE_CHILD_BROWSER: direct ? "1" : "0",
+					HARMONY_READ_ROOT: cwd, HARMONY_PRIMARY_FIXTURE_ORIGIN: origin + "/primary", HARMONY_FIXTURE_SAVED_EFFORT: "1", HARMONY_FIXTURE_SWITCH_RECIPIENT: "1", HARMONY_FIXTURE_CHILD_BROWSER: "1",
 					HARMONY_SECONDARY_ENABLED: "1", HARMONY_SECONDARY_MODEL: selected === "wrong-destination" ? "different" : "secondary",
 					HARMONY_SECONDARY_ENDPOINT: origin + (selected === "wrong-destination" ? "/wrong-worker/chat/completions" : "/worker/chat/completions"), HARMONY_SECONDARY_TOKEN: selected === "rotated-token" ? "ROTATED-FIXTURE-TOKEN" : secret,
 					HARMONY_SECONDARY_PROFILES: JSON.stringify(["worker", "other"].map(id => ({ id, files: ["note.txt"], question: true,
-						...(scoped === "read" ? { live_read: true } : {}), ...(scoped === "knowledge" ? { saved_knowledge: true } : {}) }))),
+						...(scoped === "read" ? { live_read: true } : {}), ...(scoped === "knowledge" ? { saved_knowledge: true } : {}),
+						...(scoped === "visual" ? { visual_path: "pilot.png" } : {}) }))),
 					...(scoped === "knowledge" ? { HARMONY_PROJECT_KNOWLEDGE: "1", HARMONY_ORCHESTRATION_ENABLED: "1" } : {}),
 					HARMONY_PERMISSION_RULES: policy,
 				},
@@ -370,21 +379,25 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 			const journal = await readChildJournal(home, identity, 2, "completed");
 			assert.deepEqual(journal.messages.map(message => message.content), [task, report, followUp, "FOLLOWUP-WITHOUT-EVIDENCE"]);
 			assert.doesNotMatch(JSON.stringify(journal), /tool_calls|scoped-receipt/u);
-			assert.doesNotMatch(await readFile(primary, "utf8"), new RegExp(evidence));
+			const parentBytes = await readFile(primary, "utf8");
+			assert.doesNotMatch(parentBytes, new RegExp(evidence));
+			if (scoped === "visual") {
+				const childDir = join(sessions, "children", id);
+				const logs = await readdir(childDir);
+				assert.equal(logs.filter(name => name.endsWith(".jsonl")).length, 4);
+				for (const file of logs.filter(name => name.endsWith(".jsonl"))) {
+					assert.doesNotMatch(await readFile(join(childDir, file), "utf8"), /image_url|input_image|data:image|pilot\.png/u);
+				}
+				assert.doesNotMatch(parentBytes, /image_url|input_image|data:image|pilot\.png/u);
+			}
 			return;
 		}
 		await launch("wrong-agent", primary);
 		await launch("foreign");
 		await launch("wrong-destination", primary);
 		await launch("rotated-token", primary);
-		if (!direct) {
-			await writeFile(join(cwd, "note.txt"), "CHANGED-SNAPSHOT-BYTES");
-			await launch("changed-evidence", primary);
-			await writeFile(join(cwd, "note.txt"), "ORIGINAL-SNAPSHOT-BYTES");
-		} else {
-			// An unrelated project edit cannot invalidate a snapshot-free session.
-			await writeFile(join(cwd, "note.txt"), "CHANGED-SNAPSHOT-BYTES");
-		}
+		// An unrelated project edit cannot invalidate a snapshot-free session.
+		await writeFile(join(cwd, "note.txt"), "CHANGED-SNAPSHOT-BYTES");
 		await launch("cancel-before-wait", primary);
 		assert.equal(calls, 1);
 		assert.ok(!(await readdir(join(sessions, "secondary"))).includes(id + ".2.claim"));
@@ -397,50 +410,48 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 		assert.match(record, /Updated title/u);
 		assert.doesNotMatch(record, /DEDICATED-FIXTURE-TOKEN|primary-fixture-credential|tool_calls|ORIGINAL-SNAPSHOT-BYTES|PRIVATE-SCRATCH-FIXTURE-BYTES/u);
 		assert.equal((await stat(stored)).mode & 0o777, 0o600);
-		if (direct) {
-			const dir = join(sessions, "children", id);
-			const second = join(dir, "2.completed.jsonl");
-			const good = await readFile(second, "utf8");
-			await writeFile(second, good.replace(report, "TAMPERED-NATIVE-HISTORY"));
-			await launch("tampered-journal", primary);
-			assert.equal(calls, 2);
-			await writeFile(second, good);
-			await launch("reuse-again", primary);
-			assert.equal(calls, 3);
-			assert.equal(approvals, 3);
-			const file = join(dir, "3.completed.jsonl");
-			const identity = { id, cwd, parentSession: primary, provider: "worker-fixture", model: "primary", thinking: "high" };
-			const journal = await readChildJournal(home, identity, 3, "completed");
-			assert.equal(journal.messages[0]?.content, task);
-			assert.equal(journal.messages.at(-2)?.content, third);
-			assert.doesNotMatch(JSON.stringify(journal), /PARENT-ONLY-FIXTURE|DEDICATED-FIXTURE-TOKEN|PRIVATE-SCRATCH-FIXTURE-BYTES|TAMPERED-NATIVE-HISTORY|tool_calls/u);
-			assert.equal((await stat(file)).mode & 0o777, 0o600);
-			await launch("inspect", primary);
-			assert.equal(calls, 3);
-			await launch("worker-error", primary);
-			assert.equal(calls, 4);
-			await assert.rejects(readChildJournal(home, identity, 4, "completed"), { code: "ENOENT" });
-			assert.equal((await readChildJournal(home, identity, 4, "admitted")).messages.at(-1)?.role, "user");
-			await launch("retry-interrupted", primary);
-			assert.equal(calls, 4, "Reopening an admitted turn must not call the worker again.");
-			await launch("inspect", primary);
-			assert.equal(calls, 4, "Browsing after a failed turn only shows acknowledged history.");
-			await launch("repeat-with-recovery", primary);
-			assert.equal(calls, 4, "The interrupted prompt cannot be sent again even with a recovery request.");
-			await launch("recover", primary);
-			assert.equal(calls, 5, "Only the new approved prompt reaches the provider.");
-			const recovered = await readChildJournal(home, identity, 4, "completed");
-			assert.equal(recovered.messages.at(-2)?.content, replacement);
-			assert.doesNotMatch(JSON.stringify(recovered), /Unsettled prompt/u);
-			const backup = await readFile(join(sessions, "interrupted-children", id + ".4.json"), "utf8");
-			assert.match(backup, /Unsettled prompt/u);
-			assert.doesNotMatch(backup, /A different approved prompt/u);
-			visibleRounds = 4;
-			await launch("inspect", primary);
-			assert.equal(calls, 5, "A saved result is only read after restart, not run or delivered again.");
-		}
+		const dir = join(sessions, "children", id);
+		const second = join(dir, "2.completed.jsonl");
+		const good = await readFile(second, "utf8");
+		await writeFile(second, good.replace(report, "TAMPERED-NATIVE-HISTORY"));
+		await launch("tampered-journal", primary);
+		assert.equal(calls, 2);
+		await writeFile(second, good);
+		await launch("reuse-again", primary);
+		assert.equal(calls, 3);
+		assert.equal(approvals, 3);
+		const thirdTurnFile = join(dir, "3.completed.jsonl");
+		const identity = { id, cwd, parentSession: primary, provider: "worker-fixture", model: "primary", thinking: "high" };
+		const journal = await readChildJournal(home, identity, 3, "completed");
+		assert.equal(journal.messages[0]?.content, task);
+		assert.equal(journal.messages.at(-2)?.content, third);
+		assert.doesNotMatch(JSON.stringify(journal), /PARENT-ONLY-FIXTURE|DEDICATED-FIXTURE-TOKEN|PRIVATE-SCRATCH-FIXTURE-BYTES|TAMPERED-NATIVE-HISTORY|tool_calls/u);
+		assert.equal((await stat(thirdTurnFile)).mode & 0o777, 0o600);
+		await launch("inspect", primary);
+		assert.equal(calls, 3);
+		await launch("worker-error", primary);
+		assert.equal(calls, 4);
+		await assert.rejects(readChildJournal(home, identity, 4, "completed"), { code: "ENOENT" });
+		assert.equal((await readChildJournal(home, identity, 4, "admitted")).messages.at(-1)?.role, "user");
+		await launch("retry-interrupted", primary);
+		assert.equal(calls, 4, "Reopening an admitted turn must not call the worker again.");
+		await launch("inspect", primary);
+		assert.equal(calls, 4, "Browsing after a failed turn only shows acknowledged history.");
+		await launch("repeat-with-recovery", primary);
+		assert.equal(calls, 4, "The interrupted prompt cannot be sent again even with a recovery request.");
+		await launch("recover", primary);
+		assert.equal(calls, 5, "Only the new approved prompt reaches the provider.");
+		const recovered = await readChildJournal(home, identity, 4, "completed");
+		assert.equal(recovered.messages.at(-2)?.content, replacement);
+		assert.doesNotMatch(JSON.stringify(recovered), /Unsettled prompt/u);
+		const backup = await readFile(join(sessions, "interrupted-children", id + ".4.json"), "utf8");
+		assert.match(backup, /Unsettled prompt/u);
+		assert.doesNotMatch(backup, /A different approved prompt/u);
+		visibleRounds = 4;
+		await launch("inspect", primary);
+		assert.equal(calls, 5, "A saved result is only read after restart, not run or delivered again.");
 		const transcript = await readFile(primary, "utf8");
-		if (direct) assert.match(transcript, /FIRST-SAVED-TASK/u, "The initiating parent tool call still contains its prompt.");
+		assert.match(transcript, /FIRST-SAVED-TASK/u, "The initiating parent tool call still contains its prompt.");
 		assert.doesNotMatch(transcript, /PRIOR-WORKER-REPORT|DEDICATED-FIXTURE-TOKEN|PRIVATE-SCRATCH-FIXTURE-BYTES/u);
 	} finally {
 		provider.close();
@@ -449,12 +460,13 @@ async function reuseSavedSecondary(direct: boolean, scoped?: "read" | "knowledge
 	}
 }
 
-test.skipIf(!piCli || process.platform !== "linux")("Pi reuses a saved secondary with a new approval after reopening",
-	() => reuseSavedSecondary(false), 180_000);
 test.skipIf(!piCli || process.platform !== "linux")("Pi reopens a snapshot-free secondary and sends a new direct prompt to its existing session",
-	() => reuseSavedSecondary(true), 240_000);
+	() => reuseSavedSecondary(), 240_000);
 
 test.skipIf(!piCli || process.platform !== "linux")("Pi reads a reviewed live file in a saved child without replaying evidence across restarts",
-	() => reuseSavedSecondary(true, "read"), 170_000);
+	() => reuseSavedSecondary("read"), 170_000);
 test.skipIf(!piCli || process.platform !== "linux")("Pi reads pinned project Knowledge in a saved child without replaying evidence across restarts",
-	() => reuseSavedSecondary(true, "knowledge"), 120_000);
+	() => reuseSavedSecondary("knowledge"), 120_000);
+
+test.skipIf(!piCli || process.platform !== "linux")("Pi keeps reports for a visual profile local without replaying them across restarts",
+	() => reuseSavedSecondary("visual"), 120_000);

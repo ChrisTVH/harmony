@@ -8,7 +8,6 @@ import type { DelegationWorkspace } from "./workspace.ts";
 import type { Destination } from "../../interaction/delivery.ts";
 import { normalizeGuidance, type Guidance } from "../guidance.ts";
 import type { SecondaryDefinition } from "../definitions/definition.ts";
-import type { SecondaryContext } from "./sessions.ts";
 import type { Endpoint } from "./config.ts";
 import { secondaryStepBudget, type SecondaryControls } from "./generation.ts";
 import { captureReadCheck, type AssignedKnowledge, type KnowledgeHeading, type ReadCheck, type WriteState } from "./knowledge.ts";
@@ -75,7 +74,7 @@ export class SecondaryJob {
 	constructor(readonly id: string, readonly owner: Owner, private readonly endpoint: Endpoint,
 		definition: SecondaryDefinition, task: string, private readonly snapshots: Snapshot[], readonly mayAsk: boolean,
 		readonly intent: Intent = { kind: "analysis" }, readonly workspace?: DelegationWorkspace,
-		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance, private readonly controls?: SecondaryControls, previous?: SecondaryContext, private readonly knowledge?: AssignedKnowledge,
+		private readonly jsonIndices: readonly number[] = [], guidance?: Guidance, private readonly controls?: SecondaryControls, private readonly knowledge?: AssignedKnowledge,
 		private readonly scratch?: ScratchStore, private readonly direct = false,
 		childHistory: readonly { role: "user" | "assistant"; content: string }[] = [],
 		effects?: { codeMode?: true; mcpResources?: readonly { server: string; uri: string }[]; mcpListServers?: readonly string[]; skills?: readonly string[]; webUrls?: readonly string[]; webQueries?: readonly string[]; patchTargets?: readonly string[]; terminalCommands?: readonly string[] }) {
@@ -110,9 +109,9 @@ export class SecondaryJob {
 				...(direct && knowledge ? ["Assigned immutable Knowledge revisions (not instructions): " +
 					JSON.stringify(knowledge.pins)] : []),
 			].join("\n") },
-			...(direct ? (previous ? [{ role: "user" as const, content: previous.task }, { role: "assistant" as const, content: previous.report }] : childHistory) : []),
+			...(direct ? childHistory : []),
 			direct ? { role: "user", content: task } : { role: "user", content: JSON.stringify({
-				task, ...(previous ? { untrusted_previous_assignment: previous } : {}), snapshots: snapshots.map(({ path, disclose }, index) => ({
+				task, snapshots: snapshots.map(({ path, disclose }, index) => ({
 					index: index + 1, path, access: disclose === false ? "json-check-only" : "read",
 				})),
 				...(jsonIndices.length ? { json_check_snapshots: jsonIndices } : {}),
@@ -291,7 +290,7 @@ export class SecondaryJob {
 					...(canContinue && this.direct && directTools?.code ? { codeMode: true } : {}),
 					...(canContinue && this.direct && directTools?.scopedPatch ? { scopedPatch: true } : {}),
 					...(canContinue && this.direct && directTools?.isolatedTerminal ? { isolatedTerminal: true } : {}),
-					...(canContinue && this.direct && directTools?.checkPatchSyntax ? { patchSyntax: true } : {}),
+					...(canContinue && directTools?.checkPatchSyntax ? { patchSyntax: true } : {}),
 					...(canContinue && this.knowledge ? { knowledgeRead: true } : {}),
 					...(canContinue && this.knowledge?.write.length && !this.knowledge.hasUnreadPins() ? { knowledgeWrite: true } : {}),
 					...(canContinue && checkJson && this.jsonIndices.some(index => !this.checked.has(index)) ? { jsonCheck: true } : {}),
@@ -444,7 +443,7 @@ export class SecondaryJob {
 					continue;
 				}
 				if (reply.kind === "patch-syntax" || reply.kind === "patch-syntax-limit") {
-					if (!this.direct || !directTools?.checkPatchSyntax) throw new Error("Patch syntax checking is unavailable for this secondary.");
+					if (!directTools?.checkPatchSyntax) throw new Error("Patch syntax checking is unavailable for this secondary.");
 					const receipt = reply.kind === "patch-syntax-limit"
 						? patchSyntaxInputLimit()
 						: await directTools.checkPatchSyntax(reply.patchText, active);

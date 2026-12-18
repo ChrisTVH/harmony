@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { constants, fstatSync } from "node:fs";
 import { open, opendir, unlink, type FileHandle } from "node:fs/promises";
-import { anchored, withOperatorDirectory } from "../agents/operator-files.ts";
+import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
 
 export const SESSION_DIRECTORY = [".pi", "harmony", "sessions"];
 const WRITER = /^writer\.[A-Za-z0-9]{10}$/u;

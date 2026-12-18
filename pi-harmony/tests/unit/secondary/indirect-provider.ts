@@ -17,7 +17,7 @@ const allGates = {
 
 const routes = {
 	"code-model": {},
-	"code-worker": { read: "read_snapshot" },
+	"code-worker": { patchSyntax: "harmony_check_patch_syntax", read: "read_snapshot" },
 	"pyramidal-report": { patchSyntax: "harmony_check_patch_syntax" },
 	"pyramidal-knowledge": { knowledgeRead: "read_project_knowledge", knowledgeWrite: "write_project_knowledge" },
 } as const satisfies Record<Parameters<typeof verifiedSecondaryFor>[0], Partial<Record<keyof AvailableTools, string>>>;

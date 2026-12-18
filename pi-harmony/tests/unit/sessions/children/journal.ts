@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admitChildTurn, completeChildTurn, readChildJournal, type ChildJournal, type ChildJournalIdentity } from "../../../src/agents/delegation/child-journal.ts";
+import { admitChildTurn, completeChildTurn, readChildJournal, type ChildJournal, type ChildJournalIdentity } from "../../../../src/sessions/children/journal.ts";
 
 test.skipIf(process.platform !== "linux")("child journal persists full native history, binds a worker pin and publishes each revision once", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-child-journal-"));

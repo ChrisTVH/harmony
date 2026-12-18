@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSnapshot, parsePreferences } from "../../../src/preferences/schema.ts";
-import { previewRetention, startupPreviewDue } from "../../../src/sessions/retention.ts";
+import { previewRetention, startupPreviewDue } from "../../../src/sessions/retention/policy.ts";
 
 const hour = 3_600_000, day = 24 * hour;
 const now = Date.UTC(2026, 11, 16);

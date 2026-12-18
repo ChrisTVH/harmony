@@ -226,7 +226,7 @@ test("a changed live record is not sent to the worker after local capture", asyn
 		summary: { id: "assigned", revision: reads++ === 0 ? revision : nextRevision, title: "Fixture" }, body: "private snapshot marker",
 	}));
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
-		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+		undefined, workspace, [], undefined, undefined, knowledge);
 	const args = { resource: readId };
 	await assert.rejects(job.wait(new AbortController().signal, async (_endpoint, messages) => {
 		providerCalls++;
@@ -281,7 +281,7 @@ for (const succeeds of [true, false]) test(`interrupted write retains ${succeeds
 			return { revision };
 		});
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Create a note", [], false,
-		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+		undefined, workspace, [], undefined, undefined, knowledge);
 	const args = { resource: readId, draft: { title: "Fixture", body: "Keep this result" } };
 	const work = job.wait(signal.signal, async () => {
 		providerCalls++;
@@ -306,7 +306,7 @@ test("a completed report is withheld if its Knowledge source is archived before 
 		return { summary: { id: "assigned", revision, title: "Fixture" }, body: "approved source text" };
 	});
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
-		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+		undefined, workspace, [], undefined, undefined, knowledge);
 	const signal = new AbortController().signal;
 	let providerCalls = 0;
 	const args = { resource: readId };
@@ -333,7 +333,7 @@ test("pinned records cannot be reported or modified before an actual latest read
 	await knowledge.verifyPins(signal);
 	assert.equal(knowledge.hasUnreadPins(), true, "host validation is not the worker reading the record");
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read the note", [], false,
-		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+		undefined, workspace, [], undefined, undefined, knowledge);
 	await assert.rejects(job.wait(signal, async (_endpoint, _messages, _signal, available) => {
 		assert.equal(available.knowledgeRead, true);
 		assert.equal(available.knowledgeWrite, undefined);
@@ -438,7 +438,7 @@ test("a report requires one batch receipt for all reads and the approved baselin
 				...(tool === "plan" ? { version: "approved", document_revision: baseline, draft: { title: "P", body: "prior baseline" } } : { body: "note body" }) };
 		});
 	const job = new SecondaryJob("snapshot", owner, endpoint, definition, "Read both records", [], false,
-		undefined, workspace, [], undefined, undefined, undefined, knowledge);
+		undefined, workspace, [], undefined, undefined, knowledge);
 	const signal = new AbortController().signal;
 	const reads = [{ resource: readId }, { resource: plan, version: "approved" as const }];
 	let turn = 0;
@@ -463,7 +463,7 @@ test("secondary scratch isolates jobs and primary, survives a question, and clos
 	const primary = new ScratchStore(root), left = new ScratchStore(root), right = new ScratchStore(root);
 	const path = "/tmp/harmony/work.txt";
 	const jobFor = (id: string, area: ScratchStore) => new SecondaryJob(id, owner, endpoint, definition, "Think in private", [],
-		true, { kind: "analysis" }, undefined, [], undefined, undefined, undefined, undefined, area);
+		true, { kind: "analysis" }, undefined, [], undefined, undefined, undefined, area);
 	const a = jobFor("a", left), b = jobFor("b", right);
 	const token = new AbortController();
 	const call = (id: string, action: "write" | "read", text?: string) => {
@@ -518,12 +518,15 @@ test("direct secondary prompts are plain user messages with a separate prior chi
 	assert.deepEqual(parseSecondaryInput({ action: "start", agent: "reader", prompt }), {
 		action: "start", agent: "reader", prompt, task: prompt,
 	});
-	for (const bad of [{ prompt, task: prompt }, { prompt, files: [] }, { prompt: " " }, { prompt: "a\0b" }, { prompt: "😀".repeat(513) }]) {
+	for (const bad of [{ prompt, task: prompt }, { prompt, files: [] }, { task: prompt, session_title: "Old" },
+		{ task: prompt, session_id: "00000000-0000-4000-8000-000000000001" }, { prompt: " " }, { prompt: "a\0b" }, { prompt: "😀".repeat(513) }]) {
 		assert.throws(() => parseSecondaryInput({ action: "start", ...bad }));
 	}
 	const previous = { task: "Previous prompt", report: "Prior specialist report" };
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, prompt, [], false, undefined,
-		undefined, [], undefined, undefined, previous, undefined, undefined, true);
+		undefined, [], undefined, undefined, undefined, undefined, true, [
+			{ role: "user", content: previous.task }, { role: "assistant", content: previous.report },
+		]);
 	await job.wait(new AbortController().signal, async (_endpoint, messages, _signal, tools) => {
 		assert.deepEqual(messages.slice(1), [
 			{ role: "user", content: previous.task }, { role: "assistant", content: previous.report },
@@ -538,7 +541,7 @@ test("direct secondary prompts are plain user messages with a separate prior chi
 
 test("an undeclared patch syntax tool cannot be dispatched even if the secondary tries to call it", async () => {
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Inspect patch grammar", [], false, undefined,
-		undefined, [], undefined, undefined, undefined, undefined, undefined, true);
+		undefined, [], undefined, undefined, undefined, undefined, true);
 	const reply = parseReply({ choices: [{ finish_reason: "tool_calls", message: {
 		role: "assistant", content: null, tool_calls: [{ id: "syntax", type: "function",
 			function: { name: "harmony_check_patch_syntax", arguments: '{"patchText":"test"}' } }],
@@ -563,7 +566,7 @@ test("secondary syntax checks accept multiline patches and recover from exceeded
 		if (reply.kind !== "patch-syntax-limit") throw new Error("Expected refusal");
 		assert.equal(reply.call.function.arguments, "{}");
 		const job = new SecondaryJob("fixture", owner, endpoint, definition, "Inspect patch grammar", [], false, undefined,
-			undefined, [], undefined, undefined, undefined, undefined, undefined, true);
+			undefined, [], undefined, undefined, undefined, undefined, true);
 		let calls = 0;
 		assert.deepEqual(await job.wait(new AbortController().signal, async (_endpoint, messages, _signal, tools) => {
 			assert.equal(tools.patchSyntax, true);
@@ -621,7 +624,7 @@ test("an approved file receipt requires both the original identity and content",
 
 test("cancellation during a paused Read review never dispatches a second provider call", async () => {
 	const job = new SecondaryJob("fixture", owner, endpoint, definition, "Read a file", [], false,
-		undefined, workspace, [], undefined, undefined, undefined, undefined, undefined, true);
+		undefined, workspace, [], undefined, undefined, undefined, undefined, true);
 	const stop = new AbortController();
 	let opened!: () => void;
 	const entered = new Promise<void>(resolve => { opened = resolve; });

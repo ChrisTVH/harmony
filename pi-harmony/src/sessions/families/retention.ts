@@ -2,15 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, unlinkSync, type BigIntStats } from "node:fs";
 import { link, open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { anchored, withOperatorDirectory } from "../agents/operator-files.ts";
-import { decodeFamilyBundle, encodeFamilyBundle, type FamilyBundle } from "./family-bundle.ts";
-import { readFamilyInventory, verifyFamilyInventoryBytes, type FamilyInventory } from "./family-inventory.ts";
-import type { RetentionActive } from "./retention-archive.ts";
+import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
+import { decodeFamilyBundle, encodeFamilyBundle, type FamilyBundle } from "./bundle.ts";
+import { readFamilyInventory, verifyFamilyInventoryBytes, type FamilyInventory } from "./inventory.ts";
+import type { RetentionActive } from "../retention/archive.ts";
 import {
 	ARCHIVED, decodeTranscriptHeader, identity, NAME, names, OPEN_FLAGS, privateDirectory,
 	restorableSessionHeader, SESSION_ID_INPUT, statOptional, withDirectories,
-} from "./retention-files.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
+} from "../retention/files.ts";
+import { SESSION_DIRECTORY } from "../retention/lock.ts";
 
 const ARCHIVE_DIRECTORY = [...SESSION_DIRECTORY, "archived-families"];
 const MAX_MEMBER = 32 * 1024 * 1024;

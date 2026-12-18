@@ -3,11 +3,11 @@ import { lstatSync, unlinkSync } from "node:fs";
 import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { anchored, readOperatorFile, withOperatorDirectory } from "../operator-files.ts";
-import { identity, privateDirectory } from "../../sessions/retention-files.ts";
-import { SESSION_DIRECTORY } from "../../sessions/retention-lock.ts";
-import { readChildJournal, type ChildJournalIdentity } from "./child-journal.ts";
-import { SecondarySessionId } from "./sessions.ts";
+import { anchored, readOperatorFile, withOperatorDirectory } from "../../agents/operator-files.ts";
+import { identity, privateDirectory } from "../retention/files.ts";
+import { SESSION_DIRECTORY } from "../retention/lock.ts";
+import { readChildJournal, type ChildJournalIdentity } from "./journal.ts";
+import { SecondarySessionId } from "./rounds.ts";
 
 const CHECKPOINT = [...SESSION_DIRECTORY, "secondary"];
 const BACKUP = [...SESSION_DIRECTORY, "interrupted-children"];

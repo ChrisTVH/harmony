@@ -9,8 +9,8 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { admitChildTurn, completeChildTurn } from "../../../src/agents/delegation/child-journal.ts";
-import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/agents/delegation/sessions.ts";
+import { admitChildTurn, completeChildTurn } from "../../../src/sessions/children/journal.ts";
+import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/sessions/children/rounds.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 
 const launcher = fileURLToPath(new URL("../../../launcher/pi", import.meta.url));
@@ -45,7 +45,7 @@ for (const declineStartup of [false, true]) test.skipIf(!piCli || process.platfo
 		const identity = { id: round.sessionId, parentSession: parentPath, cwd, ...pin };
 		const admitted = await admitChildTurn(home, identity, 1, "Synthetic prompt");
 		const done = await completeChildTurn(home, identity, admitted, "Synthetic reply");
-		await saveSecondaryRound(pi, ctx, home, round, { task: "unused", report: "unused" }, binding, current, done.digest);
+		await saveSecondaryRound(pi, ctx, home, round, binding, current, done.digest);
 		const childPath = join(root, "children", round.sessionId, "1.completed.jsonl");
 		const parentBefore = await readFile(parentPath);
 		const childBefore = await readFile(childPath);

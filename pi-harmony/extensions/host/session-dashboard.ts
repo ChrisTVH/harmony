@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { createSessionDashboard } from "../../src/sessions/dashboard.ts";
-import { createOrphanCommands } from "../../src/sessions/orphan-commands.ts";
-import { createFamilyCommands } from "../../src/sessions/family-commands.ts";
+import { createOrphanCommands } from "../../src/sessions/children/orphan-commands.ts";
+import { createFamilyCommands } from "../../src/sessions/families/commands.ts";
 import { hasHarmonyLauncherPresentation } from "../../src/tui/host/launch.ts";
 
 export function registerSessionDashboard(pi: ExtensionAPI): CommandRoute[] {

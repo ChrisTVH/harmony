@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
-import { NAME } from "./retention-files.ts";
+import { NAME } from "../retention/files.ts";
 
 const MiB = 1024 * 1024;
 const MAX_MEMBERS_BYTES = 32 * MiB;

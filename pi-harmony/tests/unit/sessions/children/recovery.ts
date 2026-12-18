@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
-import { parkInterruptedChild, reviewInterruptedChild, verifyDifferentChildPrompt } from "../../../src/agents/delegation/child-recovery.ts";
-import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/agents/delegation/sessions.ts";
+import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../../src/sessions/children/journal.ts";
+import { parkInterruptedChild, reviewInterruptedChild, verifyDifferentChildPrompt } from "../../../../src/sessions/children/recovery.ts";
+import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../../src/sessions/children/rounds.ts";
 
 test.skipIf(process.platform !== "linux")("first child interruption keeps its authenticated pin and parks unacknowledged text without replay", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-child-recover-"));
@@ -33,10 +33,10 @@ test.skipIf(process.platform !== "linux")("first child interruption keeps its au
 		await completeChildTurn(home, child, uncertain, "Result not yet acknowledged");
 
 		const reopened = { sessionManager: SessionManager.open(parentSession, root) };
-		await assert.rejects(prepareSecondaryRound(reopened, home, [], child.id, undefined, { bind: () => binding }), /No such completed/u);
-		await assert.rejects(prepareSecondaryRound(reopened, home, [], child.id, undefined,
+		await assert.rejects(prepareSecondaryRound(reopened, home, undefined, child.id, undefined, { bind: () => binding }), /No such completed/u);
+		await assert.rejects(prepareSecondaryRound(reopened, home, undefined, child.id, undefined,
 			{ recover: true, bind: () => "c".repeat(64) }), /approved scope/u);
-		const resume = await prepareSecondaryRound(reopened, home, [], child.id, undefined, { recover: true, bind: () => binding });
+		const resume = await prepareSecondaryRound(reopened, home, undefined, child.id, undefined, { recover: true, bind: () => binding });
 		assert.equal(resume.number, 1);
 		assert.deepEqual(resume.child?.pin, pin);
 		assert.equal(resume.child?.interrupted, true);
@@ -66,8 +66,8 @@ test.skipIf(process.platform !== "linux")("first child interruption keeps its au
 		await claimSecondaryRound(reopened, home, resume);
 		const attempt = await admitChildTurn(home, child, 1, "New approved prompt");
 		const complete = await completeChildTurn(home, child, attempt, "New answer");
-		await saveSecondaryRound(resumedPi, reopened, home, resume, { task: "unused", report: "unused" }, binding, () => {}, complete.digest);
-		const acknowledged = await prepareSecondaryRound(reopened, home, [], child.id, undefined, { bind: () => binding });
+		await saveSecondaryRound(resumedPi, reopened, home, resume, binding, () => {}, complete.digest);
+		const acknowledged = await prepareSecondaryRound(reopened, home, undefined, child.id, undefined, { bind: () => binding });
 		assert.equal(acknowledged.number, 2);
 		assert.equal(acknowledged.child?.previousJournal, complete.digest);
 		assert.deepEqual(complete.messages.map(message => message.content), ["New approved prompt", "New answer"]);

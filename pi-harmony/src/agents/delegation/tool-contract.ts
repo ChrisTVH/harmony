@@ -2,7 +2,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { KnowledgeAssignment } from "./knowledge-contract.ts";
 import { AgentId } from "../definitions/definition.ts";
-import { SecondarySessionId, SecondarySessionTitle } from "./sessions.ts";
+import { SecondarySessionId, SecondarySessionTitle } from "../../sessions/children/rounds.ts";
 
 export const SECONDARY_TOOL = "harmony_delegate";
 
@@ -62,6 +62,9 @@ export const CandidateState = Type.Object({
 export function parseSecondaryInput(input: unknown): Static<typeof Catalog> | (Static<typeof Start> & { task: string }) | Static<typeof Follow> {
 	if (Value.Check(Catalog, input) || Value.Check(Follow, input)) return input;
 	if (Value.Check(Start, input) && ((input.prompt === undefined) !== (input.task === undefined))) {
+		if (input.task !== undefined && (input.session_id !== undefined || input.session_title !== undefined)) {
+			throw new Error("Only prompt can open or resume a saved child. Snapshot tasks are ephemeral.");
+		}
 		const message = input.prompt ?? input.task!;
 		if (message.trim() && !message.includes("\0") && Buffer.byteLength(message) <= 2048 &&
 			(input.recover_interrupted !== true || (input.prompt !== undefined && input.session_id !== undefined && input.ephemeral !== true)) &&

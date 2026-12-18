@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { writeOldSecondaryFixture } from "../../fixtures/legacy-secondary.ts";
 import { test } from "bun:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
-import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/agents/delegation/sessions.ts";
-import { FAMILY_MAX_BYTES, readFamilyInventory, verifyFamilyInventoryBytes } from "../../../src/sessions/family-inventory.ts";
+import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/sessions/children/journal.ts";
+import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/sessions/children/rounds.ts";
+import { FAMILY_MAX_BYTES, readFamilyInventory, verifyFamilyInventoryBytes } from "../../../src/sessions/families/inventory.ts";
 
 const seal = "a".repeat(64);
 const pin = { provider: "fixture-provider", model: "fixture-model", thinking: "low" as const };
@@ -31,7 +32,7 @@ async function fixture(home: string) {
 		const previous = childId ? await readChildJournal(home, identity, round.number - 1, "completed") : undefined;
 		const admitted = await admitChildTurn(home, identity, round.number, "Synthetic child prompt", previous);
 		const complete = await completeChildTurn(home, identity, admitted, "Synthetic child answer");
-		await saveSecondaryRound(pi, ctx, home, round, { task: "unused", report: "unused" }, seal, noop, complete.digest);
+		await saveSecondaryRound(pi, ctx, home, round, seal, noop, complete.digest);
 		return round.sessionId;
 	}
 	return { cwd, dir, manager, file, name, root, ctx, pi, child };
@@ -98,11 +99,9 @@ test.skipIf(process.platform !== "linux")("family inventory rejects extra pendin
 test.skipIf(process.platform !== "linux")("family inventory does not omit a legacy round or an incomplete admission", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-family-legacy-"));
 	try {
-		const { cwd, name, ctx, pi, child } = await fixture(home);
+		const { cwd, name, pi, child } = await fixture(home);
 		await child("Native child");
-		const legacy = await prepareSecondaryRound(ctx, home, seal, undefined, "Legacy checkpoint");
-		await claimSecondaryRound(ctx, home, legacy, noop);
-		await saveSecondaryRound(pi, ctx, home, legacy, { task: "Old prompt", report: "Old answer" }, seal, noop);
+		await writeOldSecondaryFixture(home, pi);
 		await assert.rejects(readFamilyInventory(home, name, cwd), /legacy/);
 	} finally { await rm(home, { recursive: true, force: true }); }
 

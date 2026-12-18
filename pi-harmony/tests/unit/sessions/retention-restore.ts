@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { test } from "bun:test";
-import { listRestoreCandidates, restoreSession, validArchiveName } from "../../../src/sessions/retention-restore.ts";
+import { listRestoreCandidates, restoreSession, validArchiveName } from "../../../src/sessions/retention/restore.ts";
 
 const original = "2026-12-10T12-00-00-000Z_fixture.jsonl";
 const archived = "1796913600000_" + original + ".gz";

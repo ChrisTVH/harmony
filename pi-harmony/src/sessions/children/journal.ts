@@ -5,7 +5,7 @@ import { lstat, open, type FileHandle } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { anchored, readOperatorFile, withOperatorDirectory } from "../operator-files.ts";
+import { anchored, readOperatorFile, withOperatorDirectory } from "../../agents/operator-files.ts";
 
 const DIRECTORY = [".pi", "harmony", "sessions", "children"];
 const MAX_ROUNDS = 32;

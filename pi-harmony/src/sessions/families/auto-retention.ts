@@ -1,6 +1,6 @@
-import type { SessionRetentionPreferences } from "../preferences/schema.ts";
-import { archiveFamily, familyArchiveAtQuota, reviewInactiveFamily, type FamilyReview } from "./family-retention.ts";
-import type { RetentionActive } from "./retention-archive.ts";
+import type { SessionRetentionPreferences } from "../../preferences/schema.ts";
+import { archiveFamily, familyArchiveAtQuota, reviewInactiveFamily, type FamilyReview } from "./retention.ts";
+import type { RetentionActive } from "../retention/archive.ts";
 
 const DAY = 86_400_000;
 

@@ -4,8 +4,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
-import { admitChildTurn, completeChildTurn } from "../../../src/agents/delegation/child-journal.ts";
-import { quarantineOrphanJournal, reviewOrphanJournal } from "../../../src/sessions/orphan-journals.ts";
+import { admitChildTurn, completeChildTurn } from "../../../src/sessions/children/journal.ts";
+import { quarantineOrphanJournal, reviewOrphanJournal } from "../../../src/sessions/children/orphan-journals.ts";
 
 const current = () => true;
 const now = Date.now();

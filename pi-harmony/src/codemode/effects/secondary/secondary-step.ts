@@ -16,6 +16,8 @@ import { SecondaryJob, type Intent, type Snapshot } from "../../../agents/delega
 import { verifiedSecondaryFor } from "../../../agents/delegation/provider.ts";
 import { delegationWorkspace, sameWorkspace } from "../../../agents/delegation/workspace.ts";
 import { request } from "../../../transport/request.ts";
+import { parsePolicyDecision } from "../../../permissions/schema.ts";
+import { boundedPatchSyntax } from "../../../patch/syntax-receipt.ts";
 import type { SecondaryStep } from "./secondary-composition.ts";
 
 const askModel = verifiedSecondaryFor("code-model");
@@ -48,6 +50,8 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 	if (!input.task.trim() || Buffer.byteLength(input.task) > 2048 || input.task.includes("\0")) {
 		throw new Error("Code Mode delegation requires a bounded task.");
 	}
+	const grammar = input.kind === "agent" && input.patch_syntax === true;
+	let grammarUsed = false;
 	const paths = input.kind === "agent" ? [...(input.files ?? [])] : [];
 	if (!paths.every(exactSecondaryPath)) throw new Error("Use only exact relative snapshot paths.");
 	const chosen = selectSecondary(selection, input.agent, paths);
@@ -57,8 +61,8 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 	const resolveRun = () => secondaryRun(secondaryEndpoint(process.env, true), definition.generation, ctx.modelRegistry, options.generationDefaults);
 	const run = resolveRun();
 	const controls = { ...run.controls, maxSteps: Math.min(run.controls.maxSteps, input.kind === "model" ? 1 : options.maxCalls ?? 6) };
-	if (paths.length >= controls.maxSteps) {
-		throw new Error("The secondary profile does not have enough model calls to read every requested snapshot and answer.");
+	if (paths.length + (grammar ? 1 : 0) >= controls.maxSteps) {
+		throw new Error("The secondary profile does not have enough model calls for its snapshots, requested checks and final answer.");
 	}
 	const guidance = input.kind === "agent" ? await loadGuidance("secondary", home) : undefined;
 	check();
@@ -71,6 +75,14 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 		await policy.verify(active);
 		await authorizeSecondaryEffect(policy, chosen.id, intent, active, workspace);
 		await authorizeSecondaryInputs(policy, workspace, paths, active);
+		if (grammar) {
+			const parent = parsePolicyDecision(await request("permissions.check", ctx.cwd, active, {
+				params: { action: "patch.syntax", resources: ["patch"] },
+			}));
+			if (parent.effect !== "allow" || await policy.check("patch.syntax", ["patch"], active) !== "allow") {
+				throw new Error("Code Mode Patch Syntax requires Allow from both primary and secondary policy.");
+			}
+		}
 		if (guidance && (await loadGuidance("secondary", home)).revision !== guidance.revision) {
 			throw new Error("The approved secondary instructions changed.");
 		}
@@ -121,6 +133,7 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 			...files.flatMap(file => ["Snapshot: " + quotedField(file.path), quotedField(file.text)]),
 			...(files.length ? [] : ["No project files are shared."]),
 			"No inherited chat, shell, writes, network tools, operator questions or agent delegation.",
+			...(grammar ? ["One Harmony Patch Syntax grammar check for model-supplied text. No project files are opened or changed."] : []),
 		]; },
 		async execute(task, active, authorizeRun, admit) {
 			await authorizeRun(active);
@@ -135,9 +148,21 @@ export async function prepareSecondaryStep(options: Preparation): Promise<Prepar
 				run.endpoint, definition, task, [...files], false, intent, workspace, [], guidance, controls);
 			try {
 				const result = await job.wait(active,
-					(endpoint, messages, signal, available, settings) =>
-						askWorker(endpoint, messages, signal, available, settings, admit),
-					() => authorizeRun(active));
+					async (endpoint, messages, active, available, settings) => {
+						const { patchSyntax, ...other } = available;
+						const reply = await askWorker(endpoint, messages, active,
+							patchSyntax && !grammarUsed ? available : other, settings, admit);
+						if (reply.kind === "patch-syntax" || reply.kind === "patch-syntax-limit") grammarUsed = true;
+						return reply;
+					},
+					authorizeRun, undefined, undefined, grammar ? {
+						async checkPatchSyntax(text, active) {
+							await authorizeRun(active);
+							const receipt = await scoped(() => boundedPatchSyntax(ctx.cwd, text, active));
+							await authorizeRun(active);
+							return receipt;
+						},
+					} : undefined);
 				if (result.kind !== "completed") throw new Error("This pilot cannot ask operator questions.");
 				await authorizeRun(active);
 				return result.text;

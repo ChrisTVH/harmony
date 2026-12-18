@@ -2,8 +2,8 @@ import { constants, lstatSync, unlinkSync, type BigIntStats } from "node:fs";
 import { lstat, mkdir, open, opendir, type FileHandle } from "node:fs/promises";
 import { Writable } from "node:stream";
 import { isAbsolute } from "node:path";
-import { anchored, withOperatorDirectory } from "../agents/operator-files.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
+import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
+import { SESSION_DIRECTORY } from "./lock.ts";
 
 const MAX_ENTRIES = 2048;
 export const MAX_BYTES = 128 * 1024 * 1024;

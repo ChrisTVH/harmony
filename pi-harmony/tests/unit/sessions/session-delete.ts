@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, sessionRemovalEligible, suggestSessionIds } from "../../../src/sessions/session-delete.ts";
 
-import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "../../../src/sessions/retention-restore.ts";
+import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "../../../src/sessions/retention/restore.ts";
 
 test.skipIf(process.platform !== "linux")("manual session removal protects current, linked, foreign and changed files", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-delete-"));

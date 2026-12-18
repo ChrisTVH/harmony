@@ -2,14 +2,14 @@ import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { anchored } from "../agents/operator-files.ts";
 import { ARCHIVED, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
-	removeIfUnchanged, restorableSessionHeader, statOptional, withDirectories, SESSION_ID_INPUT, type RetentionFile } from "./retention-files.ts";
+	removeIfUnchanged, restorableSessionHeader, statOptional, withDirectories, SESSION_ID_INPUT, type RetentionFile } from "./retention/files.ts";
 import { removeCodeModeSessionState } from "../codemode/checkpoints/session-state.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
-import { archiveOne, usesReusableSecondary, type RetentionActive } from "./retention-archive.ts";
+import { SESSION_DIRECTORY } from "./retention/lock.ts";
+import { archiveOne, usesReusableSecondary, type RetentionActive } from "./retention/archive.ts";
 
 const PAGE_SIZE = 16;
 const TITLE_TAIL = 8 * 1024;
-export { SESSION_ID_INPUT } from "./retention-files.ts";
+export { SESSION_ID_INPUT } from "./retention/files.ts";
 
 export class SessionAuxiliaryCleanupError extends Error {}
 

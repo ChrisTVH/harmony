@@ -2,12 +2,12 @@ import { createHash } from "node:crypto";
 import { fstatSync, lstatSync, renameSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
-import { inspectChildJournalDirectory } from "../agents/delegation/child-journal.ts";
-import { anchored, withOperatorDirectory } from "../agents/operator-files.ts";
+import { inspectChildJournalDirectory } from "./journal.ts";
+import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
 import {
 	ARCHIVED, identity, NAME, names, OPEN_FLAGS, privateDirectory, privateRegular, statOptional, transcriptChunks, transcriptHeader,
-} from "./retention-files.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
+} from "../retention/files.ts";
+import { SESSION_DIRECTORY } from "../retention/lock.ts";
 
 const CHILDREN = [...SESSION_DIRECTORY, "children"];
 const QUARANTINE = [...SESSION_DIRECTORY, "quarantined-children"];

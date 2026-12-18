@@ -5,15 +5,15 @@ import { lstat, open, opendir, type FileHandle } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { Thinking } from "../agents/definitions/generation-fields.ts";
-import { verifyChildJournalSegments } from "../agents/delegation/child-journal.ts";
-import { ChildAdmission, SecondarySessionId, SecondarySessionTitle } from "../agents/delegation/sessions.ts";
-import { anchored } from "../agents/operator-files.ts";
+import { Thinking } from "../../agents/definitions/generation-fields.ts";
+import { verifyChildJournalSegments } from "../children/journal.ts";
+import { ChildAdmission, SecondarySessionId, SecondarySessionTitle } from "../children/rounds.ts";
+import { anchored } from "../../agents/operator-files.ts";
 import {
 	decodeTranscriptHeader, header, identity, NAME, names, OPEN_FLAGS, privateDirectory, privateRegular,
 	restorableSessionHeader, withDirectories,
-} from "./retention-files.ts";
-import { SESSION_DIRECTORY } from "./retention-lock.ts";
+} from "../retention/files.ts";
+import { SESSION_DIRECTORY } from "../retention/lock.ts";
 
 export const FAMILY_MAX_BYTES = 32 * 1024 * 1024;
 export const FAMILY_MAX_FILES = 2048;

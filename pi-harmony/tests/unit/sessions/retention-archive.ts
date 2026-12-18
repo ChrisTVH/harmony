@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { codeModeSessionKey } from "../../../src/codemode/checkpoints/session-state.ts";
 import { defaultSnapshot } from "../../../src/preferences/schema.ts";
-import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../../src/sessions/retention-archive.ts";
+import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../../src/sessions/retention/archive.ts";
 
 const day = 86_400_000;
 const policy = { ...defaultSnapshot.session_retention!, archive_after_days: 2, delete_after_days: 4 };

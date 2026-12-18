@@ -8,7 +8,7 @@ const Task = Type.String({ minLength: 1, maxLength: 2048 });
 const common = { agent: AgentId, task: Task };
 const Files = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 4, uniqueItems: true });
 const WorkerFiles = Type.Array(Files.items, { maxItems: 2, uniqueItems: true });
-const Analysis = Type.Object({ ...common, files: Type.Optional(Files) }, { additionalProperties: false });
+const Analysis = Type.Object({ ...common, files: Type.Optional(Files), patch_syntax: Type.Optional(Type.Literal(true)) }, { additionalProperties: false });
 const Synthesis = Type.Object(common, { additionalProperties: false });
 export const SecondaryRequest = Type.Union([
 	Type.Object({ kind: Type.Literal("agent"), ...Analysis.properties }, { additionalProperties: false }),

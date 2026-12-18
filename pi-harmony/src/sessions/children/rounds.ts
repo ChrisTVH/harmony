@@ -4,10 +4,10 @@ import { constants } from "node:fs";
 import { link, open, unlink, type FileHandle } from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { Thinking } from "../definitions/generation-fields.ts";
-import { anchored, readOperatorFile, withOperatorDirectory } from "../operator-files.ts";
-import { verifyPrimaryJournal, verifyJournalAsync } from "../primary/session-journal.ts";
-import { requireLinearBranch } from "./primary-journal.ts";
+import { Thinking } from "../../agents/definitions/generation-fields.ts";
+import { anchored, readOperatorFile, withOperatorDirectory } from "../../agents/operator-files.ts";
+import { verifyPrimaryJournal, verifyJournalAsync } from "../../agents/primary/session-journal.ts";
+import { requireLinearBranch } from "./parent-branch.ts";
 
 export const SecondarySessionId = Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])" });
 export const SecondarySessionTitle = Type.String({ minLength: 1, maxLength: 80 });
@@ -39,21 +39,16 @@ export const ChildAdmission = Type.Object({
 	scope: Type.Optional(Type.Object({ binding: Hash, title: SecondarySessionTitle, created_at: DateText, pin: Pin },
 		{ additionalProperties: false })),
 }, { additionalProperties: false });
-const Record = Type.Union([
-	Type.Object({ ...Common, task: Type.String({ maxLength: 2048 }), report: Type.String({ maxLength: 8192 }) },
-		{ additionalProperties: false }),
-	Type.Object({ ...Common, child: Type.Object({ pin: Pin, journal: Hash }, { additionalProperties: false }) },
-		{ additionalProperties: false }),
-]);
+const Record = Type.Object({ ...Common, child: Type.Object({ pin: Pin, journal: Hash }, { additionalProperties: false }) },
+	{ additionalProperties: false });
 export type ChildPin = Static<typeof Pin>;
 type ChildBinding = { initial?: ChildPin; recover?: boolean; bind(pin: ChildPin): string };
 
 
-export interface SecondaryContext { task: string; report: string }
 interface Round {
 	sessionId: string; number: number; title: string; createdAt: string;
-	binding: string; branchAnchor: string; previous?: SecondaryContext; previousEvidence?: string;
-	child?: { pin: ChildPin; previousJournal?: string; interrupted?: true; existingAdmission?: true };
+	binding: string; branchAnchor: string;
+	child: { pin: ChildPin; previousJournal?: string; interrupted?: true; existingAdmission?: true };
 }
 type SessionContext = Pick<ExtensionContext, "sessionManager">;
 
@@ -152,6 +147,9 @@ async function writeOnce(dir: FileHandle, name: string, text: string, beforePubl
 
 function parseRecord(text: string, ack: Static<typeof Acknowledgment>): Static<typeof Record> {
 	const parsed: unknown = JSON.parse(text);
+	if (parsed && typeof parsed === "object" && !("child" in parsed) && "task" in parsed && "report" in parsed) {
+		throw new Error("Old secondary checkpoints cannot be reopened. Start a new child with prompt.");
+	}
 	if (!Value.Check(Record, parsed) || parsed.session_id !== ack.session_id || parsed.round !== ack.round ||
 		parsed.digest !== ack.digest) {
 		throw new Error("Secondary session no longer matches its approved scope.");
@@ -227,7 +225,7 @@ export async function childAcknowledgments(ctx: SessionContext, home: string, se
 				const text = await readOperatorFile(dir, roundName(id, ack.round, "json"), LIMIT, true, true);
 				if (text === undefined) continue;
 				const record = parseRecord(text, ack);
-				if (!("child" in record) || !record.title.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(record.title) ||
+				if (!record.title.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(record.title) ||
 					[record.child.pin.provider, record.child.pin.model].some(value => !value.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value))) continue;
 				rows.push({
 					id, title: record.title, round: ack.round, pin: record.child.pin, origin: origin.anchor,
@@ -245,22 +243,25 @@ export async function childAcknowledgments(ctx: SessionContext, home: string, se
 	});
 }
 
-export async function prepareSecondaryRound(ctx: SessionContext, home: string, binding: string | readonly string[],
-	id: string | undefined, requestedTitle: string | undefined, child?: ChildBinding): Promise<Round> {
+export async function prepareSecondaryRound(ctx: SessionContext, home: string, binding: string | undefined,
+	id: string | undefined, requestedTitle: string | undefined, child: ChildBinding): Promise<Round> {
 	if (requestedTitle !== undefined && (!requestedTitle.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(requestedTitle))) {
 		throw new Error("Invalid secondary session title.");
 	}
 	await verifyJournalAsync(ctx.sessionManager, false);
 	const branchAnchor = ctx.sessionManager.getLeafId();
 	if (!branchAnchor) throw new Error("A reusable secondary requires an active primary branch.");
-	if (id === undefined && requestedTitle !== undefined && typeof binding === "string") {
+	if (id === undefined) {
+		if (requestedTitle === undefined || binding === undefined || !child.initial) {
+			throw new Error("A new child requires a title and an authenticated worker pin.");
+		}
 		return { sessionId: randomUUID(), number: 1, title: requestedTitle, createdAt: new Date().toISOString(),
-			binding, branchAnchor, ...(child?.initial ? { child: { pin: child.initial } } : {}) };
+			binding, branchAnchor, child: { pin: child.initial } };
 	}
 	const checkpoint = ctx.sessionManager.getBranch().findLast(entry =>
 		entry.type === "custom" && entry.customType === MARK && Value.Check(Acknowledgment, entry.data) && entry.data.session_id === id);
 	if (!checkpoint || checkpoint.type !== "custom" || !Value.Check(Acknowledgment, checkpoint.data)) {
-		if (!child?.recover || !id) throw new Error("No such completed secondary session in this primary branch.");
+		if (!child.recover) throw new Error("No such completed secondary session in this primary branch.");
 		const admissions = ctx.sessionManager.getBranch().filter(entry => entry.type === "custom" &&
 			entry.customType === MARK && Value.Check(ChildAdmission, entry.data) && entry.data.session_id === id);
 		const admission = admissions[0];
@@ -287,10 +288,8 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	const nextClaim = roundName(ack.session_id, ack.round + 1, "claim");
 	const { text, interrupted } = await useDirectory(home, false, async dir => {
 		const interrupted = await readOperatorFile(dir, nextClaim, 0, true, true) !== undefined;
-		if (interrupted && !child?.recover) {
-			throw new Error(child
-				? "The next secondary round was already admitted; approve a new prompt with recover_interrupted instead of replaying it."
-				: "The next secondary round was already admitted; it cannot be replayed.");
+		if (interrupted && !child.recover) {
+			throw new Error("The next secondary round was already admitted; approve a new prompt with recover_interrupted instead of replaying it.");
 		}
 		return { text: await readOperatorFile(dir, roundName(ack.session_id, ack.round, "json"), LIMIT, true, true), interrupted };
 	});
@@ -298,32 +297,20 @@ export async function prepareSecondaryRound(ctx: SessionContext, home: string, b
 	await verifyJournalAsync(ctx.sessionManager, false);
 	if (text === undefined) throw new Error("Incomplete secondary checkpoint. Start a new session rather than retrying the round.");
 	const parsed = parseRecord(text, ack);
-	const native = "child" in parsed ? parsed.child : undefined;
-	if (!native && child) {
-		throw new Error("This ID is a legacy secondary checkpoint. Continue it with task under its original scope, or start a new child with prompt.");
-	}
-	if (native && !child) throw new Error("A native child session requires prompt, not task.");
-	if (!(native && child ? parsed.binding === child.bind(native.pin) :
-		typeof binding === "string" ? parsed.binding === binding : binding.includes(parsed.binding))) {
+	if (parsed.binding !== child.bind(parsed.child.pin)) {
 		throw new Error("Secondary session no longer matches its approved scope.");
 	}
-	let reopenAnchor = checkpoint.id;
-	if (native) {
-		const admitted = ctx.sessionManager.getBranch().find(entry => entry.type === "custom" &&
-			entry.customType === MARK && Value.Check(ChildAdmission, entry.data) && entry.data.session_id === id);
-		if (admitted?.type !== "custom" || !Value.Check(ChildAdmission, admitted.data)) {
-			throw new Error("Secondary session has no authenticated admission on this primary branch.");
-		}
-		// Older native admissions used the entry's parent as the origin.
-		const origin = admitted.data.origin ?? admitted.parentId;
-		if (!origin) throw new Error("Secondary session has no originating primary branch.");
-		requireLinearBranch(ctx.sessionManager, origin);
-		reopenAnchor = origin;
+	const admitted = ctx.sessionManager.getBranch().find(entry => entry.type === "custom" &&
+		entry.customType === MARK && Value.Check(ChildAdmission, entry.data) && entry.data.session_id === id);
+	if (admitted?.type !== "custom" || !Value.Check(ChildAdmission, admitted.data)) {
+		throw new Error("Secondary session has no authenticated admission on this primary branch.");
 	}
+	const origin = admitted.data.origin ?? admitted.parentId;
+	if (!origin) throw new Error("Secondary session has no originating primary branch.");
+	requireLinearBranch(ctx.sessionManager, origin);
 	return { sessionId: parsed.session_id, number: parsed.round + 1, title: requestedTitle ?? parsed.title,
-		createdAt: parsed.created_at, binding: parsed.binding, branchAnchor: reopenAnchor,
-		...("task" in parsed ? { previous: { task: parsed.task, report: parsed.report }, previousEvidence: parsed.evidence } :
-			{ child: { pin: parsed.child.pin, previousJournal: parsed.child.journal, ...(interrupted ? { interrupted: true } : {}) } }) };
+		createdAt: parsed.created_at, binding: parsed.binding, branchAnchor: origin,
+		child: { pin: parsed.child.pin, previousJournal: parsed.child.journal, ...(interrupted ? { interrupted: true } : {}) } };
 }
 
 export async function claimSecondaryRound(ctx: SessionContext, home: string, round: Round,
@@ -341,7 +328,7 @@ export async function claimSecondaryRound(ctx: SessionContext, home: string, rou
 /** Prevent retention from removing a parent once its first child is admitted. */
 export function protectChildParent(pi: Pick<ExtensionAPI, "appendEntry">, ctx: SessionContext,
 	round: Round, assertCurrent: () => void): void {
-	if (!round.child || round.child.existingAdmission || round.number !== 1) return;
+	if (round.child.existingAdmission || round.number !== 1) return;
 	assertCurrent();
 	assertSecondaryRoundCurrent(ctx, round);
 	// This is not a completed acknowledgment and cannot be resumed as one.
@@ -353,13 +340,12 @@ export function protectChildParent(pi: Pick<ExtensionAPI, "appendEntry">, ctx: S
 }
 
 export async function saveSecondaryRound(pi: Pick<ExtensionAPI, "appendEntry">, ctx: SessionContext, home: string,
-	round: Round, context: SecondaryContext, evidence: string, assertCurrent: () => void, childJournal?: string): Promise<void> {
+	round: Round, evidence: string, assertCurrent: () => void, childJournal: string): Promise<void> {
 	requireLinearBranch(ctx.sessionManager, round.branchAnchor);
-	if (Boolean(round.child) !== (childJournal !== undefined)) throw new Error("Missing secondary journal checkpoint.");
 	const value = {
 		session_id: round.sessionId, round: round.number, binding: round.binding, evidence, title: round.title,
 		created_at: round.createdAt, updated_at: new Date().toISOString(),
-		...(round.child ? { child: { pin: round.child.pin, journal: childJournal } } : { task: context.task, report: context.report }),
+		child: { pin: round.child.pin, journal: childJournal },
 	};
 	const sealed = { ...value, digest: digest(value) };
 	if (!Value.Check(Record, sealed)) throw new Error("Invalid secondary session checkpoint.");
@@ -378,8 +364,8 @@ export async function saveSecondaryRound(pi: Pick<ExtensionAPI, "appendEntry">, 
 	// Native child state is durable before the parent authenticates it. An
 	// interruption in between leaves private, unacknowledged data, not a
 	// dangling acknowledgment that hides the last completed exchange.
-	if (round.child) { await publish(); acknowledge(); }
-	else { acknowledge(); await publish(); }
+	await publish();
+	acknowledge();
 }
 
 export type SecondaryRound = Round;

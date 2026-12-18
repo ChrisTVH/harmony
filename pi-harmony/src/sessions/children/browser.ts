@@ -1,9 +1,9 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { listChildSessions, openChildHistory, type ChildSessionRow } from "../agents/delegation/child-inspector.ts";
-import { interact } from "../interaction/lifecycle.ts";
-import { selectChildOption } from "../tui/components/child-selector.ts";
-import { notifyOperator } from "../tui/host/operator.ts";
+import { listChildSessions, openChildHistory, type ChildSessionRow } from "./inspect.ts";
+import { interact } from "../../interaction/lifecycle.ts";
+import { selectChildOption } from "../../tui/components/child-selector.ts";
+import { notifyOperator } from "../../tui/host/operator.ts";
 
 const PAGE_ROWS = 5;
 const LIST_ROWS = 6;

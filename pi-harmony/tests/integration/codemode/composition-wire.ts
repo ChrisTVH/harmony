@@ -30,26 +30,28 @@ const agent = "---\nrole: secondary\nname: Fixture\ndescription: Approved analys
 const task = "Summarize the approved analysis.";
 const note = "PRIVATE_SNAPSHOT_FIXTURE";
 
-for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked", "ineligible", "budget", "byte-budget", "worker-low-steps", "compose-low-steps", "agent-low-steps", "worker-disabled", "worker-valid", "worker-cancel", "worker-revoked", "worker-changed"] as const) {
+for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked", "ineligible", "budget", "byte-budget", "worker-low-steps", "compose-low-steps", "agent-low-steps", "worker-disabled", "worker-valid", "worker-cancel", "worker-revoked", "worker-changed", "grammar-valid", "grammar-denied", "grammar-revoked", "worker-grammar"] as const) {
 	test.skipIf(!piCli || process.platform !== "linux")("Pi verifies fixed Code Mode composition: " + variant, async () => {
 		assert.ok(piCli);
 		const box = await mkdtemp(join(tmpdir(), "harmony-composition-"));
 		const cwd = join(box, "project"), home = join(box, "home"), sessions = join(box, "sessions");
 		const agents = join(home, ".pi", "harmony", "agents"), synth = join(agents, "synth.md");
 		const worker = variant.startsWith("worker-");
+		const grammar = variant.startsWith("grammar-") || variant === "worker-grammar";
+		const projectFile = join(cwd, "must-not-change.txt");
 		const reads = variant === "worker-valid";
 		const byteBudget = variant === "byte-budget";
 		const lowSteps = variant.endsWith("-low-steps");
 		const usesFiles = reads || variant === "worker-changed" || lowSteps || variant === "budget" || byteBudget;
-		const delivered = ["valid", "budget", "worker-valid"].includes(variant);
+		const delivered = ["valid", "budget", "worker-valid", "grammar-valid", "worker-grammar"].includes(variant);
 		const budget = variant === "budget";
-		const blocked = lowSteps || ["disabled", "ineligible", "worker-disabled"].includes(variant);
+		const blocked = lowSteps || ["disabled", "ineligible", "worker-disabled", "grammar-denied"].includes(variant);
 		const code = "// @options: " + JSON.stringify({ delegate: worker ? {
-			kind: "worker", agent: "reader", task: "Analyze fixture.", followup: task, ...(usesFiles ? { files: ["note.txt"] } : {}),
+			kind: "worker", agent: "reader", task: "Analyze fixture.", followup: task, ...(usesFiles ? { files: ["note.txt"] } : {}), ...(grammar ? { patch_syntax: true } : {}),
 		} : variant === "agent-low-steps" ? {
 			kind: "agent", agent: "reader", task: "Analyze fixture.", files: ["note.txt"],
 		} : {
-			kind: "compose", analysis: { agent: "reader", task: "Analyze fixture.", ...(usesFiles ? { files: ["note.txt"] } : {}) },
+			kind: "compose", analysis: { agent: "reader", task: "Analyze fixture.", ...(usesFiles ? { files: ["note.txt"] } : {}), ...(grammar ? { patch_syntax: true } : {}) },
 			synthesis: { agent: variant === "ineligible" ? "unknown" : "synth", task },
 		} }) + "\n;";
 		let sourceCalls = 0, secondCalls = 0, mainCalls = 0, approvals = 0;
@@ -97,12 +99,26 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 						const turn = ++sourceCalls;
 						assert.equal(approvals, 1);
 						assert.match(raw, /Analyze fixture/u);
-						if (((budget || byteBudget) && turn < 5) || (reads && turn === 1)) {
+						if (grammar && turn === 1) {
+							assert.deepEqual((wire.tools as { function: { name: string } }[]).map(tool => tool.function.name), ["harmony_check_patch_syntax"]);
+							if (variant === "grammar-revoked") await writeFile(join(agents, "reader.md"), agent + "\nChanged before syntax validation.");
+							result = { finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{
+								id: "grammar-fixture", type: "function", function: { name: "harmony_check_patch_syntax", arguments: JSON.stringify({
+									patchText: "*** Begin Patch\n*** Add File: must-not-change.txt\n+SYNTHETIC_GRAMMAR_TEXT\n*** End Patch",
+								}) },
+							}] } };
+						} else if (((budget || byteBudget) && turn < 5) || (reads && turn === 1)) {
 							assert.ok(wire.tools?.length);
 							result = readReply("read-" + turn);
 						} else {
 							assert.equal(Boolean(wire.tools?.length), worker && usesFiles);
 							if (budget || reads) assert.match(raw, new RegExp(note, "u"));
+							if (grammar) {
+								assert.equal(turn, 2);
+								const receipt = JSON.parse(checked(Type.String(), wire.messages.at(-1)?.content));
+								assert.equal(receipt.status, "valid");
+								assert.doesNotMatch(raw, /FILE-CONTENT-MUST-STAY-PRIVATE/u);
+							}
 							const output = variant === "invalid" ? JSON.stringify({ ...analysis, next: "unexpected" }) : JSON.stringify(analysis);
 							result = { finish_reason: "stop", message: { role: "assistant", content: output } };
 						}
@@ -131,6 +147,7 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 			await Promise.all([mkdir(cwd), mkdir(agents, { recursive: true }), mkdir(sessions)]);
 			const reader = lowSteps ? agent.replace("\n---", "\nmax_steps: 1\n---") : agent;
 			await Promise.all([writeFile(join(agents, "reader.md"), reader), writeFile(synth, agent),
+				...(grammar ? [writeFile(projectFile, "FILE-CONTENT-MUST-STAY-PRIVATE")] : []),
 				...(!lowSteps ? [writeFile(join(cwd, "note.txt"), byteBudget ? note + "\\".repeat(4000) : note)] : [])]);
 			await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
 			const address = server.address();
@@ -146,8 +163,11 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 					HARMONY_READ_ROOT: cwd, HARMONY_ROLES_FIXTURE_ORIGIN: origin, HARMONY_SECONDARY_ENABLED: "1",
 					HARMONY_SECONDARY_ENDPOINT: origin + "/worker/chat/completions", HARMONY_SECONDARY_MODEL: "precise",
 					HARMONY_SECONDARY_PROFILES: JSON.stringify([{ id: "reader", files: ["note.txt"], question: false }, { id: "synth", files: [], question: false }]),
-					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts", profiles: { scripts: [
+					HARMONY_PERMISSION_RULES: JSON.stringify({ profile: "scripts",
+						...(variant === "grammar-denied" ? { secondary_baseline: "no-grammar" } : {}),
+						profiles: { "no-grammar": [{ action: "patch.syntax", effect: "deny", resource: "patch" }], scripts: [
 						{ action: "delegate", effect: "allow", resource: "*" }, { action: "read", effect: "allow", resource: "note.txt" },
+						...(grammar ? [{ action: "patch.syntax", effect: "allow", resource: "patch" }] : []),
 					] } }),
 				} });
 			const child = launch();
@@ -198,10 +218,11 @@ for (const variant of ["disabled", "valid", "invalid", "cancel-second", "revoked
 				if (byteBudget) {
 					assert.ok(sourceCalls > 0 && sourceCalls < 5);
 					assert.ok(sawBudgetRejection, "The primary receives the definite pre-dispatch rejection, not a transport error.");
-				} else assert.equal(sourceCalls, blocked ? 0 : budget ? 5 : reads ? 2 : 1);
+				} else assert.equal(sourceCalls, blocked ? 0 : budget ? 5 : reads || variant === "grammar-valid" || variant === "worker-grammar" ? 2 : 1);
 				assert.equal(secondCalls, delivered ? reads ? 2 : 1 : 0);
-				assert.equal(sawSecondReview, !blocked && variant !== "invalid" && !byteBudget);
+				assert.equal(sawSecondReview, !blocked && variant !== "invalid" && variant !== "grammar-revoked" && !byteBudget);
 				if (sawSecondReview) assert.ok(sawAnalysis);
+				if (grammar) assert.equal(await readFile(projectFile, "utf8"), "FILE-CONTENT-MUST-STAY-PRIVATE");
 			} finally {
 				clearTimeout(timer); lines.close(); child.stdin.end();
 				const stop = setTimeout(() => child.kill("SIGKILL"), 1000);

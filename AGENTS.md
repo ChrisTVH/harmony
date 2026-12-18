@@ -1,7 +1,7 @@
 # Harmony repository instructions
 
 These rules govern changes to this repository. This file is not the bundled
-Pi guidance in `pi-package/assets/guidance/`. See
+Pi guidance in `pi-harmony/assets/guidance/`. See
 [Architecture](docs/developer/design/architecture.md) for the ownership map and
 [Testing](docs/developer/guides/testing.md) for verification commands.
 
@@ -24,19 +24,21 @@ Pi guidance in `pi-package/assets/guidance/`. See
 
 ## Pi package
 
-- Keep `pi-package/index.ts` as the composition root. Preserve registration and
-  lifecycle hook order, and keep `pi-package/extensions/status.ts` directly
+- Keep `pi-harmony/index.ts` as the composition root. Preserve registration and
+  lifecycle hook order, and keep `pi-harmony/extensions/status.ts` directly
   loadable as a standalone Pi extension.
 - Group Pi adapters under `extensions/{host,agents,tools}`. Keep registration
   and event wiring there. Put operation logic, validation and state in the
-  owning feature under `pi-package/src/`. In particular, Memory, Secondary and
+  owning feature under `pi-harmony/src/`. In particular, Memory, Secondary and
   Terminal keep their handlers in their respective `runtime.ts` modules.
   Source modules must not import extensions.
 - Keep agent definitions, the primary lifecycle, secondary delegation and
-  pyramidal coordination distinct. Keep Web search and fetch separate while
+  pyramidal coordination distinct. Own child journals and round checkpoints in
+  `pi-harmony/src/sessions/children/`, family operations in `sessions/families/`,
+  and standalone retention in `sessions/retention/`. Keep Web search and fetch separate while
   sharing evidence and provenance. Keep Secret's HTTP, SSH, sudo and probe
   flows separate; reuse broker and review contracts, not credentials.
-- Keep Pi terminal presentation in `pi-package/src/tui/`: host adapter,
+- Keep Pi terminal presentation in `pi-harmony/src/tui/`: host adapter,
   reusable components, screens, widgets and renderers. No permission decisions,
   transport calls, persistence or model delivery in visual components.
   Approval, cancellation and delivery checks stay with the owning flow.

@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/agents/delegation/child-journal.ts";
-import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/agents/delegation/sessions.ts";
-import { decodeFamilyBundle, encodeFamilyBundle } from "../../../src/sessions/family-bundle.ts";
-import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../../src/sessions/family-auto-retention.ts";
+import { admitChildTurn, completeChildTurn, readChildJournal } from "../../../src/sessions/children/journal.ts";
+import { claimSecondaryRound, prepareSecondaryRound, protectChildParent, saveSecondaryRound } from "../../../src/sessions/children/rounds.ts";
+import { decodeFamilyBundle, encodeFamilyBundle } from "../../../src/sessions/families/bundle.ts";
+import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../../src/sessions/families/auto-retention.ts";
 import { defaultSnapshot } from "../../../src/preferences/schema.ts";
-import { archiveFamily, FamilyArchiveQuotaReached, MAX_ARCHIVED_FAMILIES, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "../../../src/sessions/family-retention.ts";
+import { archiveFamily, FamilyArchiveQuotaReached, MAX_ARCHIVED_FAMILIES, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "../../../src/sessions/families/retention.ts";
 
 const active = { id: "another-primary", filename: "unrelated.jsonl" };
 const current = () => true;
@@ -34,7 +34,7 @@ async function fixture(home: string) {
 	const identity = { id: first.sessionId, parentSession, cwd, ...pin };
 	const admitted = await admitChildTurn(home, identity, 1, "Synthetic child prompt");
 	const complete = await completeChildTurn(home, identity, admitted, "Synthetic child answer");
-	await saveSecondaryRound(pi, ctx, home, first, { task: "unused", report: "unused" }, binding, current, complete.digest);
+	await saveSecondaryRound(pi, ctx, home, first, binding, current, complete.digest);
 	const id = manager.getSessionId();
 	const parentName = basename(parentSession);
 	return { root, cwd, id, parentName, parentSession, identity, complete,

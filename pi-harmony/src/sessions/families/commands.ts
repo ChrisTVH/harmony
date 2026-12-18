@@ -1,13 +1,13 @@
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import type { CommandRoute } from "../commands/router.ts";
-import { quotedField } from "../interaction/quote.ts";
-import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
-import { confirmChoice, notifyOperator } from "../tui/host/operator.ts";
-import { archiveFamily, FamilyArchiveQuotaReached, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "./family-retention.ts";
-import { SESSION_ID_INPUT } from "./retention-files.ts";
-import { SessionWritersBusy, withExclusiveRetention } from "./retention-lock.ts";
+import type { CommandRoute } from "../../commands/router.ts";
+import { quotedField } from "../../interaction/quote.ts";
+import { confirmYesNo } from "../../tui/components/confirm-yes-no.ts";
+import { confirmChoice, notifyOperator } from "../../tui/host/operator.ts";
+import { archiveFamily, FamilyArchiveQuotaReached, purgeFamily, restoreFamily, reviewFamilyArchive, reviewStoredFamily } from "./retention.ts";
+import { SESSION_ID_INPUT } from "../retention/files.ts";
+import { SessionWritersBusy, withExclusiveRetention } from "../retention/lock.ts";
 
 const actions = {
 	"archive-family": {

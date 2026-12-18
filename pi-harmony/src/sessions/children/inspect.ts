@@ -5,11 +5,11 @@ import { lstat, open, type FileHandle } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { anchored, withOperatorDirectory } from "../operator-files.ts";
-import { verifyJournalAsync } from "../primary/session-journal.ts";
-import { readChildJournal, type ChildJournal, type ChildJournalIdentity } from "./child-journal.ts";
-import { requireLinearBranch } from "./primary-journal.ts";
-import { childAcknowledgments, type ChildAcknowledgment } from "./sessions.ts";
+import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
+import { verifyJournalAsync } from "../../agents/primary/session-journal.ts";
+import { readChildJournal, type ChildJournal, type ChildJournalIdentity } from "./journal.ts";
+import { requireLinearBranch } from "./parent-branch.ts";
+import { childAcknowledgments, type ChildAcknowledgment } from "./rounds.ts";
 
 const DIRECTORY = [".pi", "harmony", "sessions", "children"];
 const FIRST_LIMIT = 128 * 1024;

@@ -35,7 +35,7 @@ export async function reuseSecondary(plan: WorkerRequest, prepare: Prepare, appr
 	if (!plan.followup.trim() || Buffer.byteLength(plan.followup) > 2048 || plan.followup.includes("\0")) {
 		throw new Error("The worker follow-up must be a bounded literal task.");
 	}
-	const step = await prepare({ kind: "agent", agent: plan.agent, task: plan.task, files: plan.files }, 3);
+	const step = await prepare({ kind: "agent", agent: plan.agent, task: plan.task, files: plan.files, patch_syntax: plan.patch_syntax }, 3);
 	const authorize = async (signal: AbortSignal): Promise<void> => {
 		if (!workerEnabled()) throw new Error("Code Mode worker reuse was disabled.");
 		await step.verifyEvidence(signal);

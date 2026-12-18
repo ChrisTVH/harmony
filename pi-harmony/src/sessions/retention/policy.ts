@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat, open, opendir, rename, unlink, type FileHandle } from "node:fs/promises";
-import { anchored, readOperatorFile, withOperatorDirectory } from "../agents/operator-files.ts";
-import type { SessionRetentionPreferences } from "../preferences/schema.ts";
+import { anchored, readOperatorFile, withOperatorDirectory } from "../../agents/operator-files.ts";
+import type { SessionRetentionPreferences } from "../../preferences/schema.ts";
 
 const DIRECTORY = [".pi", "harmony", "sessions"];
 const MARKER = ".retention-preview-ms";

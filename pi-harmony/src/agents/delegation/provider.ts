@@ -204,7 +204,7 @@ export type VerifiedSecondaryProvider = (endpoint: Endpoint, messages: Message[]
 // have an independent ceiling even if a caller constructs broader flags.
 const indirectGates = {
 	"code-model": {},
-	"code-worker": { read: "read_snapshot" },
+	"code-worker": { read: "read_snapshot", patchSyntax: PATCH_SYNTAX_TOOL },
 	"pyramidal-report": { patchSyntax: PATCH_SYNTAX_TOOL },
 	"pyramidal-knowledge": { knowledgeRead: SECONDARY_KNOWLEDGE_READ, knowledgeWrite: SECONDARY_KNOWLEDGE_WRITE },
 } as const satisfies Record<string, Partial<Record<keyof AvailableTools, string>>>;

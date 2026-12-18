@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { createFamilyCommands } from "../../../src/sessions/family-commands.ts";
+import { createFamilyCommands } from "../../../src/sessions/families/commands.ts";
 
 type Ops = NonNullable<Parameters<typeof createFamilyCommands>[1]>;
 const home = "/fixture-operator";

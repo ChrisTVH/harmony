@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { decodeFamilyBundle, encodeFamilyBundle, type FamilyBundle } from "../../../src/sessions/family-bundle.ts";
+import { decodeFamilyBundle, encodeFamilyBundle, type FamilyBundle } from "../../../src/sessions/families/bundle.ts";
 
 const id = "11111111-1111-4111-8111-000000000001";
 const child = "11111111-1111-4111-8111-000000000002";

@@ -1,8 +1,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readChildJournal, type ChildJournal, type ChildJournalIdentity } from "./child-journal.ts";
-import { reviewInterruptedChild, verifyDifferentChildPrompt, type RecoveryReview } from "./child-recovery.ts";
-import type { SecondaryInheritance, SecondaryRun } from "./generation.ts";
-import { prepareSecondaryRound, type ChildPin } from "./sessions.ts";
+import { readChildJournal, type ChildJournal, type ChildJournalIdentity } from "./journal.ts";
+import { reviewInterruptedChild, verifyDifferentChildPrompt, type RecoveryReview } from "./recovery.ts";
+import type { SecondaryInheritance, SecondaryRun } from "../../agents/delegation/generation.ts";
+import { prepareSecondaryRound, type ChildPin } from "./rounds.ts";
 
 const REPLAY_BYTES = 24 * 1024;
 
@@ -40,14 +40,14 @@ export async function prepareChildSession(ctx: ExtensionContext, home: string, a
 	let selected: ReturnType<typeof resolvePin> | undefined;
 	let round;
 	if (id !== undefined) {
-		round = await prepareSecondaryRound(ctx, home, [], id, title, {
+		round = await prepareSecondaryRound(ctx, home, undefined, id, title, {
 			recover,
 			bind(pin) {
 				selected = resolvePin(pin);
 				return bind(selected.execution);
 			},
 		});
-		if (!selected || !round.child || (!round.child.previousJournal && !round.child.existingAdmission)) throw new Error("Missing authenticated child session.");
+		if (!selected || (!round.child.previousJournal && !round.child.existingAdmission)) throw new Error("Missing authenticated child session.");
 	} else {
 		const run = resolve();
 		const { modelProvider, thinking } = run.controls;
@@ -57,7 +57,6 @@ export async function prepareChildSession(ctx: ExtensionContext, home: string, a
 		round = await prepareSecondaryRound(ctx, home, bind(selected.execution), undefined,
 			title ?? `Secondary: ${agent}`, { initial: pin, bind: saved => bind(resolvePin(saved).execution) });
 	}
-	if (!round.child) throw new Error("Missing child journal metadata.");
 	const identity = { id: round.sessionId, cwd: ctx.cwd, parentSession, ...round.child.pin };
 	const previous = round.child.previousJournal ? await readChildJournal(home, identity, round.number - 1, "completed") : undefined;
 	if (previous?.digest !== round.child.previousJournal) throw new Error("Secondary journal does not match its authenticated parent.");

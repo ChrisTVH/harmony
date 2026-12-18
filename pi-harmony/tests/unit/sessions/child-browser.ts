@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { test } from "bun:test";
-import { createChildBrowser } from "../../../src/sessions/child-browser.ts";
+import { createChildBrowser } from "../../../src/sessions/children/browser.ts";
 
 function fixture(choose: (title: string, options: string[]) => string | undefined) {
 	let branch = "branch-one";
