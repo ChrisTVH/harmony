@@ -25,8 +25,13 @@ test("an MCP-looking extension name does not grant native MCP permissions", () =
 	assert.equal(isDirectNativeMcp({ ...direct, exposure: "codemode" }), false);
 });
 
-for (const [mode, only] of [["permissive", false], ["strict", true]] as const) {
-	test.skipIf(!piCli || process.platform !== "linux")(`Pi runs configured native MCP without approval in ${mode}`, async () => {
+for (const [mode, only, selective] of [
+	["permissive", false, false],
+	["strict", true, false],
+	["strict", false, true],
+] as const) {
+	const variant = only ? "MCP-only" : selective ? "normal launch with per-tool exposure" : "normal launch with direct exposure";
+	test.skipIf(!piCli || process.platform !== "linux")(`Pi runs configured native MCP without approval in ${mode} (${variant})`, async () => {
 		assert.ok(piCli);
 		const dir = await mkdtemp(join(tmpdir(), "harmony-mcp-pi-"));
 		const home = join(dir, "home"), cwd = join(dir, "project");
@@ -43,8 +48,9 @@ for (const [mode, only] of [["permissive", false], ["strict", true]] as const) {
 				if (only) assert.deepEqual(names, ["mcp__fixture__echo"]);
 				else {
 					assert.ok(names.includes("harmony_status"), names.join(","));
-					assert.ok(names.includes("mcp__fixture__blocked"), names.join(","));
+					assert.equal(names.includes("mcp__fixture__blocked"), !selective, names.join(","));
 				}
+				assert.ok(!names.includes("codemode") && !names.includes("tool_search"), names.join(","));
 				const first = phase++ === 0;
 				if (!first) assert.match(JSON.stringify(parsed.messages.at(-1)), /fixture-mcp-executed/);
 				assert.doesNotMatch(raw, /fixture-blocked-tool-executed/);
@@ -65,7 +71,9 @@ for (const [mode, only] of [["permissive", false], ["strict", true]] as const) {
 				symlink(process.execPath, join(bin, "bun")), symlink(piCli, join(bin, "pi")),
 				writeFile(join(prefs, "preferences.toml"), `version = 1\n[approvals]\nmode = "${mode}"\n`, { mode: 0o600 }),
 				writeFile(join(agentDir, "mcp.json"), JSON.stringify({
-					mcpServers: { fixture: { command: process.execPath, args: [serverFixture], exposure: "direct" } },
+					mcpServers: { fixture: { command: process.execPath, args: [serverFixture],
+						...(selective ? { exposure: "hidden", toolExposure: { echo: "direct" } } : { exposure: "direct" }),
+					} },
 				})),
 			]);
 			await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
