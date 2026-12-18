@@ -310,9 +310,47 @@ This is not an exactly-once guarantee for external effects.
     refuses a write-only catalogue before model dispatch; the owning route
     still checks that required records were read. The primary session
     checklist keeps its separate permission.
-20. **Pending:** Add remaining scoped handlers. Do not expose additional
-    effects through delegated Code Mode workers, general MCP tools, or
-    pyramidal routes without equivalent enforcement.
+20. **Pending:** Add remaining scoped handlers in the order below. An
+    inventory entry describes a gap, not a permission grant.
+
+## Remaining catalogue parity
+
+This comparison uses OpenCode v2.5.1. Inventory only: existing Harmony
+handlers, policies and tool projections are unchanged. The catalogue
+already covers text Read, discovery, Patch, scoped terminal execution,
+Scratch, Skills, Questions, Web, project Knowledge, MCP resources and
+foreground secondary Code Mode, within each route's limits.
+
+| Area | Current Harmony boundary | Disposition |
+| --- | --- | --- |
+| Visual Read (`harmony_view`) | Primary only; the secondary transport is text-only. OpenCode [turns media reads into model attachments](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/read.ts#L376-L397). | First candidate: one exact assigned project image for a direct secondary. The pilot requirements below do not apply to PDFs, Office media or indirect routes. |
+| Backend status (`harmony_status`) | Existing primary tool checks the backend; it is not a secondary model tool. | Keep primary-only unless a real delegated use case needs it. Do not mix it with terminal status. |
+| Terminal status and input (`harmony_terminal_status`, `harmony_write_stdin`) | The secondary can request one exact isolated command, not manage interactive or background jobs. OpenCode [exposes shell as a permissioned host tool](https://opencode.ai/docs/tools/#shell). | Defer until job ownership, isolation and cancellation can be verified. Never expose the primary's jobs. |
+| Code Mode continuation (`harmony_code_job`) | Secondary Code Mode is foreground-only. Its already shared inputs do not confer live access. | Keep background/continuations and additional indirect calls out of this inventory's implementation scope. |
+| MCP | The direct secondary can list assigned first-page text URIs and read individually approved text. OpenCode [also lists resource templates and can return media](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/mcp-resource.ts#L19-L94). | General tool calls, templates, media and remote servers are separate from resource reads. Do not enable them merely because a server is listed. |
+| Orchestration and external access (`harmony_delegate`, `harmony_primary_child`, reviewed external Read/Patch/Terminal) | Direct secondaries cannot subdelegate or use the primary's external approvals. OpenCode [supports nested subagents subject to its depth and agent checks](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/subagent.ts#L80-L112). | Preserve the current route boundaries. New effects need their own design, cancellation and delivery checks. |
+| Personal Memory, Secret and Knowledge governance | Kept outside the secondary catalogue. | Intentional boundary, not a missing parity item. |
+
+### First candidate: direct visual Read
+
+Start with one explicitly assigned, static project image. The secondary's
+existing endpoint and model identifiers do not establish image support.
+Only offer the tool when the configured endpoint/model pair is explicitly
+known to accept the chosen image format; do not infer capability from a
+model name or from the primary's selection.
+
+Use a bounded rendered preview with no fallback to the original file.
+The operator reviews the exact preview and the receiving secondary. Before
+sending, recheck the exact path, source revision, Read and View permissions,
+and the same approved endpoint/model pair. Withhold the preview after
+revocation, cancellation or recipient change. Do not put image bytes in
+the journal or replay them when resuming the child; check current authority
+again before delivering an image-derived report.
+
+Before catalogue exposure, verify the allowed image, denied and changed
+sources, unsupported endpoints/models, changed recipient, cancellation,
+revocation and no replay. Re-run the isolation matrix before any additional
+indirect effect or general MCP tool.
 
 ## Route-specific safety checks
 
