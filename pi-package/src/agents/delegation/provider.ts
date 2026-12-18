@@ -228,6 +228,15 @@ export function verifiedSecondaryFor(route: IndirectRoute): VerifiedSecondaryPro
 	};
 }
 
+/** An indirect route's projected catalogue must be an exact set, without duplicate declarations. */
+export function assertIndirectToolNames(projected: readonly string[], expected: ReadonlySet<string>): void {
+	const unique = new Set(projected);
+	if (unique.size !== projected.length || unique.size !== expected.size ||
+		[...unique].some(name => !expected.has(name))) {
+		throw new Error("The tool catalogue does not match this secondary route.");
+	}
+}
+
 async function requestSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void,
 	exactNames?: ReadonlySet<string>): Promise<Reply> {
@@ -243,9 +252,7 @@ async function requestSecondary(endpoint: Endpoint, messages: Message[], signal:
 			default: return false;
 		}
 	})];
-	if (exactNames && (tools.length !== exactNames.size || tools.some(tool => !exactNames.has(tool.function.name)))) {
-		throw new Error("The tool catalogue does not match this secondary route.");
-	}
+	if (exactNames) assertIndirectToolNames(tools.map(tool => tool.function.name), exactNames);
 	const body = JSON.stringify({
 		model: endpoint.model, messages, ...(tools.length ? { tools, parallel_tool_calls: false } : {}), stream: false,
 		[controls?.tokenField ?? "max_tokens"]: 2048,

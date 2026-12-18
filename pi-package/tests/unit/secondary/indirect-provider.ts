@@ -2,20 +2,47 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "bun:test";
-import { askSecondary, verifiedSecondaryFor, type AvailableTools } from "../../../src/agents/delegation/provider.ts";
+import { askSecondary, assertIndirectToolNames, verifiedSecondaryFor, type AvailableTools } from "../../../src/agents/delegation/provider.ts";
 
 const closed = { read: false, question: false };
-const scenarios = [
-	{ route: "code-model", available: closed, expected: [], unavailable: { mcpList: true } },
-	{ route: "code-worker", available: { ...closed, read: true }, expected: ["read_snapshot"], unavailable: { mcpResource: true } },
-	{ route: "pyramidal-report", available: { ...closed, patchSyntax: true }, expected: ["harmony_check_patch_syntax"], unavailable: { scopedPatch: true } },
-	{ route: "pyramidal-knowledge", available: { ...closed, knowledgeRead: true, knowledgeWrite: true },
-		expected: ["read_project_knowledge", "write_project_knowledge"], unavailable: { patchSyntax: true } },
-] as const;
+// Explicit test inventory, independent of the production catalogue.
+// A new provider gate must be classified here before the suite type-checks.
+const allGates = {
+	read: true, question: true, jsonCheck: true, knowledgeRead: true,
+	knowledgeWrite: true, scratch: true, liveRead: true, patchSyntax: true,
+	scopedPatch: true, isolatedTerminal: true, skill: true, webFetch: true,
+	webSearch: true, codeMode: true, mcpResource: true, mcpList: true,
+	list: true, search: true,
+} satisfies Required<AvailableTools>;
+
+const routes = {
+	"code-model": {},
+	"code-worker": { read: "read_snapshot" },
+	"pyramidal-report": { patchSyntax: "harmony_check_patch_syntax" },
+	"pyramidal-knowledge": { knowledgeRead: "read_project_knowledge", knowledgeWrite: "write_project_knowledge" },
+} as const satisfies Record<Parameters<typeof verifiedSecondaryFor>[0], Partial<Record<keyof AvailableTools, string>>>;
+
+const checks = Object.entries(routes) as [keyof typeof routes, Partial<Record<keyof AvailableTools, string>>][];
+const harmlessUnlisted = {
+	"code-model": { name: "read_snapshot", arguments: '{"index":1}' },
+	"code-worker": { name: "ask_operator", arguments: '{"question":"Which fixture?"}' },
+	"pyramidal-report": { name: "read_project_knowledge", arguments: '{"resource":"note:fixture"}' },
+	"pyramidal-knowledge": { name: "harmony_check_patch_syntax", arguments: '{"patchText":"fixture"}' },
+} as const;
+
+test("indirect catalogue equality rejects a duplicate even when the declaration count matches", () => {
+	const read = "read_project_knowledge", write = "write_project_knowledge";
+	const expected = new Set([read, write]);
+	assert.doesNotThrow(() => assertIndirectToolNames([write, read], expected));
+	for (const invalid of [[read, read], [read], [read, write, write], [read, "read_snapshot"]]) {
+		assert.throws(() => assertIndirectToolNames(invalid, expected), /does not match this secondary route/u);
+	}
+});
 
 test("indirect worker requests enforce their own tool ceilings before dispatch", async () => {
 	const projected: string[][] = [];
 	let failure: unknown;
+	let replyTool: (typeof harmlessUnlisted)[keyof typeof harmlessUnlisted] | undefined;
 	const server = createServer(async (req, res) => {
 		try {
 			assert.equal(req.headers.authorization, undefined);
@@ -23,7 +50,10 @@ test("indirect worker requests enforce their own tool ceilings before dispatch",
 			const tools: string[] = packet.tools?.map((tool: { function: { name: string } }) => tool.function.name) ?? [];
 			projected.push(tools);
 			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
-				model: packet.model, choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Synthetic report" } }],
+				model: packet.model, choices: [replyTool ? {
+					finish_reason: "tool_calls", message: { role: "assistant", content: null,
+						tool_calls: [{ id: "fixture-call", type: "function", function: replyTool }] },
+				} : { finish_reason: "stop", message: { role: "assistant", content: "Synthetic report" } }],
 			}));
 		} catch (error) { failure ??= error; res.writeHead(500).end(); }
 	});
@@ -44,21 +74,29 @@ test("indirect worker requests enforce their own tool ceilings before dispatch",
 		};
 		await assertKnowledgeScope(askSecondary);
 		await assertKnowledgeScope(verifiedSecondaryFor("pyramidal-knowledge"));
-		for (const { route, available, expected, unavailable } of scenarios) {
+		for (const [route, allowed] of checks) {
 			const ask = verifiedSecondaryFor(route);
 			const before = projected.length;
-			if (route !== "pyramidal-knowledge") {
-				await assert.rejects(ask(endpoint, [], signal, { ...available, knowledgeRead: true }), /outside this secondary route/u);
-				await assert.rejects(ask(endpoint, [], signal, { ...available, knowledgeWrite: true }), /outside this secondary route/u);
+			const gates = Object.keys(allGates) as (keyof AvailableTools)[];
+			for (const gate of gates) {
+				if (!Object.hasOwn(allowed, gate)) {
+					await assert.rejects(ask(endpoint, [], signal, { ...closed, [gate]: true }), /outside this secondary route/u, route + ":" + gate);
+				}
 			}
-			await assert.rejects(ask(endpoint, [], signal, { ...available, question: true }), /outside this secondary route/u);
-			await assert.rejects(ask(endpoint, [], signal, { ...available, ...unavailable }), /outside this secondary route/u);
-			// This represents a caller adding an unknown gate through a future integration.
-			const extra = { ...available, operatorOnly: true } satisfies AvailableTools & { operatorOnly: boolean };
+			const extra = { ...closed, operatorOnly: true } satisfies AvailableTools & { operatorOnly: boolean };
 			await assert.rejects(ask(endpoint, [], signal, extra), /outside this secondary route/u);
-			assert.equal(projected.length, before);
+			const available = Object.assign({ ...closed }, Object.fromEntries(Object.keys(allowed).map(gate => [gate, true])));
+			await assert.rejects(ask(endpoint, [], AbortSignal.abort(), available), { name: "AbortError" });
+			assert.equal(projected.length, before, route);
 			await ask(endpoint, [], signal, available);
-			assert.deepEqual(projected.at(-1), [...expected]);
+			assert.deepEqual(projected.at(-1), Object.values(allowed), route);
+			await ask(endpoint, [], signal, closed);
+			assert.deepEqual(projected.at(-1), [], route);
+
+			replyTool = harmlessUnlisted[route];
+			await assert.rejects(ask(endpoint, [], signal, available), /not offered for this turn/u, route);
+			assert.deepEqual(projected.at(-1), Object.values(allowed), route);
+			replyTool = undefined;
 		}
 		if (failure) throw failure;
 	} finally {
