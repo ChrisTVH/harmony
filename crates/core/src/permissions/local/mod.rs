@@ -1,6 +1,7 @@
 //! Authority bound to trusted local launcher inputs.
 mod config;
 mod decision;
+mod delegation;
 mod review;
 mod workspace;
 

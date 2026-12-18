@@ -1,174 +1,10 @@
-use super::Host;
+//! Plan JSON adapter, separate from record storage and operator maintenance.
+use super::super::{Host, cleanup, denied};
+use super::{decode, invalid, page, revision};
 use harmony_core::Error;
 use harmony_storage::Revision;
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-pub(super) fn invalid() -> Error {
-    Error::new(
-        "knowledge_invalid",
-        "Invalid project Knowledge operation or arguments.",
-    )
-}
-
-fn decode<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, Error> {
-    serde_json::from_value(params).map_err(|_| invalid())
-}
-
-fn revision(expected: &str) -> Result<Revision, Error> {
-    Revision::parse(expected).map_err(|_| invalid())
-}
-
-fn page() -> usize {
-    10
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Record<D> {
-    List {
-        after: Option<String>,
-        #[serde(default = "page")]
-        limit: usize,
-    },
-    Show {
-        id: String,
-    },
-    Create {
-        id: String,
-        draft: D,
-    },
-    Edit {
-        id: String,
-        draft: D,
-        expected: String,
-    },
-}
-
-pub(super) fn notepad(host: &Host, params: Value) -> Result<Value, Error> {
-    use harmony_notepad::{Access, Draft, NoteId, Notepad, Summary, WriteReceipt};
-    let tool = Notepad::new(
-        &host.home,
-        &host.root,
-        host.actor.clone(),
-        |access: Access<'_>| match access {
-            Access::List => host.check("knowledge.read", "list:note"),
-            Access::Read(id) => host.check("knowledge.read", &format!("note:{}", id.as_str())),
-            Access::Create(id) | Access::Edit(id) => {
-                host.check_write(&format!("note:{}", id.as_str()))
-            }
-        },
-    )
-    .with_write_guards(&host.write_guards);
-    fn summary(row: Summary) -> Value {
-        json!({"id": row.id, "title": row.title, "updated_utc": row.updated_utc,
-            "origin": row.origin, "revision": row.revision.as_str()})
-    }
-    fn receipt(row: WriteReceipt) -> Value {
-        json!({"revision": row.revision.as_str(), "active_notes": row.active_notes, "near_capacity": row.near_capacity})
-    }
-    if params.get("changes").is_some() {
-        #[derive(Deserialize)]
-        #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-        enum Partial {
-            Edit {
-                id: String,
-                expected: String,
-                changes: harmony_notepad::Changes,
-            },
-        }
-        let Partial::Edit {
-            id,
-            expected,
-            changes,
-        } = decode(params)?;
-        return tool
-            .change(&NoteId::parse(&id)?, changes, &revision(&expected)?)
-            .map(receipt);
-    }
-    match decode::<Record<Draft>>(params)? {
-        Record::List { after, limit } => {
-            let cursor = after.as_deref().map(NoteId::parse).transpose()?;
-            let result = tool.list(cursor.as_ref(), limit)?;
-            Ok(
-                json!({"items": result.items.into_iter().map(summary).collect::<Vec<_>>(),
-                "next_after": result.next_after}),
-            )
-        }
-        Record::Show { id } => {
-            let found = tool.show(&NoteId::parse(&id)?)?;
-            Ok(json!({"summary": summary(found.summary), "body": found.body}))
-        }
-        Record::Create { id, draft } => tool.create(&NoteId::parse(&id)?, draft).map(receipt),
-        Record::Edit {
-            id,
-            draft,
-            expected,
-        } => tool
-            .edit(&NoteId::parse(&id)?, draft, &revision(&expected)?)
-            .map(receipt),
-    }
-}
-
-pub(super) fn todo(host: &Host, params: Value) -> Result<Value, Error> {
-    use harmony_todo::{Access, Draft, Summary, TaskId, Todo, WriteReceipt};
-    let tool = Todo::new(
-        &host.home,
-        &host.root,
-        host.actor.clone(),
-        |access: Access<'_>| match access {
-            Access::List => host.check("knowledge.read", "list:task"),
-            Access::Read(id) => host.check("knowledge.read", &format!("task:{}", id.as_str())),
-            Access::ReadPlan(id) => host.check("knowledge.read", &format!("plan:{}", id.as_str())),
-            Access::Create(id) | Access::Edit(id) => {
-                host.check_write(&format!("task:{}", id.as_str()))
-            }
-        },
-    )
-    .with_write_guards(&host.write_guards);
-    fn summary(row: Summary) -> Value {
-        json!({"id": row.id, "title": row.title, "state": row.state, "plan": row.plan,
-            "ready": row.ready, "updated_utc": row.updated_utc, "origin": row.origin,
-            "revision": row.revision.as_str()})
-    }
-    fn receipt(row: WriteReceipt) -> Value {
-        json!({"revision": row.revision.as_str(), "active_tasks": row.active_tasks})
-    }
-    match decode::<Record<Draft>>(params)? {
-        Record::List { after, limit } => {
-            let cursor = after.as_deref().map(TaskId::parse).transpose()?;
-            let result = tool.list(cursor.as_ref(), limit)?;
-            for row in &result.items {
-                if let Some(plan) = &row.plan {
-                    host.check("knowledge.read", &format!("plan:{}", plan.as_str()))?;
-                }
-            }
-            Ok(
-                json!({"items": result.items.into_iter().map(summary).collect::<Vec<_>>(), "next_after": result.next_after}),
-            )
-        }
-        Record::Show { id } => {
-            let found = tool.show(&TaskId::parse(&id)?)?;
-            if let Some(plan) = &found.summary.plan {
-                host.check("knowledge.read", &format!("plan:{}", plan.as_str()))?;
-            }
-            for dependency in &found.dependencies {
-                host.check("knowledge.read", &format!("task:{}", dependency.as_str()))?;
-            }
-            Ok(
-                json!({"summary": summary(found.summary), "body": found.body, "dependencies": found.dependencies}),
-            )
-        }
-        Record::Create { id, draft } => tool.create(&TaskId::parse(&id)?, draft).map(receipt),
-        Record::Edit {
-            id,
-            draft,
-            expected,
-        } => tool
-            .edit(&TaskId::parse(&id)?, draft, &revision(&expected)?)
-            .map(receipt),
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,7 +98,7 @@ impl WireReplacement {
     }
 }
 
-pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
+pub(in crate::knowledge) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
     use harmony_plan::{Access, Plan, PlanId, State, Summary, Version};
     let tool = Plan::new(
         &host.home,
@@ -276,10 +112,9 @@ pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
                 host.check_write(&format!("plan:{}", id.as_str()))
             }
             Access::Approve(id, expected) => {
-                let live =
-                    std::env::var("HARMONY_KNOWLEDGE_APPROVAL").map_err(|_| super::denied())?;
+                let live = std::env::var("HARMONY_KNOWLEDGE_APPROVAL").map_err(|_| denied())?;
                 if live != format!("{}:{}", id.as_str(), expected.as_str()) {
-                    return Err(super::denied());
+                    return Err(denied());
                 }
                 host.check("knowledge.approve", &format!("plan:{}", id.as_str()))
             }
@@ -302,7 +137,7 @@ pub(super) fn plan(host: &Host, params: Value) -> Result<Value, Error> {
     }
     use harmony_knowledge::plan_archive::{Request, Transition};
     let archive = |slug: &str, expected: &str, transition, replacement, apply| {
-        super::cleanup::archive_plan(
+        cleanup::archive_plan(
             host,
             Request {
                 transition,
