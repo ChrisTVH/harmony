@@ -1433,7 +1433,15 @@ fn direct_and_pyramidal_delegation_reject_root_only_actions_and_saved_grants() {
         check(Some("primary_child"), "view", "fixture.png")["effect"],
         "deny"
     );
+    // Native MCP access on the primary does not project the same named
+    // tool into either delegated policy surface, even under wildcard Allow.
+    let native_tool = "mcp__manual__status";
+    assert_eq!(check(None, "mcp.call", native_tool)["effect"], "allow");
     for scope in ["secondary", "primary_child"] {
+        assert_eq!(
+            check(Some(scope), "mcp.call", native_tool)["effect"],
+            "deny"
+        );
         assert_eq!(
             check(Some(scope), "read", "fixture.txt"),
             json!({"effect":"ask"})
