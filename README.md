@@ -24,7 +24,11 @@ From the Harmony checkout:
 
 The script builds a release, installs the package's locked dependencies,
 registers this checkout with Pi, and installs the backend in
-`~/.local/bin/harmony`. Open a new Pi process in your project. If you use Pi
+`~/.local/bin/harmony`. With Bun and native Pi in `~/.bun/bin`, it also installs
+`~/.local/bin/pi` if absent and
+updates a launcher it previously installed, keeping a backup. An exact copy
+of the current launcher is recognized as well. Unknown files and symlinks
+are left alone. Open a new Pi process in your project. If you use Pi
 without the Harmony launcher, `HARMONY_BIN="$HOME/.local/bin/harmony" pi`
 points the extension at the backend. This is not the launcher setup: native
 Pi tools can still be active and are not governed by Harmony tool approvals.

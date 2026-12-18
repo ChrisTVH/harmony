@@ -15,6 +15,7 @@
 # Release tooling
 !/tools/build.sh
 !/tools/release-version.sh
+!/tools/ci/check-build-install.sh
 
 # README artwork
 !/.github/assets/harmony-banner.svg
