@@ -1,5 +1,7 @@
 // Only tools with both a primary and a separately scoped secondary
 // handler belong here. Catalogue entries describe exposure, not grants.
+import { PROJECT_TOOLS } from "../knowledge/contract.ts";
+import { ReadKnowledge, WriteKnowledgeParameters, SECONDARY_KNOWLEDGE_READ, SECONDARY_KNOWLEDGE_WRITE } from "./delegation/knowledge-contract.ts";
 import { LIST_TOOL, ListParameters } from "../discovery/schema.ts";
 import { MAX_SECONDARY_PATCH_ARGUMENT_BYTES, MAX_SECONDARY_PATCH_BYTES, PATCH_SYNTAX_DESCRIPTION, PATCH_SYNTAX_TOOL } from "../patch/syntax-contract.ts";
 import { ScratchParameters } from "../scratch/operations.ts";
@@ -66,6 +68,18 @@ const definitions = [
 		parameters: SecondaryQuestionParameters,
 		description: "Pause for one private free-text operator answer. The answer is not authorization for any other effect." },
 ] as const;
+
+// Knowledge groups primary project tools and the secondary's distinct
+// record operations without making either side an alias of the other.
+export const projectKnowledgeTools = {
+	primary: PROJECT_TOOLS.map(name => ({ name, actions: ["knowledge.read"] as const })),
+	secondary: [
+		{ name: SECONDARY_KNOWLEDGE_READ, gate: "knowledgeRead", parameters: ReadKnowledge,
+			description: "Open an assigned record before working. For long bodies continue with next_offset. Read the entire latest record before updating; choose version=approved only for a plan baseline." },
+		{ name: SECONDARY_KNOWLEDGE_WRITE, gate: "knowledgeWrite", parameters: WriteKnowledgeParameters,
+			description: "Create with draft and no expected revision. Edit an owned record at its current revision. Prefer changes to preserve the rest: set title or task state, replace one uniquely matching substring with {before,after}, or append text. A full draft replacement requires reading the whole short record. Plans remain drafts." },
+	],
+} as const;
 
 export const sharedAgentTools = definitions;
 export type SharedSecondaryGate = (typeof definitions)[number]["gate"];

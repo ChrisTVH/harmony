@@ -12,9 +12,9 @@ import { PATCH_SYNTAX_TOOL, PatchSyntaxParameters } from "../../patch/syntax-con
 import { LIST_TOOL, ListParameters, type ListRequest } from "../../discovery/schema.ts";
 import { FindParameters, GrepParameters, type FindRequest, type GrepRequest } from "./search.ts";
 import { exactSecondaryPath } from "./artifact.ts";
-import { ReadKnowledge, WriteKnowledge, WriteKnowledgeParameters, type KnowledgeCall } from "./knowledge-contract.ts";
+import { ReadKnowledge, WriteKnowledge, SECONDARY_KNOWLEDGE_READ, SECONDARY_KNOWLEDGE_WRITE, type KnowledgeCall } from "./knowledge-contract.ts";
 import type { SecondaryControls } from "./generation.ts";
-import { sharedAgentTools, SecondaryPatchPreview, SecondaryPatchApply, SecondaryTerminal, SecondaryReadParameters, MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
+import { sharedAgentTools, projectKnowledgeTools, SecondaryPatchPreview, SecondaryPatchApply, SecondaryTerminal, SecondaryReadParameters, MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
 export { MAX_SECONDARY_PATCH_BYTES, MAX_SECONDARY_PATCH_ARGUMENT_BYTES } from "../tool-catalogue.ts";
 
 const MAX_RESPONSE = 32 * 1024;
@@ -23,7 +23,7 @@ const MAX_TOOL_ARGUMENT_BYTES = 2048;
 const Tool = Type.Object({ id: Type.String({ pattern: "^[a-zA-Z0-9_-]{1,96}$" }),
 	type: Type.Literal("function"), function: Type.Object({
 		name: Type.Union([Type.Literal(LIST_TOOL), Type.Literal("harmony_find"), Type.Literal("harmony_grep"), Type.Literal(PATCH_SYNTAX_TOOL), Type.Literal("harmony_read"), Type.Literal("read_snapshot"), Type.Literal(SECONDARY_QUESTION_TOOL), Type.Literal("check_snapshot_json"),
-			Type.Literal("read_project_knowledge"), Type.Literal("write_project_knowledge"), Type.Literal("scratch_files"),
+			Type.Literal(SECONDARY_KNOWLEDGE_READ), Type.Literal(SECONDARY_KNOWLEDGE_WRITE), Type.Literal("scratch_files"),
 			Type.Literal("harmony_preview_patch"), Type.Literal("harmony_apply_patch"), Type.Literal("harmony_exec_command"), Type.Literal(SKILL_TOOL), Type.Literal(SECONDARY_FETCH_TOOL), Type.Literal(SECONDARY_SEARCH_TOOL), Type.Literal(CODE_TOOL), Type.Literal(SECONDARY_MCP_TOOL), Type.Literal(SECONDARY_MCP_LIST_TOOL)]),
 		arguments: Type.String({ maxLength: MAX_RESPONSE }),
 	}) });
@@ -35,13 +35,11 @@ const Response = Type.Object({ model: Type.Optional(Type.String()), choices: Typ
 	}),
 })]) });
 const SnapshotArgs = Type.Object({ index: Type.Integer({ minimum: 1, maximum: 4 }) }, { additionalProperties: false });
-const SharedTools = sharedAgentTools.map(tool => ({
+const SharedTools = [...sharedAgentTools, ...projectKnowledgeTools.secondary].map(tool => ({
 	type: "function", gate: tool.gate,
 	function: { name: "workerName" in tool ? tool.workerName : tool.name, parameters: tool.parameters, description: tool.description },
 }));
 const WorkerOnlyTools = [
-	{ type: "function", function: { name: "read_project_knowledge", description: "Open an assigned record before working. For long bodies continue with next_offset. Read the entire latest record before updating; choose version=approved only for a plan baseline.", parameters: ReadKnowledge } },
-	{ type: "function", function: { name: "write_project_knowledge", description: "Create with draft and no expected revision. Edit an owned record at its current revision. Prefer changes to preserve the rest: set title or task state, replace one uniquely matching substring with {before,after}, or append text. A full draft replacement requires reading the whole short record. Plans remain drafts.", parameters: WriteKnowledgeParameters } },
 	{ type: "function", function: { name: "check_snapshot_json", description: "Validate one approved numbered JSON snapshot (at most 4,096 UTF-8 bytes and 32 levels of nesting). Returns a typed syntax result, not file content.", parameters: SnapshotArgs } },
 	{ type: "function", function: { name: "read_snapshot", description: "Read a sealed input snapshot by its index, not a live file.", parameters: SnapshotArgs } },
 ];
@@ -49,7 +47,7 @@ const WorkerOnlyTools = [
 export interface ToolCall {
 	id: string;
 	type: "function";
-	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | typeof SECONDARY_QUESTION_TOOL | "check_snapshot_json" | "read_project_knowledge" | "write_project_knowledge" | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL | typeof SECONDARY_FETCH_TOOL | typeof SECONDARY_SEARCH_TOOL | typeof CODE_TOOL | typeof SECONDARY_MCP_TOOL | typeof SECONDARY_MCP_LIST_TOOL; arguments: string };
+	function: { name: typeof LIST_TOOL | "harmony_find" | "harmony_grep" | typeof PATCH_SYNTAX_TOOL | "harmony_read" | "read_snapshot" | typeof SECONDARY_QUESTION_TOOL | "check_snapshot_json" | typeof SECONDARY_KNOWLEDGE_READ | typeof SECONDARY_KNOWLEDGE_WRITE | "scratch_files" | "harmony_preview_patch" | "harmony_apply_patch" | "harmony_exec_command" | typeof SKILL_TOOL | typeof SECONDARY_FETCH_TOOL | typeof SECONDARY_SEARCH_TOOL | typeof CODE_TOOL | typeof SECONDARY_MCP_TOOL | typeof SECONDARY_MCP_LIST_TOOL; arguments: string };
 }
 export type Message =
 	| { role: "system" | "user" | "assistant"; content: string }
@@ -139,10 +137,10 @@ export function parseReply(value: unknown, expectedModel?: string): Reply {
 		case "scratch_files":
 			if (isScratchInput(args)) return { kind: "scratch", call, args };
 			break;
-		case "read_project_knowledge":
+		case SECONDARY_KNOWLEDGE_READ:
 			if (Value.Check(ReadKnowledge, args)) return { kind: "knowledge-read", call, args };
 			break;
-		case "write_project_knowledge":
+		case SECONDARY_KNOWLEDGE_WRITE:
 			if (Value.Check(WriteKnowledge, args)) return { kind: "knowledge-write", call, args };
 			break;
 		case "harmony_find":
@@ -208,7 +206,7 @@ const indirectGates = {
 	"code-model": {},
 	"code-worker": { read: "read_snapshot" },
 	"pyramidal-report": { patchSyntax: PATCH_SYNTAX_TOOL },
-	"pyramidal-knowledge": { knowledgeRead: "read_project_knowledge", knowledgeWrite: "write_project_knowledge" },
+	"pyramidal-knowledge": { knowledgeRead: SECONDARY_KNOWLEDGE_READ, knowledgeWrite: SECONDARY_KNOWLEDGE_WRITE },
 } as const satisfies Record<string, Partial<Record<keyof AvailableTools, string>>>;
 type IndirectRoute = keyof typeof indirectGates;
 
@@ -233,11 +231,14 @@ export function verifiedSecondaryFor(route: IndirectRoute): VerifiedSecondaryPro
 async function requestSecondary(endpoint: Endpoint, messages: Message[], signal: AbortSignal,
 	available: AvailableTools, controls: SecondaryControls | undefined, verifyModel: boolean, admit?: (bytes: number) => void,
 	exactNames?: ReadonlySet<string>): Promise<Reply> {
+	// Writing depends on the worker being able to read the assigned
+	// record. The owning route still verifies that it actually did so.
+	if (available.knowledgeWrite === true && available.knowledgeRead !== true) {
+		throw new Error("Secondary Knowledge writes require scoped reads.");
+	}
 	const tools = [...SharedTools.filter(({ gate }) => available[gate] === true).map(({ type, function: definition }) => ({ type, function: definition })), ...WorkerOnlyTools.filter(({ function: { name } }) => {
 		switch (name) {
 			case "read_snapshot": return available.read;
-			case "read_project_knowledge": return available.knowledgeRead === true;
-			case "write_project_knowledge": return available.knowledgeWrite === true;
 			case "check_snapshot_json": return available.jsonCheck === true;
 			default: return false;
 		}

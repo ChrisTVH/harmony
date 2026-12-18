@@ -1,5 +1,8 @@
 import { Type, type Static } from "typebox";
 
+export const SECONDARY_KNOWLEDGE_READ = "read_project_knowledge";
+export const SECONDARY_KNOWLEDGE_WRITE = "write_project_knowledge";
+
 const closed = { additionalProperties: false };
 const Resource = Type.String({ pattern: "^(note|task|plan):[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });
 const Id = Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,39}(?![\\s\\S])" });

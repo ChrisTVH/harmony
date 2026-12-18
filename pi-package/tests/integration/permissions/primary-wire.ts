@@ -25,6 +25,29 @@ test("the primary catalogue requires question permission and never projects the 
 	}
 });
 
+test("project Knowledge projection keeps the legacy plan permission and worker tools separate", () => {
+	const key = "HARMONY_PROJECT_KNOWLEDGE";
+	const previous = process.env[key];
+	const sessionPlan = parsePrimaryCatalogue({ profile: "primary", actions: ["plan.read"] });
+	const knowledge = parsePrimaryCatalogue({ profile: "primary", actions: ["knowledge.read"] });
+	try {
+		delete process.env[key];
+		assert.equal(primaryToolAllowed(sessionPlan, "harmony_plan", false), true);
+		assert.equal(primaryToolAllowed(knowledge, "harmony_plan", false), false);
+		process.env[key] = "1";
+		assert.equal(primaryToolAllowed(sessionPlan, "harmony_plan", false), false);
+		for (const name of ["harmony_plan", "harmony_notepad", "harmony_todo", "harmony_knowledge_search"]) {
+			assert.equal(primaryToolAllowed(knowledge, name, false), true, name);
+		}
+		for (const name of ["read_project_knowledge", "write_project_knowledge"]) {
+			assert.equal(primaryToolAllowed(knowledge, name, false), false, name);
+		}
+	} finally {
+		if (previous === undefined) delete process.env[key];
+		else process.env[key] = previous;
+	}
+});
+
 const ModelRequest = Type.Object({
 	model: Type.String(),
 	messages: Type.Array(Type.Unknown()),

@@ -1,4 +1,4 @@
-import { projectKnowledgeEnabled } from "../knowledge/contract.ts";
+import { PROJECT_PLAN_TOOL, projectKnowledgeEnabled } from "../knowledge/contract.ts";
 import { QUESTION_ACTION } from "../questions/contract.ts";
 import { notifyOperator } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -14,7 +14,7 @@ import { launchProfile, primaryScope, primaryScopeNotice } from "./primary-conte
 import { EXTERNAL_PATCH_TOOL, EXTERNAL_TERMINAL_TOOL } from "./external-effects.ts";
 import { request } from "../transport/request.ts";
 
-import { sharedAgentTools } from "../agents/tool-catalogue.ts";
+import { projectKnowledgeTools, sharedAgentTools } from "../agents/tool-catalogue.ts";
 import { SECRET_TOOL } from "../secret/contract.ts";
 import { ORCHESTRATION_TOOL } from "../agents/coordination/contract.ts";
 
@@ -39,6 +39,7 @@ interface ToolRequirement { all: readonly Action[]; any?: readonly Action[]; iso
 const tools = new Map<string, ToolRequirement>([
 	...sharedAgentTools.map((entry): [string, ToolRequirement] => [entry.name,
 		{ all: entry.actions, ...("isolation" in entry && { isolation: entry.isolation }) }]),
+	...projectKnowledgeTools.primary.map((entry): [string, ToolRequirement] => [entry.name, { all: entry.actions }]),
 	["harmony_delegate", { all: ["delegate"] }],
 	[ORCHESTRATION_TOOL, { all: ["delegate"] }],
 	["harmony_read_external", { all: ["external_directory", "read"] }],
@@ -50,10 +51,6 @@ const tools = new Map<string, ToolRequirement>([
 	[SCRIPT_LIST, { all: ["read", "discover"] }],
 	["harmony_terminal_status", { all: ["terminal.exec", "terminal.observe"], isolation: true }],
 	["harmony_write_stdin", { all: ["terminal.exec"], any: ["terminal.observe", "terminal.input", "terminal.cancel"], isolation: true }],
-	["harmony_plan", { all: ["plan.read"] }],
-	["harmony_notepad", { all: ["knowledge.read"] }],
-	["harmony_todo", { all: ["knowledge.read"] }],
-	["harmony_knowledge_search", { all: ["knowledge.read"] }],
 	[SECRET_TOOL, { all: [], any: ["secret.probe", "secret.ssh", "secret.api", "secret.sudo"] }],
 ]);
 
@@ -71,7 +68,7 @@ export function primaryToolAllowed(catalogue: Catalogue, tool: string, isolated:
 			(tool === CODE_TOOL && mediatedWebEnabled() && (action === "web.search" ||
 				(action === "web.fetch" && process.env.HARMONY_WEBFETCH_ENABLED === "1"))));
 	if (catalogue.profile === null) return true;
-	const requirement: ToolRequirement | undefined = tool === "harmony_plan" && projectKnowledgeEnabled() ? { all: ["knowledge.read"] as const } : tools.get(tool);
+	const requirement: ToolRequirement | undefined = tool === PROJECT_PLAN_TOOL && !projectKnowledgeEnabled() ? { all: ["plan.read"] as const } : tools.get(tool);
 	return requirement !== undefined && (!requirement.isolation || isolated) &&
 		requirement.all.every(action => catalogue.actions.includes(action)) &&
 		(requirement.any === undefined || requirement.any.some(action => catalogue.actions.includes(action)));

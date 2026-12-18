@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "bun:test";
-import { verifiedSecondaryFor, type AvailableTools } from "../../../src/agents/delegation/provider.ts";
+import { askSecondary, verifiedSecondaryFor, type AvailableTools } from "../../../src/agents/delegation/provider.ts";
 
 const closed = { read: false, question: false };
 const scenarios = [
@@ -35,9 +35,22 @@ test("indirect worker requests enforce their own tool ceilings before dispatch",
 		const endpoint = { url: "http://127.0.0.1:" + address.port + "/chat/completions", label: "fixture", model: "fixture" };
 		const signal = new AbortController().signal;
 		assert.throws(() => verifiedSecondaryFor("not-a-route" as Parameters<typeof verifiedSecondaryFor>[0]), /Unknown indirect/u);
+		const assertKnowledgeScope = async (ask: typeof askSecondary) => {
+			const before = projected.length;
+			await assert.rejects(ask(endpoint, [], signal, { ...closed, knowledgeWrite: true }), /require scoped reads/u);
+			assert.equal(projected.length, before);
+			await ask(endpoint, [], signal, { ...closed, knowledgeRead: true });
+			assert.deepEqual(projected.at(-1), ["read_project_knowledge"]);
+		};
+		await assertKnowledgeScope(askSecondary);
+		await assertKnowledgeScope(verifiedSecondaryFor("pyramidal-knowledge"));
 		for (const { route, available, expected, unavailable } of scenarios) {
 			const ask = verifiedSecondaryFor(route);
 			const before = projected.length;
+			if (route !== "pyramidal-knowledge") {
+				await assert.rejects(ask(endpoint, [], signal, { ...available, knowledgeRead: true }), /outside this secondary route/u);
+				await assert.rejects(ask(endpoint, [], signal, { ...available, knowledgeWrite: true }), /outside this secondary route/u);
+			}
 			await assert.rejects(ask(endpoint, [], signal, { ...available, question: true }), /outside this secondary route/u);
 			await assert.rejects(ask(endpoint, [], signal, { ...available, ...unavailable }), /outside this secondary route/u);
 			// This represents a caller adding an unknown gate through a future integration.
