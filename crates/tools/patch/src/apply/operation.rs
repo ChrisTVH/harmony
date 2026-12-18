@@ -186,3 +186,32 @@ fn unsupported() -> Error {
         "Patch review and application require Linux.",
     )
 }
+
+/// Private operator entrypoint, never registered as a Patch capability.
+#[cfg(target_os = "linux")]
+pub fn operator_snapshots(
+    workspace: &TrustedWorkspace,
+    home: &Path,
+    operation: &str,
+    params: Option<Value>,
+) -> Result<Value, Error> {
+    if workspace
+        .formatter
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+        || (workspace.dedicated_tmpfs && workspace.formatter.is_some())
+    {
+        return Err(Error::new(
+            "formatter_failed",
+            "The configured formatter cannot run in this workspace.",
+        ));
+    }
+    crate::apply::plan::snapshots::dispatch(
+        &workspace.root,
+        home,
+        workspace.formatter.as_deref(),
+        workspace.dedicated_tmpfs,
+        operation,
+        params,
+    )
+}

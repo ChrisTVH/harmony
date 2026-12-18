@@ -121,6 +121,7 @@ import "./integration/sessions/retention.ts";
 import "./integration/sessions/family-wire.ts";
 import "./integration/sessions/restore.ts";
 import "./integration/sessions/fork.ts";
+import "./integration/sessions/undo.ts";
 import "./integration/sessions/title.ts";
 import "./integration/sessions/library-ui.ts";
 import "./integration/sessions/open-project.ts";

@@ -4,7 +4,7 @@ import { Value } from "typebox/value";
 import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { HarmonyError, MutationOutcomeUnknown, request } from "../transport/request.ts";
+import { HarmonyError, MutationOutcomeUnknown, request, requestPatchSnapshots } from "../transport/request.ts";
 import { mediatedPatchReview } from "../codemode/effects/patch/mediated-patch.ts";
 import { permissiveWorkspace } from "../preferences/operator.ts";
 import { directReview, reviewPages } from "../interaction/review.ts";
@@ -12,6 +12,7 @@ import { directReview, reviewPages } from "../interaction/review.ts";
 import { parsePatchApplied, parsePatchPreview, type PatchPreview } from "./schema.ts";
 import { patchReviewBody, previewPatchCall } from "../tui/renderers/patch-call.ts";
 import { contextFailure, partialOutcome, unknownOutcome } from "./outcomes.ts";
+import { snapshotTurn } from "./snapshot-scope.ts";
 import { renderDiffs, summarizeChange } from "./presentation.ts";
 
 async function reviewPatch(send: typeof request, id: string, patchText: string, ctx: ExtensionContext, root: string, mode: "1" | "tmpfs", signal?: AbortSignal): Promise<PatchPreview> {
@@ -152,7 +153,10 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 			}
 			let result: unknown;
 			try {
-				result = await send("apply_patch", ctx.cwd, signal, { id, lifecycle: "mutation", params: { patchText, approval: review.approval } });
+				const scope = !mediated && send === request ? snapshotTurn(ctx) : undefined;
+				const params = { patchText, approval: review.approval };
+				result = scope ? await requestPatchSnapshots("patch.snapshot.apply", ctx.cwd, signal, { ...scope, ...params }) :
+					await send("apply_patch", ctx.cwd, signal, { id, lifecycle: "mutation", params });
 			} catch (error) {
 				if (mediated) {
 					if (error instanceof HarmonyError &&

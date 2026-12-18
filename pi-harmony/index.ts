@@ -36,6 +36,7 @@ import { scriptBroker } from "./src/codemode/broker.ts";
 import { registerHarmonyCommands, type CommandRoute } from "./src/commands/router.ts";
 import { registerPreferences } from "./src/preferences/operator.ts";
 import { workspaceQueryGroup } from "./src/interaction/workspace-query-group.ts";
+import { registerSessionUndo } from "./src/sessions/undo.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
@@ -50,6 +51,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	const preferences = registerPreferences(pi, welcomeVisible);
 	const retention = registerSessionRetention(pi);
 	const sessions = await registerSessionDashboard(pi, retention.restore);
+	registerSessionUndo(pi);
 	const broker = scriptBroker(pi);
 	const sources = authorizedSources(pi);
 	registerSkillCommand(pi);

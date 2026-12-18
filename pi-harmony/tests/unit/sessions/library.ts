@@ -162,3 +162,22 @@ test.skipIf(process.platform !== "linux")("orphan cleanup makes bounded progress
 		assert.equal(await pruneOrphanLibraryMetadata(home), 80 - first);
 		assert.deepEqual(await readdir(dir), []);
 	}));
+
+test.skipIf(process.platform !== "linux")("framed archive listings use only the transcript header and title", () =>
+	storage(async (home, _root, archive) => {
+		const cwd = join(home, "project");
+		const id = "saved-with-snapshot";
+		const archived = join(archive, "1762800000000_" + name(id) + ".gz");
+		const transcript = Buffer.from(journal(header(id, cwd), info("Actual title")));
+		const privateBytes = Buffer.from(journal(info("Opaque synthetic snapshot")));
+		const frame = (length: number) => Buffer.from("HARMONY-SNAPSHOT-1 " + length + " " + privateBytes.length + " " +
+			createHash("sha256").update(privateBytes).digest("hex") + "\n");
+		await writeFile(archived, gzipSync(Buffer.concat([frame(transcript.length), transcript, privateBytes])), { mode: 0o600 });
+		const [preview] = await listLibrarySessions(home);
+		assert.equal(preview?.title, "Actual title");
+		assert.ok(preview && await revalidateLibrarySession(home, preview));
+
+		// A truncated declared transcript must not borrow bytes from its private member.
+		await writeFile(archived, gzipSync(Buffer.concat([frame(5), transcript, privateBytes])));
+		assert.deepEqual(await listLibrarySessions(home), []);
+	}));

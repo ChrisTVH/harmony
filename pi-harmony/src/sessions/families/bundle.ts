@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
 import { NAME } from "../retention/files.ts";
+import { MAX_SNAPSHOT_BYTES, SNAPSHOT_SESSION_ID } from "../retention/patch-snapshots.ts";
 
 const MiB = 1024 * 1024;
 const MAX_MEMBERS_BYTES = 32 * MiB;
@@ -40,7 +41,11 @@ function validHeader(id: unknown, cwd: unknown, parentName: unknown): boolean {
 		NAME.exec(parentName)?.[1] === id;
 }
 
-function validKey(key: string, parent: string): boolean { return key === parent || MEMBER.test(key); }
+export function snapshotMemberKey(id: string): string { return "snapshots/" + id + "/journal.json"; }
+function isSnapshotKey(key: string, id: string): boolean {
+	return SNAPSHOT_SESSION_ID.test(id) && key === snapshotMemberKey(id);
+}
+function validKey(key: string, parent: string, id: string): boolean { return key === parent || MEMBER.test(key) || isSnapshotKey(key, id); }
 function compare(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 function digest(bytes: Buffer): string { return createHash("sha256").update(bytes).digest("hex"); }
 function envelope(id: string, cwd: string, parentName: string, members: readonly WireMember[]): string {
@@ -72,9 +77,10 @@ export async function encodeFamilyBundle(bundle: FamilyBundle): Promise<Buffer> 
 	const seen = new Set<string>();
 	const wire: WireMember[] = [];
 	for (const { key, bytes } of members) {
-		if (typeof key !== "string" || !validKey(key, parent) || seen.has(key) || !Buffer.isBuffer(bytes)) invalid();
+		if (typeof key !== "string" || !validKey(key, parent, id) || seen.has(key) || !Buffer.isBuffer(bytes)) invalid();
 		total += bytes.length;
-		if (total > MAX_MEMBERS_BYTES) invalid();
+		if (total > MAX_MEMBERS_BYTES ||
+			isSnapshotKey(key, id) && (!bytes.length || bytes.length > MAX_SNAPSHOT_BYTES)) invalid();
 		seen.add(key);
 		wire.push({ key, sha256: digest(bytes), base64: bytes.toString("base64") });
 	}
@@ -110,12 +116,13 @@ export async function decodeFamilyBundle(compressed: Buffer): Promise<FamilyBund
 	for (const member of members) {
 		if (!record(member, ["key", "sha256", "base64"])) invalid();
 		const { key, sha256, base64 } = member;
-		if (typeof key !== "string" || !validKey(key, parent) || compare(previous, key) >= 0 ||
+		if (typeof key !== "string" || !validKey(key, parent, id) || compare(previous, key) >= 0 ||
 			typeof sha256 !== "string" || !DIGEST.test(sha256) || typeof base64 !== "string" ||
 			base64.length % 4 !== 0 || base64.length > 4 * Math.ceil((MAX_MEMBERS_BYTES - total) / 3)) invalid();
 		const bytes = Buffer.from(base64, "base64");
 		total += bytes.length;
-		if (total > MAX_MEMBERS_BYTES || bytes.toString("base64") !== base64 || digest(bytes) !== sha256) invalid();
+		if (total > MAX_MEMBERS_BYTES || bytes.toString("base64") !== base64 || digest(bytes) !== sha256 ||
+			isSnapshotKey(key, id) && (!bytes.length || bytes.length > MAX_SNAPSHOT_BYTES)) invalid();
 		decoded.push({ key, bytes });
 		wire.push({ key, sha256, base64 });
 		previous = key;

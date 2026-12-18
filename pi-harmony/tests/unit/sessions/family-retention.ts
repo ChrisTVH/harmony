@@ -198,3 +198,46 @@ test.skipIf(process.platform !== "linux")("automatic family retention requires a
 		assert.equal(await readFile(slots[1]!, "utf8"), "untouched quota fixture");
 	} finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test.skipIf(process.platform !== "linux")("family archive restores its private Patch journal and definitive purge removes its shadow", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-family-snapshot-"));
+	try {
+		const f = await fixture(home);
+		const folder = join(f.root, ".snapshots", f.id);
+		const journal = join(folder, "journal.json");
+		const payload = Buffer.from(JSON.stringify({ fixture: "Family Patch preimage" }));
+		await mkdir(folder, { mode: 0o700, recursive: true });
+		await writeFile(journal, payload, { mode: 0o600 });
+		const alias = join(f.root, "alternative.jsonl");
+		const parent = await readFile(f.parentSession);
+		await writeFile(alias, parent, { mode: 0o600 });
+		assert.equal(await reviewFamilyArchive(home, f.cwd, f.id, active), undefined);
+		assert.deepEqual(await readFile(f.parentSession), parent);
+		assert.deepEqual(await readFile(alias), parent);
+		assert.deepEqual(await readFile(journal), payload);
+		await assert.rejects(stat(f.archive), { code: "ENOENT" });
+		await rm(alias);
+		const review = await reviewFamilyArchive(home, f.cwd, f.id, active);
+		assert.ok(review);
+		assert.equal(review.files, 6);
+		assert.equal(await archiveFamily(home, review, active, current), "done");
+		await assert.rejects(stat(folder), { code: "ENOENT" });
+		const bundle = await decodeFamilyBundle(await readFile(f.archive));
+		assert.deepEqual(bundle.members.find(member => member.key === "snapshots/" + f.id + "/journal.json")?.bytes, payload);
+		const stored = await reviewStoredFamily(home, f.cwd, f.id, active);
+		assert.ok(stored);
+		assert.equal(await restoreFamily(home, stored, active, current), "done");
+		assert.deepEqual(await readFile(journal), payload);
+		const next = await reviewFamilyArchive(home, f.cwd, f.id, active);
+		assert.ok(next);
+		assert.equal(await archiveFamily(home, next, active, current), "done");
+		// Simulate an interruption after the archive was safely published.
+		await mkdir(folder, { mode: 0o700 });
+		await writeFile(journal, payload, { mode: 0o600 });
+		const purge = await reviewStoredFamily(home, f.cwd, f.id, active);
+		assert.ok(purge);
+		assert.equal(await purgeFamily(home, purge, active, current), "done");
+		await assert.rejects(stat(folder), { code: "ENOENT" });
+		await assert.rejects(stat(f.archive), { code: "ENOENT" });
+	} finally { await rm(home, { recursive: true, force: true }); }
+});

@@ -6,10 +6,12 @@ import { pipeline } from "node:stream/promises";
 import { constants, createGunzip } from "node:zlib";
 import { anchored } from "../../agents/operator-files.ts";
 import type { RetentionActive } from "./archive.ts";
-import { ARCHIVED, decodeTranscriptHeader, fileSink, header, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
+import { ARCHIVED, decodeTranscriptHeader, fileSink, hasLiveSessionReference, identity, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
 	removeIfUnchanged, restorableSessionHeader, sameCopy, SessionFormatError, SessionSizeError, SESSION_ID_INPUT, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./files.ts";
 
-const MAX_ARCHIVE_BYTES = MAX_BYTES + 1_048_576;
+import { readPatchSnapshot, restorePatchSnapshot } from "./patch-snapshots.ts";
+import { HEADER_PREFIX_BYTES, MAX_ARCHIVE_BYTES, SnapshotArchiveReader, transcriptPrefix } from "./snapshot-archive.ts";
+
 const MAX_CHOICES = 16;
 
 export type RestoreResult = "restored" | "conflict" | "changed" | "invalid" | "restore-unconfirmed" | "archive-unconfirmed";
@@ -91,14 +93,12 @@ async function archivedHeader(dir: FileHandle, item: RetentionFile): Promise<Ret
 			const pieces: Buffer[] = [];
 			let bytes = 0;
 			for await (const chunk of stream.pipe(gunzip) as AsyncIterable<Buffer>) {
-				const end = chunk.indexOf(10);
-				const prefix = chunk.subarray(0, end === -1 ? chunk.length : end + 1);
+				const prefix = chunk.subarray(0, HEADER_PREFIX_BYTES - bytes);
 				bytes += prefix.length;
-				if (bytes > 8192) break;
 				pieces.push(prefix);
-				if (end !== -1 && identity(await file.stat({ bigint: true })) === item.identity) {
-					return decodeTranscriptHeader(Buffer.concat(pieces, bytes));
-				}
+				const transcript = transcriptPrefix(Buffer.concat(pieces, bytes));
+				if (transcript && identity(await file.stat({ bigint: true })) === item.identity) return decodeTranscriptHeader(transcript);
+				if (bytes === HEADER_PREFIX_BYTES) break;
 			}
 			throw new SessionFormatError("Unverified archive header.");
 		} finally { stream.destroy(); gunzip.destroy(); }
@@ -129,18 +129,7 @@ export async function listRestoreCandidates(home: string, exact?: string, scope?
 
 async function conflicts(root: FileHandle, item: RetentionFile, active: RetentionActive, id: string): Promise<boolean> {
 	if (active.id === id || active.filename === item.source || await statOptional(anchored(root, item.source))) return true;
-	for (const name of await names(root, ".jsonl")) {
-		// A different filename must not make a duplicate ID resumable by Pi.
-		if (NAME.exec(name)?.[1] === id) return true;
-		const info = await statOptional(anchored(root, name));
-		if (!info) continue;
-		if (!privateRegular(info)) {
-			if (info.isFile() || info.isSymbolicLink()) throw new Error("Cannot verify existing session identities.");
-			continue;
-		}
-		if ((await header(root, name, info)).id === id) return true;
-	}
-	return false;
+	return hasLiveSessionReference(root, id);
 }
 
 /** Call with the same exclusive launcher guard used for archive/purge. */
@@ -163,17 +152,22 @@ export async function restoreSession(home: string, item: RetentionFile, active: 
 			const dest = await open(temp, "wx+", 0o600);
 			let bytes = 0;
 			const unpacked = createHash("sha256");
+			const decoder = new SnapshotArchiveReader();
 			try {
+				let snapshot: Buffer | undefined;
 				try {
 					await pipeline(Readable.from(transcriptChunks(source, MAX_ARCHIVE_BYTES)), createGunzip(), new Transform({
 						transform(chunk: Buffer, _encoding, callback) {
-							bytes += chunk.length;
 							if (!current()) return callback(new Error("Restore cancelled."));
-							if (bytes > MAX_BYTES) return callback(new SessionSizeError("Restored session exceeds its byte limit."));
-							unpacked.update(chunk);
-							callback(null, chunk);
+							try {
+								const transcript = decoder.feed(chunk);
+								bytes += transcript.length;
+								unpacked.update(transcript);
+								callback(null, transcript);
+							} catch (error) { callback(error as Error); }
 						},
 					}), fileSink(dest));
+					snapshot = decoder.finish();
 					const metadata = await transcriptHeader(dest);
 					if (!restorableSessionHeader(metadata, selected.source, expectedCwd)) return "invalid";
 				} catch (error) {
@@ -193,6 +187,13 @@ export async function restoreSession(home: string, item: RetentionFile, active: 
 				}
 				if (!saved.digest().equals(unpacked.digest()) || identity(await dest.stat({ bigint: true })) !== identity(ready)) return "changed";
 				if (await conflicts(root, selected, active, id)) return "conflict";
+				const archiveUnchanged = () => {
+					const info = lstatSync(anchored(archive, selected.name), { bigint: true, throwIfNoEntry: false });
+					return current() && !!info && identity(info) === selected.identity;
+				};
+				if (!archiveUnchanged()) return "changed";
+				if (!await restorePatchSnapshot(root, id, snapshot, archiveUnchanged)) return current() ? "conflict" : "changed";
+				if (await conflicts(root, selected, active, id)) return "conflict";
 				const output = anchored(root, selected.source);
 				const staged = lstatSync(temp, { bigint: true, throwIfNoEntry: false });
 				const original = lstatSync(anchored(archive, selected.name), { bigint: true, throwIfNoEntry: false });
@@ -210,7 +211,9 @@ export async function restoreSession(home: string, item: RetentionFile, active: 
 					if (!published || !privateRegular(published) || !sameCopy(published, ready)) return "restore-unconfirmed";
 				} catch { return "restore-unconfirmed"; }
 				try {
-					if (!removeIfUnchanged(archive, selected, current)) return "archive-unconfirmed";
+					const journal = await readPatchSnapshot(root, id);
+					if ((snapshot ? journal?.bytes.equals(snapshot) !== true : journal !== undefined) ||
+						!removeIfUnchanged(archive, selected, current)) return "archive-unconfirmed";
 					await archive.sync();
 					return "restored";
 				} catch { return "archive-unconfirmed"; }

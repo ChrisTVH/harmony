@@ -22,6 +22,8 @@ for (const fallback of [false, true]) test.skipIf(!piCli || process.platform !==
 	const cwd = join(home, "project"), extensions = join(agent, "extensions"), meta = join(root, ".library");
 	const id = "library-restore-fixture", name = "2026-12-10T12-00-00-000Z_" + id + ".jsonl";
 	const archive = "1796913600000_" + name + ".gz";
+	const snapshot = Buffer.from('{"synthetic":"opaque Patch snapshot"}\n');
+	const restoredSnapshot = join(root, ".snapshots", id, "journal.json");
 	const timestamp = "2026-12-10T12:00:00.000Z";
 	const sidecar = (source: string) => "open-" + createHash("sha256").update(source).digest("hex") + ".json";
 	const archivedMeta = sidecar(name);
@@ -30,6 +32,10 @@ for (const fallback of [false, true]) test.skipIf(!piCli || process.platform !==
 		JSON.stringify({ type: "session", version: 3, id, timestamp, cwd }),
 		JSON.stringify({ type: "session_info", id: "1a2b3c4d", parentId: null, timestamp, name: "An archived topic" }), "",
 	].join("\n");
+	const archivedContent = Buffer.concat([
+		Buffer.from("HARMONY-SNAPSHOT-1 " + Buffer.byteLength(contents) + " " + snapshot.length + " " +
+			createHash("sha256").update(snapshot).digest("hex") + "\n"), Buffer.from(contents), snapshot,
+	]);
 	let output = "";
 	await using terminal = new Bun.Terminal({
 		rows: 33, cols: 115, data(_term, chunk) { output += Buffer.from(chunk).toString("utf8"); },
@@ -44,7 +50,7 @@ for (const fallback of [false, true]) test.skipIf(!piCli || process.platform !==
 		await Promise.all([symlink(process.execPath, join(bin, "bun")), symlink(entry, join(bin, "pi")),
 			writeFile(join(extensions, "library-test.ts"), "export { default } from " + JSON.stringify(probe) + ";\n"),
 			writeFile(join(root, "..", "preferences.toml"), "version = 1\n[session_retention]\nauto_cleanup = false\n", { mode: 0o600 }),
-			writeFile(join(archiveDir, archive), gzipSync(contents), { mode: 0o600 }),
+			writeFile(join(archiveDir, archive), gzipSync(archivedContent), { mode: 0o600 }),
 			writeFile(join(meta, archivedMeta), "{}", { mode: 0o600 }),
 			writeFile(join(meta, orphanMeta), "{}", { mode: 0o600 })]);
 		child = Bun.spawn(["/bin/sh", launcher, "--tui-mode", "regular", "--no-mcp", "--no-skills"], {
@@ -102,6 +108,7 @@ for (const fallback of [false, true]) test.skipIf(!piCli || process.platform !==
 		await wait("Session restored.");
 		assert.equal(await readFile(join(root, name), "utf8"), contents);
 		assert.deepEqual(await readdir(archiveDir), []);
+		assert.deepEqual(await readFile(restoredSnapshot), snapshot);
 
 		const selectDelete = async () => {
 			await menu();
@@ -119,6 +126,7 @@ for (const fallback of [false, true]) test.skipIf(!piCli || process.platform !==
 		await press(right, enter);
 		await wait("Session deleted.");
 		assert.ok(!(await readdir(root)).includes(name));
+		await assert.rejects(readFile(restoredSnapshot), { code: "ENOENT" });
 		assert.deepEqual(await readdir(meta), []);
 	} finally {
 		if (child?.exitCode === null) {

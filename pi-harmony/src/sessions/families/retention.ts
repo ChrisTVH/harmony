@@ -3,15 +3,18 @@ import { lstatSync, unlinkSync, type BigIntStats } from "node:fs";
 import { link, open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { anchored, withOperatorDirectory } from "../../agents/operator-files.ts";
-import { decodeFamilyBundle, encodeFamilyBundle, type FamilyBundle } from "./bundle.ts";
+import { decodeFamilyBundle, encodeFamilyBundle, snapshotMemberKey, type FamilyBundle } from "./bundle.ts";
 import { readFamilyInventory, verifyFamilyInventoryBytes, type FamilyInventory } from "./inventory.ts";
 import type { RetentionActive } from "../retention/archive.ts";
 import {
-	ARCHIVED, decodeTranscriptHeader, identity, NAME, names, OPEN_FLAGS, privateDirectory,
+	ARCHIVED, hasLiveSessionReference, decodeTranscriptHeader, identity, NAME, names, OPEN_FLAGS, privateDirectory,
 	restorableSessionHeader, SESSION_ID_INPUT, statOptional, withDirectories,
 } from "../retention/files.ts";
 import { SESSION_DIRECTORY } from "../retention/lock.ts";
 import { removeLibraryMetadata } from "../library.ts";
+import {
+	purgeUnreferencedPatchSnapshot, readPatchSnapshot, removePatchSnapshot, restorePatchSnapshot, type PatchSnapshot,
+} from "../retention/patch-snapshots.ts";
 
 const ARCHIVE_DIRECTORY = [...SESSION_DIRECTORY, "archived-families"];
 const MAX_MEMBER = 32 * 1024 * 1024;
@@ -134,10 +137,18 @@ function removeAt(dir: FileHandle, name: string, fingerprint: string, current: C
 	return true;
 }
 
-function bundleFrom(inventory: FamilyInventory): FamilyBundle {
-	return { id: inventory.id, cwd: inventory.cwd, parentName: inventory.parentName,
-		members: inventory.files.map(({ key, bytes }) => ({ key: key === inventory.parentName ? "parent/" + key : key, bytes })),
-	};
+function bundleFrom(inventory: FamilyInventory, snapshot: PatchSnapshot | undefined): FamilyBundle {
+	const members = inventory.files.map(({ key, bytes }) => ({ key: key === inventory.parentName ? "parent/" + key : key, bytes }));
+	if (snapshot) members.push({ key: snapshotMemberKey(inventory.id), bytes: snapshot.bytes });
+	return { id: inventory.id, cwd: inventory.cwd, parentName: inventory.parentName, members };
+}
+
+function isChildMember(bundle: FamilyBundle, key: string): boolean {
+	return !key.startsWith("parent/") && key !== snapshotMemberKey(bundle.id);
+}
+
+function snapshotBytes(bundle: FamilyBundle): Buffer | undefined {
+	return bundle.members.find(file => file.key === snapshotMemberKey(bundle.id))?.bytes;
 }
 function reviewOf(bundle: FamilyBundle, proof: string): FamilyReview {
 	return { id: bundle.id, cwd: bundle.cwd, parentName: bundle.parentName,
@@ -155,7 +166,7 @@ async function original(home: string, cwd: string, id: string, active: Retention
 	archiveName(id);
 	const candidate = await withDirectories(home, false, async (root, archived) => {
 		const list = (await names(root, ".jsonl")).filter(name => NAME.exec(name)?.[1] === id);
-		if (list.length !== 1 || list[0] === active.filename) return;
+		if (list.length !== 1 || list[0] === active.filename || await hasLiveSessionReference(root, id, list[0])) return null;
 		if (archived && (await names(archived, ".gz")).some(name => NAME.exec(ARCHIVED.exec(name)?.[2] ?? "")?.[1] === id)) {
 			throw new Error("This session also has a standalone archive.");
 		}
@@ -163,9 +174,12 @@ async function original(home: string, cwd: string, id: string, active: Retention
 	});
 	if (!candidate) return;
 	const inventory = await readFamilyInventory(home, candidate, cwd);
-	const bundle = bundleFrom(inventory);
-	const proof = digest(Buffer.from(JSON.stringify(inventory.files.map(file => [file.key, file.identity, digest(file.bytes)]))));
-	return { bundle, inventory, review: reviewOf(bundle, proof) };
+	const snapshot = (await withDirectories(home, false, async root => await readPatchSnapshot(root, id) ?? null)) ?? undefined;
+	const bundle = bundleFrom(inventory, snapshot);
+	const evidence = inventory.files.map(file => [file.key, file.identity, digest(file.bytes)]);
+	if (snapshot) evidence.push([snapshotMemberKey(id), snapshot.identity, digest(snapshot.bytes)]);
+	const proof = digest(Buffer.from(JSON.stringify(evidence)));
+	return { bundle, inventory, snapshot, review: reviewOf(bundle, proof) };
 }
 
 async function stored(home: string, cwd: string, id: string, active: RetentionActive, resumeRestore = false) {
@@ -175,7 +189,7 @@ async function stored(home: string, cwd: string, id: string, active: RetentionAc
 		live: (await names(root, ".jsonl")).filter(file => NAME.exec(file)?.[1] === id),
 		standalone: !!archived && (await names(archived, ".gz")).some(file => NAME.exec(ARCHIVED.exec(file)?.[2] ?? "")?.[1] === id),
 	}));
-	if (layout.standalone || layout.live.length > 1 || (layout.live.length && !resumeRestore)) return;
+	if (await withDirectories(home, false, root => hasLiveSessionReference(root, id, layout.live[0])) || layout.standalone || layout.live.length > 1 || (layout.live.length && !resumeRestore)) return;
 	const source = await scoped(home, ARCHIVE_DIRECTORY, false, dir => bytesAt(dir, name, MAX_COMPRESSED, true));
 	if (!source) return;
 	const bundle = await decodeFamilyBundle(source.bytes);
@@ -184,7 +198,7 @@ async function stored(home: string, cwd: string, id: string, active: RetentionAc
 		!restorableSessionHeader(decodeTranscriptHeader(parent.bytes), bundle.parentName, cwd)) {
 		throw new Error("Family archive does not match this workspace.");
 	}
-	const verified = verifyFamilyInventoryBytes(bundle.members.map(file => ({
+	const verified = verifyFamilyInventoryBytes(bundle.members.filter(file => file.key !== snapshotMemberKey(id)).map(file => ({
 		key: file.key.startsWith("parent/") ? bundle.parentName : file.key, bytes: file.bytes,
 	})), join(home, ...SESSION_DIRECTORY, bundle.parentName), cwd);
 	if (verified.id !== id || verified.cwd !== cwd || verified.parentName !== bundle.parentName) {
@@ -197,6 +211,10 @@ async function stored(home: string, cwd: string, id: string, active: RetentionAc
 		if (layout.live[0] !== bundle.parentName) return;
 		published = await original(home, cwd, id, active);
 		if (!published || !sameBundle(bundle, published.bundle)) return;
+	}
+	const journal = await withDirectories(home, false, async root => await readPatchSnapshot(root, id) ?? null);
+	if (journal && snapshotBytes(bundle)?.equals(journal.bytes) !== true) {
+		throw new Error("A Patch snapshot journal conflicts with its family archive.");
 	}
 	const proof = digest(Buffer.from(JSON.stringify([digest(source.bytes), published?.review.proof])));
 	const review = reviewOf(bundle, proof);
@@ -271,7 +289,7 @@ async function childFiles(home: string, bundle: FamilyBundle): Promise<Map<strin
 	await checkShadowScope(home, bundle);
 	const present = new Map<string, MemberFile>();
 	for (const file of bundle.members) {
-		if (file.key.startsWith("parent/")) continue;
+		if (!isChildMember(bundle, file.key)) continue;
 		const { parts, name } = memberLocation(file.key);
 		const info = await scoped(home, parts, false, dir => bytesAt(dir, name, MAX_MEMBER, true));
 		if (!info) continue;
@@ -318,7 +336,7 @@ export async function archiveFamily(home: string, review: FamilyReview, active: 
 	const parent = fresh.inventory.files.find(file => file.key === bundle.parentName);
 	if (!parent) return "changed";
 	const shadows = await childFiles(home, bundle);
-	if (shadows.size !== bundle.members.length - 1) return "changed";
+	if (shadows.size !== bundle.members.filter(file => isChildMember(bundle, file.key)).length) return "changed";
 	const result = await scoped(home, ARCHIVE_DIRECTORY, false, async backup => {
 		const verifiedBackup = () => {
 			const info = lstatSync(anchored(backup, name), { bigint: true, throwIfNoEntry: false });
@@ -327,13 +345,18 @@ export async function archiveFamily(home: string, review: FamilyReview, active: 
 		let committed = false;
 		try {
 			const removed = await scoped(home, SESSION_DIRECTORY, false, async dir => {
-				if (!removeAt(dir, bundle.parentName, parent.identity, verifiedBackup)) return false;
+				if ((await readPatchSnapshot(dir, bundle.id))?.identity !== fresh.snapshot?.identity ||
+					!removeAt(dir, bundle.parentName, parent.identity, verifiedBackup)) return false;
 				committed = true;
 				await dir.sync();
 				return true;
 			});
 			if (!removed) return "changed" as const;
-			return await cleanChildren(home, shadows, verifiedBackup) ? "done" as const : "partial" as const;
+			if (!await cleanChildren(home, shadows, verifiedBackup)) return "partial" as const;
+			if (fresh.snapshot && !await scoped(home, SESSION_DIRECTORY, false,
+				async dir => !await hasLiveSessionReference(dir, bundle.id) &&
+					await removePatchSnapshot(dir, bundle.id, fresh.snapshot, verifiedBackup))) return "partial" as const;
+			return "done" as const;
 		} catch (error) {
 			if (committed) return "partial" as const;
 			throw error;
@@ -352,16 +375,27 @@ export async function restoreFamily(home: string, review: FamilyReview, active: 
 	} else {
 		const existing = await childFiles(home, saved.bundle);
 		for (const child of saved.bundle.members) {
-			if (child.key.startsWith("parent/") || existing.has(child.key)) continue;
+			if (!isChildMember(saved.bundle, child.key) || existing.has(child.key)) continue;
 			const { parts, name } = memberLocation(child.key);
 			if (!current()) return "changed";
 			await scoped(home, parts, true, dir => createPrivate(dir, name, child.bytes, current));
 		}
 		const confirmed = await stored(home, review.cwd, review.id, active, true);
 		if (!confirmed || !sameReview(review, confirmed.review) || !current()) return "changed";
-		if ((await childFiles(home, confirmed.bundle)).size !== confirmed.bundle.members.length - 1) return "changed";
+		if ((await childFiles(home, confirmed.bundle)).size !==
+			confirmed.bundle.members.filter(file => isChildMember(confirmed.bundle, file.key)).length) return "changed";
 		const parent = confirmed.bundle.members.find(file => file.key === "parent/" + confirmed.bundle.parentName)!;
-		const published = await scoped(home, SESSION_DIRECTORY, false, dir => createPrivate(dir, confirmed.bundle.parentName, parent.bytes, current));
+		const published = await scoped(home, SESSION_DIRECTORY, false, async dir => {
+			const archiveStillCurrent = await scoped(home, ARCHIVE_DIRECTORY, false, async archive => {
+				const valid = () => {
+					const info = lstatSync(anchored(archive, saved.name), { bigint: true, throwIfNoEntry: false });
+					return current() && !!info && identity(info) === saved.source.identity;
+				};
+				if (!await restorePatchSnapshot(dir, confirmed.bundle.id, snapshotBytes(confirmed.bundle), valid)) return;
+				return createPrivate(dir, confirmed.bundle.parentName, parent.bytes, valid);
+			});
+			return archiveStillCurrent;
+		});
 		if (!published) return "changed";
 		parentIdentity = published;
 	}
@@ -373,7 +407,10 @@ export async function restoreFamily(home: string, review: FamilyReview, active: 
 					const info = lstatSync(anchored(root, saved.bundle.parentName), { bigint: true, throwIfNoEntry: false });
 					return current() && !!info && identity(info) === parentIdentity;
 				};
-				if (!removeAt(dir, saved.name, saved.source.identity, parentUnchanged)) return false;
+				const journal = await readPatchSnapshot(root, saved.bundle.id);
+				const expected = snapshotBytes(saved.bundle);
+				if ((expected ? journal?.bytes.equals(expected) !== true : journal !== undefined) ||
+					!removeAt(dir, saved.name, saved.source.identity, parentUnchanged)) return false;
 				await dir.sync();
 				return true;
 			});
@@ -400,6 +437,7 @@ export async function purgeFamily(home: string, review: FamilyReview, active: Re
 		if (!removeAt(dir, checked.name, checked.source.identity, verifiedBackup)) return "changed" as const;
 		try {
 			await dir.sync();
+			await purgeUnreferencedPatchSnapshot(home, checked.bundle.id);
 			const alternate = await withDirectories(home, false, async (root, archive) =>
 				!!await statOptional(anchored(root, checked.bundle.parentName)) ||
 				!!archive && (await names(archive, ".gz")).some(name =>

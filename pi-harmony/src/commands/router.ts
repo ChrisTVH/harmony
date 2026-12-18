@@ -160,7 +160,7 @@ async function browseCommands(ctx: ExtensionCommandContext, routes: readonly Com
 }
 
 /** Normal Pi slash dispatch precedes input hooks; a missed local command is never a model prompt. */
-export function protectLocalCommand(pi: ExtensionAPI, name: "harmony" | "goal"): void {
+export function protectLocalCommand(pi: ExtensionAPI, name: "harmony" | "goal" | "undo"): void {
 	const prefix = new RegExp("^\\s*/" + name + "(?=\\s|$)", "iu");
 	pi.on("input", ({ text }, ctx) => {
 		if (!prefix.test(text)) return;

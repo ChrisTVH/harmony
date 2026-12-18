@@ -2,6 +2,8 @@
 
 mod execute;
 mod review;
+#[cfg(target_os = "linux")]
+pub(crate) mod snapshots;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -148,6 +150,24 @@ pub(crate) fn review_or_apply(
     approval: Option<&str>,
     dedicated_tmpfs: bool,
 ) -> Result<Outcome, Error> {
+    workspace_patch(
+        workspace,
+        patch_text,
+        formatter,
+        approval,
+        dedicated_tmpfs,
+        None,
+    )
+}
+
+fn workspace_patch(
+    workspace: &Path,
+    patch_text: &str,
+    formatter: Option<&Path>,
+    approval: Option<&str>,
+    dedicated_tmpfs: bool,
+    snapshot: Option<&mut snapshots::Capture<'_>>,
+) -> Result<Outcome, Error> {
     let operations = parse_patch(patch_text)?;
     let policy = harmony_core::permissions::LocalPolicy::load_workspace(Some(workspace))?;
     let mut review_required = false;
@@ -173,6 +193,7 @@ pub(crate) fn review_or_apply(
         approval,
         &root,
         (review_required, false),
+        snapshot,
     )
 }
 
@@ -241,6 +262,7 @@ pub(crate) fn review_or_apply_external(
         approval,
         &root,
         (true, true),
+        None,
     )
 }
 
@@ -252,6 +274,7 @@ fn reviewed_plan(
     approval: Option<&str>,
     root: &Root,
     (review_required, external): (bool, bool),
+    snapshot: Option<&mut snapshots::Capture<'_>>,
 ) -> Result<Outcome, Error> {
     let mut plan = Plan::build(&root.reader(), operations, approval.is_none())?;
     if let Some(formatter) = formatter {
@@ -277,13 +300,19 @@ fn reviewed_plan(
     if external {
         root.verify_same_root(workspace).map_err(fs_error)?;
     }
-    let mut result = plan.commit(root, |_| {
-        if external {
-            root.verify_same_root(workspace)
-        } else {
+    let prepared = match snapshot {
+        Some(capture) => Some(capture.prepare(root, workspace, &plan)?),
+        None => None,
+    };
+    let mut result = match prepared {
+        Some(prepared) => prepared.commit(&plan, root, workspace)?,
+        None => plan.commit(root, |_| {
+            if external {
+                root.verify_same_root(workspace)?;
+            }
             Ok(())
-        }
-    })?;
+        })?,
+    };
     result.diffs = review.diffs;
     result.confinement = review.confinement;
     Ok(Outcome::Applied(result))

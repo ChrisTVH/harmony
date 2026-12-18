@@ -5,7 +5,7 @@ use rustix::{
     fs::{self, FileType, OFlags, Stat},
     io::Errno,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +14,8 @@ pub(crate) struct Snapshot {
     pub(crate) file: Option<FileImage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ParentIdentity {
     device: u64,
     inode: u64,
@@ -55,13 +56,21 @@ impl FileIdentity {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Ownership {
     pub(super) uid: u32,
     pub(super) gid: u32,
 }
 
 impl Ownership {
+    pub(crate) fn placeholder() -> Self {
+        Self {
+            uid: u32::MAX,
+            gid: u32::MAX,
+        }
+    }
+
     pub(super) fn of(stat: &Stat) -> Self {
         Self {
             uid: stat.st_uid,

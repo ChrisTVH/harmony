@@ -80,6 +80,22 @@ export async function header(dir: FileHandle, name: string, expected: BigIntStat
 	} finally { await file.close(); }
 }
 
+/** Native Pi may resume a transcript whose filename does not contain its header ID. */
+export async function hasLiveSessionReference(root: FileHandle, id: string, except?: string): Promise<boolean> {
+	for (const name of await names(root, ".jsonl")) {
+		if (name === except) continue;
+		if (NAME.exec(name)?.[1] === id) return true;
+		const entry = await statOptional(anchored(root, name));
+		if (!entry) continue;
+		if (!privateRegular(entry)) {
+			if (entry.isFile() || entry.isSymbolicLink()) throw new Error("Session references could not be verified.");
+			continue;
+		}
+		if ((await header(root, name, entry)).id === id) return true;
+	}
+	return false;
+}
+
 export async function withDirectories<T>(home: string, create: boolean,
 	use: (root: FileHandle, archived?: FileHandle) => Promise<T>): Promise<T> {
 	const result = await withOperatorDirectory(home, SESSION_DIRECTORY, false, async root => {

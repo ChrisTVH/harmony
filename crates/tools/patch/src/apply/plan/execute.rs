@@ -164,8 +164,8 @@ impl Plan {
                 step,
                 cause: error_at(cause, Some(path), None),
             };
-            before_step(step).map_err(fs_error).map_err(wrap)?;
             let expected = self.snapshot(root, path, image, created).map_err(wrap)?;
+            before_step(step).map_err(fs_error).map_err(wrap)?;
             match content {
                 Some(after) => root.write(
                     path,

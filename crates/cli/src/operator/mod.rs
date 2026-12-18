@@ -4,6 +4,8 @@ mod memory;
 #[cfg(target_os = "linux")]
 mod memory_project;
 #[cfg(target_os = "linux")]
+mod patch_snapshots;
+#[cfg(target_os = "linux")]
 mod preferences;
 mod secret;
 #[cfg(target_os = "linux")]
@@ -61,6 +63,8 @@ pub(super) fn dispatch(
         "--operator-init-preferences" => preferences::run(args, true),
         #[cfg(target_os = "linux")]
         "--operator-edit-preferences" => preferences::edit(args),
+        #[cfg(target_os = "linux")]
+        "--operator-patch-snapshots" => patch_snapshots::run(args),
         #[cfg(target_os = "linux")]
         "--operator-init-websearch-keys" => {
             if args.into_iter().next().is_some() {

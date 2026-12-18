@@ -87,3 +87,41 @@ pub fn serve_operator_knowledge_maintenance(
 ) -> io::Result<()> {
     knowledge::serve_maintenance(input, output)
 }
+
+/// Private one-shot Patch operation; no snapshot state enters tool responses.
+#[cfg(target_os = "linux")]
+pub fn serve_operator_patch_snapshots(
+    input: impl BufRead,
+    output: impl Write,
+    workspace: Option<TrustedWorkspace>,
+    home: &std::path::Path,
+) -> io::Result<()> {
+    protocol::operator::serve(input, output, |request| {
+        let workspace = workspace
+            .as_ref()
+            .filter(|workspace| {
+                project_scope::project_read_scope().is_some()
+                    && project_scope::project_read_allowed("apply_patch", Some(workspace.root()))
+            })
+            .ok_or_else(|| {
+                harmony_core::Error::new(
+                    "permission_denied",
+                    "Patch snapshots require the original trusted project.",
+                )
+            })?;
+        if !harmony_core::permissions::LocalPolicy::load_workspace(Some(workspace.root()))?
+            .is_named()
+        {
+            return Err(harmony_core::Error::new(
+                "permission_denied",
+                "Patch snapshots require a named Harmony policy.",
+            ));
+        }
+        harmony_patch::apply::operator_snapshots(
+            workspace,
+            home,
+            &request.operation,
+            request.params,
+        )
+    })
+}

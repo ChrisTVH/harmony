@@ -12,6 +12,7 @@ things you run yourself; [tools](tools.md) are things an agent requests.
 | Reload resources or quit | `/reload`, `/quit` | Pi |
 | Browse Harmony actions | `/harmony`, then use the arrow keys and Enter | Harmony |
 | Manage or inspect sessions | `/session`, `/session children` | Harmony |
+| Undo the last turn and review recorded Patch changes | `/undo` | Harmony |
 | View Pi session statistics | `/session stats` in Harmony; `/session` in plain Pi | Pi statistics |
 | Set or manage a goal | `/goal` | Harmony |
 | Browse skills | `/skills` | Harmony |

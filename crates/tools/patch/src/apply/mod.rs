@@ -14,3 +14,6 @@ pub(crate) mod text;
 
 pub use operation::{CAPABILITY, PREVIEW, TrustedWorkspace, apply, preview};
 pub use report::{Applied, Preview};
+
+#[cfg(target_os = "linux")]
+pub use operation::operator_snapshots;

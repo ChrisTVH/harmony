@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::{execute::Step, *};
 use crate::apply::filesystem::Root;
 
-struct Workspace(PathBuf);
+pub(super) struct Workspace(pub(super) PathBuf);
 impl Workspace {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "harmony-plan-{}-{}",
@@ -279,6 +279,7 @@ fn external_planner_accepts_one_exact_update_and_never_mutates_on_preview() {
             approval,
             &root,
             (true, true),
+            None,
         )
     };
     let Outcome::Preview(preview) = run(None).ok().unwrap() else {
@@ -294,6 +295,7 @@ fn external_planner_accepts_one_exact_update_and_never_mutates_on_preview() {
         None,
         &root,
         (true, false),
+        None,
     )
     .ok()
     .unwrap() else {

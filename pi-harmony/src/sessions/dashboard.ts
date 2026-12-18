@@ -174,7 +174,7 @@ export function createSessionDashboard(home = homedir(), openOtherProject?: Cros
 				{ label: "Kind", value: deletingCurrent ? "Current session" : "Saved session" },
 				{ label: "", value: [
 					deletingCurrent ? "A fresh session opens first." : "",
-					archiving ? "The transcript moves to a verified gzip archive." : "Only this transcript will be permanently deleted.",
+					archiving ? "The transcript and any Patch snapshots move to a verified archive." : "This transcript and any Patch snapshots without another recoverable copy will be permanently deleted.",
 				].filter(Boolean).join(" ") },
 			], ctx.signal);
 			if (!confirmed || !current()) return;

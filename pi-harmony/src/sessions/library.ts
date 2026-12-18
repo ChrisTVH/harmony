@@ -10,6 +10,7 @@ import { ARCHIVED, decodeTranscriptHeader, identity, MAX_BYTES, NAME, names, OPE
 	privateRegular, statOptional, type RetentionFile } from "./retention/files.ts";
 import { familyParentFromPrefix } from "./families/bundle.ts";
 import { SESSION_DIRECTORY } from "./retention/lock.ts";
+import { archiveTranscriptPrefix, MAX_ARCHIVE_BYTES, SNAPSHOT_FRAME_LIMIT } from "./retention/snapshot-archive.ts";
 
 const OPEN_DIRECTORY = [...SESSION_DIRECTORY, ".library"];
 const PREFIX_LIMIT = 64 * 1024;
@@ -80,17 +81,17 @@ async function readBytes(file: FileHandle, count: number, offset = 0): Promise<B
 }
 
 /** Inspect at most a fixed prefix of a gzip; never expand a complete transcript to list it. */
-async function archivePrefix(file: FileHandle): Promise<Buffer> {
+async function archivePrefix(file: FileHandle, limit = PREFIX_LIMIT): Promise<Buffer> {
 	const load = Readable.from([await readBytes(file, ARCHIVED_COMPRESSED_LIMIT)]);
 	const gzip = createGunzip({ chunkSize: 8192, finishFlush: constants.Z_SYNC_FLUSH });
 	const chunks: Buffer[] = [];
 	let bytes = 0;
 	try {
 		for await (const chunk of load.pipe(gzip) as AsyncIterable<Buffer>) {
-			const next = chunk.subarray(0, PREFIX_LIMIT - bytes);
+			const next = chunk.subarray(0, limit - bytes);
 			chunks.push(next);
 			bytes += next.length;
-			if (bytes >= PREFIX_LIMIT) break;
+			if (bytes >= limit) break;
 		}
 		return Buffer.concat(chunks, bytes);
 	} finally { load.destroy(); gzip.destroy(); }
@@ -117,13 +118,15 @@ async function inspect(dir: FileHandle, name: string, archived: boolean, details
 	try {
 		const path = anchored(dir, name);
 		const before = await statOptional(path);
-		if (!before || !privateRegular(before) || before.size > BigInt(MAX_BYTES + (archived ? 1_048_576 : 0)) ||
+		if (!before || !privateRegular(before) || before.size > BigInt(archived ? MAX_ARCHIVE_BYTES : MAX_BYTES) ||
 			(archived && (before.mode & 0o777n) !== 0o600n)) return;
 		const file = await open(path, OPEN_FLAGS);
 		try {
 			const expected = identity(before);
 			if (identity(await file.stat({ bigint: true })) !== expected) return;
-			const prefix = archived ? await archivePrefix(file) : await readBytes(file, details ? PREFIX_LIMIT : 8192);
+			const limit = details ? PREFIX_LIMIT : 8192;
+			const prefix = archived ? archiveTranscriptPrefix(await archivePrefix(file, limit + SNAPSHOT_FRAME_LIMIT), limit)
+				: await readBytes(file, limit);
 			const metadata = decodeTranscriptHeader(prefix.subarray(0, 8192));
 			if (metadata.id !== id || !safeCwd(metadata.cwd) || typeof metadata.version !== "number" ||
 				![1, 2, 3].includes(metadata.version) || (archived && metadata.parent !== undefined)) return;

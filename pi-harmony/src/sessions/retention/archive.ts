@@ -7,10 +7,12 @@ import { Readable, Transform, Writable } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
 import { anchored, readOperatorFile } from "../../agents/operator-files.ts";
 import type { SessionRetentionPreferences } from "../../preferences/schema.ts";
-import { ARCHIVED, fileSink, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
+import { ARCHIVED, fileSink, hasLiveSessionReference, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
 	removeIfUnchanged, restorableSessionHeader, sameCopy, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./files.ts";
 
 import { removeSessionAuxiliaryState } from "./auxiliary.ts";
+import { hasFamilySnapshotReference, readPatchSnapshot, removePatchSnapshot } from "./patch-snapshots.ts";
+import { snapshotArchiveChunks } from "./snapshot-archive.ts";
 
 const DAY = 86_400_000;
 const MAX_ACTIONS = 16;
@@ -178,16 +180,24 @@ export async function archiveOne(root: FileHandle, archive: FileHandle, item: Re
 	const source = await open(anchored(root, item.name), OPEN_FLAGS);
 	try {
 		if (identity(await source.stat({ bigint: true })) !== item.identity || !current()) return false;
-		if (item.name.length > MAX_ARCHIVE_SOURCE_NAME || !restorableSessionHeader(await transcriptHeader(source), item.name) || !current()) return false;
+		const info = await transcriptHeader(source);
+		if (item.name.length > MAX_ARCHIVE_SOURCE_NAME || !restorableSessionHeader(info, item.name) || !current()) return false;
+		const length = Number((await source.stat({ bigint: true })).size);
+		if (!Number.isSafeInteger(length) || length < 1 || length > MAX_BYTES) return false;
+		const snapshot = await readPatchSnapshot(root, info.id);
+		if (snapshot && (await hasLiveSessionReference(root, info.id, item.name) ||
+			(await names(archive, ".gz")).some(name => NAME.exec(ARCHIVED.exec(name)?.[2] ?? "")?.[1] === info.id) ||
+			await hasFamilySnapshotReference(root, info.id))) {
+			return false;
+		}
 		const temp = anchored(archive, ".archive-" + randomUUID());
 		const dest = await open(temp, "wx+", 0o600);
 		const digest = createHash("sha256");
 		let inputBytes = 0;
 		try {
-			await pipeline(Readable.from(transcriptChunks(source)), new Transform({
+			await pipeline(Readable.from(snapshotArchiveChunks(source, length, snapshot)), new Transform({
 				transform(chunk: Buffer, _encoding, cb) {
 					inputBytes += chunk.length;
-					if (inputBytes > MAX_BYTES) return cb(new Error("Session grew beyond its archive limit."));
 					digest.update(chunk);
 					cb(null, chunk);
 				},
@@ -207,7 +217,9 @@ export async function archiveOne(root: FileHandle, archive: FileHandle, item: Re
 			}));
 			if (outputBytes !== inputBytes || !recovered.digest().equals(digest.digest())) throw new Error("Archive verification failed.");
 			const staged = await lstat(temp, { bigint: true });
-			if (!current() || !privateRegular(staged) || identity(staged) !== identity(verified)) return false;
+			if ((snapshot && await hasLiveSessionReference(root, info.id, item.name)) ||
+				(await readPatchSnapshot(root, info.id))?.identity !== snapshot?.identity ||
+				!current() || !privateRegular(staged) || identity(staged) !== identity(verified)) return false;
 			const name = String(Date.now()).padStart(13, "0") + "_" + item.name + ".gz";
 			const path = anchored(archive, name);
 			await link(temp, path); // Publish without replacing an existing archive.
@@ -215,8 +227,17 @@ export async function archiveOne(root: FileHandle, archive: FileHandle, item: Re
 			await archive.sync(); // Never remove the original before the compressed copy is durable.
 			const published = lstatSync(path, { bigint: true, throwIfNoEntry: false });
 			if (!published || !privateRegular(published) || !sameCopy(published, verified) ||
+				(await readPatchSnapshot(root, info.id))?.identity !== snapshot?.identity ||
 				!removeIfUnchanged(root, item, current)) return false;
 			await root.sync();
+			// At this point the archive is recoverable as a unit. An interrupted
+			// shadow cleanup leaves the identical journal available for restore.
+			const archiveUnchanged = () => {
+				const check = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+				return current() && !!check && sameCopy(check, verified);
+			};
+			if (snapshot && (await hasLiveSessionReference(root, info.id) ||
+				!await removePatchSnapshot(root, info.id, snapshot, archiveUnchanged))) return false;
 			return true;
 		} finally {
 			try {

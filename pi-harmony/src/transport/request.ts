@@ -39,8 +39,14 @@ export function requestLocalGoal(operation: "goal" | "goal.scope", params: unkno
 	return exchange(operation, cwd, signal, mutate ? { lifecycle: "mutation", params } : { params }, "goal");
 }
 
+export function requestPatchSnapshots(operation: "patch.snapshot.apply" | "patch.snapshot.preview" | "patch.snapshot.undo",
+	cwd: string, signal: AbortSignal | undefined, params: object): Promise<unknown> {
+	return exchange(operation, cwd, signal, operation === "patch.snapshot.preview" ?
+		{ params, timeoutMs: 16_000 } : { params, lifecycle: "mutation" }, "patch-snapshots");
+}
+
 function exchange(operation: string, cwd: string, signal: AbortSignal | undefined,
-	options: RequestOptions, channel: "tool" | "goal" | "secret-authority"): Promise<unknown> {
+	options: RequestOptions, channel: "tool" | "goal" | "secret-authority" | "patch-snapshots"): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		const id = options.id ?? "harmony-pi";
 		if (signal?.aborted) {
@@ -65,7 +71,7 @@ function exchange(operation: string, cwd: string, signal: AbortSignal | undefine
 		const active = deadline && (signal ? AbortSignal.any([signal, deadline]) : deadline);
 		const child = channel === "secret-authority" ?
 			startAuthorityBroker(cwd, backendRules(process.env.HARMONY_PERMISSION_RULES), active) :
-			spawn(binary || "harmony", channel === "goal" ? ["--operator-goals"] : [], {
+			spawn(binary || "harmony", channel === "goal" ? ["--operator-goals"] : channel === "patch-snapshots" ? ["--operator-patch-snapshots"] : [], {
 				cwd: discovery ? "/" : cwd,
 				env: { ...(!discovery && process.env),
 					...(discovery && { HOME: discovery.home, HARMONY_READ_ROOT: discovery.path, HARMONY_REQUIRE_READ_ROOT: "1" }),
