@@ -152,6 +152,35 @@ grep -Fq 'different checkout or Pi agent directory' "$box/output"
 test "$(cat "$HOME/registered")" = "$repo/pi-harmony"
 test "$(cat "$box/log")" = "$(printf 'bun:bun-v1.4.4\npi:1.10.0\nbuild')"
 
+package_dir="$HOME/.bun/install/global/node_modules/@earendil-works/pi-coding-agent"
+# An external linked checkout must never be treated as Bun-managed, with
+# either a valid-looking executable symlink or no executable symlink at all.
+mv "$package_dir" "$box/external-pi"
+ln -s "$box/external-pi" "$package_dir"
+cp "$box/log" "$box/before-linked"
+if setup; then exit 1; fi
+grep -Fq 'Custom or unsafe Pi package' "$box/output"
+if setup --uninstall --remove-pi; then exit 1; fi
+grep -Fq 'Custom or unsafe Pi package' "$box/output"
+rm "$HOME/.bun/bin/pi"
+if setup; then exit 1; fi
+grep -Fq 'Custom or unsafe Pi package' "$box/output"
+cmp "$box/log" "$box/before-linked"
+test -d "$box/external-pi/dist"
+test -L "$package_dir"
+test -f "$HOME/registered"
+rm "$package_dir"
+# Internal Bun store links remain usable.
+store="$HOME/.bun/install/global/node_modules/.bun"
+mkdir -p "$store"
+mv "$box/external-pi" "$store/pi"
+ln -s "$store/pi" "$package_dir"
+ln -s "$package_dir/dist/cli.js" "$HOME/.bun/bin/pi"
+chmod o+w "$store/pi/dist"
+if setup; then exit 1; fi
+grep -Fq 'Custom or unsafe Pi package' "$box/output"
+chmod o-w "$store/pi/dist"
+
 rm "$HOME/.local/bin/.harmony-bun.sha256"
 run
 test -f "$HOME/.local/bin/.harmony-bun.sha256"

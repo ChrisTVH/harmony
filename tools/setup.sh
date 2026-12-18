@@ -195,10 +195,38 @@ if [ "$mode" = install ]; then
 fi
 export PI_CODING_AGENT_DIR="$agent_dir"
 pi_native() { PI_OFFLINE=1 "$bun" run --bun "$native_pi" "$@"; }
-managed_pi() {
-    [ -L "$native_pi" ] && [ -x "$native_pi" ] && [ -f "$pi_package/package.json" ] &&
-        [ "$(readlink -f -- "$native_pi")" = "$(readlink -f -- "$pi_package/dist/cli.js")" ]
+# Bun's executable may be a symlink, and a package may be linked from an
+# internal store. A link outside Bun's global directory is not managed here.
+physical_global() {
+    resolved=$(readlink -e -- "$1") || return 1
+    case "$resolved" in "$global"/*) ;; *) return 1 ;; esac
+    member=$resolved
+    while [ "$member" != "$global" ]; do
+        case "$(stat -c '%u:%a' -- "$member")" in
+            "$owner":*[0145][0145]) ;;
+            *) return 1 ;;
+        esac
+        member=${member%/*}
+    done
+    printf '%s\n' "$resolved"
 }
+validate_dirs "$global/node_modules" "$global/node_modules/@earendil-works"
+managed_package() {
+    package_dir=$(physical_global "$pi_package") && [ -d "$package_dir" ] &&
+        owned_file "$package_dir/package.json" &&
+        physical_global "$package_dir/package.json" >/dev/null &&
+        [ -d "$package_dir/dist" ] && [ ! -L "$package_dir/dist" ] &&
+        owned_file "$package_dir/dist/cli.js" &&
+        physical_global "$package_dir/dist/cli.js" >/dev/null
+}
+managed_pi() {
+    [ -L "$native_pi" ] && [ "$(stat -c %u -- "$native_pi")" = "$owner" ] &&
+        [ -x "$native_pi" ] && managed_package &&
+        [ "$(readlink -e -- "$native_pi")" = "$package_dir/dist/cli.js" ]
+}
+if exists "$pi_package"; then
+    managed_package || die "Custom or unsafe Pi package at $pi_package; leaving it unchanged."
+fi
 # Verify the standard entry before executing or removing it. Other Pi
 # installations may coexist and are not modified by this script.
 if exists "$native_pi"; then
