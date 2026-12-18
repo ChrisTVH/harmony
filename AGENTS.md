@@ -43,6 +43,13 @@ Pi guidance in `pi-harmony/assets/guidance/`. See
   transport calls, persistence or model delivery in visual components.
   Approval, cancellation and delivery checks stay with the owning flow.
 
+## Documentation
+
+- Read the existing page before editing. In `docs/user/`, preserve its purpose
+  and structure; change only what readers need to understand or use the current
+  behavior. Do not add sections just to explain a fix. Keep implementation
+  details and internal diagnostics in developer docs when needed.
+
 ## Refactors and verification
 
 - Separate mechanical moves from logic extraction. Update imports, fixtures,

@@ -20,6 +20,6 @@ inspect or remove saved approvals:
 ```
 
 Saved approvals do not remove mandatory reviews or transfer to child agents.
-Changing [preferences](preferences.md) to permissive reduces some prompts;
-it does not bypass a [policy](policies.md) or grant access outside the
-workspace.
+[Permissive mode](preferences.md) skips routine prompts for project changes,
+including deletions, but does not bypass [policy](policies.md). An external
+read asks for the exact file and recipient, not folder access.
