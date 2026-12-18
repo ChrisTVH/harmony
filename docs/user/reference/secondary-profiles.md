@@ -48,7 +48,7 @@ sessions remain bound to their original policy.
 | `terminal_commands` | array<string> | no | — | Up to eight exact single-line commands (1 KiB each). Requires isolated mode, execution and observation permission, then separate operator review. No project files are mounted. |
 | `list_directories` | array<string> | no | — | Up to 32 exact directories relative to Pi's working directory for nonrecursive `harmony_ls` in ephemeral direct jobs. Use `.` for the Pi working directory. Both Read and Discover must allow the directory, its ancestors and each visible entry; saved approvals do not count. |
 | `search_directories` | array<string> | no | — | Up to 32 exact, non-hidden roots for recursive `harmony_find` and `harmony_grep` in ephemeral direct jobs. Use `.` to search recursively from Pi's working directory, not `*`. This permission is independent of `list_directories`. |
-| `question` | boolean | yes | — | Whether a job may ask one operator question. Primary policy must also permit it. |
+| `question` | boolean | yes | — | Whether an unsaved assignment may ask one private free-text operator question. Effective delegation policy must permit `question` on `operator`. This does not enable forms, replay, or indirect questions. |
 | `permission_profile` | string | no | — | Named launcher rule set that further restricts the active delegation ceiling. Must match the Markdown field when declared. |
 | `proposal_targets` | array<string> | no | — | Up to 32 unique paths eligible for an inert patch proposal. Requires `delegate.propose` and `patch.syntax`. |
 | `review` | boolean | no | `false` | Permit textual review of an exact candidate, subject to `delegate.review` and operator approval. |

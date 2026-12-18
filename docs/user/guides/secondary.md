@@ -276,8 +276,11 @@ The profile's paths are exact and relative to the Pi working directory;
 no globs, absolute paths, empty components, `.` or `..`. A path must
 also pass the effective Read policy. Snapshot jobs need it in their approved
 inputs; live jobs need separate approval for its exact contents. An empty list
-permits no project file access. A question
-requires both the profile flag and the primary Questions policy.
+permits no project file access. A secondary can ask one private free-text
+question in an unsaved assignment if the profile flag is enabled and its
+effective policy permits `question` on `operator`. Saved children, Code
+Mode and pyramidal routes do not get this tool. The answer grants no
+permission for other actions.
 Markdown is guidance, not authority. Secondaries are not offered writes,
 shell execution, or subdelegation. Malformed or conflicting launcher
 configuration does not enable the tool.

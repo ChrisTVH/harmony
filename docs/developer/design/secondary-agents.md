@@ -291,7 +291,15 @@ This is not an exactly-once guarantee for external effects.
     the two-attempt budget and is discarded when the single script exits
     or the assignment ends. The script cannot read resource bodies unless
     they were separately approved and already shared.
-18. **Pending:** Add remaining scoped handlers. Do not expose additional
+18. **Implemented:** Questions share the tool catalogue and the
+    `question`/`operator` permission key. The worker still sees only
+    `ask_operator`: one private free-text question on eligible
+    unsaved assignments, with no saved approval, replay, or permission
+    grant. [OpenCode 2.5.1 uses a session-bound questionnaire and excludes
+    it from Code Mode](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/question.ts#L49-L86).
+    Harmony likewise keeps questions out of Code Mode and pyramidal routes,
+    and keeps the parent's richer form separate.
+19. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 
