@@ -18,7 +18,7 @@ const parent = (value: unknown): value is Parent => Boolean(value && typeof valu
  * ScrollView, focus, mouse routing and dock remain mounted below a fixed row. */
 export function pinStartupBanner(tui: TUI, theme: Theme, visible: () => boolean,
 	sessionActive: () => boolean, project: string, readBranch: () => string | null | undefined,
-	compactIntro?: { visible: () => boolean; render: (columns: number) => string[] }) {
+	compactIntro?: { visible: () => boolean; render: (columns: number) => string[] }, readTitle?: () => string | undefined) {
 	if (!isViewportTUI(tui)) return;
 	const host = tui as typeof tui & { readonly layoutRoot?: unknown };
 	const original = host.layoutRoot;
@@ -27,7 +27,7 @@ export function pinStartupBanner(tui: TUI, theme: Theme, visible: () => boolean,
 	if (!parent(viewport) || !("primary" in viewport) || viewport.primary !== true ||
 		viewport.children.length !== 1 || !tui.children.includes(viewport.children[0]!) || !parent(dock)) return;
 	const banner: Component = { render: columns => welcomeBanner(theme, columns, tui.terminal.rows), invalidate() {} };
-	const title: Component = { render: columns => [sessionTitle(theme, columns, project, readBranch())], invalidate() {} };
+	const title: Component = { render: columns => [sessionTitle(theme, columns, project, readBranch(), readTitle?.())], invalidate() {} };
 	const normal = () => sessionActive() && !visible();
 	// Match the Pi dock by identity before rebuilding its layout. Reuse the
 	// actual ScrollView and editor containers so Pi still owns focus and hit testing.

@@ -1,17 +1,16 @@
 import { open, type FileHandle } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { anchored } from "../agents/operator-files.ts";
 import { ARCHIVED, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
 	removeIfUnchanged, restorableSessionHeader, statOptional, withDirectories, SESSION_ID_INPUT, type RetentionFile } from "./retention/files.ts";
-import { removeCodeModeSessionState } from "../codemode/checkpoints/session-state.ts";
-import { SESSION_DIRECTORY } from "./retention/lock.ts";
+import { removeSessionAuxiliaryState } from "./retention/auxiliary.ts";
 import { archiveOne, usesReusableSecondary, type RetentionActive } from "./retention/archive.ts";
 
 const PAGE_SIZE = 16;
 const TITLE_TAIL = 8 * 1024;
 export { SESSION_ID_INPUT } from "./retention/files.ts";
 
-export class SessionAuxiliaryCleanupError extends Error {}
+export { SessionAuxiliaryCleanupError } from "./retention/auxiliary.ts";
 
 export interface RemovableSession extends RetentionFile {
 	id: string;
@@ -130,8 +129,7 @@ export function deleteReviewedSession(home: string, cwd: string, reviewed: Remov
 		if (item?.identity !== reviewed.identity || await usesReusableSecondary(root, item, item.size)) return false;
 		if (!removeIfUnchanged(root, reviewed, current)) return false;
 		await root.sync();
-		try { await removeCodeModeSessionState(home, reviewed.id, join(home, ...SESSION_DIRECTORY, reviewed.name)); }
-		catch { throw new SessionAuxiliaryCleanupError(); }
+		await removeSessionAuxiliaryState(home, item.id, item.name);
 		return true;
 	});
 }

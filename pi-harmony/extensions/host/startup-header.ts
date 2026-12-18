@@ -41,7 +41,7 @@ export function registerHarmonyStartupHeader(pi: ExtensionAPI, welcomeVisible: (
 			const pinned = pinStartupBanner(tui, theme, welcomeVisible, sessionLayout, project, () => chrome.readBranch?.(), {
 				visible: () => !silent && compact(),
 				render: width => header.render(width, { showVersion: false, compactIntro: true }),
-			});
+			}, () => ctx.sessionManager.getSessionName());
 			const hasProjectHeader = () => Boolean(sessionLayout() && pinned?.installed() && tui.terminal.rows >= 8 && !welcomeVisible());
 			chrome.hasProjectHeader = hasProjectHeader;
 			let unbind: (() => void) | undefined;

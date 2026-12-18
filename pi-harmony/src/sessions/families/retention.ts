@@ -11,6 +11,7 @@ import {
 	restorableSessionHeader, SESSION_ID_INPUT, statOptional, withDirectories,
 } from "../retention/files.ts";
 import { SESSION_DIRECTORY } from "../retention/lock.ts";
+import { removeLibraryMetadata } from "../library.ts";
 
 const ARCHIVE_DIRECTORY = [...SESSION_DIRECTORY, "archived-families"];
 const MAX_MEMBER = 32 * 1024 * 1024;
@@ -397,8 +398,14 @@ export async function purgeFamily(home: string, review: FamilyReview, active: Re
 		const checked = await stored(home, review.cwd, review.id, active);
 		if (!checked || !sameReview(review, checked.review) || !verifiedBackup()) return "changed" as const;
 		if (!removeAt(dir, checked.name, checked.source.identity, verifiedBackup)) return "changed" as const;
-		try { await dir.sync(); }
-		catch { return "partial" as const; }
+		try {
+			await dir.sync();
+			const alternate = await withDirectories(home, false, async (root, archive) =>
+				!!await statOptional(anchored(root, checked.bundle.parentName)) ||
+				!!archive && (await names(archive, ".gz")).some(name =>
+					ARCHIVED.exec(name)?.[2] === checked.bundle.parentName));
+			if (!alternate) await removeLibraryMetadata(home, checked.bundle.parentName);
+		} catch { return "partial" as const; }
 		return "done" as const;
 	});
 	return result ?? "changed";

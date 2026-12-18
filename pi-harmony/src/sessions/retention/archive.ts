@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { lstat, link, open, rename, unlink, type FileHandle } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform, Writable } from "node:stream";
 import { createGunzip, createGzip } from "node:zlib";
@@ -10,8 +10,7 @@ import type { SessionRetentionPreferences } from "../../preferences/schema.ts";
 import { ARCHIVED, fileSink, header, identity, MAX_ARCHIVE_SOURCE_NAME, MAX_BYTES, NAME, names, OPEN_FLAGS, privateRegular,
 	removeIfUnchanged, restorableSessionHeader, sameCopy, statOptional, transcriptChunks, transcriptHeader, withDirectories, type RetentionFile } from "./files.ts";
 
-import { removeCodeModeSessionState } from "../../codemode/checkpoints/session-state.ts";
-import { SESSION_DIRECTORY } from "./lock.ts";
+import { removeSessionAuxiliaryState } from "./auxiliary.ts";
 
 const DAY = 86_400_000;
 const MAX_ACTIONS = 16;
@@ -248,7 +247,7 @@ export async function applyRetention(home: string, active: RetentionActive, poli
 							// Another archive may still be restorable as this exact session.
 							const recoverable = (await names(archived, ".gz")).some(name =>
 								NAME.exec(ARCHIVED.exec(name)?.[2] ?? "")?.[1] === sessionId);
-							if (!recoverable) await removeCodeModeSessionState(home, sessionId, join(home, ...SESSION_DIRECTORY, item.source));
+							if (!recoverable) await removeSessionAuxiliaryState(home, sessionId, item.source);
 						} catch { counts.auxiliaryPending = (counts.auxiliaryPending ?? 0) + 1; }
 					}
 				} else counts.skipped++;

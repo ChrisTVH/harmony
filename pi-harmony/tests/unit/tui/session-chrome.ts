@@ -8,6 +8,8 @@ const theme = { fg: (_role: string, text: string) => text, bold: (text: string) 
 test("session title and composer strip control characters and fit narrow terminals", () => {
 	assert.equal(sessionTitle(theme, 60, "harmony", "main"), "▌ Project: harmony  ·  Branch: main");
 	assert.equal(sessionTitle(theme, 60, "harmony"), "▌ Project: harmony");
+	assert.equal(sessionTitle(theme, 100, "harmony", "main", "Plan de migración"),
+		"▌ Project: harmony  ·  Session: Plan de migración  ·  Branch: main");
 	assert.deepEqual(sessionFooterContext(theme, 115, "harmony", "luna • high"), [
 		"Agent: harmony  ·  luna • high  ·  / commands  ·  @ files & folders",
 	]);

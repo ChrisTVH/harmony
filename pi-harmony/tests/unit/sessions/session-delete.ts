@@ -3,9 +3,32 @@ import { test } from "bun:test";
 import { access, appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, sessionRemovalEligible, suggestSessionIds } from "../../../src/sessions/session-delete.ts";
+import { codeModeSessionKey } from "../../../src/codemode/checkpoints/session-state.ts";
+import { SessionAuxiliaryCleanupError, archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, sessionRemovalEligible, suggestSessionIds } from "../../../src/sessions/session-delete.ts";
 
 import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "../../../src/sessions/retention/restore.ts";
+
+test.skipIf(process.platform !== "linux")("a failed library cleanup does not strand Code Mode state after deletion", async () => {
+	const home = await mkdtemp(join(tmpdir(), "harmony-delete-partial-"));
+	const root = join(home, ".pi", "harmony", "sessions");
+	const cwd = join(home, "project");
+	const id = "delete-partial";
+	const file = join(root, "2026-12-16T00-00-00-000Z_" + id + ".jsonl");
+	const state = join(home, ".pi", "harmony", "codemode", "lexical", codeModeSessionKey(id, file));
+	try {
+		await mkdir(root, { recursive: true, mode: 0o700 });
+		await writeFile(file, JSON.stringify({ type: "session", version: 3, id, cwd }) + "\n", { mode: 0o600 });
+		await mkdir(state, { recursive: true, mode: 0o700 });
+		await writeFile(join(root, ".library"), "unavailable", { mode: 0o600 });
+		const entry = await findRemovableSession(home, cwd, id);
+		assert.ok(entry);
+		await assert.rejects(deleteReviewedSession(home, cwd, entry, { id: "active", filename: "active.jsonl" }, () => true),
+			SessionAuxiliaryCleanupError);
+		await assert.rejects(access(file), { code: "ENOENT" });
+		await assert.rejects(access(state), { code: "ENOENT" });
+		assert.equal(await readFile(join(root, ".library"), "utf8"), "unavailable");
+	} finally { await rm(home, { recursive: true, force: true }); }
+});
 
 test.skipIf(process.platform !== "linux")("manual session removal protects current, linked, foreign and changed files", async () => {
 	const home = await mkdtemp(join(tmpdir(), "harmony-delete-"));

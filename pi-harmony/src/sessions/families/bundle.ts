@@ -47,6 +47,22 @@ function envelope(id: string, cwd: string, parentName: string, members: readonly
 	return JSON.stringify({ version: VERSION, id, cwd, parentName, members });
 }
 
+/** A bounded prefix can protect metadata, but cannot authorize restoring a family. */
+export function familyParentFromPrefix(prefix: Buffer, expectedId: string): string | undefined {
+	const text = prefix.toString("utf8");
+	const end = text.indexOf(',"members":[');
+	if (end < 0) return;
+	try {
+		const raw = text.slice(0, end) + "}";
+		const value: unknown = JSON.parse(raw);
+		if (!record(value, ["version", "id", "cwd", "parentName"]) ||
+			value.version !== VERSION || value.id !== expectedId ||
+			!validHeader(value.id, value.cwd, value.parentName) ||
+			JSON.stringify({ version: VERSION, id: value.id, cwd: value.cwd, parentName: value.parentName }) !== raw) return;
+		return value.parentName as string;
+	} catch { /* Unclear recovery state: callers keep all possibly linked metadata. */ }
+}
+
 /** A private transport container, not evidence that a file belongs to this family. */
 export async function encodeFamilyBundle(bundle: FamilyBundle): Promise<Buffer> {
 	const { id, cwd, parentName, members } = bundle;

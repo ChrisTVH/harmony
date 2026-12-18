@@ -31,12 +31,12 @@ export function privateDirectory(info: BigIntStats): void {
 	if (Number(info.uid) !== process.getuid?.() || (info.mode & 0o777n) !== 0o700n) throw new Error("Session retention requires a private directory.");
 }
 
-export async function names(dir: FileHandle, suffix: string): Promise<string[]> {
+export async function names(dir: FileHandle, suffix: string, limit = MAX_ENTRIES): Promise<string[]> {
 	const entries = await opendir("/proc/self/fd/" + dir.fd);
 	const result: string[] = [];
 	let count = 0;
 	for await (const entry of entries) {
-		if (++count > MAX_ENTRIES) throw new Error("Session directory exceeds the safe scan limit.");
+		if (++count > limit) throw new Error("Session directory exceeds the safe scan limit.");
 		if (entry.name.endsWith(suffix)) result.push(entry.name);
 	}
 	return result.sort();

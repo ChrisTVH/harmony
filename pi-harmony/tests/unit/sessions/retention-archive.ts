@@ -67,7 +67,10 @@ test("archives exact bytes, protects active and forked histories, and purges onl
 		expect(existsSync(state)).toBe(true); // Another copy is recoverable.
 		expiring = await planRetention(home, active, policy, deadline + day);
 		expect(expiring.purge.some(item => item.name === laterName)).toBe(true);
-		expect((await applyRetention(home, active, policy, deadline + day, expiring, () => true)).deleted).toBeGreaterThan(0);
+		await writeFile(join(root, ".library"), "unavailable", { mode: 0o600 });
+		const result = await applyRetention(home, active, policy, deadline + day, expiring, () => true);
+		expect(result.deleted).toBeGreaterThan(0);
+		expect(result.auxiliaryPending).toBe(result.deleted);
 		expect((await readdir(archived)).includes(laterName)).toBe(false);
 		expect(existsSync(state)).toBe(false);
 	} finally { await rm(home, { recursive: true, force: true }); }

@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { readSessionRetentionPreferences } from "../../src/preferences/operator.ts";
 import { applyFamilyAutoRetention, planFamilyAutoRetention } from "../../src/sessions/families/auto-retention.ts";
+import { pruneOrphanLibraryMetadata } from "../../src/sessions/library.ts";
 import { quotedField } from "../../src/interaction/quote.ts";
 import { previewRetention } from "../../src/sessions/retention/policy.ts";
 import { advanceEmptyRetentionScan, applyRetention, planRetention } from "../../src/sessions/retention/archive.ts";
@@ -36,6 +37,10 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 		const now = Date.now();
 		running = true;
 		try {
+			if (startup) {
+				// Metadata-only maintenance is independent of transcript retention.
+				await withExclusiveRetention(home, () => pruneOrphanLibraryMetadata(home, current)).catch(() => {});
+			}
 			const policy = await readSessionRetentionPreferences(cwd);
 			if (!current()) return;
 			if (!policy) {
@@ -52,6 +57,7 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			}
 			const review = await withExclusiveRetention(home, async () => {
 				if (!current()) return;
+				if (!startup) await pruneOrphanLibraryMetadata(home, current).catch(() => {});
 				if (startup && !await previewRetention(home, exclude, policy, now, current)) return;
 				const planned = await planRetention(home, exclude, policy, now);
 				const families = await planFamilyAutoRetention(home, cwd, exclude, policy, now, planned.familyCandidates, current)
@@ -98,7 +104,7 @@ export function registerSessionRetention(pi: ExtensionAPI): CommandRoute[] {
 			if (result.familyResult === "done") notifyOperator(ctx.ui, "Session cleanup archived one verified family. No family was permanently deleted.", "info");
 			else if (result.familyResult) notifyOperator(ctx.ui, "Family archival did not complete. Check its archive and live state before retrying.", "warning");
 			if (result.auxiliaryPending && current()) {
-				notifyOperator(ctx.ui, "Some Code Mode state could not be removed after the archives were permanently deleted.", "warning");
+				notifyOperator(ctx.ui, "Some auxiliary session data could not be removed after the archives were permanently deleted.", "warning");
 			}
 			if (result.scanPending && current()) notifyOperator(ctx.ui, "Could not save the next retention scan position.", "warning");
 			const skipped = result.skipped ? ` ${result.skipped} action(s) skipped; protected or changed files were kept.` : "";

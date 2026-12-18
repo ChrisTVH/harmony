@@ -1,28 +1,27 @@
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CommandRoute } from "../commands/router.ts";
-import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, listRemovableSessions, SESSION_ID_INPUT, SessionAuxiliaryCleanupError, sessionRemovalEligible, suggestSessionIds, type RemovableSession } from "./session-delete.ts";
+import { archiveReviewedSession, deleteReviewedSession, findRemovableSession, SESSION_ID_INPUT, SessionAuxiliaryCleanupError, sessionRemovalEligible, suggestSessionIds } from "./session-delete.ts";
 import { withExclusiveRetention, SessionWritersBusy } from "./retention/lock.ts";
 import { createRestoreSuggestions, findRestoreCandidateById, restoreSession } from "./retention/restore.ts";
-import { sessionMetrics } from "./metrics.ts";
 import { createChildBrowser } from "./children/browser.ts";
+import { childLibrary } from "./children/library.ts";
 import { confirmYesNo } from "../tui/components/confirm-yes-no.ts";
 import { sessionAutocomplete } from "../tui/editor/session-autocomplete.ts";
-import { addAutocomplete, notifyOperator, selectOption } from "../tui/host/operator.ts";
+import { addAutocomplete, notifyOperator } from "../tui/host/operator.ts";
+import { interact } from "../interaction/lifecycle.ts";
+import { quotedField } from "../interaction/quote.ts";
+import { showSessionLibrary } from "../tui/screens/session-library.ts";
+import { listLibrarySessions, revalidateLibrarySession, type LibrarySession } from "./library.ts";
+import { libraryMenu } from "./library-menu.ts";
+import { SESSION_MUTATIONS } from "../tui/host/session-command.ts";
 
-const MANAGE = "/harmony sessions manage";
-const MUTATIONS = { delete: "delete", archive: "archive", restore: "restore-id" } as const;
-type SessionMutation = keyof typeof MUTATIONS;
-const CANCEL = "Cancel";
-const OLDER = "Older sessions…";
+type CrossProjectOpen = (ctx: ExtensionCommandContext, session: LibrarySession) => boolean;
 
-function safeLabel(value: string): string {
-	return truncateToWidth(value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim(), 64);
-}
+type SessionMutation = keyof typeof SESSION_MUTATIONS;
 
-export function createSessionDashboard(home = homedir()) {
+export function createSessionDashboard(home = homedir(), openOtherProject?: CrossProjectOpen) {
 	const root = join(home, ".pi", "harmony", "sessions");
 	let generation = 0;
 	let running = false;
@@ -30,14 +29,23 @@ export function createSessionDashboard(home = homedir()) {
 	const children = async (ctx: ExtensionCommandContext, fromManage = false) => {
 		if (running && !fromManage) return;
 		const token = generation;
-		return browse(ctx, () => generation === token);
+		if (ctx.mode !== "tui") return browse(ctx, () => generation === token);
+		const owner = ctx.sessionManager, id = owner.getSessionId(), file = owner.getSessionFile(), leaf = owner.getLeafId();
+		const cwd = ctx.cwd;
+		const current = () => token === generation && ctx.isIdle() && !ctx.signal?.aborted && ctx.sessionManager === owner &&
+			owner.getSessionId() === id && owner.getSessionFile() === file && owner.getLeafId() === leaf && ctx.cwd === cwd;
+		await interact(ctx, ctx.signal, async signal => {
+			// Start with the same inline branch used from /session.
+			const menu = await childLibrary(ctx, home, signal, current);
+			if (current() && !signal.aborted) return showSessionLibrary(ctx.ui, menu, signal);
+		});
 	};
 
 	function onSessionStart(ctx: ExtensionContext): void {
 		++generation;
 		if (ctx.mode !== "tui") return;
 		const archived = createRestoreSuggestions(home);
-		const suggest = async (prefix: string, restore: boolean): Promise<string[]> => {
+		const suggest = async (prefix: string, restore: boolean) => {
 			const token = generation;
 			const owner = ctx.sessionManager;
 			const file = owner.getSessionFile();
@@ -45,26 +53,16 @@ export function createSessionDashboard(home = homedir()) {
 			const active = { id: owner.getSessionId(), filename: basename(file) };
 			const cwd = owner.getCwd();
 			const ids = await (restore ? archived(cwd, prefix, active) : suggestSessionIds(home, cwd, prefix, active));
+			const named = ids.length ? await listLibrarySessions(home, ids).catch(() => []) : [];
+			const titles = new Map(named.filter(entry => entry.cwd === cwd && entry.archived === restore)
+				.map(entry => [entry.id, entry.title]));
 			return token === generation && ctx.sessionManager === owner && owner.getSessionFile() === file &&
-				owner.getSessionId() === active.id && owner.getCwd() === cwd && ctx.isIdle() && !running ? ids : [];
+				owner.getSessionId() === active.id && owner.getCwd() === cwd && ctx.isIdle() && !running ?
+				ids.map(id => ({ id, title: id === active.id ? owner.getSessionName() ?? titles.get(id) : titles.get(id) })) : [];
 		};
 		addAutocomplete(ctx.ui, base => sessionAutocomplete(base, prefix => suggest(prefix, false),
 			() => ctx.sessionManager.getSessionId(), prefix => suggest(prefix, true)));
-		// Pi resolves its exact /session command before dispatching extension
-		// commands. Rewrite only interactive submission of these exact aliases.
-		ctx.ui.onTerminalInput(data => {
-			if (!matchesKey(data, "enter") || running || !ctx.isIdle()) return;
-			const input = ctx.ui.getEditorText();
-			if (/[\r\n]/u.test(input)) return;
-			const [command, action, id, ...extra] = input.trim().split(/\s+/u);
-			if (command !== "/session" || extra.length) return;
-			if (!action && !/[ \t]$/u.test(input)) ctx.ui.setEditorText(MANAGE);
-			else if (action === "stats" && !id) ctx.ui.setEditorText("/session");
-			else if (action === "children" && !id) ctx.ui.setEditorText("/harmony sessions children");
-			else if ((action === "delete" || action === "archive" || action === "restore") && id && SESSION_ID_INPUT.test(id)) {
-				ctx.ui.setEditorText("/harmony sessions " + MUTATIONS[action] + " " + id);
-			}
-		});
+
 	}
 
 	function onInput(text: string, source: string, ctx: ExtensionContext) {
@@ -80,53 +78,78 @@ export function createSessionDashboard(home = homedir()) {
 		const id = owner.getSessionId();
 		const file = owner.getSessionFile();
 		const cwd = owner.getCwd();
+		const leaf = owner.getLeafId();
 		const token = generation;
 		const current = () => token === generation && ctx.isIdle() &&
-			owner.getSessionId() === id && owner.getSessionFile() === file && !ctx.signal?.aborted;
+			ctx.sessionManager === owner && owner.getCwd() === cwd && ctx.cwd === cwd &&
+			owner.getSessionId() === id && owner.getSessionFile() === file && owner.getLeafId() === leaf && !ctx.signal?.aborted;
 		try {
 			const manage = !!file && owner.getSessionDir() === root && dirname(file) === root;
-			const name = owner.getSessionName();
+			let selection: LibrarySession | undefined;
 			if (requestedId === undefined) {
-				const stats = sessionMetrics(owner);
-				const context = ctx.getContextUsage();
-				const summary = [
-					"Session · Current" + (name ? " · " + safeLabel(name) : ""),
-					`Messages: ${stats.messages} · User: ${stats.user} · Assistant: ${stats.assistant}`,
-					`Tools: ${stats.toolCalls} calls / ${stats.toolResults} results`,
-					`Tokens: ${stats.input.toLocaleString()} input / ${stats.output.toLocaleString()} output`,
-					`Cache: ${stats.cached.toLocaleString()} read / ${stats.written.toLocaleString()} written`,
-					`Estimated cost: $${stats.cost.toFixed(3)}`,
-					...(context ? [`Context: ${context.percent === null ? "unknown" : context.percent.toFixed(1) + "%"} / ${context.contextWindow.toLocaleString()}`] : []),
-					...(!manage ? ["Deletion requires a saved session in Harmony’s default directory."] : []),
-				].join("\n");
-				const action = await selectOption(ctx.ui, summary, [
-					"Close", ...(file ? ["Child sessions…"] : []), ...(manage ? ["Delete a session…"] : []),
-				]);
+				if (!manage) {
+					notifyOperator(ctx.ui, "The session browser requires Harmony’s default session directory.", "info");
+					return;
+				}
+				const entries = await listLibrarySessions(home);
 				if (!current()) return;
-				if (action === "Child sessions…") { await children(ctx, true); return; }
-				if (action !== "Delete a session…") return;
+				const action = await interact(ctx, ctx.signal, signal => showSessionLibrary(
+					ctx.ui, libraryMenu(entries, cwd, id, file && basename(file),
+						loadSignal => childLibrary(ctx, home, AbortSignal.any([signal, loadSignal]), current)), signal,
+				));
+				if (!action || !current()) return;
+				selection = action.session;
+				if (!await revalidateLibrarySession(home, selection) || !current()) {
+					if (current()) notifyOperator(ctx.ui, "That session changed. Reopen /session and try again.", "warning");
+					return;
+				}
+				if (action.kind === "open" || action.kind === "open-children") {
+					if (selection.cwd !== cwd) {
+						const approved = await confirmYesNo(ctx.ui, "Open this session in another project?", [
+							{ label: "Session", value: selection.title ?? selection.id },
+							{ label: "Project", value: quotedField(selection.cwd) },
+						], ctx.signal);
+						if (!approved || !current()) return;
+						if (!await revalidateLibrarySession(home, selection) || !current()) return;
+						if (!openOtherProject?.(ctx, selection)) {
+							notifyOperator(ctx.ui, "Open this project with the same launcher settings, then select the session there.", "warning");
+						}
+						return;
+					}
+					await ctx.switchSession(join(root, selection.name), action.kind === "open-children"
+						? { withSession: replacement => children(replacement, true) } : undefined);
+					return;
+				}
+				if (action.kind !== "archive" && action.kind !== "delete" && action.kind !== "restore") return;
+				mutation = action.kind;
+				requestedId = selection.id;
 			}
+			const targetCwd = selection?.cwd ?? cwd;
 			if (!file || !manage) {
 				if (requestedId !== undefined) notifyOperator(ctx.ui, "Session changes require a saved session in Harmony’s default directory.", "warning");
 				return;
 			}
 
 			const active = { id, filename: basename(file) };
-			if (mutation === "restore" && requestedId) {
-				const archive = await withExclusiveRetention(home, () => findRestoreCandidateById(home, requestedId));
+			const targetId = requestedId;
+			if (!targetId) return;
+			if (mutation === "restore") {
+				const archive = await withExclusiveRetention(home, () => findRestoreCandidateById(home, targetId));
 				if (!current()) return;
-				if (!archive) {
+				if (!archive || (selection && archive.identity !== selection.identity)) {
 					notifyOperator(ctx.ui, "No unique Harmony archive has that ID.", "warning");
 					return;
 				}
 				if (!await confirmYesNo(ctx.ui, "Restore this session?", [
-					{ label: "ID", value: requestedId },
-					{ label: "", value: "Restore into this project. Existing sessions are not replaced." },
+					{ label: "Session", value: selection?.title ?? targetId },
+					{ label: "ID", value: targetId },
+					{ label: "Project", value: quotedField(targetCwd) },
+					{ label: "", value: "Existing sessions are not replaced." },
 				], ctx.signal) || !current()) return;
-				const result = await withExclusiveRetention(home, () => restoreSession(home, archive, active, current, cwd));
+				const result = await withExclusiveRetention(home, () => restoreSession(home, archive, active, current, targetCwd));
 				if (!current()) return;
 				const message = {
-					restored: "Session restored. Open it from Pi’s session picker.",
+					restored: "Session restored. Open it from /session.",
 					conflict: "Restore refused: a conflicting session or archive exists.",
 					changed: "Restore stopped because the archive or current session changed.",
 					invalid: "Restore refused: the archive is invalid, too large, or belongs to another project.",
@@ -136,34 +159,14 @@ export function createSessionDashboard(home = homedir()) {
 				notifyOperator(ctx.ui, message, result === "restored" ? "info" : "warning");
 				return;
 			}
-			let cursor: string | undefined;
-			let reviewed: RemovableSession | undefined;
-			if (requestedId !== undefined) {
-				reviewed = await withExclusiveRetention(home, () => findRemovableSession(home, cwd, requestedId));
-				if (!reviewed && current()) notifyOperator(ctx.ui, "No removable unarchived session has that ID in this project.", "warning");
+			const selected = await withExclusiveRetention(home, () => findRemovableSession(home, targetCwd, targetId));
+			if (!current()) return;
+			if (!selected || (selection && selected.identity !== selection.identity)) {
+				notifyOperator(ctx.ui, "That saved session changed, is linked, or is not eligible for removal.", "warning");
+				return;
 			}
-			while (requestedId === undefined) {
-				const page = await withExclusiveRetention(home, () => listRemovableSessions(home, cwd, active, cursor));
-				if (!current()) return;
-				if (!page.entries.length) {
-					notifyOperator(ctx.ui, "No removable sessions were found in this project.", "info");
-					return;
-				}
-				const options = page.entries.map((entry, index) => {
-					const timestamp = new Date(entry.modified).toISOString().slice(0, 16).replace("T", " ");
-					const activeLabel = entry.name === active.filename ? "Current · " : "";
-					return `${index + 1}. ${activeLabel}${safeLabel(entry.title ?? (entry.name === active.filename ? name : undefined) ?? entry.id.slice(-12))} · ${timestamp} UTC`;
-				});
-				const item = await selectOption(ctx.ui, "Delete a saved session in this project", [CANCEL, ...options, ...(page.next ? [OLDER] : [])]);
-				if (!item || item === CANCEL || !current()) return;
-				if (item === OLDER && page.next) { cursor = page.next; continue; }
-				reviewed = page.entries[options.indexOf(item)];
-				break;
-			}
-			if (!reviewed || !current()) return;
-			const selected = reviewed;
 			const deletingCurrent = selected.name === active.filename && selected.id === id;
-			if (!await withExclusiveRetention(home, () => sessionRemovalEligible(home, cwd, selected))) {
+			if (!await withExclusiveRetention(home, () => sessionRemovalEligible(home, targetCwd, selected))) {
 				notifyOperator(ctx.ui, "Session kept. It may be linked, in use, or changed since it was listed.", "warning");
 				return;
 			}
@@ -172,6 +175,7 @@ export function createSessionDashboard(home = homedir()) {
 			const confirmed = await confirmYesNo(ctx.ui, archiving ? "Archive this session?" : "Permanently delete this session?", [
 				{ label: "Session", value: selected.title ?? selected.id },
 				{ label: "ID", value: selected.id },
+				{ label: "Project", value: quotedField(targetCwd) },
 				{ label: "Kind", value: deletingCurrent ? "Current session" : "Saved session" },
 				{ label: "", value: [
 					deletingCurrent ? "A fresh session opens first." : "",
@@ -191,14 +195,14 @@ export function createSessionDashboard(home = homedir()) {
 						return;
 					}
 					const removed = await withExclusiveRetention(home, () =>
-						(archiving ? archiveReviewedSession : deleteReviewedSession)(home, cwd, selected,
+						(archiving ? archiveReviewedSession : deleteReviewedSession)(home, targetCwd, selected,
 							{ id: nextId, filename: basename(activePath) }, stillCurrent));
 					notifyOperator(target.ui, removed
 						? (deletingCurrent ? "New session started. " : "") + (archiving ? "Session archived." : "Session deleted.")
 						: "Session kept because it changed or is protected.", removed ? "info" : "warning");
 				} catch (error) {
 					if (error instanceof SessionAuxiliaryCleanupError) {
-						notifyOperator(target.ui, "Session deleted, but its Code Mode state could not be removed.", "warning");
+						notifyOperator(target.ui, "Session deleted, but some auxiliary session data could not be removed.", "warning");
 					} else reportFailure(target, error);
 				}
 			};
@@ -228,14 +232,14 @@ export function createSessionDashboard(home = homedir()) {
 	}
 
 	const routes: CommandRoute[] = [
-		{ group: "sessions", action: "manage", description: "View current metrics and manage saved sessions.", run },
+		{ group: "sessions", action: "manage", description: "Browse and manage saved sessions by project.", run },
 		{ group: "sessions", action: "children", description: "Browse verified child session history without running a model.", run: ctx => children(ctx) },
 		...([
 			["delete", "Review deletion of an unarchived session by ID."],
 			["archive", "Archive a saved session by ID."],
 			["restore", "Restore an archived session by ID."],
 		] as const).map(([mutation, description]): CommandRoute => ({
-			group: "sessions", action: MUTATIONS[mutation], description,
+			group: "sessions", action: SESSION_MUTATIONS[mutation], description,
 			argument: { usage: "<ID>", required: true, valid: value => SESSION_ID_INPUT.test(value) },
 			run: (ctx, id) => run(ctx, id, mutation),
 		})),
