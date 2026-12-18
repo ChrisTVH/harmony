@@ -80,6 +80,9 @@ to the exposed input tools:
 - `tools.harmony_read_mcp_resource({server, uri})` returns the exact MCP text
   that was separately approved and shared in this assignment. It uses the
   approved in-memory copy and never contacts the MCP server.
+- `tools.harmony_read_mcp_listing({server})` returns the already shared,
+  filtered first-page listing for the exact server as JSON text. It does
+  not contact the server or grant access to resource bodies.
 - `tools.harmony_read_web_evidence({action, resource})` returns the bounded
   Web text already shared for that exact URL (`web.fetch`) or query
   (`web.search`). It does not fetch, search or open links.

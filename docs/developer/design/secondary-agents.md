@@ -273,7 +273,7 @@ This is not an exactly-once guarantee for external effects.
     not server-supplied titles, descriptions, cursors, or other URI
     matches. Malformed or inconsistent entries for an assigned URI are
     withheld. Listing does not consume or replace the separate reviewed
-    Read. The tool is not projected to Code Mode or pyramidal workers.
+    Read. Live listing is not projected to Code Mode or pyramidal workers.
 16. **Implemented:** Secondary Code Mode can also process the bounded
     text already shared by a separately reviewed Fetch or Search. The
     broker uses exact URL or query keys and shares the same two-attempt
@@ -283,7 +283,15 @@ This is not an exactly-once guarantee for external effects.
     to this script. Current policy and search-provider availability are
     checked again. Copies are discarded on completion or retirement;
     only the existing authority receipts are needed to deliver a report.
-17. **Pending:** Add remaining scoped handlers. Do not expose additional
+17. **Implemented:** Direct secondary Code Mode can consume the already
+    shared first-page MCP listing as JSON text by exact server ID.
+    [OpenCode 2.5.1 exposes live listing in Code Mode](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/mcp-resource.ts#L19-L54);
+    Harmony reuses only the filtered receipt, never the live server.
+    Listing and assigned Read authority remain required; the copy shares
+    the two-attempt budget and is discarded when the single script exits
+    or the assignment ends. The script cannot read resource bodies unless
+    they were separately approved and already shared.
+18. **Pending:** Add remaining scoped handlers. Do not expose additional
     effects through delegated Code Mode workers, general MCP tools, or
     pyramidal routes without equivalent enforcement.
 
