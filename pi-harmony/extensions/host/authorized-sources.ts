@@ -5,11 +5,11 @@ import { skillReloads } from "../../src/agents/primary/reload-notice.ts";
 import { SKILL_TOOL as SKILL, SkillParameters as SkillParams } from "../../src/skills/contract.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination, type Transcript } from "../../src/interaction/delivery.ts";
 import { quotedField as quote } from "../../src/interaction/quote.ts";
-import { reviewActions, reviewPages } from "../../src/interaction/review.ts";
+import { approvalEnded, directReview, reviewActions } from "../../src/interaction/review.ts";
 import { decideStanding, saveStanding, standingEnabled, useStanding } from "../../src/permissions/operator.ts";
 import { exactGrant } from "../../src/permissions/store.ts";
 import { StandingScopeSchema, type GrantEntry } from "../../src/permissions/schema.ts";
-import { stopTurn } from "../../src/interaction/lifecycle.ts";
+import { READ_INTERRUPTED } from "../../src/read/external-diagnostics.ts";
 import { checkPolicy, type Action } from "../../src/permissions/policy.ts";
 import { launchProfile, primaryScope } from "../../src/permissions/primary-context.ts";
 import { loadSkill } from "../../src/skills/store.ts";
@@ -109,11 +109,13 @@ export default function (pi: ExtensionAPI): CommandRoute[] {
 			approved.current();
 			const instructions = await loadSkill(params.id);
 			approved.current();
-			if (effect === "ask" && !await reviewPages(ctx, "Load this skill?", [
+			if (effect === "ask" && !await directReview("Skill review was interrupted. No skill instructions were shared.")(ctx, "Load this skill?", [
 				"Skill: " + quote(params.id), "Recipient: " + quote(recipientLabel(approved.model)),
 				"Exact instructions (JSON-escaped):", quote(instructions),
 			].join("\n"), "Load skill once", signal, { action: "skill", resources: [params.id] })) {
-				throw new Error("Skill load declined.");
+				throw approvalEnded(signal, ctx,
+					"Skill load declined: the operator cancelled the review. No skill instructions were shared. Do not load the skill through another tool.",
+					"Skill review was interrupted. No skill instructions were shared.");
 			}
 			const latest = await requirePolicy(ctx, "skill", params.id, signal);
 			if (latest === "ask" && effect === "allow") throw new Error("The skill now requires an operator review.");
@@ -191,10 +193,11 @@ export default function (pi: ExtensionAPI): CommandRoute[] {
 					if (directory && !reusedDirectory) choices.push({ key: "directory", label: "Read once and remember this directory for this session" });
 					choice = await reviewActions(ctx, "Read outside this project?", details.join("\n"), choices, signal);
 				}
-				if (!choice || (choice === "saved" && !grant)) {
-					stopTurn(ctx);
-					throw new Error("External read declined.");
+				if (!choice) {
+					throw new Error(signal?.aborted || ctx.signal?.aborted ? READ_INTERRUPTED :
+						"External read declined: the operator cancelled the review. No file content was read or shared. Do not retry or proceed without this source.");
 				}
+				if (choice === "saved" && !grant) throw new Error("The saved approval is no longer valid. No file content was shared.");
 				if (choice === "remember") remember = grant;
 				if (choice === "saved") saved = grant;
 				rememberDirectory = choice === "directory";

@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { HarmonyError, MutationOutcomeUnknown, request } from "../transport/request.ts";
 import { mediatedPatchReview } from "../codemode/effects/patch/mediated-patch.ts";
 import { permissiveWorkspace } from "../preferences/operator.ts";
-import { reviewPages } from "../interaction/review.ts";
+import { directReview, reviewPages } from "../interaction/review.ts";
 
 import { parsePatchApplied, parsePatchPreview, type PatchPreview } from "./schema.ts";
 import { patchReviewBody, previewPatchCall } from "../tui/renderers/patch-call.ts";
@@ -21,7 +21,13 @@ async function reviewPatch(send: typeof request, id: string, patchText: string, 
 
 async function approve(review: PatchPreview, ctx: ExtensionContext, signal?: AbortSignal, mediated = false): Promise<boolean> {
 	const body = patchReviewBody(review, mediated);
-	return reviewPages(ctx, "Patch preview", body, "Apply exactly this plan", signal);
+	if (mediated) return reviewPages(ctx, "Patch preview", body, "Apply exactly this plan", signal);
+	return await directReview("Patch review was interrupted. No files were changed.")(ctx, "Patch preview", body, "Apply exactly this plan", signal) === "once";
+}
+
+export function canAutoApplyPatch(review: PatchPreview, ctx: ExtensionContext): boolean {
+	return review.review_required === false && review.diffs.length > 0 &&
+		permissiveWorkspace(ctx, review.workspace, "patch");
 }
 
 const input = Type.Object({
@@ -93,6 +99,12 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 			const { patchText } = args;
 			if (mode !== "1" && mode !== "tmpfs") throw new Error("Workspace Patch is not configured.");
 			const mediated = mediatedPatchReview(ctx, patchText);
+			const interruptedBeforeWrite = () => {
+				if (signal?.aborted || ctx.signal?.aborted) {
+					throw new Error("Patch was interrupted before writing. No files were changed.");
+				}
+			};
+			interruptedBeforeWrite();
 			if (!ctx.hasUI) throw new Error("Patch application requires an operator approval dialog. No files were changed.");
 			onUpdate?.({ content: [{ type: "text", text: "Checking patch against the workspace. No changes have been made." }],
 				details: { status: "checking" as const } });
@@ -101,6 +113,7 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 				review = await preview(id, patchText, ctx, signal);
 			} catch (error) {
 				if (mediated) return mediated.finish("rejected");
+				interruptedBeforeWrite();
 				const failure = contextFailure(error);
 				if (failure) return failure;
 				throw error;
@@ -108,26 +121,28 @@ export function registerApplyPatch(pi: ExtensionAPI, send: typeof request = requ
 			let automatic: boolean;
 			try {
 				mediated?.check();
-				automatic = review.review_required === false && permissiveWorkspace(ctx, review.workspace, "patch");
+				automatic = !mediated && canAutoApplyPatch(review, ctx);
 				if (!automatic && !await approve(review, ctx, signal, mediated !== undefined)) {
 					if (mediated) return mediated.finish("declined");
-					throw new Error("Patch was not approved. No files were changed.");
+					interruptedBeforeWrite();
+					throw new Error("Patch was not approved: the operator cancelled the review. No files were changed. Do not retry without a new request.");
 				}
 				assertScope(id);
-				signal?.throwIfAborted();
+				interruptedBeforeWrite();
 				if (mediated) await mediated.start();
 			} catch (error) {
 				if (mediated) return mediated.finish("rejected");
 				throw error;
 			}
-			onUpdate?.({ content: [{ type: "text", text: "Applying the approved plan. Waiting for filesystem confirmation." }],
+			onUpdate?.({ content: [{ type: "text", text: automatic ? "Applying the scoped patch in permissive mode. Waiting for filesystem confirmation." :
+					"Applying the approved plan. Waiting for filesystem confirmation." }],
 				details: { status: "applying" as const } });
 			try {
 				mediated?.check();
 				assertScope(id);
-				signal?.throwIfAborted();
+				interruptedBeforeWrite();
 				// Saving the Code Mode intent may have yielded to an operator mode change.
-				if (automatic && !permissiveWorkspace(ctx, review.workspace, "patch")) {
+				if (automatic && !canAutoApplyPatch(review, ctx)) {
 					if (mediated) return mediated.finish("stale");
 					throw new Error("Automatic patch approval changed. Request a fresh review; no files were changed.");
 				}

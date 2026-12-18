@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { projectReadDelivery, WITHHELD } from "../../../src/read/delivery.ts";
+import { projectReadDelivery, sanitizeReadError, WITHHELD } from "../../../src/read/delivery.ts";
 import installRead from "../../../extensions/tools/read.ts";
 import { registerQuestion } from "../../../extensions/tools/question.ts";
 
@@ -47,7 +47,22 @@ export default function (pi: ExtensionAPI): void {
 			});
 			// Inject a malformed runtime reply across the otherwise typed Pi UI boundary.
 			Object.defineProperty(operator.ui, "confirm", { value: async () => { confirms++; return "invalid confirmation"; } });
-			const read = (context = operator) => registeredTool(tools, "harmony_read").execute("file", { path:"read-approval-fixture.txt", limit:1 }, undefined, undefined, context);
+			const read = (context = operator, path = "read-approval-fixture.txt") => registeredTool(tools, "harmony_read").execute("file", { path, limit: 1 }, undefined, undefined, context);
+			const scope = process.env.HARMONY_REQUIRE_READ_ROOT;
+			process.env.HARMONY_REQUIRE_READ_ROOT = "1";
+			try {
+				await assert.rejects(read(operator, file), (error: Error) => {
+					const result = sanitizeReadError({ role: "toolResult", toolName: "harmony_read", isError: true,
+						content: [{ type: "text", text: error.message }] });
+					assert.equal(result?.details.harmony_read_diagnostic, "workspace_required");
+					assert.match(result?.content[0]?.text ?? "", /no file approval was requested/);
+					return true;
+				});
+				assert.equal(dialogs, 0, "an unconfigured workspace must not offer consent");
+			} finally {
+				if (scope === undefined) delete process.env.HARMONY_REQUIRE_READ_ROOT;
+				else process.env.HARMONY_REQUIRE_READ_ROOT = scope;
+			}
 			await assert.rejects(read({ ...operator, hasUI: false }), /permission_required/);
 			assert.equal(dialogs, 0);
 			await assert.rejects(read(), /read declined/);

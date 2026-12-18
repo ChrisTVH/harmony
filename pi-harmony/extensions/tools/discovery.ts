@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { continuationGrepArgs, FindInput, scheduleNested, schedulingDetached } from "../../src/codemode/continuations/continuation-task.ts";
 import { registerListing } from "../../src/discovery/listing.ts";
+import { workspaceLookup } from "../../src/permissions/workspace-path.ts";
 import { discover } from "../../src/discovery/search.ts";
 
 export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup): void {
@@ -35,7 +36,7 @@ export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: Wor
 				const path = params.path;
 				return scratch(ctx, "harmony_find", id, signal, store => findScratch(store, path, params));
 			}
-			return discover("fs.find", id, params, signal, ctx);
+			return discover("fs.find", id, workspaceLookup(ctx.cwd, params), signal, ctx);
 		},
 	});
 	pi.registerTool({
@@ -64,7 +65,7 @@ export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: Wor
 				const path = params.path;
 				return scratch(ctx, "harmony_grep", id, signal, store => grepScratch(store, path, params));
 			}
-			return discover("fs.grep", id, params, signal, ctx);
+			return discover("fs.grep", id, workspaceLookup(ctx.cwd, params), signal, ctx);
 		},
 	});
 }

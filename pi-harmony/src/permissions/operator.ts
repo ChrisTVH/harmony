@@ -35,10 +35,10 @@ export function saveStanding(ctx: ExtensionContext, category: StandingCategory, 
 }
 
 export async function decideStanding(ctx: ExtensionContext, title: string, detail: string, once: string,
-	category: StandingCategory, signal?: AbortSignal, grant?: GrantEntry): Promise<StandingDecision | undefined> {
+	category: StandingCategory, signal?: AbortSignal, grant?: GrantEntry, review: typeof reviewChoice = reviewChoice): Promise<StandingDecision | undefined> {
 	if (signal?.aborted || ctx.signal?.aborted) return undefined;
 	if (useStanding(ctx, category, grant)) return "saved";
-	return await reviewChoice(ctx, title, detail, once, signal, undefined, grant && standingEnabled(ctx, category) ? ALWAYS : undefined);
+	return await review(ctx, title, detail, once, signal, undefined, grant && standingEnabled(ctx, category) ? ALWAYS : undefined);
 }
 
 function permissionLabels(entries: readonly GrantEntry[]): string[] {

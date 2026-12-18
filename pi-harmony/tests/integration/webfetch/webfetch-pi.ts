@@ -37,7 +37,7 @@ export default function (pi: ExtensionAPI) {
 				return { url, content_type: "text/html", text:
 					'<p>Example <a href="https://links.example.net/related?opaque=fixture">Related reading</a>.</p>' };
 			});
-			const ctx = toolContext(base, { cwd: "/tmp", hasUI: true, ui: { ...base.ui, async select(title: string, options: string[]) {
+			const ctx = toolContext(base, { cwd: "/tmp", hasUI: true, abort() { assert.fail("Cancellation must reach the agent."); }, ui: { ...base.ui, async select(title: string, options: string[]) {
 				shown = title;
 				return (title.includes("Follow this HTTPS redirect?") ? approveRedirect : approve) ? options.at(-1) : options[0];
 			} } });
@@ -55,7 +55,7 @@ export default function (pi: ExtensionAPI) {
 
 			await assert.rejects(execute({ ...ctx, hasUI: false }), /interactive/);
 			assert.equal(calls.length, 0);
-			await assert.rejects(execute(), /No request was sent/);
+			await assert.rejects(execute(), /operator cancelled.*No request was sent/);
 			assert.deepEqual(calls.map(([operation]) => operation), ["webfetch.prepare"]);
 			assert.match(shown, /https:\/\/example\.org\/guide/);
 			assert.doesNotMatch(shown, /#part/);
@@ -81,7 +81,7 @@ export default function (pi: ExtensionAPI) {
 			changeModelAtPreview = false;
 			redirect = target;
 			calls.length = 0;
-			await assert.rejects(execute(), /destination was not contacted/);
+			await assert.rejects(execute(), /operator cancelled.*destination was not contacted/);
 			assert.match(shown, /From: https:\/\/example\.org\/guide/);
 			assert.match(shown, /To: https:\/\/docs\.example\.net\/guide/);
 			assert.deepEqual(calls.filter(([op]) => op === "webfetch.get"), [["webfetch.get", { url: guide }]]);
@@ -100,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 			approveRedirect = false;
 			redirect = target;
 			calls.length = 0;
-			await assert.rejects(execute(), /destination was not contacted/);
+			await assert.rejects(execute(), /operator cancelled.*destination was not contacted/);
 			assert.deepEqual(calls.filter(([op]) => op === "webfetch.get"), [["webfetch.get", { url: guide }]]);
 			const initialPolicy = process.env.HARMONY_PERMISSION_RULES;
 			try {

@@ -2,7 +2,7 @@ import { restrictedDelivery } from "../../../src/interaction/delivery.ts";
 import assert from "node:assert/strict";
 import { expect, test } from "bun:test";
 import { fixtureModel } from "../../fixtures/pi.ts";
-import { reviewPages } from "../../../src/interaction/review.ts";
+import { directReview, reviewPages } from "../../../src/interaction/review.ts";
 import { cancelInteraction, type InteractionContext } from "../../../src/interaction/lifecycle.ts";
 
 test("approval stays open without a UI deadline and requires an exact choice", async () => {
@@ -92,4 +92,12 @@ test("approval cannot skip unread pages or accept a choice that was not offered"
 	assert.equal(await reviewPages(ctx, "Review", "Line\n".repeat(9), "Allow"), false);
 	ctx.ui.select = async () => "unexpected";
 	assert.equal(await reviewPages(ctx, "Review", "Line", "Allow"), false);
+});
+
+test("a direct review distinguishes dismissal from lifecycle cancellation", async () => {
+	const review = directReview("Review interrupted.");
+	const ctx: InteractionContext = { cwd: "/tmp", hasUI: true, ui: { async select() { return "Cancel"; } } };
+	assert.equal(await review(ctx, "Review", "Example", "Allow"), undefined);
+	ctx.ui.select = async () => { cancelInteraction(ctx); return "Allow"; };
+	await assert.rejects(review(ctx, "Review", "Example", "Allow"), /Review interrupted/);
 });

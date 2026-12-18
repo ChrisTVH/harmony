@@ -80,7 +80,7 @@ export default function (pi: ExtensionAPI) {
 				process.exit(0);
 			}
 			await assert.rejects(exec({ command: "exit 1" }, { ...operator, hasUI: false }), /operator approval/);
-			await assert.rejects(exec({ command: "exit 1" }), /declined/);
+			await assert.rejects(exec({ command: "exit 1" }), /operator cancelled.*action was not sent/);
 			await assert.rejects(input({ sessionId: "missing" }), /terminal_session_not_found/);
 			approve = true;
 			const sample = join(ctx.cwd, "terminal-approval-fixture");

@@ -7,11 +7,12 @@ import { HarmonyError } from "../transport/request.ts";
 import type { JsonlSessionClient } from "../transport/session.ts";
 import { quotedField as quotedReadField } from "../interaction/quote.ts";
 export { quotedReadField };
-import { stopTurn } from "../interaction/lifecycle.ts";
 import { decideStanding, saveStanding, standingEnabled } from "../permissions/operator.ts";
 import { permissive } from "../preferences/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
 import type { Destination } from "../interaction/delivery.ts";
+import { directReview } from "../interaction/review.ts";
+import { READ_INTERRUPTED } from "./external-diagnostics.ts";
 import { RasterDetail } from "./schema.ts";
 
 interface ReadRequest {
@@ -91,10 +92,9 @@ export async function readWithApproval(
 		...(grant ? [grant.label, "Always allows future text in this exact range, even if the file contents change."] : []),
 	].join("\n");
 	const choice = preview.review_required === false && permissive(ctx, "read") ? "once" : await decideStanding(ctx, visual ? "Show this image to the selected model?" : "Send text from this exact file to the selected model?",
-		shown, visual ? "Show this image once" : "Read this file once", "remember_text_reads", signal, grant);
+		shown, visual ? "Show this image once" : "Read this file once", "remember_text_reads", signal, grant, directReview(READ_INTERRUPTED));
 	if (!choice) {
-		stopTurn(ctx);
-		throw new Error("File read declined. No content was returned.");
+		throw new Error(signal?.aborted || ctx.signal?.aborted ? READ_INTERRUPTED : "File read declined. No content was returned.");
 	}
 	signal?.throwIfAborted();
 	recipient?.assertCurrent();

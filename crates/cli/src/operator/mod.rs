@@ -6,6 +6,8 @@ mod memory_project;
 #[cfg(target_os = "linux")]
 mod preferences;
 mod secret;
+#[cfg(target_os = "linux")]
+mod workspace;
 
 use std::{
     ffi::{OsStr, OsString},
@@ -18,6 +20,8 @@ pub(super) fn dispatch(
 ) -> Option<io::Result<()>> {
     let command = command?;
     Some(match command.to_str()? {
+        #[cfg(target_os = "linux")]
+        "--operator-default-workspace" => workspace::run(args),
         #[cfg(target_os = "linux")]
         "--operator-memory" => memory::run(args),
         #[cfg(target_os = "linux")]

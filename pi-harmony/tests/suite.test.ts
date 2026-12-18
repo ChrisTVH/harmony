@@ -15,6 +15,7 @@ import "./unit/interaction/delivery.ts";
 import "./unit/knowledge/outbound.ts";
 import "./unit/knowledge/client.ts";
 import "./unit/permissions/schema.ts";
+import "./unit/permissions/workspace-path.ts";
 import "./unit/permissions/store.ts";
 import "./unit/permissions/external-directory.ts";
 import "./unit/transport/client.ts";

@@ -1,5 +1,5 @@
 import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { request } from "../transport/request.ts";
+import { HarmonyError, request } from "../transport/request.ts";
 import { parseSearch, type SearchOperation, type SearchScope } from "./schema.ts";
 
 export function renderDiscovery(result: object): string {
@@ -9,6 +9,13 @@ export function renderDiscovery(result: object): string {
 
 export async function discover(operation: SearchOperation, id: string, params: SearchScope,
 	signal: AbortSignal | undefined, ctx: ExtensionContext): Promise<AgentToolResult<ReturnType<typeof parseSearch>>> {
-	const result = parseSearch(operation, await request(operation, ctx.cwd, signal, { id, params }), params);
-	return { content: [{ type: "text", text: renderDiscovery(result) }], details: result };
+	try {
+		const result = parseSearch(operation, await request(operation, ctx.cwd, signal, { id, params }), params);
+		return { content: [{ type: "text", text: renderDiscovery(result) }], details: result };
+	} catch (error) {
+		if (error instanceof HarmonyError && error.code === "permission_required") {
+			throw new Error("This search scope requires approval. Recursive search cannot extend that approval: use harmony_ls for a directory page or harmony_read for an exact text file.");
+		}
+		throw error;
+	}
 }

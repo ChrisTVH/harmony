@@ -2,8 +2,8 @@ import type { AgentToolResult, ExtensionToolContext } from "@earendil-works/pi-c
 import {
 	approvedBatchPlan, captureMediatedWeb, checkMediatedWeb, isMediatedWeb, webBackendDirectory, webReviewPolicy, webReviewRecipient,
 } from "../../codemode/effects/web/mediated-web.ts";
-import { modelIdentity, sameDestination } from "../../interaction/delivery.ts";
-import { reviewPages } from "../../interaction/review.ts";
+import { webScope } from "../shared/scope.ts";
+import { approvalEnded, directReview, reviewPages } from "../../interaction/review.ts";
 import { automaticReview } from "../../permissions/policy.ts";
 import type { request } from "../../transport/request.ts";
 import { prepareFetch } from "../request-plan.ts";
@@ -16,26 +16,13 @@ export async function executeWebFetch(
 	id: string, { url, format = "markdown", timeout = 30 }: { url: string; format?: FetchFormat; timeout?: number },
 	signal: AbortSignal | undefined, ctx: ExtensionToolContext, invoke: typeof request, fetch: typeof fetchDocument,
 ): Promise<AgentToolResult<unknown>> {
-	const owner = ctx.sessionManager;
-	const session = owner.getSessionId();
-	const project = ctx.cwd;
-	const branch = owner.getLeafId();
-	const initial = ctx.model;
-	const model = modelIdentity(initial);
-	const scoped = () => {
-		signal?.throwIfAborted();
-		ctx.signal?.throwIfAborted();
-		if (ctx.sessionManager !== owner || owner.getSessionId() !== session || ctx.cwd !== project ||
-			owner.getLeafId() !== branch ||
-			(model ? !sameDestination(ctx.model, model) : initial !== undefined || ctx.model !== undefined)) {
-			throw new Error("The original web fetch scope changed.");
-		}
-	};
+	const scoped = webScope(ctx, signal, "fetch");
 	scoped();
 	if (!ctx.hasUI) throw new Error("Web fetch requires interactive operator approval.");
 	const tool = "harmony_webfetch";
 	const cwd = webBackendDirectory(ctx, tool);
 	const mediated = isMediatedWeb(ctx, tool);
+	const review = mediated ? reviewPages : directReview("Web fetch review was interrupted. No request was sent.");
 	const approved = approvedBatchPlan(ctx, tool, { kind: "fetch", url });
 	const reviewSignal = signal && ctx.signal ? AbortSignal.any([signal, ctx.signal]) : signal ?? ctx.signal;
 	const plan = approved ?? await prepareFetch(url, id, cwd, reviewSignal, invoke);
@@ -43,11 +30,13 @@ export async function executeWebFetch(
 	if (plan.kind !== "fetch") throw new Error("Invalid fetch approval.");
 	let destination = plan.url;
 	if (!approved) {
-		const automatic = await automaticReview({ cwd, sessionManager: owner }, "web.fetch", [destination], reviewSignal);
+		const automatic = await automaticReview({ cwd, sessionManager: ctx.sessionManager }, "web.fetch", [destination], reviewSignal);
 		scoped();
-		if (!automatic && !await reviewPages(ctx, "Fetch this public URL?", destination + webReviewRecipient(ctx, tool),
+		if (!automatic && !await review(ctx, "Fetch this public URL?", destination + webReviewRecipient(ctx, tool),
 			"Fetch this URL", reviewSignal, webReviewPolicy(ctx, tool, "web.fetch", destination))) {
-			throw new Error("Web fetch was not approved. No request was sent.");
+			throw approvalEnded(reviewSignal, ctx,
+				"Web fetch was not approved: the operator cancelled the review. No request was sent. Do not fetch this URL through another tool.",
+				"Web fetch review was interrupted. No request was sent.");
 		}
 	}
 	const seen = new Set([destination]);
@@ -74,10 +63,12 @@ export async function executeWebFetch(
 		}
 		const next = await prepareFetch(redirect.redirect_url, id, cwd, reviewSignal, invoke);
 		scoped();
-		if (!await reviewPages(ctx, "Follow this HTTPS redirect?",
+		if (!await directReview("The redirect review was interrupted. Its destination was not contacted.")(ctx, "Follow this HTTPS redirect?",
 			`From: ${destination}\nTo: ${next.url}`, "Fetch redirect target", reviewSignal,
 			webReviewPolicy(ctx, tool, "web.fetch", next.url))) {
-			throw new Error("The redirect was not approved. Its destination was not contacted.");
+			throw approvalEnded(reviewSignal, ctx,
+				"The redirect was not approved: the operator cancelled the review. Its destination was not contacted. Do not retry through another tool.",
+				"The redirect review was interrupted. Its destination was not contacted.");
 		}
 		destination = next.url;
 		seen.add(destination);

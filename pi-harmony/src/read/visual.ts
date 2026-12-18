@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { workspaceLookup } from "../permissions/workspace-path.ts";
 
 import { JsonlSessionClient } from "../transport/session.ts";
 import { readAuthority, readDestination, readDeliveryFence, recipientLabel, sameDestination, transientRead } from "./delivery.ts";
@@ -32,12 +33,13 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 		prepareLoadout: () => hasVision(model) ? undefined : { hiddenDeclarations: [NAME] },
 		description: "View a PNG, JPEG, GIF, WebP, rasterized SVG, or one PDF page from the workspace. For raster images, detail high retains a larger preview. For PDF, use page to choose a one-based page (default 1). On DOCX, ODT, PPTX or XLSX, omit image_index to list packaged raster assets, then select one by index. Use harmony_read for text.",
 		parameters: Type.Object({
-			path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path." }),
+			path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path or an absolute path inside the working directory." }),
 			detail: Type.Optional(RasterDetail),
 			image_index: Type.Optional(Type.Integer({ minimum: 1, maximum: 128, description: "One index from the document image list." })),
 			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF only: one-based page number (default 1)." })),
 		}, { additionalProperties: false }),
-		async execute(id, params, signal, _onUpdate, ctx) {
+		async execute(id, requested, signal, _onUpdate, ctx) {
+			const params = workspaceLookup(ctx.cwd, requested);
 			const selected = ctx.model;
 			if (!selected || !hasVision(selected)) throw new Error("The selected model does not accept image input.");
 			const destination = readDestination(selected);

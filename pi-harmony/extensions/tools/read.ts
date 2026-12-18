@@ -1,3 +1,7 @@
+import { isAbsolute } from "node:path";
+import { relativeWorkspacePath } from "../../src/permissions/workspace-path.ts";
+import { launchProfile, primaryScope } from "../../src/permissions/primary-context.ts";
+import { readExternalOnce } from "../../src/read/external-once.ts";
 import type { ScratchQuery } from "../../src/scratch/runtime.ts";
 import { isScratchPath } from "../../src/scratch/route.ts";
 import { readScratch } from "../../src/scratch/query.ts";
@@ -59,7 +63,7 @@ function renderPage(page: TextPage): string {
 }
 
 const TextParameters = Type.Object({
-	path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path or a private /tmp/harmony/ text file; directories and symlinks are not read." }),
+	path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path, private /tmp/harmony/ text file, or exact absolute path for a reviewed external text read; directories and symlinks are not read." }),
 	offset: Type.Optional(Type.Integer({ minimum: -16777216, maximum: 16777216, description: "One-based line or negative offset from the end; default 1." })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000, description: "Maximum lines per page. If omitted, uses the operator preference (baseline 2000). The byte limit also applies." })),
 	line_byte_offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 16777215, description: "Text only: byte index within the positive offset line; follow the returned line continuation." })),
@@ -114,6 +118,9 @@ async function executeTextRead(id: string, params: Static<typeof TextParameters>
 
 export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup): void {
 	if (process.platform !== "linux") return;
+	const rules = process.env.HARMONY_PERMISSION_RULES;
+	const profile = launchProfile(rules);
+	const primary = primaryScope(pi, profile, rules);
 	pi.on("tool_result", event => sanitizeReadError({ ...event, role: "toolResult" }));
 	pi.on("context", async (event, ctx) => {
 		const messages = await projectReadDelivery(event.messages, ctx);
@@ -143,9 +150,21 @@ export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: Wor
 		name: "harmony_read",
 		label: "Harmony Read",
 		executionMode: "sequential",
-		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely. Group only workspace queries; retry alone when approval is needed. A standalone call can also read private /tmp/harmony/ text; use line offset and limit only.",
+		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely. Group only workspace queries; retry alone when approval is needed. A standalone call can also read private /tmp/harmony/ text; use line offset and limit only. For one external text file, make a standalone call with its exact absolute path and no other options; wait for operator review before using it.",
 		parameters: TextParameters,
-		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, true, scratch, queries?.has(id)),
+		execute: (id, params, signal, _update, ctx) => {
+			if (Value.Check(TextParameters, params) && !isScratchPath(params.path)) {
+				const path = relativeWorkspacePath(ctx.cwd, params.path);
+				if (path !== params.path) return executeTextRead(id, { ...params, path }, signal, ctx, true, scratch, queries?.has(id));
+			}
+			if (profile && process.env.HARMONY_READ_ROOT && Value.Check(TextParameters, params) &&
+				isAbsolute(params.path) && !isScratchPath(params.path) && Object.keys(params).length === 1) {
+				if (queries?.has(id)) throw new Error(GROUP_READ_RETRY);
+				return readExternalOnce(ctx, id, params.path, signal,
+					() => Boolean(profile) && rules === process.env.HARMONY_PERMISSION_RULES && primary.check(ctx));
+			}
+			return executeTextRead(id, params, signal, ctx, true, scratch, queries?.has(id));
+		},
 	});
 	if (codeModeEnabled()) pi.registerTool({
 		name: SCRIPT_READ,

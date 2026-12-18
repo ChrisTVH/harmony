@@ -25,7 +25,7 @@ export default function (pi: ExtensionAPI) {
 			let approve = false;
 			const pages: string[] = [];
 			const operator = {
-				...ctx, hasUI: true,
+				...ctx, hasUI: true, abort() { assert.fail("Cancellation must reach the agent."); },
 				ui: { ...ctx.ui, async select(title: string, options: string[]) {
 					pages.push(title);
 					return approve ? options.at(-1) : options[0];
@@ -34,7 +34,7 @@ export default function (pi: ExtensionAPI) {
 			const run = (query: string, signal?: AbortSignal, context = operator) =>
 				registeredTool(tools, "harmony_websearch").execute("test-call", { query }, signal, undefined, context);
 			await assert.rejects(run("must not leave Pi", undefined, { ...operator, hasUI: false }), /requires an interactive/);
-			await assert.rejects(run("must not leave Pi"), /No query was sent/);
+			await assert.rejects(run("must not leave Pi"), /operator cancelled.*No query was sent/);
 			approve = true;
 			const response = await run("  Rust 🦀  ");
 			assert.match(pages.at(-1) ?? "", /firecrawl[\s\S]*Query: "Rust 🦀"/u);

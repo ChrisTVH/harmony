@@ -62,6 +62,8 @@ test("resume hints retain MCP-only restrictions and never print a downgraded cus
 		heading + "\npi --mcp-only --session fixture-123\nOr run pi --mcp-only --continue from this folder to resume the latest session.\n");
 	for (const profile of [
 		resumeProfile(args, only, home, cwd), resumeProfile(mcpArgs, env, home, cwd),
+		resumeProfile([...args, "--agent-dir", "/private/other-profile"], env, home, cwd),
+		resumeProfile(args, { ...env, PI_CODING_AGENT_DIR: "/private/other-profile" }, home, cwd),
 		resumeProfile([...args, "--no-mcp"], env, home, cwd), resumeProfile([...args, "--tools", "read"], env, home, cwd),
 		resumeProfile([...args, "--system-prompt", "private"], env, home, cwd),
 		resumeProfile([...args, "--name", "--", "--no-tools"], env, home, cwd),
@@ -85,7 +87,7 @@ test("resume recognizes the full launcher defaults but not altered tools or proj
 		HARMONY_REQUIRE_READ_ROOT: "1", HARMONY_DEFAULT_READ_ROOT: "1", HARMONY_READ_ROOT: "", HARMONY_BIN: home + "/.local/bin/harmony",
 		HARMONY_WEBFETCH_ENABLED: "1", HARMONY_ORCHESTRATION_ENABLED: "1", HARMONY_SKILLS_ENABLED: "1",
 		HARMONY_SECRET_LOCAL_SUDO: "1", HARMONY_SECRET_API: "1", HARMONY_SECRET_SSH: "1" };
-	assert.equal(resumeProfile(args, env, home, cwd), "standard");
+	assert.equal(resumeProfile(args, env, home, cwd), "custom", "an unverified empty workspace must not produce a shortcut");
 	const project = { ...env, HARMONY_READ_ROOT: cwd, HARMONY_PROJECT_KNOWLEDGE: "1",
 		HARMONY_TERMINAL_MODE: "isolated", HARMONY_TERMINAL_ROOT: cwd, HARMONY_TERMINAL_FILES: "[]",
 		HARMONY_APPLY_PATCH_TRUSTED: "1", HARMONY_APPLY_PATCH_ROOT: cwd };

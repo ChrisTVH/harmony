@@ -29,8 +29,9 @@ export default function (pi: ExtensionAPI): void {
 			const choices: string[][] = [];
 			const notifications: string[] = [];
 			let respond: "approve" | "save" | "cancel" = "approve";
+			let abortedTurn = false;
 			const operator = toolContext(ctx, {
-				hasUI: true, model: fixtureModel("permissive-fixture", ["text"]),
+				hasUI: true, model: fixtureModel("permissive-fixture", ["text"]), abort() { abortedTurn = true; },
 				ui: { ...ctx.ui, notify(text) { notifications.push(text); }, async select(title, options) {
 					reviews.push(title);
 					choices.push(options);
@@ -46,6 +47,19 @@ export default function (pi: ExtensionAPI): void {
 			await run("harmony_ls", { path: "review-list" });
 			await run("harmony_apply_patch", { patchText: "*** Begin Patch\n*** Add File: applied.txt\n+fixture\n*** End Patch" });
 			assert.equal(await readFile(join(ctx.cwd, "applied.txt"), "utf8"), "fixture\n");
+			const absoluteFile = join(ctx.cwd, "applied.txt");
+			const absoluteRead = await run("harmony_read", { path: absoluteFile, limit: 1 });
+			assert.match(JSON.stringify(absoluteRead.content), /fixture/);
+			assert.match(JSON.stringify(await run("harmony_ls", { path: ctx.cwd })), /applied.txt/);
+			assert.match(JSON.stringify(await run("harmony_find", { path: ctx.cwd, pattern: "applied.txt" })), /applied.txt/);
+			assert.match(JSON.stringify(await run("harmony_grep", { path: absoluteFile, pattern: "fixture", literal: true })), /applied.txt/);
+			const outside = join(dirname(ctx.cwd), "external");
+			for (const tool of ["harmony_find", "harmony_grep"]) {
+				await assert.rejects(run(tool, { path: outside, pattern: "*" }), /exact review with harmony_read/);
+			}
+			await assert.rejects(run("harmony_ls", { path: outside }), /exact review with harmony_read/);
+			await assert.rejects(run("harmony_ls", { path: ctx.cwd + "/../project" }), /active working directory/);
+			await assert.rejects(run("harmony_find", { path: "review-list", pattern: "*.txt" }), /use harmony_ls for a directory page/);
 			await terminalFixtureCall(tools, "harmony_exec_command", "safe-terminal",
 				{ command: "printf safe-fixture", waitMs: 500 }, operator);
 			assert.deepEqual(reviews, []);
@@ -92,6 +106,9 @@ export default function (pi: ExtensionAPI): void {
 			await assert.rejects(access(join(ctx.cwd, "withdrawn.txt")), { code: "ENOENT" });
 			await command.handler("preferences mode strict", commandCtx);
 			assert.ok(!permissive(operator));
+			respond = "cancel";
+			await assert.rejects(run("harmony_ls", { path: join(ctx.cwd, "review-list") }), /operator cancelled.*No entries were shared/);
+			assert.equal(abortedTurn, false, "a refused listing should report a reason to the agent");
 			assert.equal(await readFile(preferencesPath, "utf8"), generated);
 			await command.handler("preferences mode inherit", commandCtx);
 			assert.ok(permissive(operator));

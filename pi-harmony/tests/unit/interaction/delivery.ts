@@ -100,6 +100,23 @@ test("a checked delivery cannot release a replaced receipt", async () => {
 	assert.equal(await delivery.projectChecked([fresh], ctx), undefined);
 });
 
+test("read distinguishes a missing workspace and an invalid workspace path from approval", () => {
+	const cases = [
+		["workspace_required: /tmp/PRIVATE-DIAGNOSTIC", "workspace_required", /no file approval was requested.*HARMONY_READ_ROOT/],
+		["invalid_request: Use a relative workspace path without parent components or .git.",
+			"text_path_required", /standalone interactive harmony_read.*exact absolute path and no other options/],
+	] as const;
+	for (const [text, code, guidance] of cases) {
+		const event = { role: "toolResult", toolName: "harmony_read", isError: true,
+			content: [{ type: "text", text }] };
+		const result = sanitizeReadError(event);
+		assert.equal(result?.details.harmony_read_diagnostic, code);
+		assert.match(result?.content[0]?.text ?? "", guidance);
+		assert.doesNotMatch(JSON.stringify(result), /PRIVATE-DIAGNOSTIC/);
+		assert.equal(hasLegacyReadContent({ ...event, ...result }), false);
+	}
+});
+
 test("read reports safe decoder diagnostics without retaining raw error text", () => {
 	for (const code of ["raster_unavailable", "document_decoder_unavailable", "image_timeout", "document_timeout", "image_output_limit",
 		"pdf_unavailable", "pdf_timeout", "pdf_output_limit"]) {

@@ -7,9 +7,10 @@ import { realpathSync } from "node:fs";
 import { HarmonyError, request } from "../transport/request.ts";
 import { JsonlSessionClient } from "../transport/session.ts";
 import { physicalDestination, recipientLabel, restrictedDelivery, sameDestination } from "../interaction/delivery.ts";
+import { directReview } from "../interaction/review.ts";
 import { quotedField } from "../interaction/quote.ts";
 import { GROUP_LIST_RETRY, type WorkspaceQueryGroup } from "../interaction/workspace-query-group.ts";
-import { stopTurn } from "../interaction/lifecycle.ts";
+import { workspaceLookup } from "../permissions/workspace-path.ts";
 import { decideStanding, saveStanding, standingEnabled } from "../permissions/operator.ts";
 import { permissive } from "../preferences/operator.ts";
 import { exactGrant } from "../permissions/store.ts";
@@ -18,6 +19,7 @@ import { ListInput, scheduleNested, schedulingDetached } from "../codemode/conti
 import { Value } from "typebox/value";
 import { renderDiscovery } from "./search.ts";
 
+const INTERRUPTED = "Directory listing interrupted before delivery. No entries were shared.";
 const MARKER = "harmony_list_delivery";
 const RECEIPT = "[Harmony: approved directory entries were not retained for replay.]";
 const delivery = restrictedDelivery(MARKER, RECEIPT,
@@ -66,11 +68,10 @@ async function list(id: string, input: ListRequest, signal: AbortSignal | undefi
 			"Model: " + quotedField(recipientLabel(recipient)),
 			...(grant ? [grant.label, "Always allows this same page to include future entries."] : []),
 		].join("\n");
-		const choice = preview.review_required === false && permissive(ctx, "discovery") ? "once" : await decideStanding(ctx, "Send this directory page to the selected model?", detail, "List this page once", "remember_directory_listings", signal, grant);
-		if (!choice) {
-			stopTurn(ctx);
-			throw new Error("Directory listing declined. No entries were returned.");
-		}
+		const choice = preview.review_required === false && permissive(ctx, "discovery") ? "once" : await decideStanding(ctx, "Send this directory page to the selected model?", detail, "List this page once", "remember_directory_listings", signal, grant, directReview(INTERRUPTED));
+		if (!choice) throw new Error(signal?.aborted || ctx.signal?.aborted ?
+			INTERRUPTED :
+			"Directory listing declined: the operator cancelled the review. No entries were shared. Do not retry through another tool.");
 		assertCurrent();
 		const result = parseListing(await client.request("fs.list_approve", { review_id: preview.review_id }, deadline()), input);
 		content = [{ type: "text", text: renderDiscovery(result) }];
@@ -102,7 +103,8 @@ export function registerListing(pi: ExtensionAPI, scratch?: ScratchQuery, querie
 		description: "List one directory without following links. Pass next_after as after for the next page. Call alone for virtual /tmp/harmony or if a review is required; approval covers only this page.",
 		parameters: ListParameters,
 		executionMode: "sequential",
-		execute: (id, params, signal, _update, ctx) => list(id, params, signal, ctx, true, scratch, queries?.has(id)),
+		execute: (id, params, signal, _update, ctx) => list(id, isScratchPath(params.path) ? params :
+			workspaceLookup(ctx.cwd, params), signal, ctx, true, scratch, queries?.has(id)),
 	});
 	if (codeModeEnabled()) pi.registerTool({
 		name: SCRIPT_LIST,

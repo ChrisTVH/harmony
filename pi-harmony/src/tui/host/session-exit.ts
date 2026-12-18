@@ -58,13 +58,15 @@ function matchesLauncherDefaults(env: NodeJS.ProcessEnv, only: boolean, cwd: str
 	if (only) return defaults;
 	for (const key of fullToolsetDefaults) defaults.set(key, "1");
 	if (env.HARMONY_READ_ROOT !== cwd || cwd === "/") return defaults;
-	defaults.set("HARMONY_PROJECT_KNOWLEDGE", "1");
+	const plainDirectory = env.HARMONY_DEFAULT_READ_ROOT === "cwd";
+	if (!plainDirectory) defaults.set("HARMONY_PROJECT_KNOWLEDGE", "1");
 	const bundles = [
 		[["HARMONY_TERMINAL_MODE", "isolated"], ["HARMONY_TERMINAL_ROOT", cwd], ["HARMONY_TERMINAL_FILES", "[]"]],
 		[["HARMONY_APPLY_PATCH_TRUSTED", "1"], ["HARMONY_APPLY_PATCH_ROOT", cwd]],
 	] as const;
 	for (const bundle of bundles) {
-		if (bundle.every(([key, value]) => env[key] === value)) {
+		if ((!plainDirectory || bundle[0][0] !== "HARMONY_TERMINAL_MODE") &&
+			bundle.every(([key, value]) => env[key] === value)) {
 			for (const [key, value] of bundle) defaults.set(key, value);
 		}
 	}
@@ -75,9 +77,9 @@ function matchesLauncherDefaults(env: NodeJS.ProcessEnv, only: boolean, cwd: str
 // Pi's printed resume command omits restrictions. Recognize the launcher
 // prefix, not arbitrary --tools values, and never print argv or environment data.
 export function resumeProfile(args: readonly string[], env: NodeJS.ProcessEnv, home: string, cwd: string): Profile {
-	if (env.HARMONY_PRIMARY_AGENT !== "harmony" || env.HARMONY_MCP_DEFAULT !== "1" ||
-		env.HARMONY_REQUIRE_READ_ROOT !== "1" || env.HARMONY_DEFAULT_READ_ROOT !== "1" || env.HARMONY_BIN !== join(home, ".local/bin/harmony") ||
-		(env.HARMONY_READ_ROOT && env.HARMONY_READ_ROOT !== cwd) ||
+	if (env.PI_CODING_AGENT_DIR !== undefined || env.HARMONY_PRIMARY_AGENT !== "harmony" || env.HARMONY_MCP_DEFAULT !== "1" ||
+		env.HARMONY_REQUIRE_READ_ROOT !== "1" || (env.HARMONY_DEFAULT_READ_ROOT !== "1" && env.HARMONY_DEFAULT_READ_ROOT !== "cwd") || env.HARMONY_BIN !== join(home, ".local/bin/harmony") ||
+		(env.HARMONY_READ_ROOT !== cwd || cwd === "/") ||
 		(env.HARMONY_MCP_ONLY !== "0" && env.HARMONY_MCP_ONLY !== "1")) return "custom";
 	const only = env.HARMONY_MCP_ONLY === "1";
 	// The launcher exports these even when the operator supplies no options.
@@ -96,7 +98,7 @@ export function resumeProfile(args: readonly string[], env: NodeJS.ProcessEnv, h
 			index++;
 			continue;
 		}
-		if (arg.startsWith("-") && !["--session", "--session-dir", "--session-id", "--agent-dir", "--fork",
+		if (arg.startsWith("-") && !["--session", "--session-dir", "--session-id", "--fork",
 			"--continue", "-c", "--resume", "-r", "--name", "-n", "--model", "--provider", "--thinking",
 			"--use-theme", "--verbose"].includes(arg)) return "custom";
 	}

@@ -59,7 +59,7 @@ impl<P: Provider> Session<P> {
         ) {
             Err(Error::new(
                 "workspace_required",
-                "Launch Pi inside a Git project or set HARMONY_READ_ROOT to the specific project directory.",
+                "Launch Pi in a specific working directory or set HARMONY_READ_ROOT to the intended project directory.",
             ))
         } else if let Some(operation) = Self::OPERATIONS
             .into_iter()

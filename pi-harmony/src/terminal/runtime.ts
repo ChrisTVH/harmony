@@ -9,7 +9,7 @@ import { Value } from "typebox/value";
 
 import { request } from "../transport/request.ts";
 import { automaticReview } from "../permissions/policy.ts";
-import { reviewPages, type ReviewAuthority } from "../interaction/review.ts";
+import { approvalEnded, directReview, type ReviewAuthority } from "../interaction/review.ts";
 import { MAX_WAIT_MS, TerminalClient, WAIT_SLICE_MS } from "./client.ts";
 import { harnessPreferences, permissiveWorkspace, toolPreferences } from "../preferences/operator.ts";
 import { TerminalJobs } from "./jobs.ts";
@@ -18,7 +18,7 @@ import { parseTerminalFiles, parseTerminalResult, parseTerminalStatus, supportsS
 import { quotedField as quoted } from "../interaction/quote.ts";
 
 import { physicalDestination, recipientLabel, sameDestination, type Destination } from "../interaction/delivery.ts";
-import { POLICY_CHANGED, RESERVED_OUTPUT, terminalDelivery, transientTerminal } from "./delivery.ts";
+import { POLICY_CHANGED, RESERVED_OUTPUT, TERMINAL_DECLINED, TERMINAL_REVIEW_INTERRUPTED, terminalDelivery, transientTerminal } from "./delivery.ts";
 
 import { isTemporaryModelChange } from "../agents/primary/model-transition.ts";
 
@@ -41,7 +41,9 @@ function bytes(value: string, limit: number, field: string): void {
 
 async function ask(ctx: ExtensionContext, title: string, message: string, scope: ReviewAuthority, signal?: AbortSignal): Promise<void> {
 	if (!ctx.hasUI) throw new Error("Terminal action requires operator approval in an interactive Pi session.");
-	if (!await reviewPages(ctx, title, message, "Allow exactly this action", signal, scope)) throw new Error("Terminal action declined.");
+	if (!await directReview(TERMINAL_REVIEW_INTERRUPTED)(ctx, title, message, "Allow exactly this action", signal, scope)) {
+		throw approvalEnded(signal, ctx, TERMINAL_DECLINED, TERMINAL_REVIEW_INTERRUPTED);
+	}
 }
 
 function contained(root: string, cwd: string): boolean {

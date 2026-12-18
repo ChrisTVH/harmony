@@ -17,7 +17,7 @@ async function assertReviewPolicy(ctx: InteractionContext, signal: AbortSignal, 
 }
 
 /** Require a positive action after every page has been shown; no user-response timer. */
-export async function reviewChoice(
+async function reviewChoiceResult(
 	ctx: InteractionContext,
 	title: string,
 	body: string,
@@ -25,14 +25,27 @@ export async function reviewChoice(
 	signal?: AbortSignal,
 	scope?: ReviewAuthority,
 	always?: string,
-): Promise<"once" | "remember" | undefined> {
+): Promise<{ choice?: "once" | "remember" } | undefined> {
 	return await interact(ctx, signal, async review => {
 		await assertReviewPolicy(ctx, review, scope);
 		const choice = await pagedChoice(ctx.ui, title, body, accept, review, always, ctx.mode === "tui");
-		if (!choice || review.aborted) return undefined;
+		if (!choice || review.aborted) return {};
 		await assertReviewPolicy(ctx, review, scope);
-		return review.aborted ? undefined : choice;
+		return { choice };
 	});
+}
+
+export async function reviewChoice(...args: Parameters<typeof reviewChoiceResult>) {
+	return (await reviewChoiceResult(...args))?.choice;
+}
+
+/** An invalidated interaction is not an operator decision. */
+export function directReview(interrupted: string): typeof reviewChoice {
+	return async (...args) => {
+		const result = await reviewChoiceResult(...args);
+		if (!result) throw new Error(interrupted);
+		return result.choice;
+	};
 }
 
 export async function reviewPages(ctx: InteractionContext, title: string, body: string, accept: string,
@@ -54,4 +67,12 @@ export async function reviewActions<Key extends string>(
 		await assertReviewPolicy(ctx, review, scope);
 		return review.aborted ? undefined : choice;
 	});
+}
+
+
+/** Direct tools can return a refusal to the agent without aborting the whole
+ * turn. Mediated routes retain reviewPages and its turn-stop behavior. */
+export function approvalEnded(signal: AbortSignal | undefined, ctx: Pick<InteractionContext, "signal">,
+	declined: string, interrupted: string): Error {
+	return new Error(signal?.aborted || ctx.signal?.aborted ? interrupted : declined);
 }

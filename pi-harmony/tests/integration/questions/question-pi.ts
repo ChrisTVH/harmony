@@ -38,11 +38,15 @@ export default function (pi: ExtensionAPI) {
 			selected = "Type a different answer";
 			assert.deepEqual((await execute()).details, { status: "answered", source: "text", answer: "Use violet" });
 			selected = undefined;
-			assert.deepEqual((await execute()).details, { status: "cancelled" });
+			const cancelled = await execute(proposed, { ...ctx, abort() { assert.fail("Cancellation must reach the agent."); } });
+			assert.deepEqual(cancelled.details, { status: "cancelled" });
+			assert.match(JSON.stringify(cancelled.content), /operator cancelled.*Do not assume an answer/);
 			typed = undefined;
 			assert.deepEqual((await question.execute("free", { question: proposed.question }, undefined, undefined, ctx)).details, { status: "cancelled" });
 			const count = prompts;
-			assert.deepEqual((await execute(proposed, ctx, AbortSignal.abort())).details, { status: "cancelled" });
+			const aborted = await execute(proposed, ctx, AbortSignal.abort());
+			assert.deepEqual(aborted.details, { status: "cancelled" });
+			assert.match(JSON.stringify(aborted.content), /interrupted before it was shown/);
 			await assert.rejects(execute(proposed, { ...ctx, hasUI: false }), /interactive/);
 			await assert.rejects(execute({ ...proposed, options: ["Blue", "blue"] }), /distinct/);
 			assert.throws(() => validateQuestions([{ id: "bad", header: "Bad", question: false }]), /valid questions/);

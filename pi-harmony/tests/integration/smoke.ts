@@ -106,6 +106,23 @@ const fixtures: Fixture[] = [
 		},
 	},
 	{ name: "read approval", extension: "read/approval-pi.ts", marker: "exact read approval", linux: true },
+	{
+		name: "exact external read and local patch approvals", extension: "read/external-once-pi.ts", linux: true,
+		marker: "one-time external reads, scoped permissive patches, and explicit operator cancellation",
+		env: cwd => ({
+			HARMONY_READ_ROOT: cwd, HARMONY_REQUIRE_READ_ROOT: "1",
+			HARMONY_APPLY_PATCH_ROOT: cwd, HARMONY_APPLY_PATCH_TRUSTED: "1",
+			HARMONY_PERMISSION_RULES: JSON.stringify({
+				profile: "fixture", profiles: { fixture: [
+					{ action: "read", resource: "*", effect: "allow" },
+					{ action: "external_directory", resource: "*", effect: "ask" },
+					{ action: "patch.apply", resource: "*", effect: "ask" },
+				] },
+				force_ask: [{ action: "patch.apply", resource: "managed.md", effect: "ask" }],
+				hard_deny: [{ action: "read", resource: join(cwd, "..", "home", "docs", "denied.txt"), effect: "deny" }],
+			}),
+		}),
+	},
 	{ name: "visual approval", extension: "read/visual-approval-pi.ts", marker: "reviewed multiframe PNG and PDF page", linux: true },
 	{
 		name: "terminal sessions", extension: "terminal/terminal-pi.ts", marker: "PTY input, result and session cleanup",

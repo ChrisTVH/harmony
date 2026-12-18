@@ -67,7 +67,7 @@ export default function (pi: ExtensionAPI): void {
 			assert.equal(prompts, 0);
 			await assert.rejects(run({ path: fixture }), /read declined/);
 			mode = "approve";
-			const image = await run({ path: fixture, detail: "high" });
+			const image = await run({ path: join(ctx.cwd, fixture), detail: "high" });
 			const prepared = image.content[1];
 			assert.ok(prepared?.type === "image" && prepared.mimeType === "image/png");
 			assert.notEqual(prepared.data, png.toString("base64"));

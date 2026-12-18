@@ -11,6 +11,7 @@ import { Type } from "typebox";
 import { checked } from "../../fixtures/pi.ts";
 import { harmonyBin, piCli } from "../../fixtures/paths.ts";
 import { parseRpcEvent } from "../../fixtures/rpc.ts";
+import { resumeProfile, resumeContext, formatHarmonyExitNotice } from "../../../src/tui/host/session-exit.ts";
 
 const fish = Bun.which("fish");
 const launcher = fileURLToPath(new URL("../../../launcher/pi", import.meta.url));
@@ -114,7 +115,7 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 		assert.deepEqual(reported(versioned).slice(flags.length), ["1", "unset", "1", "isolated", "unset"]);
 		const rules = (result: ReturnType<typeof launch>): { force_ask?: unknown } =>
 			JSON.parse(result.stdout.split("\0")[flags.length + independent.length]!);
-		assert.deepEqual(rules(versioned).force_ask, [{ action: "patch.apply", resource: "*", effect: "ask" }]);
+		assert.equal(rules(versioned).force_ask, undefined);
 		assert.equal(rules(launchWith({ HARMONY_READ_ROOT: home, HARMONY_APPLY_PATCH_ROOT: home,
 			HARMONY_APPLY_PATCH_TRUSTED: "1" }, "--no-session")).force_ask, undefined);
 		assert.equal(rules(launchWith({ HARMONY_READ_ROOT: home, HARMONY_FULL_TOOLSET: "0" }, "--no-session")).force_ask, undefined);
@@ -156,6 +157,74 @@ test.skipIf(process.platform !== "linux")("launcher distinguishes session flags 
 	} finally {
 		await rm(home, { recursive: true, force: true });
 	}
+});
+
+test.skipIf(process.platform !== "linux")("working directory selection preserves explicit exclusions, Git roots, and the normal no-Git resume shortcut", async () => {
+	const box = await mkdtemp(join(tmpdir(), "harmony-workspace-"));
+	try {
+		const home = join(box, "home"), cwd = join(box, "work"), sub = join(cwd, "sub");
+		const local = join(home, ".local/bin"), bin = join(home, ".bun/bin"), root = join(home, ".pi/harmony/sessions");
+		await Promise.all([mkdir(local, { recursive: true }), mkdir(bin, { recursive: true }), mkdir(sub, { recursive: true })]);
+		await symlink(harmonyBin, join(local, "harmony"));
+		// Capture exactly the argv and environment delivered to Pi by an ordinary
+		// persistent launch; no session data or real operator environment is used.
+		await writeFile(join(bin, "bun"), "#!" + process.execPath + "\nconsole.log(JSON.stringify({args:process.argv.slice(5),env:process.env}));");
+		await chmod(join(bin, "bun"), 0o700);
+		const launch = (where: string, extras: NodeJS.ProcessEnv = {}, args: string[] = []) => {
+			const result = spawnSync(launcher, args, { cwd: where, env: { HOME: home, PATH: process.env.PATH, ...extras }, encoding: "utf8" });
+			assert.equal(result.status, 0, result.stderr);
+			return JSON.parse(result.stdout) as {args: string[]; env: NodeJS.ProcessEnv};
+		};
+		const normal = launch(cwd);
+		assert.equal(normal.env.HARMONY_READ_ROOT, cwd);
+		assert.equal(normal.env.HARMONY_DEFAULT_READ_ROOT, "cwd");
+		assert.equal(normal.env.HARMONY_TERMINAL_MODE, undefined);
+		assert.equal(normal.env.HARMONY_TERMINAL_FILES, undefined);
+		assert.equal(normal.env.HARMONY_PROJECT_KNOWLEDGE, undefined);
+		assert.equal(JSON.parse(normal.env.HARMONY_PERMISSION_RULES!).force_ask, undefined);
+		const profile = resumeProfile(normal.args, normal.env, home, cwd);
+		assert.equal(profile, "standard");
+		const id = "fixture-42";
+		const session = { getCwd: () => cwd, getSessionId: () => id, getSessionFile: () => join(root, id + ".jsonl"),
+			getSessionDir: () => root, getHeader: () => ({ type: "session" as const, version: 3, id, cwd, timestamp: "2026-01-01" }) };
+		const hint = formatHarmonyExitNotice("To resume this session:\npi --session-dir " + root + " --session " + id + "\n",
+			"Resume", root, resumeContext(session, cwd, cwd, root, profile));
+		assert.ok(hint?.includes("pi --session " + id + "\n"));
+		const resumed = launch(cwd, {}, ["--session", id]);
+		assert.equal(resumed.env.HARMONY_READ_ROOT, cwd);
+		assert.equal(resumed.env.HARMONY_PERMISSION_RULES, normal.env.HARMONY_PERMISSION_RULES);
+		assert.equal(resumeProfile(resumed.args, resumed.env, home, cwd), "standard");
+		for (const root of ["", "relative", "/nonexistent/harmony-fixture", cwd]) {
+			const custom = launch(cwd, { HARMONY_READ_ROOT: root });
+			assert.equal(custom.env.HARMONY_READ_ROOT, root);
+			assert.equal(custom.env.HARMONY_DEFAULT_READ_ROOT, "0");
+			assert.equal(resumeProfile(custom.args, custom.env, home, cwd), "custom");
+		}
+		for (const policy of ["--approve", "--no-approve"]) {
+			const custom = launch(cwd, {}, [policy]);
+			assert.equal(custom.env.HARMONY_READ_ROOT, cwd);
+			assert.equal(resumeProfile(custom.args, custom.env, home, cwd), "custom");
+		}
+		const privateDir = join(cwd, ".SSH", "sub");
+		const appState = join(home, ".config", "app");
+		await Promise.all([mkdir(privateDir, { recursive: true }), mkdir(appState, { recursive: true })]);
+		assert.equal(launch(sub, { XDG_STATE_HOME: cwd }).env.HARMONY_READ_ROOT, "");
+		for (const unsafe of [home, box, "/", "/etc", "/tmp", privateDir, appState]) {
+			const { env } = launch(unsafe);
+			assert.equal(env.HARMONY_READ_ROOT, "", unsafe);
+			assert.equal(env.HARMONY_PROJECT_KNOWLEDGE, undefined, unsafe);
+		}
+		await chmod(sub, 0o777);
+		assert.equal(launch(sub).env.HARMONY_READ_ROOT, "");
+		await chmod(sub, 0o700);
+		assert.equal(launch(sub).env.HARMONY_READ_ROOT, sub);
+		assert.equal(spawnSync("git", ["init", "--quiet"], { cwd, env: { HOME: home, PATH: process.env.PATH } }).status, 0);
+		const git = launch(sub);
+		assert.equal(git.env.HARMONY_READ_ROOT, cwd);
+		assert.equal(git.env.HARMONY_DEFAULT_READ_ROOT, "1");
+		assert.equal(git.env.HARMONY_TERMINAL_MODE, "isolated");
+		assert.equal(git.env.HARMONY_PROJECT_KNOWLEDGE, "1");
+	} finally { await rm(box, { recursive: true, force: true }); }
 });
 
 test.skipIf(process.platform !== "linux")("opt-in Memory probe verifies the launch project without selecting another checkout or creating state", async () => {

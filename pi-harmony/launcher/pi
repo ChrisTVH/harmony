@@ -173,14 +173,25 @@ while [ "$pending" -gt 0 ]; do
     esac
 done
 
-# A caller-supplied empty root is intentional and differs from Git auto-discovery.
+# Explicit scope (even empty) takes precedence. Git selects its worktree;
+# without Git, validate the physical launch directory, never an ancestor.
+HARMONY_BIN=${HARMONY_BIN-"$HOME/.local/bin/harmony"}
 HARMONY_REQUIRE_READ_ROOT=1
 HARMONY_DEFAULT_READ_ROOT=0
 if [ "${HARMONY_READ_ROOT+x}" != x ]; then
     HARMONY_DEFAULT_READ_ROOT=1
-    HARMONY_READ_ROOT=$(command git rev-parse --show-toplevel 2>/dev/null) || HARMONY_READ_ROOT=
+    HARMONY_READ_ROOT=
+    case "$HARMONY_BIN" in
+        /*)
+            if worktree=$(command git rev-parse --show-toplevel 2>/dev/null); then
+                HARMONY_READ_ROOT=$("$HARMONY_BIN" --operator-default-workspace "$worktree" </dev/null 2>/dev/null) || HARMONY_READ_ROOT=
+            else
+                HARMONY_DEFAULT_READ_ROOT=cwd
+                HARMONY_READ_ROOT=$("$HARMONY_BIN" --operator-default-workspace </dev/null 2>/dev/null) || HARMONY_READ_ROOT=
+            fi
+            ;;
+    esac
 fi
-HARMONY_BIN=${HARMONY_BIN-"$HOME/.local/bin/harmony"}
 HARMONY_PRIMARY_AGENT=${HARMONY_PRIMARY_AGENT-harmony}
 HARMONY_CODEMODE=${HARMONY_CODEMODE-1}
 HARMONY_CODEMODE_WEB=${HARMONY_CODEMODE_WEB-1}
@@ -199,7 +210,6 @@ HARMONY_MCP_DEFAULT=0
 if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
     HARMONY_MCP_DEFAULT=1
     default_rules=
-    patch_review=
     if [ "$mcp_only" -eq 0 ] && [ "${HARMONY_FULL_TOOLSET-1}" = 1 ]; then
         HARMONY_WEBFETCH_ENABLED=${HARMONY_WEBFETCH_ENABLED-1}
         HARMONY_ORCHESTRATION_ENABLED=${HARMONY_ORCHESTRATION_ENABLED-1}
@@ -213,9 +223,13 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
         case "$HARMONY_READ_ROOT" in
             /*)
                 if [ "$HARMONY_READ_ROOT" != / ] && [ -d "$HARMONY_READ_ROOT" ]; then
-                    HARMONY_PROJECT_KNOWLEDGE=${HARMONY_PROJECT_KNOWLEDGE-1}
+                    # A plain working folder needs no project database or command
+                    # runner. Preserve opt-ins, and keep writes individually reviewed.
+                    if [ "$HARMONY_DEFAULT_READ_ROOT" != cwd ]; then
+                        HARMONY_PROJECT_KNOWLEDGE=${HARMONY_PROJECT_KNOWLEDGE-1}
+                    fi
                     # Never introduce a trusted shell or implicitly mount project files.
-                    if [ "${HARMONY_TERMINAL_MODE+x}" != x ] && [ "${HARMONY_TERMINAL_TRUSTED+x}" != x ] &&
+                    if [ "$HARMONY_DEFAULT_READ_ROOT" != cwd ] && [ "${HARMONY_TERMINAL_MODE+x}" != x ] && [ "${HARMONY_TERMINAL_TRUSTED+x}" != x ] &&
                         [ "${HARMONY_TERMINAL_ROOT+x}" != x ] && [ "${HARMONY_TERMINAL_FILES+x}" != x ]; then
                         HARMONY_TERMINAL_MODE=isolated
                         HARMONY_TERMINAL_ROOT=$HARMONY_READ_ROOT
@@ -226,8 +240,6 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
                         HARMONY_APPLY_PATCH_TRUSTED=1
                         HARMONY_APPLY_PATCH_ROOT=$HARMONY_READ_ROOT
                         export HARMONY_APPLY_PATCH_TRUSTED HARMONY_APPLY_PATCH_ROOT
-                        # Expose the tool without granting unattended project writes.
-                        patch_review=',"force_ask":[{"action":"patch.apply","resource":"*","effect":"ask"}]'
                     fi
                 fi
                 ;;
@@ -264,6 +276,7 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
     HARMONY_PERMISSION_RULES='{"profile":"harmony","profiles":{"harmony":[
             {"action":"status","resource":"backend","effect":"allow"},
             {"action":"read","resource":"*","effect":"allow"},
+            {"action":"external_directory","resource":"*","effect":"ask"},
             {"action":"view","resource":"*","effect":"allow"},
             {"action":"discover","resource":"*","effect":"allow"},
             {"action":"patch.syntax","resource":"patch","effect":"allow"},
@@ -277,7 +290,7 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
             {"action":"terminal.cancel","resource":"*","effect":"allow"},
             {"action":"web.fetch","resource":"*","effect":"ask"},
             {"action":"web.search","resource":"*","effect":"ask"}
-        ]}'"${patch_review}"'}'
+        ]}}'
 fi
 export HARMONY_DEFAULT_READ_ROOT HARMONY_REQUIRE_READ_ROOT HARMONY_READ_ROOT HARMONY_BIN HARMONY_PRIMARY_AGENT HARMONY_PERMISSION_RULES HARMONY_CODEMODE
 export HARMONY_MCP_ONLY HARMONY_MCP_DEFAULT

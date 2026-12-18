@@ -4,6 +4,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { restrictedDelivery, type Destination, type Transcript } from "../interaction/delivery.ts";
 import type { TerminalResult, TerminalStatus } from "./schema.ts";
 
+export const TERMINAL_DECLINED = "Terminal action declined: the operator cancelled the review. The action was not sent. Do not retry through another tool.";
+export const TERMINAL_REVIEW_INTERRUPTED = "Terminal review was interrupted. The action was not sent.";
 export const RESERVED_OUTPUT = "Terminal output is reserved for the previously approved model.";
 export const POLICY_CHANGED = "The terminal policy changed. Request a new command.";
 
@@ -25,6 +27,8 @@ const SafeError = Type.Object({
 		type: Type.Literal("text"),
 		text: Type.Union([
 			Type.Literal("Terminal action declined."),
+			Type.Literal(TERMINAL_DECLINED),
+			Type.Literal(TERMINAL_REVIEW_INTERRUPTED),
 			Type.Literal("No active Harmony terminal connection in this Pi branch. Previous session IDs cannot be resumed."),
 			Type.Literal("Terminal requires a verified physical model recipient."),
 			Type.Literal("This terminal belongs to a different model recipient."),

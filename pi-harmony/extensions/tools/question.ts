@@ -3,7 +3,7 @@ import { runForm } from "../../src/tui/screens/questions.ts";
 import type { AgentToolResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
-import { policyDecision, interact, stopTurn } from "../../src/interaction/lifecycle.ts";
+import { policyDecision, interact } from "../../src/interaction/lifecycle.ts";
 import { modelIdentity, physicalDestination, recipientLabel, sameDestination } from "../../src/interaction/delivery.ts";
 import { decideStanding, saveStanding, standingEnabled, useStanding } from "../../src/permissions/operator.ts";
 import { exactGrant } from "../../src/permissions/store.ts";
@@ -60,6 +60,10 @@ function response(details: Details): AgentToolResult<Details> {
 	return { content: [{ type: "text" as const, text }], details };
 }
 
+function cancellation(reason: string): AgentToolResult<Details> {
+	return { content: [{ type: "text", text: JSON.stringify({ status: "cancelled", reason }) }], details: { status: "cancelled" } };
+}
+
 export function registerQuestion(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: QUESTION_TOOL,
@@ -68,7 +72,7 @@ export function registerQuestion(pi: ExtensionAPI): void {
 		description: "Ask the operator one or more questions when user input is needed. Use questions with stable IDs and optional choices. The operator can select choices, type an answer, review and submit. Call alone. Answers do not authorize other tools.",
 		parameters: Parameters,
 		async execute(_id, params, signal, _update, ctx) {
-			if (signal?.aborted) return response({ status: "cancelled" });
+			if (signal?.aborted || ctx.signal?.aborted) return cancellation("The question was interrupted before it was shown.");
 			if (!ctx.hasUI) throw new Error("This question requires an interactive Pi session.");
 			const input = parseInput(params);
 			const owner = ctx.sessionManager;
@@ -84,13 +88,12 @@ export function registerQuestion(pi: ExtensionAPI): void {
 				owner.getSessionId() === id && owner.getLeafId() === leaf && ctx.cwd === cwd &&
 				process.env.HARMONY_PERMISSION_RULES === rules && process.env.HARMONY_BIN === binary &&
 				(identity ? sameDestination(ctx.model, identity) : model === undefined && ctx.model === undefined);
-			const cancel = () => {
-				stopTurn(ctx);
-				return response({ status: "cancelled" });
-			};
-			if (!current()) return cancel();
+			const cancel = (reason: string) => cancellation(signal?.aborted || ctx.signal?.aborted ?
+				"The question was interrupted; no answer was submitted." : !current() ?
+					"The question scope changed; no answer was shared." : reason);
+			if (!current()) return cancel("The question scope could not be verified.");
 			const decision = await interact(ctx, signal, active => policyDecision(ctx, QUESTION_ACTION, [QUESTION_RESOURCE], active));
-			if (!decision || !current()) return cancel();
+			if (!decision || !current()) return cancel("The questionnaire permission check ended without a decision.");
 			const { effect } = decision;
 			const standing = decision.effect === "ask" ? decision.standing : undefined;
 			if (effect === "deny") throw new Error("Questions are denied by the local policy.");
@@ -99,7 +102,7 @@ export function registerQuestion(pi: ExtensionAPI): void {
 			const choice = grant && await decideStanding(ctx, "Allow this model to present questionnaires?", [
 				grant.label, "Allows opening questionnaires only. Answers still require an explicit submission.",
 			].join("\n"), "Present this questionnaire once", "remember_questions", signal, grant);
-			if (!current() || (grant && !choice)) return cancel();
+			if (!current() || (grant && !choice)) return cancel("Permission to open the questionnaire was not granted.");
 			const stillAllowed = async (active: AbortSignal): Promise<boolean> => {
 				if (active.aborted || !current()) return false;
 				const fresh = await policyDecision(ctx, QUESTION_ACTION, [QUESTION_RESOURCE], active);
@@ -109,14 +112,21 @@ export function registerQuestion(pi: ExtensionAPI): void {
 					exactGrant(fresh.standing, cwd, QUESTION_ACTION, [QUESTION_RESOURCE, destination], recipientLabel(destination))?.key === grant.key &&
 					(choice !== "saved" || useStanding(ctx, "remember_questions", grant));
 			};
+			let cancellationReason = "The operator cancelled or closed the question without submitting an answer. Do not assume an answer.";
 			const answerQuestion = async (active: AbortSignal) => {
 				if (effect === "ask" && !grant) {
 					const confirmed = await confirmChoice(ctx.ui, "Permission", "Allow this agent to present a questionnaire?", {
 						signal: active, blockedKind: "permission",
 					});
-					if (confirmed !== true) return undefined;
+					if (confirmed !== true) {
+						cancellationReason = "The operator did not approve opening the questionnaire.";
+						return undefined;
+					}
 				}
-				if (!await stillAllowed(active)) return undefined;
+				if (!await stillAllowed(active)) {
+					cancellationReason = "The questionnaire permission changed; no answer was shared.";
+					return undefined;
+				}
 				switch (input.kind) {
 					case "form": {
 						const answers = await runForm(ctx, input.prompts, active);
@@ -143,11 +153,14 @@ export function registerQuestion(pi: ExtensionAPI): void {
 			const outcome = await interact(ctx, signal, async active => {
 				if (!current()) return undefined;
 				const answer = await answerQuestion(active);
-				return answer && await stillAllowed(active) ? answer : undefined;
+				if (!answer || await stillAllowed(active)) return { answer };
+				cancellationReason = "The questionnaire permission changed; no answer was shared.";
+				return { answer: undefined };
 			});
-			if (!outcome || !current()) return cancel();
+			if (!outcome || !current()) return cancel("The question was interrupted; no answer was shared.");
+			if (!outcome.answer) return cancel(cancellationReason);
 			if (choice === "remember") saveStanding(ctx, "remember_questions", grant);
-			return outcome;
+			return outcome.answer;
 		},
 	});
 }
