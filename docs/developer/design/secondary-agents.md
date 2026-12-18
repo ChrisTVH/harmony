@@ -330,6 +330,17 @@ the caller still needs the exact approved assignment and current policy.
 | Pyramidal report-only agent | Optional bounded Patch Syntax. |
 | Pyramidal Knowledge agent | Assigned project Knowledge read/write only; no plan approval. |
 
+The regression matrix checks every configured gate against each of the
+four indirect routes. It verifies rejection before dispatch for undeclared
+gates and pre-cancelled requests, exact advertised names without
+duplicates, and rejection of ordinary tool calls that a model returns
+without having been offered them. A new gate requires an explicit test classification. OpenCode
+[v2.5.1 checks the parent, nesting depth, agent mode, and target agent
+permission](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/plugin/subagent.ts#L80-L112)
+when starting a child. Harmony's route-specific transport ceiling is an
+additional boundary, not a replacement for agent policy. Re-run the matrix
+for any future expansion; this does not approve new capabilities.
+
 The direct worker continues to get only its separately scoped handlers.
 Rust denies root-only Secret actions, generic MCP calls, and Knowledge
 approval/cleanup on both delegated policy surfaces even with wildcard
