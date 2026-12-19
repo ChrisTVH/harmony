@@ -1,5 +1,24 @@
 [workspace]
-members = ["crates/core", "crates/generic", "crates/cli", "crates/storage", "crates/tools/*"]
+members = [
+    "crates/core",
+    "crates/generic",
+    "crates/cli",
+    "crates/storage",
+    "crates/tools/checks",
+    "crates/tools/discovery",
+    "crates/tools/knowledge",
+    "crates/tools/memory",
+    "crates/tools/notepad",
+    "crates/tools/patch",
+    "crates/tools/plan",
+    "crates/tools/read",
+    "crates/tools/secret",
+    "crates/tools/status",
+    "crates/tools/terminal",
+    "crates/tools/todo",
+    "crates/tools/webfetch",
+    "crates/tools/websearch",
+]
 resolver = "3"
 
 [workspace.package]
