@@ -32,3 +32,11 @@ knowledge = true
 
 Run `/harmony preferences validate` to check the file, then
 `/harmony preferences reload` to read the updated settings.
+
+## Terminal
+
+Enable **System tools inside isolated Terminal (permissive only)** under
+**Tools** in `/harmony preferences`. Review the command and its destinations
+whenever it requests network access. For npm or Bun, pass
+`--registry "$HARMONY_REGISTRY_URL" --ignore-scripts` and install under
+`$TMPDIR`. Installed files are temporary.
