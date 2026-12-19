@@ -3,6 +3,11 @@
 #[cfg(target_os = "linux")]
 mod isolation;
 #[cfg(target_os = "linux")]
+mod network;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use network::run_bridge as run_registry_bridge;
+#[cfg(target_os = "linux")]
 mod process;
 #[cfg(target_os = "linux")]
 mod snapshot_worker;
@@ -77,8 +82,9 @@ pub struct Terminal {
 impl Terminal {
     pub fn from_environment() -> Self {
         let root = std::env::var_os("HARMONY_TERMINAL_ROOT").map(PathBuf::from);
+        let toolchain = std::env::var_os("HARMONY_TERMINAL_TOOLCHAIN");
         match std::env::var("HARMONY_TERMINAL_MODE") {
-            Err(std::env::VarError::NotPresent) => Self::from_opt_in(
+            Err(std::env::VarError::NotPresent) if toolchain.is_none() => Self::from_opt_in(
                 std::env::var("HARMONY_TERMINAL_TRUSTED").as_deref() == Ok("1"),
                 root,
             ),
@@ -90,7 +96,10 @@ impl Terminal {
                         Err(std::env::VarError::NotPresent) => None,
                         Err(_) => return Self::default(),
                     };
-                    if let Ok(selection) = isolation::Selection::parse(files.as_deref()) {
+                    if let Some(toolchain) = isolation::Toolchain::parse(toolchain.as_deref())
+                        && let Ok(selection) =
+                            isolation::Selection::parse(files.as_deref(), toolchain)
+                    {
                         return Self::from_profile(root, Some(selection));
                     }
                 }
@@ -129,7 +138,8 @@ impl Terminal {
 
     #[cfg(target_os = "linux")]
     pub fn external_copy_profile(project: &std::path::Path) -> Result<Self, Error> {
-        let selection = isolation::Selection::parse(None).map_err(|_| external_unavailable())?;
+        let selection = isolation::Selection::parse(None, isolation::Toolchain::Minimal)
+            .map_err(|_| external_unavailable())?;
         let mut terminal = Self::from_profile(Some(project.to_owned()), Some(selection));
         if terminal.inner.is_none() {
             return Err(external_unavailable());

@@ -1,4 +1,6 @@
 //! An isolated shell sees sealed copies of operator-selected files, never the live project.
+mod toolchain;
+pub(super) use toolchain::Toolchain;
 
 use std::{
     fmt::Write as _,
@@ -23,11 +25,13 @@ const BINARIES: &[&str] = &[
 ];
 
 #[derive(Clone)]
-pub(super) struct Selection(Vec<PathBuf>);
+pub(super) struct Selection(Vec<PathBuf>, Toolchain);
 
 pub(super) struct Snapshot {
+    pub(super) home_tools: toolchain::HomeTools,
     files: Vec<(PathBuf, OwnedFd)>,
     imports: Vec<(ImportReceipt, OwnedFd)>,
+    toolchain: Toolchain,
 }
 
 #[derive(serde::Deserialize)]
@@ -100,7 +104,7 @@ fn scratch_imports(items: Vec<ScratchInput>) -> io::Result<Vec<(ImportReceipt, O
 }
 
 impl Selection {
-    pub(super) fn parse(value: Option<&str>) -> io::Result<Self> {
+    pub(super) fn parse(value: Option<&str>, toolchain: Toolchain) -> io::Result<Self> {
         let files: Vec<PathBuf> =
             serde_json::from_str(value.unwrap_or("[]")).map_err(io::Error::other)?;
         if files.len() > MAX_FILES {
@@ -130,11 +134,15 @@ impl Selection {
             }
             finite.push(file);
         }
-        Ok(Self(finite))
+        Ok(Self(finite, toolchain))
     }
 
     pub(super) fn files(&self) -> impl Iterator<Item = &Path> {
         self.0.iter().map(PathBuf::as_path)
+    }
+
+    pub(super) fn toolchain(&self) -> Toolchain {
+        self.1
     }
 
     pub(super) fn snapshot(
@@ -145,6 +153,7 @@ impl Selection {
         if !Path::new(BWRAP).is_file() {
             return Err(io::ErrorKind::NotFound.into());
         }
+        self.1.verify()?;
         let mut budget = MAX_BYTES;
         let mut files = Vec::with_capacity(self.0.len());
         for path in &self.0 {
@@ -163,13 +172,19 @@ impl Selection {
             files.push((path.clone(), sealed_copy(&input.bytes)?));
         }
         Ok(Snapshot {
+            home_tools: toolchain::HomeTools::discover(self.1),
             files,
             imports: scratch_imports(scratch)?,
+            toolchain: self.1,
         })
     }
 }
 
 impl Snapshot {
+    pub(super) fn toolchain(&self) -> Toolchain {
+        self.toolchain
+    }
+
     pub(super) fn files(&self) -> impl Iterator<Item = &Path> {
         self.files.iter().map(|(name, _)| name.as_path())
     }
@@ -178,7 +193,12 @@ impl Snapshot {
         self.imports.iter().map(|(receipt, _)| receipt)
     }
 
-    pub(super) fn command(&self, cwd: &WorkingDir, tty: bool) -> (Command, Vec<RawFd>) {
+    pub(super) fn command(
+        &self,
+        cwd: &WorkingDir,
+        tty: bool,
+        network: Option<&crate::network::Broker>,
+    ) -> (Command, Vec<RawFd>) {
         let mut builder = Command::new(BWRAP);
         let tmpfs_size = TMPFS_BYTES.to_string();
         builder.args([
@@ -219,16 +239,10 @@ impl Snapshot {
             "usr/bin",
             "/bin",
         ]);
-        for path in ["/usr/lib", "/usr/lib64"] {
-            builder.args(["--ro-bind-try", path, path]);
-        }
         for (target, link) in [("usr/lib", "/lib"), ("usr/lib64", "/lib64")] {
             builder.args(["--symlink", target, link]);
         }
-        for binary in BINARIES {
-            let path = format!("/usr/bin/{binary}");
-            builder.args(["--ro-bind-try", &path, &path]);
-        }
+        self.toolchain.append_mounts(&mut builder, BINARIES);
         let dir = if cwd.relative() == Path::new(".") {
             PathBuf::from("/workspace")
         } else {
@@ -236,6 +250,7 @@ impl Snapshot {
         };
         builder.arg("--dir").arg(&dir);
         let mut pass = Vec::with_capacity(self.files.len() + self.imports.len());
+        self.home_tools.append_mounts(&mut builder, &mut pass);
         for (name, contents) in &self.files {
             let fd = contents.as_raw_fd();
             builder
@@ -255,6 +270,9 @@ impl Snapshot {
                     .arg(import_root.join(&receipt.path));
                 pass.push(fd);
             }
+        }
+        if let Some(network) = network {
+            network.configure(&mut builder, &mut pass);
         }
         if tty {
             builder.args(["--setenv", "TERM", "xterm-256color"]);

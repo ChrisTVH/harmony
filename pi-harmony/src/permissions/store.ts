@@ -34,7 +34,7 @@ interface GrantStore {
   revoke(key: string): boolean;
 }
 export type GrantOperation =
-  "question" | "read.text" | "list.page" | "external.read";
+  "question" | "read.text" | "list.page" | "external.read" | "terminal.exec";
 const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 function hasCode(error: unknown, code: string): boolean {
   return (

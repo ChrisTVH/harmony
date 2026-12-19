@@ -445,6 +445,7 @@ test.skipIf(process.platform !== "linux")(
       assert.equal(normal.env.HARMONY_DEFAULT_READ_ROOT, "cwd");
       assert.equal(normal.env.HARMONY_TERMINAL_MODE, undefined);
       assert.equal(normal.env.HARMONY_TERMINAL_FILES, undefined);
+      assert.equal(normal.env.HARMONY_TERMINAL_PROJECT_PREFERENCES, undefined);
       assert.equal(normal.env.HARMONY_PROJECT_KNOWLEDGE, undefined);
       assert.equal(
         JSON.parse(normal.env.HARMONY_PERMISSION_RULES!).force_ask,
@@ -547,6 +548,18 @@ test.skipIf(process.platform !== "linux")(
       assert.equal(git.env.HARMONY_READ_ROOT, cwd);
       assert.equal(git.env.HARMONY_DEFAULT_READ_ROOT, "1");
       assert.equal(git.env.HARMONY_TERMINAL_MODE, "isolated");
+      assert.equal(git.env.HARMONY_TERMINAL_PROJECT_PREFERENCES, "1");
+      const restricted = launch(sub, {
+        HARMONY_TERMINAL_ROOT: cwd,
+        HARMONY_TERMINAL_MODE: "isolated",
+        HARMONY_TERMINAL_FILES: '["note.txt"]',
+        HARMONY_TERMINAL_PROJECT_PREFERENCES: "1",
+      });
+      assert.equal(restricted.env.HARMONY_TERMINAL_FILES, '["note.txt"]');
+      assert.equal(
+        restricted.env.HARMONY_TERMINAL_PROJECT_PREFERENCES,
+        undefined,
+      );
       assert.equal(git.env.HARMONY_PROJECT_KNOWLEDGE, "1");
     } finally {
       await rm(box, { recursive: true, force: true });

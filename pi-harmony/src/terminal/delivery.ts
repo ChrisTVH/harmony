@@ -107,6 +107,7 @@ export function transientTerminal(
   result: TerminalResult | TerminalStatus,
   job?: number,
   artifact?: { path: string; status: string },
+  authorize?: () => Promise<void>,
 ): ReturnType<typeof terminalDelivery.stage> {
   const text = JSON.stringify({
     ...result,
@@ -118,14 +119,22 @@ export function transientTerminal(
       .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
       .join(""),
   );
-  return terminalDelivery.stage(ctx, name, id, destination, [
-    { type: "text", text },
-  ]);
+  const content = [{ type: "text" as const, text }];
+  return authorize
+    ? terminalDelivery.stageChecked(
+        ctx,
+        name,
+        id,
+        destination,
+        content,
+        authorize,
+      )
+    : terminalDelivery.stage(ctx, name, id, destination, content);
 }
 
 export function registerTerminalHistory(pi: ExtensionAPI): void {
-  pi.on("context", (event, ctx) => {
-    const messages = terminalDelivery.project(event.messages, ctx);
+  pi.on("context", async (event, ctx) => {
+    const messages = await terminalDelivery.projectChecked(event.messages, ctx);
     if (messages) return { messages };
   });
   pi.on("cache_warming_decision", (_event, ctx) => {

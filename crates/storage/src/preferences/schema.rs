@@ -138,6 +138,8 @@ pub struct ProjectPreferences {
     pub mode: Option<ApprovalMode>,
     #[serde(default)]
     pub review: ReviewPreferences,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -213,12 +215,14 @@ impl Default for ReadBehavior {
 #[serde(default, deny_unknown_fields)]
 pub struct TerminalBehavior {
     pub foreground_wait_ms: u16,
+    pub system_toolchain: bool,
 }
 
 impl Default for TerminalBehavior {
     fn default() -> Self {
         Self {
             foreground_wait_ms: 5_000,
+            system_toolchain: false,
         }
     }
 }
@@ -369,6 +373,21 @@ pub(super) fn parse(text: &str) -> Result<Preferences, PreferenceDiagnostic> {
                     .skip(1)
                     .any(|part| matches!(part, "" | "." | ".."))
                 || p.root.chars().any(char::is_control)
+                || p.terminal_files.as_ref().is_some_and(|files| {
+                    let mut seen = std::collections::BTreeSet::new();
+                    files.len() > 16
+                        || files.iter().any(|file| {
+                            file.len() > 512
+                                || file.chars().any(char::is_control)
+                                || file.split('/').any(|part| {
+                                    part.is_empty()
+                                        || part.starts_with('.')
+                                        || part.eq_ignore_ascii_case("secrets")
+                                        || part.eq_ignore_ascii_case("credentials")
+                                })
+                                || !seen.insert(file)
+                        })
+                })
                 || !paths.insert(&p.root)
                 || !std::fs::canonicalize(&p.root).is_ok_and(|canonical| {
                     canonical.as_os_str() == Path::new(&p.root).as_os_str() && canonical.is_dir()

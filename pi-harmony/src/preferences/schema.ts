@@ -84,7 +84,10 @@ const Tools = Type.Object(
       closed,
     ),
     terminal: Type.Object(
-      { foreground_wait_ms: Type.Integer({ minimum: 0, maximum: 15_000 }) },
+      {
+        foreground_wait_ms: Type.Integer({ minimum: 0, maximum: 15_000 }),
+        system_toolchain: Type.Optional(Type.Boolean()),
+      },
       closed,
     ),
   },
@@ -147,6 +150,12 @@ const Preferences = Type.Object(
           root: Type.String({ minLength: 1, maxLength: 512 }),
           mode: Type.Optional(Mode),
           review: Review,
+          terminal_files: Type.Optional(
+            Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
+              maxItems: 16,
+              uniqueItems: true,
+            }),
+          ),
         },
         closed,
       ),
@@ -172,7 +181,7 @@ export type ToolPreferences = Static<typeof Tools>;
 export type HarnessPreferences = Static<typeof Harness>;
 const defaultTools: ToolPreferences = {
   read: { default_lines: 2000 },
-  terminal: { foreground_wait_ms: 5000 },
+  terminal: { foreground_wait_ms: 5000, system_toolchain: false },
 };
 const defaultHarness: HarnessPreferences = {
   announce_instruction_reload: true,
@@ -271,6 +280,10 @@ export function parsePreferences(value: unknown): PreferenceSnapshot {
     : {
         ...value,
         harness: { ...defaultHarness, ...value.harness },
+        tools: {
+          ...value.tools,
+          terminal: { ...defaultTools.terminal, ...value.tools.terminal },
+        },
         features: value.features ?? defaultFeatures,
       };
 }

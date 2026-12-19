@@ -4,7 +4,7 @@ bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
 mcp_only=0
 allow_aot=yes
-unset HARMONY_RETENTION_LEASE HARMONY_MEMORY_PROJECT_BINDING
+unset HARMONY_RETENTION_LEASE HARMONY_MEMORY_PROJECT_BINDING HARMONY_TERMINAL_PROJECT_PREFERENCES
 
 # Cache identity is derived only from the operator's own installed runtime.
 # The preparer calls this branch without starting Pi or touching its state.
@@ -328,7 +328,8 @@ if [ "${HARMONY_PERMISSION_RULES+x}" != x ]; then
                         HARMONY_TERMINAL_MODE=isolated
                         HARMONY_TERMINAL_ROOT=$HARMONY_READ_ROOT
                         HARMONY_TERMINAL_FILES='[]'
-                        export HARMONY_TERMINAL_MODE HARMONY_TERMINAL_ROOT HARMONY_TERMINAL_FILES
+                        HARMONY_TERMINAL_PROJECT_PREFERENCES=1
+                        export HARMONY_TERMINAL_MODE HARMONY_TERMINAL_ROOT HARMONY_TERMINAL_FILES HARMONY_TERMINAL_PROJECT_PREFERENCES
                     fi
                     if [ "${HARMONY_APPLY_PATCH_TRUSTED+x}" != x ] && [ "${HARMONY_APPLY_PATCH_ROOT+x}" != x ]; then
                         HARMONY_APPLY_PATCH_TRUSTED=1

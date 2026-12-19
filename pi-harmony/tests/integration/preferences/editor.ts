@@ -204,11 +204,39 @@ test.skipIf(!piCli || process.platform !== "linux")(
       await wait((screen) =>
         /Show sidebar on wide terminals\s+On/u.test(screen),
       );
-      const restored = await readFile(file, "utf8");
-      assert.match(restored, /show_sidebar\s*=\s*true/u);
-      assert.ok(restored.includes(project));
+      const afterSidebar = await readFile(file, "utf8");
+      assert.match(afterSidebar, /show_sidebar\s*=\s*true/u);
+      assert.ok(afterSidebar.includes(project));
       await press("\x1b");
       await see("› Harness");
+      await press("Tools");
+      await press("\r");
+      await wait((screen) =>
+        /System tools inside isolated Terminal \(permissive only\)\s+Off/u.test(
+          screen,
+        ),
+      );
+      await press("System tools");
+      await press("\r");
+      await wait((screen) =>
+        /System tools inside isolated Terminal \(permissive only\)\s+On/u.test(
+          screen,
+        ),
+      );
+      assert.match(
+        await readFile(file, "utf8"),
+        /system_toolchain\s*=\s*true/u,
+      );
+      await press("\r");
+      await wait((screen) =>
+        /System tools inside isolated Terminal \(permissive only\)\s+Off/u.test(
+          screen,
+        ),
+      );
+      const restored = await readFile(file, "utf8");
+      assert.match(restored, /system_toolchain\s*=\s*false/u);
+      await press("\x1b");
+      await see("› Tools");
       await press("Approval mode");
       await press("\r");
       await see("permissive");

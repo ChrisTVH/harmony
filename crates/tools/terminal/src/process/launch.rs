@@ -22,10 +22,19 @@ impl Process {
         timeout: Duration,
         tty: bool,
         capture_stdout: bool,
+        network_origins: &[String],
     ) -> Result<Self, SpawnFailure> {
+        let network = if network_origins.is_empty() {
+            None
+        } else {
+            Some(crate::network::Broker::start(network_origins, timeout)?)
+        };
         let (mut builder, pass) = match snapshot {
             Some(snapshot) => {
-                let (mut builder, pass) = snapshot.command(cwd, tty);
+                let (mut builder, pass) = snapshot.command(cwd, tty, network.as_ref());
+                if network.is_some() {
+                    builder.args(["/run/harmony-registry/bridge", "--terminal-registry-bridge"]);
+                }
                 builder.arg(shell.executable());
                 (builder, pass)
             }
@@ -126,6 +135,7 @@ impl Process {
             };
         Ok(Self {
             child,
+            network,
             inputs: Some(inputs),
             pending_input: VecDeque::new(),
             written_input: 0,

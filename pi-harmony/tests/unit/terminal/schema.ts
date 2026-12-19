@@ -78,6 +78,72 @@ test("terminal control acknowledgments match the expected review and session", (
   );
 });
 
+test("system tools require a matching isolated capability and attestation", () => {
+  const capability = {
+    terminal_review_lifetime: "connection",
+    terminal_isolation: "bubblewrap-v1",
+  };
+  assert.equal(supportsTerminalReview(capability, true, "system"), false);
+  const withSystem = { ...capability, terminal_toolchain: "system-v1" };
+  assert.equal(supportsTerminalReview(withSystem, false, "system"), false);
+  assert.equal(supportsTerminalReview(withSystem, true, "system"), true);
+  const expected = {
+    shell: "sh" as const,
+    cwd: "/work",
+    command: "printf fixture",
+    tty: false,
+    timeout_ms: 100,
+    isolatedFiles: [],
+  };
+  const { isolatedFiles: files, ...fields } = expected;
+  const minimal = {
+    ...fields,
+    ticket: "a-b-review-1",
+    isolation: { mode: "bubblewrap-v1", files },
+  };
+  const system = {
+    ...minimal,
+    isolation: { ...minimal.isolation, toolchain: "system" },
+  };
+  const requested = { ...expected, toolchain: "system" as const };
+  assert.deepEqual(parseTerminalReview(system, requested), system);
+  for (const home_tools of [
+    { bun: "a".repeat(64), cargo: "b".repeat(64) },
+    { uv: "0".repeat(64) },
+  ]) {
+    const attested = {
+      ...system,
+      isolation: { ...system.isolation, home_tools },
+    };
+    assert.deepEqual(parseTerminalReview(attested, requested), attested);
+    assert.throws(() =>
+      parseTerminalReview(
+        { ...minimal, isolation: { ...minimal.isolation, home_tools } },
+        expected,
+      ),
+    );
+  }
+  for (const home_tools of [
+    { unexpected: "a".repeat(64) },
+    { bun: "invalid" },
+  ]) {
+    assert.throws(() =>
+      parseTerminalReview(
+        { ...system, isolation: { ...system.isolation, home_tools } },
+        requested,
+      ),
+    );
+  }
+  assert.throws(
+    () => parseTerminalReview(system, expected),
+    /No command was started/,
+  );
+  assert.throws(
+    () => parseTerminalReview(minimal, requested),
+    /No command was started/,
+  );
+});
+
 test("isolated review requires a matching runtime and exact exposed file list", () => {
   const capability = { terminal_review_lifetime: "connection" };
   assert.equal(supportsTerminalReview(capability, true), false);

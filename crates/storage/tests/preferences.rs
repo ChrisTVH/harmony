@@ -9,6 +9,41 @@ use std::{
 use support::Home;
 
 #[test]
+fn isolated_terminal_toolchain_and_project_inputs_are_opt_in() {
+    use harmony_storage::{PreferencesSource, load_preferences};
+    let home = Home::new();
+    let dir = home.path().join(".pi/harmony");
+    let file = dir.join("preferences.toml");
+    let project = home.path().join("fixture-project");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir(&project).unwrap();
+    for (inputs, valid) in [
+        (r#"["Cargo.toml","src/lib.rs"]"#, true),
+        (r#"["../external.txt"]"#, false),
+        (r#"["config/.env"]"#, false),
+        (r#"["credentials/example.txt"]"#, false),
+        (r#"["/absolute.txt"]"#, false),
+        (r#"["src/lib.rs","src/lib.rs"]"#, false),
+    ] {
+        fs::write(&file, format!(
+            "version = 1\n[tools.terminal]\nsystem_toolchain = true\n[[projects]]\nroot = {project:?}\nterminal_files = {inputs}\n"
+        )).unwrap();
+        let (source, settings) = load_preferences(Some(home.path()));
+        if valid {
+            assert_eq!(source, PreferencesSource::File);
+            assert!(settings.tools.terminal.system_toolchain);
+            assert_eq!(
+                settings.projects[0].terminal_files.as_deref().unwrap(),
+                ["Cargo.toml", "src/lib.rs"]
+            );
+        } else {
+            assert_eq!(source, PreferencesSource::Invalid);
+            assert!(!settings.tools.terminal.system_toolchain);
+        }
+    }
+}
+
+#[test]
 fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
     use harmony_storage::{PreferencesSource, load_preferences};
     let home = Home::new();
@@ -25,6 +60,7 @@ fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
     assert!(!defaults.approvals.moderate_risk.confirm_ssh_listings);
     assert_eq!(defaults.tools.read.default_lines, 2_000);
     assert_eq!(defaults.tools.terminal.foreground_wait_ms, 5_000);
+    assert!(!defaults.tools.terminal.system_toolchain);
     assert!(defaults.harness.announce_instruction_reload);
     assert!(defaults.harness.announce_terminal_job_start);
     assert!(defaults.harness.show_sidebar);

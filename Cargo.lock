@@ -568,11 +568,14 @@ version = "0.0.0"
 dependencies = [
  "harmony-core",
  "harmony-generic",
+ "httparse",
  "libc",
+ "reqwest",
  "ring",
  "rustix",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 use super::super::{Result, TICK, request::Exec};
 use super::{State, invalid, stale, wait};
 use crate::{
-    isolation::{SCRATCH_PATH, Selection, Snapshot, TMPFS_BYTES},
+    isolation::{SCRATCH_PATH, Selection, Snapshot, TMPFS_BYTES, Toolchain},
     process::{Process, Shell, SpawnFailure},
     workdir::{WorkingDir, Workspace},
 };
@@ -25,15 +25,15 @@ pub(super) struct Prepared {
     pub(super) timeout: Duration,
     pub(super) tty: bool,
     pub(super) capture_stdout: bool,
+    pub(super) network_origins: Vec<String>,
 }
 
 impl State {
     pub(super) fn validated(&mut self, request: Exec) -> std::result::Result<Prepared, Error> {
         if request.external_dir.is_some()
-            && self
-                .selection
-                .as_ref()
-                .is_none_or(|selection| selection.files().next().is_some())
+            && self.selection.as_ref().is_none_or(|selection| {
+                selection.toolchain() != Toolchain::Minimal || selection.files().next().is_some()
+            })
         {
             return Err(invalid(
                 "External copies require an empty isolated workspace profile.",
@@ -41,6 +41,34 @@ impl State {
         }
         let wait = wait(request.wait_ms)?;
         let timeout = request.timeout_ms.unwrap_or(120_000);
+        if request.network_origins.as_ref().is_some_and(Vec::is_empty) {
+            return Err(invalid(
+                "An explicit network approval needs at least one registry origin.",
+            ));
+        }
+        let origins = request.network_origins.unwrap_or_default();
+        if !origins.is_empty() {
+            if request.external_dir.is_some()
+                || request.tty
+                || request.capture_stdout
+                || !request.scratch_inputs.is_empty()
+                || wait.is_zero()
+                || self
+                    .selection
+                    .as_ref()
+                    .is_none_or(|s| s.toolchain() != Toolchain::System)
+            {
+                return Err(invalid(
+                    "Network requires an isolated foreground system toolchain command with fresh review.",
+                ));
+            }
+            crate::network::validate(&origins)
+                .map_err(|_| invalid("Invalid approved public registry origins."))?;
+            let policy = harmony_core::permissions::LocalPolicy::load()?;
+            for origin in &origins {
+                policy.reviewed("web.fetch", &[origin])?;
+            }
+        }
         if !(1..=600_000).contains(&timeout)
             || request.command.trim().is_empty()
             || request.command.len() > 8192
@@ -85,6 +113,7 @@ impl State {
             Ok((cwd, Some(snapshot)))
         })?;
         Ok(Prepared {
+            network_origins: origins,
             external_dir: request.external_dir,
             command: request.command,
             shell: request.shell,
@@ -154,7 +183,8 @@ impl State {
         });
         if let Some(snapshot) = &review.snapshot {
             response["review_required"] = json!(
-                review.external_dir.is_some()
+                !review.network_origins.is_empty()
+                    || review.external_dir.is_some()
                     || review.capture_stdout
                     || snapshot.imports().next().is_some()
                     || harmony_core::permissions::LocalPolicy::load()?
@@ -165,6 +195,13 @@ impl State {
                 "files": snapshot.files().collect::<Vec<_>>(),
                 "scratch": {"path": SCRATCH_PATH, "tmpfs_bytes": TMPFS_BYTES},
             });
+            if snapshot.toolchain() == Toolchain::System {
+                response["isolation"]["toolchain"] = json!("system");
+                response["isolation"]["home_tools"] = json!(snapshot.home_tools.identities());
+            }
+            if !review.network_origins.is_empty() {
+                response["isolation"]["network_origins"] = json!(&review.network_origins);
+            }
             let imports = snapshot.imports().collect::<Vec<_>>();
             if !imports.is_empty() {
                 response["isolation"]["imports"] = json!(imports);
@@ -226,21 +263,57 @@ impl State {
 
     // The worker can only inspect a pinned review, never start a process.
     // A check keeps the ticket; execution consumes it before verification.
-    pub(super) fn verify(&mut self, review: Arc<Prepared>) -> std::result::Result<(), Error> {
+    pub(super) fn verify(
+        &mut self,
+        review: Arc<Prepared>,
+        require_no_fresh_review: bool,
+    ) -> std::result::Result<(), Error> {
         let root = Arc::clone(&self.root);
         let selection = self.selection.clone();
         self.with_review_deadline(move || {
+            let policy = harmony_core::permissions::LocalPolicy::load()?;
             if let Some(directory) = &review.external_dir {
                 if selection.is_none() {
                     return Err(invalid("External copies require an isolated workspace."));
                 }
                 Self::check_external(directory, &review.command, &root)?;
             } else {
-                harmony_core::permissions::LocalPolicy::load()?
-                    .reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+                policy.reviewed_terminal_command(&review.command, review.snapshot.is_some())?;
+            }
+            for origin in &review.network_origins {
+                policy.reviewed("web.fetch", &[origin])?;
+            }
+            if require_no_fresh_review
+                && (!review.network_origins.is_empty()
+                    || review.external_dir.is_some()
+                    || review.tty
+                    || review.capture_stdout
+                    || review
+                        .snapshot
+                        .as_ref()
+                        .is_none_or(|snapshot| snapshot.imports().next().is_some())
+                    || policy.protected_review("terminal.exec", &[&review.command]))
+            {
+                return Err(Error::new(
+                    "terminal_fresh_review_required",
+                    "An interactive review is required for this terminal command.",
+                ));
             }
             if let Some(selection) = selection {
                 Self::validate_isolated_reads(&root, &selection)?;
+                selection.toolchain().verify().map_err(|_| {
+                    Error::new(
+                        "terminal_isolation_unavailable",
+                        "The approved system toolchain is unavailable. Terminal did not start.",
+                    )
+                })?;
+            }
+            if review
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| !s.home_tools.unchanged())
+            {
+                return Err(stale());
             }
             if !root.still_current(&review.cwd) {
                 return Err(stale());
@@ -252,8 +325,9 @@ impl State {
     pub(super) fn start(
         &mut self,
         review: Arc<Prepared>,
+        require_no_fresh_review: bool,
     ) -> std::result::Result<(String, Duration), Error> {
-        self.verify(Arc::clone(&review))?;
+        self.verify(Arc::clone(&review), require_no_fresh_review)?;
         check_capacity(
             self.sessions.len(),
             self.sessions
@@ -269,6 +343,7 @@ impl State {
             review.timeout,
             review.tty,
             review.capture_stdout,
+            &review.network_origins,
         )
         .map_err(|failure| match failure {
             SpawnFailure::BeforeStart => Error::new(

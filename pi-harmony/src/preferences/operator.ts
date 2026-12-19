@@ -154,6 +154,23 @@ export function toolPreferences(ctx: PreferenceContext): ToolPreferences {
   return preferences(ctx).tools;
 }
 
+/** A project file list is operator configuration, not project or model data. */
+export function terminalProjectFiles(
+  ctx: PreferenceContext & { cwd: string },
+  root: string,
+): readonly string[] | undefined {
+  const record = loadedState(ctx);
+  if (
+    process.env.HARMONY_TERMINAL_PROJECT_PREFERENCES !== "1" ||
+    !record ||
+    record.snapshot.source !== "file" ||
+    record.project?.root !== root ||
+    projectRoot(ctx.cwd) !== root
+  )
+    return;
+  return record.project.terminal_files;
+}
+
 export function harnessPreferences(ctx: PreferenceContext): HarnessPreferences {
   return preferences(ctx).harness;
 }

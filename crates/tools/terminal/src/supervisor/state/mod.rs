@@ -73,11 +73,19 @@ impl State {
                     .get(&ticket.ticket)
                     .cloned()
                     .ok_or_else(stale)?;
-                self.verify(review)?;
+                self.verify(review, ticket.require_no_fresh_review)?;
                 return Ok(json!({"checked": true}));
             }
             Call::ExecPrepared(ticket) => {
                 let review = self.prepared.remove(&ticket.ticket).ok_or_else(stale)?;
+                if ticket.allow_network_once != !review.network_origins.is_empty()
+                    || (ticket.allow_network_once
+                        && (ticket.require_no_fresh_review || ticket.wait_without_output))
+                {
+                    return Err(invalid(
+                        "This command requires its own matching network approval.",
+                    ));
+                }
                 if ticket.wait_without_output
                     && (review.snapshot.is_none()
                         || review.tty
@@ -89,18 +97,21 @@ impl State {
                 }
                 wait_without_output = ticket.wait_without_output;
                 external = review.external_dir.is_some();
-                let (id, wait) = self.start(review)?;
+                let (id, wait) = self.start(review, ticket.require_no_fresh_review)?;
                 (id, wait, 0, 0, "none")
             }
             Call::Exec(request) => {
-                if !request.scratch_inputs.is_empty() || request.capture_stdout {
+                if request.network_origins.is_some()
+                    || !request.scratch_inputs.is_empty()
+                    || request.capture_stdout
+                {
                     return Err(invalid(
                         "Scratch inputs and stdout capture require terminal.prepare.",
                     ));
                 }
                 // Direct protocol clients are responsible for operator consent.
                 let review = Arc::new(self.validated(request)?);
-                let (id, wait) = self.start(review)?;
+                let (id, wait) = self.start(review, false)?;
                 (id, wait, 0, 0, "none")
             }
             Call::Status(request) => {
@@ -182,6 +193,11 @@ impl State {
             .sessions
             .get_mut(&request.session_id)
             .ok_or_else(unknown)?;
+        if session.network.is_some() && !request.chars.is_empty() {
+            return Err(invalid(
+                "A network-approved command does not accept additional input.",
+            ));
+        }
         let policy = harmony_core::permissions::LocalPolicy::load()?;
         let resource = &[request.session_id.as_str()];
         match request.action {

@@ -36,9 +36,13 @@ impl<P: Provider> Session<P> {
             handler: |_, params| {
                 no_arguments(params)?;
                 let operations = Self::OPERATIONS.map(|operation| operation.capability);
-                Ok(
-                    json!({"protocol_version": PROTOCOL_VERSION, "operations": operations.as_slice(), "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "terminal_wait_without_output": true, "permission_enforcement": "backend-v1"}),
-                )
+                let mut result = json!({"protocol_version": PROTOCOL_VERSION, "operations": operations.as_slice(), "terminal_review_lifetime": "connection", "terminal_isolation": "bubblewrap-v1", "terminal_wait_without_output": true, "permission_enforcement": "backend-v1"});
+                if cfg!(target_os = "linux") {
+                    result["terminal_network"] = json!("scoped-proxy-v1");
+                    result["terminal_toolchain"] = json!("system-v1");
+                    result["terminal_saved_review"] = json!("fresh-review-v1");
+                }
+                Ok(result)
             },
         },
         Operation {

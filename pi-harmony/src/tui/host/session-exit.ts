@@ -120,6 +120,11 @@ function matchesLauncherDefaults(
       bundle.every(([key, value]) => env[key] === value)
     ) {
       for (const [key, value] of bundle) defaults.set(key, value);
+      if (
+        bundle[0][0] === "HARMONY_TERMINAL_MODE" &&
+        env.HARMONY_TERMINAL_PROJECT_PREFERENCES === "1"
+      )
+        defaults.set("HARMONY_TERMINAL_PROJECT_PREFERENCES", "1");
     }
   }
   return defaults;

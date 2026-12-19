@@ -13,7 +13,14 @@ import { Type, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 
 import { request } from "../transport/request.ts";
-import { automaticReview } from "../permissions/policy.ts";
+import { automaticReview, checkPolicy } from "../permissions/policy.ts";
+import {
+  MAX_NETWORK_ORIGINS,
+  supportsTerminalNetwork,
+  terminalNetworkOrigins,
+} from "./network.ts";
+import { saveStanding, useStanding } from "../permissions/operator.ts";
+import { supportsTerminalSavedReview, terminalGrant } from "./grants.ts";
 import {
   approvalEnded,
   directReview,
@@ -24,6 +31,7 @@ import {
   harnessPreferences,
   permissiveWorkspace,
   toolPreferences,
+  terminalProjectFiles,
 } from "../preferences/operator.ts";
 import { TerminalJobs } from "./jobs.ts";
 
@@ -84,21 +92,22 @@ async function ask(
   message: string,
   scope: ReviewAuthority,
   signal?: AbortSignal,
-): Promise<void> {
+  remember?: string,
+): Promise<"once" | "remember"> {
   if (!ctx.hasUI)
     throw new Error(
       "Terminal action requires operator approval in an interactive Pi session.",
     );
-  if (
-    !(await directReview(TERMINAL_REVIEW_INTERRUPTED)(
-      ctx,
-      title,
-      message,
-      "Allow exactly this action",
-      signal,
-      scope,
-    ))
-  ) {
+  const decision = await directReview(TERMINAL_REVIEW_INTERRUPTED)(
+    ctx,
+    title,
+    message,
+    "Allow exactly this action",
+    signal,
+    scope,
+    remember,
+  );
+  if (!decision) {
     throw approvalEnded(
       signal,
       ctx,
@@ -106,6 +115,7 @@ async function ask(
       TERMINAL_REVIEW_INTERRUPTED,
     );
   }
+  return decision;
 }
 
 function contained(root: string, cwd: string): boolean {
@@ -150,14 +160,44 @@ export function createTerminalRuntime(
 
   let client: TerminalClient | undefined;
   let jobs: TerminalJobs | undefined;
-  let compatible = false;
+  let compatibleScope: string | undefined;
   let captureSupported = false;
+  let savedReviewSupported = false;
+  let networkSupported = false;
+  let clientScope: string | undefined;
   let clientPolicy: string | undefined;
   let owner: Destination | undefined;
   let parked: Destination | undefined;
   let epoch = 0;
   let nextJob = 0;
   let activeRequests = 0;
+  const outputScopes = new Map<
+    string,
+    {
+      until: number;
+      network: boolean;
+      check(ctx: ExtensionContext, signal?: AbortSignal): Promise<void>;
+    }
+  >();
+
+  function profile(ctx: ExtensionContext) {
+    const toolchain =
+      files !== undefined &&
+      process.env.HARMONY_TERMINAL_PROJECT_PREFERENCES === "1" &&
+      toolPreferences(ctx).terminal.system_toolchain === true &&
+      permissiveWorkspace(ctx, root, "terminal")
+        ? ("system" as const)
+        : undefined;
+    const projectFiles = toolchain
+      ? terminalProjectFiles(ctx, root)
+      : undefined;
+    const approved = projectFiles ? [...projectFiles] : files;
+    return {
+      toolchain,
+      files: approved,
+      key: JSON.stringify([toolchain, approved, process.env.HARMONY_BIN]),
+    };
+  }
 
   function trackedTool<S extends TSchema, D, R>(
     tool: ToolDefinition<S, D, R>,
@@ -180,12 +220,13 @@ export function createTerminalRuntime(
     shutdown: boolean,
   ): Promise<void> => {
     epoch++;
+    outputScopes.clear();
     owner = undefined;
     parked = undefined;
     jobs?.clear();
     jobs = undefined;
     terminalDelivery.clear(ctx);
-    compatible = false;
+    compatibleScope = undefined;
     const current = client;
     if (current && !(await current.retire()) && shutdown)
       current.releaseRetired();
@@ -246,8 +287,16 @@ export function createTerminalRuntime(
     scopeEpoch: number,
     policy: string | undefined,
     assertCurrent: () => void,
+    selected: string,
   ): () => void {
     return () => {
+      if (profile(ctx).key !== selected) {
+        if (scopeEpoch === epoch && client === connection)
+          void retire(ctx, false);
+        throw new Error(
+          "The Terminal isolation scope changed. Request the command again.",
+        );
+      }
       if (process.env.HARMONY_PERMISSION_RULES !== policy) {
         if (scopeEpoch === epoch && client === connection)
           void retire(ctx, false);
@@ -264,7 +313,7 @@ export function createTerminalRuntime(
     description:
       (files === undefined
         ? "Run a command in the trusted local project after operator approval."
-        : "Run a command in an isolated Linux shell with a read-only snapshot of selected files, private temporary storage and no host network.") +
+        : "Run a command in an isolated Linux shell with a read-only snapshot of selected files, private temporary storage and no direct host network. Availability of system tools depends on the approved project profile.") +
       " If the initial wait expires, the same command keeps running in the background within its approved lifetime. " +
       "Use harmony_terminal_status with its session ID to check progress without consuming output, or harmony_write_stdin to collect output, send input or cancel.",
     parameters: Type.Object({
@@ -302,6 +351,21 @@ export function createTerminalRuntime(
             }),
           ),
         }),
+      requiresNetwork: Type.Optional(
+        Type.Boolean({
+          description:
+            "Required in the isolated system toolchain. False runs offline. True requests network access for this command only; list the exact public HTTP(S) origins it needs.",
+        }),
+      ),
+      networkOrigins: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 261 }), {
+          minItems: 1,
+          maxItems: MAX_NETWORK_ORIGINS,
+          uniqueItems: true,
+          description:
+            "Exact public origins, e.g. https://registry.npmjs.org. No paths, credentials, wildcards or explicit ports. Use the command-local $HARMONY_REGISTRY_URL for public GET/HEAD requests through the broker; there are no direct sockets. The operator approves the command and these destinations together for one execution.",
+        }),
+      ),
       waitMs: wait,
       background: Type.Optional(
         Type.Boolean({
@@ -331,7 +395,41 @@ export function createTerminalRuntime(
         );
       if (signal?.aborted)
         throw new DOMException("Terminal command cancelled.", "AbortError");
+      const selected = profile(ctx);
+      if (client && clientScope !== selected.key) {
+        const previous = client;
+        await retire(ctx, false);
+        if (
+          !previous.isClosed ||
+          client !== previous ||
+          !(await previous.retire())
+        )
+          throw new Error(
+            "The previous Harmony terminal backend is still shutting down.",
+          );
+        if (client === previous) client = undefined;
+        if (profile(ctx).key !== selected.key)
+          throw new Error(
+            "The Terminal isolation scope changed. Request the command again.",
+          );
+      }
       const scopeEpoch = epoch;
+      const origins = terminalNetworkOrigins(
+        selected.toolchain === "system",
+        params.requiresNetwork,
+        params.networkOrigins,
+      );
+      if (
+        origins &&
+        (params.tty ||
+          params.background ||
+          params.waitMs === 0 ||
+          params.scratchInputs !== undefined ||
+          params.scratchOutput !== undefined)
+      )
+        throw new Error(
+          "Network commands require foreground pipes without scratch imports or stdout capture.",
+        );
       const destination = physicalDestination(ctx.model);
       if (!destination)
         throw new Error(
@@ -344,7 +442,7 @@ export function createTerminalRuntime(
         output !== undefined &&
         (typeof output !== "string" ||
           !scratch ||
-          files === undefined ||
+          selected.files === undefined ||
           params.tty ||
           params.background ||
           (params.timeoutMs ?? CAPTURE_TIMEOUT) > CAPTURE_TIMEOUT)
@@ -357,7 +455,7 @@ export function createTerminalRuntime(
         params.timeoutMs ?? (output === undefined ? 120_000 : CAPTURE_TIMEOUT);
       if (requested !== undefined && !Value.Check(ScratchPaths, requested))
         throw new Error("Invalid scratch input selection.");
-      if (requested?.length && (!scratch || files === undefined)) {
+      if (requested?.length && (!scratch || selected.files === undefined)) {
         throw new Error(
           "Scratch imports require the isolated Terminal in the primary Pi session.",
         );
@@ -370,11 +468,6 @@ export function createTerminalRuntime(
         typeof output === "string"
           ? await scratch?.reserveOutput(ctx, output)
           : undefined;
-      const imports = captured?.items.map((item) => ({
-        path: item.path,
-        bytes: Buffer.byteLength(item.text),
-        sha256: createHash("sha256").update(item.text).digest("hex"),
-      }));
       let dispatched = false;
       const assertCurrent = () => {
         checkScope();
@@ -402,12 +495,16 @@ export function createTerminalRuntime(
           "The previous terminal belonged to another model. Request a new command.",
         );
       }
-      if (!compatible) {
+      if (compatibleScope !== selected.key) {
         const caps = await request("capabilities", ctx.cwd, signal);
         if (scopeEpoch !== epoch)
           throw new Error("Terminal workspace view changed.");
         if (
-          !supportsTerminalReview(caps, files !== undefined) ||
+          !supportsTerminalReview(
+            caps,
+            selected.files !== undefined,
+            selected.toolchain,
+          ) ||
           !supportsTerminalJobs(caps)
         ) {
           throw new Error(
@@ -415,8 +512,14 @@ export function createTerminalRuntime(
           );
         }
         captureSupported = supportsStdoutCapture(caps);
-        compatible = true;
+        savedReviewSupported = supportsTerminalSavedReview(caps);
+        networkSupported = supportsTerminalNetwork(caps);
+        compatibleScope = selected.key;
       }
+      if (origins && !networkSupported)
+        throw new Error(
+          "This backend does not support reviewed network commands. No command was started.",
+        );
       if (sink && !captureSupported)
         throw new Error(
           "Terminal stdout capture requires a matching Harmony backend.",
@@ -433,6 +536,7 @@ export function createTerminalRuntime(
           throw new DOMException("Terminal command cancelled.", "AbortError");
         if (client === previous) {
           client = undefined;
+          outputScopes.clear();
           jobs?.clear();
           jobs = undefined;
         }
@@ -443,7 +547,14 @@ export function createTerminalRuntime(
         await retire(ctx, false);
         throw new Error(POLICY_CHANGED);
       }
-      const connection = (client ??= new TerminalClient(ctx.cwd, root, files));
+      const connection = (client ??= new TerminalClient(
+        ctx.cwd,
+        root,
+        selected.files,
+        undefined,
+        selected.toolchain,
+      ));
+      clientScope = selected.key;
       clientPolicy = policy;
       const assertPolicy = scopedPolicy(
         ctx,
@@ -451,6 +562,7 @@ export function createTerminalRuntime(
         scopeEpoch,
         policy,
         assertCurrent,
+        selected.key,
       );
       owner = destination;
       const monitor = (jobs ??= new TerminalJobs(
@@ -458,7 +570,9 @@ export function createTerminalRuntime(
         pi,
         () => ++nextJob,
         () => activeRequests === 0,
-        () => process.env.HARMONY_PERMISSION_RULES === policy,
+        () =>
+          process.env.HARMONY_PERMISSION_RULES === policy &&
+          profile(ctx).key === selected.key,
         () =>
           client === connection && scopeEpoch === epoch
             ? retire(ctx, false)
@@ -467,55 +581,110 @@ export function createTerminalRuntime(
       const waitMs = params.background
         ? 0
         : (params.waitMs ?? toolPreferences(ctx).terminal.foreground_wait_ms);
+      if (origins && waitMs === 0)
+        throw new Error("Network commands require a positive foreground wait.");
+      const prepare = async (
+        inputs: readonly { path: string; text: string }[] | undefined,
+      ) => {
+        const imports = inputs?.map((item) => ({
+          path: item.path,
+          bytes: Buffer.byteLength(item.text),
+          sha256: createHash("sha256").update(item.text).digest("hex"),
+        }));
+        return await connection.prepareReviewed(
+          {
+            command: params.command,
+            shell,
+            workdir: relative(root, cwd) || ".",
+            tty: params.tty,
+            wait_ms: Math.min(waitMs, WAIT_SLICE_MS),
+            timeout_ms: timeout,
+            ...(sink && { capture_stdout: true }),
+            ...(inputs?.length && { scratch_inputs: inputs }),
+            ...(origins && { network_origins: origins }),
+          },
+          {
+            cwd,
+            command: params.command,
+            shell,
+            tty: params.tty ?? false,
+            timeout_ms: timeout,
+            isolatedFiles: selected.files,
+            toolchain: selected.toolchain,
+            networkOrigins: origins,
+            imports,
+            ...(sink && { capture: true }),
+          },
+          assertPolicy,
+          signal,
+        );
+      };
       const preview = await (async () => {
         try {
-          return await connection.prepareReviewed(
-            {
-              command: params.command,
-              shell,
-              workdir: relative(root, cwd) || ".",
-              tty: params.tty,
-              wait_ms: Math.min(waitMs, WAIT_SLICE_MS),
-              timeout_ms: timeout,
-              ...(sink && { capture_stdout: true }),
-              ...(captured && { scratch_inputs: captured.items }),
-            },
-            {
-              cwd,
-              command: params.command,
-              shell,
-              tty: params.tty ?? false,
-              timeout_ms: timeout,
-              isolatedFiles: files,
-              imports,
-              ...(sink && { capture: true }),
-            },
-            assertPolicy,
-            signal,
-          );
+          return await prepare(captured?.items);
         } finally {
           captured = undefined; // Never keep the input bytes across the operator's review.
         }
       })();
       const ticket = { ticket: preview.ticket };
-      const authority: ReviewAuthority = preview.isolation
-        ? async (review) => {
-            assertPolicy();
-            const checked = await connection.request(
-              "terminal.check_prepared",
-              ticket,
-              review,
+      const checkPrepared = async (review: AbortSignal, noFresh = false) => {
+        assertPolicy();
+        const checked = await connection.request(
+          "terminal.check_prepared",
+          noFresh ? { ...ticket, require_no_fresh_review: true } : ticket,
+          review,
+        );
+        if (!Value.Check(TicketChecked, checked))
+          throw new Error("The backend did not verify the prepared command.");
+        assertPolicy();
+      };
+      const checkNetwork = async (
+        current: ExtensionContext,
+        active?: AbortSignal,
+      ) => {
+        if (!origins) return;
+        for (const origin of origins) {
+          active?.throwIfAborted();
+          if (
+            (await checkPolicy(current, "web.fetch", [origin], active)) ===
+            "deny"
+          )
+            throw new Error(
+              "The local policy does not permit this Terminal network origin.",
             );
-            if (!Value.Check(TicketChecked, checked))
-              throw new Error(
-                "The backend did not verify the prepared command.",
-              );
+        }
+        active?.throwIfAborted();
+      };
+      const authority: ReviewAuthority = preview.isolation
+        ? async (active) => {
+            await checkPrepared(active);
+            await checkNetwork(ctx, active);
             assertPolicy();
           }
         : { action: "terminal.exec", resources: [preview.command] };
+      const currentGrant = () =>
+        (!origins &&
+          selected.toolchain &&
+          savedReviewSupported &&
+          permissiveWorkspace(ctx, root, "terminal") &&
+          profile(ctx).key === selected.key &&
+          terminalGrant({
+            project: root,
+            backend: process.env.HARMONY_BIN,
+            rules: policy,
+            destination,
+            review: preview,
+            foreground: !params.background && waitMs !== 0,
+            waitMs,
+          })) ||
+        undefined;
+      const grant = currentGrant();
+      const saved = !origins && useStanding(ctx, "terminal_exec", grant);
+      let remember = false;
       try {
         if (
           preview.isolation &&
+          !selected.toolchain &&
           preview.review_required === false &&
           permissiveWorkspace(ctx, root, "terminal")
         ) {
@@ -526,66 +695,126 @@ export function createTerminalRuntime(
             throw new Error(
               "Terminal approval mode changed. Request the command again.",
             );
-        } else
-          await ask(
-            ctx,
-            "Allow this local command?",
-            [
-              `Directory: ${quoted(preview.cwd)}`,
-              `Output recipient: ${quoted(recipientLabel(destination))}`,
-              ...(preview.isolation
-                ? [
-                    "Isolation: read-only copies, private /tmp, no host network or home",
-                    ...(preview.isolation.scratch
-                      ? [
-                          "Scratch: /tmp/harmony (writable, discarded on exit)",
-                          "Private /tmp uses memory and can fill up (32 MiB total).",
-                        ]
-                      : []),
-                    ...(preview.isolation.imports ?? []).map(
-                      (file) =>
-                        "Scratch input (read-only): " +
-                        quoted("/tmp/harmony/inputs/" + file.path) +
-                        " (" +
-                        file.bytes +
-                        " bytes)",
-                    ),
-                    ...preview.isolation.files.map(
-                      (file) => `Exposed file: ${quoted(file)}`,
-                    ),
-                    ...(preview.isolation.files.length === 0
-                      ? ["No workspace files exposed"]
-                      : []),
-                  ]
-                : ["Trusted mode: command has normal user access."]),
-              `Shell: /bin/${preview.shell}`,
-              `Mode: ${preview.tty ? "PTY" : "pipes"}`,
-              `Maximum lifetime: ${preview.timeout_ms} ms`,
-              ...(sink && typeof output === "string"
-                ? [
-                    "Save successful stdout to new scratch file: " +
-                      quoted(output),
-                    "Capture waits for completion; no stderr, overwrite or project write.",
-                  ]
-                : []),
-              sink
-                ? "Wait for command completion"
-                : waitMs === 0
-                  ? "Start in background"
-                  : `Wait up to ${waitMs} ms before continuing in background`,
-              `Command (quoted): ${quoted(preview.command)}`,
-            ].join("\n"),
-            authority,
-            signal,
+        } else if (saved) {
+          await checkPrepared(
+            signal ?? ctx.signal ?? AbortSignal.timeout(5000),
+            true,
           );
-        assertPolicy();
+        } else
+          remember =
+            (await ask(
+              ctx,
+              origins
+                ? "Allow network access for this command once?"
+                : "Allow this local command?",
+              [
+                `Directory: ${quoted(preview.cwd)}`,
+                `Output recipient: ${quoted(recipientLabel(destination))}`,
+                ...(origins
+                  ? [
+                      `Command (quoted): ${quoted(preview.command)}`,
+                      "Allowed origins for this command and its subprocesses (brokered GET/HEAD only; no direct sockets):",
+                      ...origins.map((origin) => quoted(origin)),
+                      "The command may send exposed project data to these destinations. HTTP is not encrypted. This approval cannot be saved.",
+                    ]
+                  : []),
+                ...(preview.isolation
+                  ? [
+                      "Isolation: read-only copies, private /tmp, no direct host network or home",
+                      ...(selected.toolchain
+                        ? [
+                            "Toolchain: read-only system programs. Writes are limited to private temporary storage.",
+                            ...(preview.isolation.home_tools &&
+                            Object.keys(preview.isolation.home_tools).length > 0
+                              ? [
+                                  "User tools (read-only): " +
+                                    Object.keys(preview.isolation.home_tools)
+                                      .sort()
+                                      .join(", "),
+                                ]
+                              : []),
+                          ]
+                        : []),
+                      ...(preview.isolation.scratch
+                        ? [
+                            "Scratch: /tmp/harmony (writable, discarded on exit)",
+                            "Private /tmp uses memory and can fill up (32 MiB total).",
+                          ]
+                        : []),
+                      ...(preview.isolation.imports ?? []).map(
+                        (file) =>
+                          "Scratch input (read-only): " +
+                          quoted("/tmp/harmony/inputs/" + file.path) +
+                          " (" +
+                          file.bytes +
+                          " bytes)",
+                      ),
+                      ...preview.isolation.files.map(
+                        (file) => `Exposed file: ${quoted(file)}`,
+                      ),
+                      ...(preview.isolation.files.length === 0
+                        ? ["No workspace files exposed"]
+                        : []),
+                    ]
+                  : ["Trusted mode: command has normal user access."]),
+                `Shell: /bin/${preview.shell}`,
+                `Mode: ${preview.tty ? "PTY" : "pipes"}`,
+                `Maximum lifetime: ${preview.timeout_ms} ms`,
+                ...(sink && typeof output === "string"
+                  ? [
+                      "Save successful stdout to new scratch file: " +
+                        quoted(output),
+                      "Capture waits for completion; no stderr, overwrite or project write.",
+                    ]
+                  : []),
+                sink
+                  ? "Wait for command completion"
+                  : waitMs === 0
+                    ? "Start in background"
+                    : `Wait up to ${waitMs} ms before continuing in background`,
+                ...(!origins
+                  ? [`Command (quoted): ${quoted(preview.command)}`]
+                  : []),
+                ...(grant
+                  ? [
+                      `Saved scope ID: ${grant.key.slice(0, 12)} (fingerprint only; no command text is saved)`,
+                    ]
+                  : []),
+              ].join("\n"),
+              authority,
+              signal,
+              grant ? "Save this exact command for the project" : undefined,
+            )) === "remember";
+        if (origins) {
+          const active = signal ?? ctx.signal ?? AbortSignal.timeout(5000);
+          await checkPrepared(active);
+          await checkNetwork(ctx, active);
+          assertPolicy();
+        }
+        const assertDispatch = () => {
+          assertPolicy();
+          if (
+            (saved || remember) &&
+            (!grant ||
+              currentGrant()?.key !== grant.key ||
+              (saved && !useStanding(ctx, "terminal_exec", grant)))
+          )
+            throw new Error(
+              "The saved Terminal scope changed. Request a fresh review.",
+            );
+        };
+        assertDispatch();
         const until = performance.now() + waitMs;
         const started = parseTerminalResult(
           await connection.request(
             "terminal.exec_prepared",
-            ticket,
+            origins
+              ? { ...ticket, allow_network_once: true }
+              : saved || remember
+                ? { ...ticket, require_no_fresh_review: true }
+                : ticket,
             signal,
-            assertPolicy,
+            assertDispatch,
           ),
           0,
         );
@@ -600,7 +829,8 @@ export function createTerminalRuntime(
           session.getSessionId() === sessionId &&
           (sameDestination(ctx.model, destination) ||
             (parked !== undefined && sameDestination(ctx.model, parked))) &&
-          process.env.HARMONY_PERMISSION_RULES === policy;
+          process.env.HARMONY_PERMISSION_RULES === policy &&
+          profile(ctx).key === selected.key;
         const announce = (result: TerminalResult): number | undefined => {
           const job = monitor.track(
             result,
@@ -619,8 +849,51 @@ export function createTerminalRuntime(
             );
           return job;
         };
+        let checkDelivery: (() => Promise<void>) | undefined;
+        if (selected.toolchain) {
+          const check = async (
+            current: ExtensionContext,
+            active?: AbortSignal,
+          ) => {
+            active?.throwIfAborted();
+            await checkNetwork(current, active);
+            if (
+              !authorized() ||
+              current.sessionManager !== session ||
+              !sameDestination(current.model, destination) ||
+              (saved &&
+                (!grant ||
+                  currentGrant()?.key !== grant.key ||
+                  !useStanding(current, "terminal_exec", grant)))
+            )
+              throw new Error("The Terminal output scope changed.");
+            active?.throwIfAborted();
+          };
+          const now = performance.now();
+          for (const [key, scope] of outputScopes)
+            if (scope.until <= now) outputScopes.delete(key);
+          // An evicted result loses access; it never falls back to generic session authority.
+          if (outputScopes.size >= 384) {
+            const oldest = outputScopes.keys().next();
+            if (!oldest.done) outputScopes.delete(oldest.value);
+          }
+          outputScopes.set(started.session_id, {
+            until: now + timeout + 60_000,
+            network: origins !== undefined,
+            check,
+          });
+          checkDelivery = () => check(ctx, ctx.signal);
+        }
         let result = started;
         try {
+          assertPolicy();
+          if (
+            remember &&
+            grant &&
+            currentGrant()?.key === grant.key &&
+            !signal?.aborted
+          )
+            saveStanding(ctx, "terminal_exec", grant);
           if (sink && typeof output === "string") {
             const artifact = await collectScratchArtifact(
               connection,
@@ -640,6 +913,7 @@ export function createTerminalRuntime(
               result,
               announce(result),
               artifact.receipt,
+              checkDelivery,
             );
           }
           result = await connection.collect(
@@ -662,6 +936,8 @@ export function createTerminalRuntime(
           destination,
           result,
           announce(result),
+          undefined,
+          checkDelivery,
         );
       } finally {
         await connection
@@ -671,7 +947,12 @@ export function createTerminalRuntime(
     },
   });
 
-  async function activeTerminal(ctx: ExtensionContext, signal?: AbortSignal) {
+  async function activeTerminal(
+    ctx: ExtensionContext,
+    requestedId: string,
+    signal?: AbortSignal,
+    stopping = false,
+  ) {
     const connection = client;
     const scopeEpoch = epoch;
     if (!connection || connection.isClosed)
@@ -693,15 +974,41 @@ export function createTerminalRuntime(
     }
     const assertCurrent = scoped(ctx, destination, scopeEpoch, signal);
     const policy = clientPolicy;
+    const selected = clientScope;
+    if (selected === undefined)
+      throw new Error("No active Terminal isolation scope.");
     const assertPolicy = scopedPolicy(
       ctx,
       connection,
       scopeEpoch,
       policy,
       assertCurrent,
+      selected,
     );
     assertPolicy();
-    return { connection, destination, assertPolicy };
+    const session = ctx.sessionManager;
+    const sessionId = session.getSessionId();
+    const checkDelivery = profile(ctx).toolchain
+      ? async () => {
+          if (
+            scopeEpoch !== epoch ||
+            client !== connection ||
+            connection.isClosed ||
+            ctx.sessionManager !== session ||
+            session.getSessionId() !== sessionId ||
+            !sameDestination(ctx.model, destination) ||
+            profile(ctx).key !== selected ||
+            process.env.HARMONY_PERMISSION_RULES !== policy
+          )
+            throw new Error("The Terminal output scope changed.");
+          const origin = outputScopes.get(requestedId);
+          if (!origin || origin.until <= performance.now())
+            throw new Error("The Terminal output scope expired.");
+          await origin.check(ctx, signal ?? ctx.signal);
+        }
+      : undefined;
+    if (!stopping) await checkDelivery?.();
+    return { connection, destination, assertPolicy, checkDelivery };
   }
 
   const status = trackedTool({
@@ -716,10 +1023,8 @@ export function createTerminalRuntime(
       { additionalProperties: false },
     ),
     async execute(id, { sessionId }, signal, _onUpdate, ctx) {
-      const { connection, destination, assertPolicy } = await activeTerminal(
-        ctx,
-        signal,
-      );
+      const { connection, destination, assertPolicy, checkDelivery } =
+        await activeTerminal(ctx, sessionId, signal);
       assertPolicy();
       const result = parseTerminalStatus(
         await connection.request(
@@ -737,6 +1042,9 @@ export function createTerminalRuntime(
         id,
         destination,
         result,
+        undefined,
+        undefined,
+        checkDelivery,
       );
     },
   });
@@ -760,13 +1068,20 @@ export function createTerminalRuntime(
       waitMs: wait,
     }),
     async execute(id, params, signal, _onUpdate, ctx) {
-      const { connection, destination, assertPolicy } = await activeTerminal(
-        ctx,
-        signal,
-      );
+      const { connection, destination, assertPolicy, checkDelivery } =
+        await activeTerminal(
+          ctx,
+          params.sessionId,
+          signal,
+          params.action === "cancel",
+        );
       assertPolicy();
       const chars = params.chars ?? "";
       bytes(chars, 4096, "chars");
+      if (chars && outputScopes.get(params.sessionId)?.network)
+        throw new Error(
+          "A network-approved command cannot accept additional input.",
+        );
       if (chars && params.action && params.action !== "send")
         throw new Error("Input cannot be combined with EOF or cancel.");
       if (signal?.aborted)
@@ -775,6 +1090,7 @@ export function createTerminalRuntime(
         (chars || params.action === "eof") &&
         !(
           files !== undefined &&
+          !profile(ctx).toolchain &&
           permissiveWorkspace(ctx, root, "terminal") &&
           (await automaticReview(
             ctx,
@@ -815,7 +1131,16 @@ export function createTerminalRuntime(
           ? await connection.collect(page, until, assertPolicy, signal)
           : page;
       assertPolicy();
-      return transientTerminal(ctx, INPUT, id, destination, result);
+      return transientTerminal(
+        ctx,
+        INPUT,
+        id,
+        destination,
+        result,
+        undefined,
+        undefined,
+        checkDelivery,
+      );
     },
   });
   const routes: CommandRoute[] = [

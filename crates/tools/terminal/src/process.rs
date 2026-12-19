@@ -66,6 +66,7 @@ impl From<io::Error> for SpawnFailure {
 
 pub(super) struct Process {
     child: Child,
+    pub(super) network: Option<crate::network::Broker>,
     inputs: Option<Input>,
     pending_input: VecDeque<u8>,
     written_input: u64,
@@ -104,6 +105,7 @@ impl Process {
             return;
         }
         // The unreaped leader pins its PID until the process group is signalled.
+        self.network.take();
         signal_group(&self.child);
         self.reason = Some(reason);
         self.drop_input();

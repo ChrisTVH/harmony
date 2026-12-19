@@ -21,6 +21,10 @@ Example:
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    #[cfg(target_os = "linux")]
+    if command.as_deref() == Some(OsStr::new("--terminal-registry-bridge")) {
+        return harmony_terminal::run_registry_bridge(std::env::args_os());
+    }
     match command.as_deref() {
         Some(flag) if flag == OsStr::new("--help") || flag == OsStr::new("-h") => {
             if args.next().is_some() {

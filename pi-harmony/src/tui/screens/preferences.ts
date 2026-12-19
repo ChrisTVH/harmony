@@ -86,6 +86,10 @@ const groups: ReadonlyArray<readonly [string, readonly Setting[]]> = [
     "Tools",
     [
       num("tools.read.default_lines", "Default read lines", 1, 2_000),
+      bool(
+        "tools.terminal.system_toolchain",
+        "System tools inside isolated Terminal (permissive only)",
+      ),
       num(
         "tools.terminal.foreground_wait_ms",
         "Terminal foreground wait (ms)",

@@ -25,6 +25,15 @@ impl Fixture {
     }
 
     fn with_profile(enabled: bool, policy: Option<&str>, profile: Option<(&str, &str)>) -> Self {
+        Self::with_toolchain(enabled, policy, profile, None)
+    }
+
+    fn with_toolchain(
+        enabled: bool,
+        policy: Option<&str>,
+        profile: Option<(&str, &str)>,
+        toolchain: Option<&str>,
+    ) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "harmony-terminal-{}-{}",
@@ -52,6 +61,7 @@ impl Fixture {
             "HARMONY_PERMISSION_RULES",
             "HARMONY_TERMINAL_MODE",
             "HARMONY_TERMINAL_FILES",
+            "HARMONY_TERMINAL_TOOLCHAIN",
         ] {
             command.env_remove(name);
         }
@@ -59,6 +69,9 @@ impl Fixture {
             command
                 .env("HARMONY_TERMINAL_MODE", mode)
                 .env("HARMONY_TERMINAL_FILES", files);
+        }
+        if let Some(toolchain) = toolchain {
+            command.env("HARMONY_TERMINAL_TOOLCHAIN", toolchain);
         }
         if let Some(policy) = policy {
             command.env("HARMONY_PERMISSION_RULES", policy);
@@ -613,4 +626,133 @@ fn incomplete_utf8_is_preserved_without_advertising_an_empty_page() {
     assert_eq!(rest["state"], "exited", "{rest}");
     assert_eq!(rest["output"], "€");
     assert_eq!(rest["more_output"], false);
+}
+
+#[test]
+fn system_toolchain_is_opt_in_and_never_uses_the_trusted_profile() {
+    for (mode, toolchain) in [(None, "system"), (Some(("isolated", "[]")), "unknown")] {
+        let mut fixture = Fixture::with_toolchain(true, None, mode, Some(toolchain));
+        let result = fixture.call("terminal.prepare", json!({"command":"printf fixture"}));
+        assert_eq!(result["error"]["code"], "terminal_disabled", "{result}");
+    }
+}
+
+#[test]
+fn system_toolchain_reviews_access_to_distribution_tools_and_private_scratch() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file()
+        || !std::path::Path::new("/usr/bin/git").is_file()
+    {
+        return;
+    }
+    let mut fixture = Fixture::with_toolchain(
+        true,
+        None,
+        Some(("isolated", r#"["note.txt"]"#)),
+        Some("system"),
+    );
+    fs::write(fixture.root.join("note.txt"), "fixture note\n").unwrap();
+    let caps = fixture.call("capabilities", Value::Null);
+    assert_eq!(caps["terminal_toolchain"], "system-v1", "{caps}");
+    assert_eq!(caps["terminal_saved_review"], "fresh-review-v1", "{caps}");
+    let review = fixture.call(
+        "terminal.prepare",
+        json!({
+            "command":"test \"$CARGO_TARGET_DIR\" = /tmp/harmony/target && test \"$CARGO_NET_OFFLINE\" = true && git --version && cat note.txt && printf scratch > /tmp/harmony/artifact && cat /tmp/harmony/artifact",
+            "wait_ms": 750
+        }),
+    );
+    assert_eq!(review["isolation"]["toolchain"], "system", "{review}");
+    assert_eq!(review["isolation"]["files"], json!(["note.txt"]));
+    let request = json!({"ticket":review["ticket"], "require_no_fresh_review": true});
+    assert_eq!(
+        fixture.call("terminal.check_prepared", request.clone()),
+        json!({"checked":true})
+    );
+    let result = fixture.call("terminal.exec_prepared", request);
+    assert_eq!(result["exit_code"], 0, "{result}");
+    let output = result["output"].as_str().unwrap();
+    assert!(output.starts_with("git version "));
+    assert!(output.ends_with("fixture note\nscratch"));
+    assert!(!fixture.root.join("artifact").exists());
+}
+
+#[test]
+fn saved_review_check_and_launch_require_ordinary_isolated_scope() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    for policy in [
+        r#"{"force_ask":[{"action":"terminal.exec","resource":"printf managed","effect":"ask"}]}"#,
+        r#"{"no_save":[{"action":"terminal.exec","resource":"printf managed","effect":"deny"}]}"#,
+    ] {
+        let mut fixture = Fixture::with_profile(true, Some(policy), Some(("isolated", "[]")));
+        let review = fixture.call(
+            "terminal.prepare",
+            json!({"command":"printf managed","wait_ms":750}),
+        );
+        assert_eq!(review["isolation"]["mode"], "bubblewrap-v1", "{review}");
+        assert!(review["isolation"].get("toolchain").is_none());
+        assert_eq!(review["review_required"], true, "{review}");
+        let saved = json!({"ticket":review["ticket"],"require_no_fresh_review":true});
+        for op in ["terminal.check_prepared", "terminal.exec_prepared"] {
+            let rejected = fixture.call(op, saved.clone());
+            assert_eq!(
+                rejected["error"]["code"], "terminal_fresh_review_required",
+                "{rejected}"
+            );
+        }
+        let review = fixture.call(
+            "terminal.prepare",
+            json!({"command":"printf managed","wait_ms":750}),
+        );
+        let result = fixture.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}));
+        assert_eq!(result["output"], "managed", "{result}");
+    }
+}
+
+#[test]
+fn network_registry_is_bound_to_one_prepared_command_and_has_no_direct_route() {
+    if !std::path::Path::new("/usr/bin/bwrap").is_file() {
+        return;
+    }
+    let mut fixture = Fixture::with_toolchain(true, None, Some(("isolated", "[]")), Some("system"));
+    let scope = json!(["https://registry.npmjs.org"]);
+    // The request is rejected by the local registry before any DNS or external connection.
+    let args = json!({"command":"test -n \"$HARMONY_REGISTRY_URL\" && curl --silent --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:31872/unknown","wait_ms":1000,"network_origins":scope});
+    assert_eq!(fixture.exec(args.clone())["status"], "error");
+    let review = fixture.call("terminal.prepare", args.clone());
+    assert_eq!(review["isolation"]["network_origins"], scope, "{review}");
+    assert_eq!(review["review_required"], true);
+    assert_eq!(
+        fixture.call(
+            "terminal.check_prepared",
+            json!({"ticket":review["ticket"],"require_no_fresh_review":true})
+        )["status"],
+        "error"
+    );
+    assert_eq!(
+        fixture.call("terminal.exec_prepared", json!({"ticket":review["ticket"]}))["status"],
+        "error"
+    );
+    assert_eq!(
+        fixture.call(
+            "terminal.exec_prepared",
+            json!({"ticket":review["ticket"],"allow_network_once":true})
+        )["status"],
+        "error"
+    );
+    let review = fixture.call("terminal.prepare", args);
+    let mut result = fixture.call(
+        "terminal.exec_prepared",
+        json!({"ticket":review["ticket"],"allow_network_once":true}),
+    );
+    let mut output = result["output"].as_str().unwrap_or_default().to_string();
+    while result["state"] == "running" {
+        result = fixture.input(json!({"session_id":result["session_id"],"wait_ms":500}));
+        output += result["output"].as_str().unwrap_or_default();
+    }
+    assert_eq!(result["exit_code"], 0, "{result} output={output:?}");
+    assert_eq!(output, "403");
+    let offline=fixture.exec(json!({"command":"test -z \"$HARMONY_REGISTRY_URL\" && test ! -e /run/harmony-registry/socket","wait_ms":500}));
+    assert_eq!(offline["exit_code"], 0, "{offline}");
 }

@@ -8,15 +8,17 @@ import { reviewChoice } from "../interaction/review.ts";
 
 type StandingDecision = "once" | "remember" | "saved";
 type StandingCategory =
-  keyof ReturnType<typeof approvalPreferences>["low_risk"] | "external_read";
+  | keyof ReturnType<typeof approvalPreferences>["low_risk"]
+  | "external_read"
+  | "terminal_exec";
 
 export function standingEnabled(
   ctx: ExtensionContext,
   category: StandingCategory,
 ): boolean {
-  return category === "external_read"
-    ? permissive(ctx, "read")
-    : approvalPreferences(ctx).low_risk[category];
+  if (category === "external_read") return permissive(ctx, "read");
+  if (category === "terminal_exec") return permissive(ctx, "terminal");
+  return approvalPreferences(ctx).low_risk[category];
 }
 
 const ALWAYS = "Always allow this exact scope";

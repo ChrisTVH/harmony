@@ -8,6 +8,21 @@ const NullableStatus = Type.Union([
   Type.Null(),
 ]);
 const Shell = Type.Union([Type.Literal("bash"), Type.Literal("sh")]);
+const ToolIdentity = Type.Optional(
+  Type.String({ pattern: "^[a-f0-9]{64}(?![\\s\\S])" }),
+);
+const HomeTools = Type.Object(
+  {
+    bun: ToolIdentity,
+    bunx: ToolIdentity,
+    uv: ToolIdentity,
+    uvx: ToolIdentity,
+    ruff: ToolIdentity,
+    cargo: ToolIdentity,
+    rustc: ToolIdentity,
+  },
+  closed,
+);
 const ImportReceipt = Type.Object(
   {
     path: Type.String({ minLength: 1, maxLength: 228 }),
@@ -34,6 +49,7 @@ const Review = Type.Object(
       Type.Object(
         {
           mode: Type.Literal("bubblewrap-v1"),
+          toolchain: Type.Optional(Type.Literal("system")),
           scratch: Type.Optional(
             Type.Object(
               {
@@ -46,6 +62,14 @@ const Review = Type.Object(
           files: Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
             maxItems: 16,
           }),
+          home_tools: Type.Optional(HomeTools),
+          network_origins: Type.Optional(
+            Type.Array(Type.String(), {
+              minItems: 1,
+              maxItems: 8,
+              uniqueItems: true,
+            }),
+          ),
           stdout_capture: Type.Optional(Type.Literal(true)),
           imports: Type.Optional(
             Type.Array(ImportReceipt, { minItems: 1, maxItems: 4 }),
@@ -60,6 +84,7 @@ const Review = Type.Object(
 const Capability = Type.Object({
   terminal_review_lifetime: Type.Literal("connection"),
   terminal_isolation: Type.Optional(Type.Literal("bubblewrap-v1")),
+  terminal_toolchain: Type.Optional(Type.Literal("system-v1")),
 });
 const Files = Type.Array(Type.String({ minLength: 1, maxLength: 512 }), {
   maxItems: 16,
@@ -119,6 +144,8 @@ export interface ExpectedReview {
   timeout_ms: number;
   cwd: string;
   isolatedFiles?: string[];
+  toolchain?: "system";
+  networkOrigins?: readonly string[];
   imports?: readonly TerminalImport[];
   capture?: true;
 }
@@ -126,10 +153,13 @@ export interface ExpectedReview {
 export function supportsTerminalReview(
   value: unknown,
   isolated = false,
+  toolchain?: "system",
 ): boolean {
   return (
     Value.Check(Capability, value) &&
-    (!isolated || value.terminal_isolation === "bubblewrap-v1")
+    (!isolated || value.terminal_isolation === "bubblewrap-v1") &&
+    (toolchain === undefined ||
+      (isolated && value.terminal_toolchain === "system-v1"))
   );
 }
 
@@ -237,6 +267,13 @@ export function parseTerminalReview(
     !Value.Check(Review, value) ||
     JSON.stringify(value.isolation?.files) !==
       JSON.stringify(expected.isolatedFiles) ||
+    value.isolation?.toolchain !== expected.toolchain ||
+    (value.isolation?.home_tools !== undefined &&
+      expected.toolchain !== "system") ||
+    JSON.stringify(value.isolation?.network_origins) !==
+      JSON.stringify(expected.networkOrigins) ||
+    (expected.networkOrigins !== undefined &&
+      (expected.toolchain !== "system" || value.review_required !== true)) ||
     value.cwd !== expected.cwd ||
     value.command !== expected.command ||
     value.shell !== expected.shell ||

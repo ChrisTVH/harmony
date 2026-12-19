@@ -82,6 +82,7 @@ impl Supervisor {
             tty: false,
             wait_ms: Some(1_000),
             timeout_ms: Some(4_000),
+            network_origins: None,
             scratch_inputs: inputs
                 .into_iter()
                 .map(|(path, text)| crate::isolation::ScratchInput { path, text })

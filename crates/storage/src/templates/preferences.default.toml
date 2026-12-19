@@ -61,6 +61,9 @@ default_lines = 2000
 [tools.terminal]
 # Initial wait in milliseconds (0–15000), not the process lifetime.
 foreground_wait_ms = 5000
+# Use distro tools and supported user-installed executables within the isolated Terminal in permissive mode.
+# No host home or direct network. Each command that needs network access requires approval for its destinations.
+system_toolchain = false
 
 [harness]
 # Suppress only these notices by setting their values to false.

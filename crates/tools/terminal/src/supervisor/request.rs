@@ -26,6 +26,8 @@ pub(super) struct Exec {
     #[serde(default)]
     pub(super) scratch_inputs: Vec<ScratchInput>,
     #[serde(default)]
+    pub(super) network_origins: Option<Vec<String>>,
+    #[serde(default)]
     pub(super) capture_stdout: bool,
 }
 
@@ -63,16 +65,28 @@ pub(super) struct Ticket {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct CheckTicket {
+    pub(super) ticket: String,
+    #[serde(default)]
+    pub(super) require_no_fresh_review: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ExecuteTicket {
     pub(super) ticket: String,
     #[serde(default)]
     pub(super) wait_without_output: bool,
+    #[serde(default)]
+    pub(super) allow_network_once: bool,
+    #[serde(default)]
+    pub(super) require_no_fresh_review: bool,
 }
 
 pub(super) enum Call {
     Exec(Exec),
     Prepare(Exec),
-    CheckPrepared(Ticket),
+    CheckPrepared(CheckTicket),
     ExecPrepared(ExecuteTicket),
     Discard(Ticket),
     Input(Input),

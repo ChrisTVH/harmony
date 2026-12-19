@@ -11,11 +11,18 @@ export const MAX_WAIT_MS = 15_000;
 export const WAIT_SLICE_MS = 750;
 
 export class TerminalClient extends JsonlSessionClient {
-  constructor(cwd: string, root: string, files?: string[], timeoutMs?: number) {
+  constructor(
+    cwd: string,
+    root: string,
+    files?: string[],
+    timeoutMs?: number,
+    toolchain?: "system",
+  ) {
     super(
       cwd,
       {
         HARMONY_TERMINAL_ROOT: root,
+        HARMONY_TERMINAL_TOOLCHAIN: files === undefined ? undefined : toolchain,
         ...(files === undefined
           ? {
               HARMONY_TERMINAL_MODE: process.env.HARMONY_TERMINAL_MODE,
