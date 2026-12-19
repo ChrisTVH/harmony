@@ -90,6 +90,7 @@ import "./unit/webfetch/document.ts";
 import "./unit/webfetch/text.ts";
 
 import "./integration/tui/aside.ts";
+import "./integration/tui/welcome-output.ts";
 import "./integration/attachments/terminal.ts";
 import "./integration/tui/aside-harmony.ts";
 import "./integration/aside/mcp.ts";

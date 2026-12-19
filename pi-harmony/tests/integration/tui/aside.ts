@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { piCli } from "../../fixtures/paths.ts";
+import { ASIDE_WIDTH } from "../../../src/tui/aside/render.ts";
 
 for (const mode of ["fullscreen", "regular"]) test.skipIf(!piCli || process.platform !== "linux")(
 	"native Pi keeps the aside within the " + mode + " layout", async () => {
@@ -50,6 +51,15 @@ for (const mode of ["fullscreen", "regular"]) test.skipIf(!piCli || process.plat
 			eligibility = content!.eligibility;
 			return content!.rows.map(stripTerminalSequences);
 		};
+		const modalBounds = async (command: string, columns: number, col: number) => {
+			await waitFor(async () => {
+				try {
+					const result = JSON.parse(await readFile(fixture, "utf8"));
+					return result.command === command && result.columns === columns &&
+						result.bounds?.col === col && result.bounds.width === 86;
+				} catch { return false; }
+			}, 5_000);
+		};
 		try {
 			await waitFor(() => screen.includes("ASIDE_FIXTURE_READY"), 30_000);
 			assert.ok(!(await capture("compact", 115)).some(line => line.includes("ASIDE_WITNESS")));
@@ -60,12 +70,13 @@ for (const mode of ["fullscreen", "regular"]) test.skipIf(!piCli || process.plat
 			const wide = await capture("wide", 140);
 			assert.equal(wide.some(line => line.includes("ASIDE_WITNESS")), mode === "fullscreen");
 			assert.deepEqual(eligibility, mode === "fullscreen" ? [true] : []);
-			if (mode === "regular") return;
-			assert.ok(wide.some(line => line.indexOf("ASIDE_WITNESS") === 112));
+			await rm(fixture, { force: true });
 			terminal.write("/aside-fixture modal\r");
-			await waitFor(() => screen.includes("ASIDE_MODAL_WITNESS"), 10_000);
+			await modalBounds("modal", 140, Math.floor((140 - 86 - (mode === "fullscreen" ? ASIDE_WIDTH : 0)) / 2));
 			terminal.write("\x1b");
 			await Bun.sleep(250);
+			if (mode === "regular") return;
+			assert.ok(wide.some(line => line.indexOf("ASIDE_WITNESS") === 112));
 			assert.ok((await capture("after-modal", 140)).some(line => line.includes("ASIDE_WITNESS")));
 			const full = await capture("many", 140);
 			for (const label of ["2 plans", "3 tasks", "4 notes", "1 draft", "Value 4:3"]) {
@@ -134,6 +145,23 @@ for (const mode of ["fullscreen", "regular"]) test.skipIf(!piCli || process.plat
 			await Bun.sleep(150);
 			assert.ok(!(await capture("compact-again", 115)).some(line => line.includes("ASIDE_WITNESS")));
 			assert.deepEqual(eligibility, [true, false, true, false]);
+			terminal.write("/aside-fixture modal\r");
+			await modalBounds("modal", 115, Math.floor((115 - 86) / 2));
+			terminal.resize(140, 35);
+			child.kill("SIGWINCH");
+			await modalBounds("modal", 140, Math.floor((140 - ASIDE_WIDTH - 86) / 2));
+			terminal.resize(115, 35);
+			child.kill("SIGWINCH");
+			await modalBounds("modal", 115, Math.floor((115 - 86) / 2));
+			terminal.write("\x1b");
+			await Bun.sleep(250);
+			terminal.resize(140, 35);
+			child.kill("SIGWINCH");
+			assert.ok((await capture("wide-again", 140)).some(line => line.includes("ASIDE_WITNESS")));
+			terminal.write("/aside-fixture edge-modal\r");
+			await modalBounds("edge-modal", 140, 3);
+			terminal.write("\x1b");
+			await Bun.sleep(250);
 		} finally {
 			if (child.exitCode === null) {
 				terminal.write("\x04");

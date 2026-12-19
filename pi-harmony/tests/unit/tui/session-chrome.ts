@@ -11,7 +11,7 @@ test("session title and composer strip control characters and fit narrow termina
 	assert.equal(sessionTitle(theme, 100, "harmony", "main", "Plan de migración"),
 		"▌ Project: harmony  ·  Session: Plan de migración  ·  Branch: main");
 	assert.deepEqual(sessionFooterContext(theme, 115, "harmony", "luna • high"), [
-		"Agent: harmony  ·  luna • high  ·  / commands  ·  @ files & folders",
+		"Agent: harmony  ·  luna • high  ·  / commands  ·  @ reference  ·  $ attach",
 	]);
 	for (const row of [sessionTitle(theme, 12, "hello\x1b\n" + "界".repeat(20)),
 		...sessionFooterContext(theme, 12, "\x07" + "界".repeat(20), "luna")]) {

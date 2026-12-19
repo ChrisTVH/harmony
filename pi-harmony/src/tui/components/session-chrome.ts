@@ -22,7 +22,7 @@ export function sessionFooterContext(theme: Pick<Theme, "fg">, width: number, ag
 	const separator = theme.fg("dim", "  ·  ");
 	const identity = theme.fg("dim", "Agent: ") + theme.fg("text", plainLabel(agent) || "Harmony") +
 		(model ? separator + model : "");
-	const hints = [theme.fg("dim", "/ commands"), theme.fg("dim", "@ files & folders")].join(separator);
+	const hints = [theme.fg("dim", "/ commands"), theme.fg("dim", "@ reference"), theme.fg("dim", "$ attach")].join(separator);
 	const line = identity + separator + hints;
 	if (visibleWidth(line) <= width) return [line];
 	return [truncateToWidth(identity, width), truncateToWidth(hints, width)];

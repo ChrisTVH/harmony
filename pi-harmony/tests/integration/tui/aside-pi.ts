@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { TUI, TuiAltScreen } from "@earendil-works/pi-tui";
+import { centeredOverlay } from "../../../src/tui/components/form-frame.ts";
 import { registerHarmonyAside } from "../../../extensions/host/aside.ts";
 
 export default function (pi: ExtensionAPI) {
@@ -38,12 +39,36 @@ export default function (pi: ExtensionAPI) {
 			if (command === "empty") active = false;
 			if (command === "wake") active = true;
 			if (command === "later") setTimeout(() => { active = true; }, 250).unref();
-			if (command === "modal") {
-				await ctx.ui.custom<void>((_tui, _theme, _keys, done) => ({
-					render: () => ["ASIDE_MODAL_WITNESS"],
-					invalidate() {},
-					handleInput: () => done(),
-				}), { overlay: true });
+			if (command === "modal" || command === "edge-modal") {
+				let surface: TUI;
+				let timer: ReturnType<typeof setInterval> | undefined;
+				try {
+					await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
+						surface = tui;
+						return {
+							render: () => ["ASIDE_MODAL_WITNESS"],
+							invalidate() {},
+							handleInput: () => done(),
+						};
+					}, {
+						overlay: true,
+						overlayOptions: command === "modal" ? centeredOverlay : { ...centeredOverlay, col: 3 },
+						onHandle(handle) {
+							let last = "";
+							timer = setInterval(() => {
+								const bounds = handle.getBounds();
+								if (!bounds) return;
+								const content = JSON.stringify({ command, columns: surface.terminal.columns, bounds });
+								if (last === content) return;
+								last = content;
+								writeFileSync(process.env.ASIDE_FIXTURE_FILE!, content);
+							}, 30);
+						},
+					});
+				} finally {
+					if (timer !== undefined) clearInterval(timer);
+				}
+				return;
 			}
 			repaint();
 			let surface: TUI | undefined;

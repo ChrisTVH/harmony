@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { Component, TUI, TuiAltScreen, TuiInputListenerResult } from "@earendil-works/pi-tui";
 import { ASIDE_WIDTH, asideFits, renderAsideFrame, type AsideCardState, type AsideFrame, type AsideRows } from "../../src/tui/aside/render.ts";
 import { hasHarmonyLauncherPresentation } from "../../src/tui/host/launch.ts";
+import { bindMainPaneOverlays } from "../../src/tui/host/main-pane-overlays.ts";
 import { nativeLayoutRoot, registerLayoutLayer } from "../../src/tui/host/layout-roots.ts";
 import { replaceMethod } from "../../src/tui/host/presentation-binding.ts";
 import { notifyOperator, selectOption } from "../../src/tui/host/operator.ts";
@@ -58,7 +59,7 @@ function rootOf(surface: TuiAltScreen): unknown {
 }
 
 /** Bind only Pi 1.10.0's own transcript and fixed dock. Let native layout
- * compute cursor, mouse, image and dialog geometry at the new chat width. */
+ * compute cursor, mouse and image geometry at the new chat width. */
 function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 	read: () => AsideRows, enabled: () => boolean, onVisibility?: Visibility): AsideAdapter | undefined {
 	const parts = [...observed.children];
@@ -72,6 +73,7 @@ function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 	let frame = emptyFrame;
 	let frameColumns = 0;
 	let frameRows = 0;
+	let panelVisible = false;
 	let clearPointer: Cleanup = () => {};
 	let clearHover: (paint?: boolean) => void = () => {};
 	const blocked = (surface: TuiAltScreen) =>
@@ -121,6 +123,7 @@ function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 				clearPointer();
 				frame = emptyFrame;
 				current = undefined;
+				panelVisible = false;
 				wrapper = undefined;
 				native = undefined;
 				report(false);
@@ -130,6 +133,7 @@ function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 		if (this === current && native === root && rootOf(this) === wrapper) return;
 		clearPointer();
 		frame = emptyFrame;
+		panelVisible = false;
 		const thisSurface = this;
 		let sections: AsideRows = [];
 		let height = 0;
@@ -217,8 +221,9 @@ function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 					height = Math.min(viewport.height, thisSurface.terminal.rows);
 					sections = snapshot(columns, height);
 					signature = JSON.stringify(sections);
-					if (!sections.length) { clear(false); pressed = undefined; frame = emptyFrame; }
-					return sections.length > 0;
+					panelVisible = sections.length > 0;
+					if (!panelVisible) { clear(false); pressed = undefined; frame = emptyFrame; }
+					return panelVisible;
 				},
 			},
 		]);
@@ -229,6 +234,8 @@ function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 		return original.call(this, decorated);
 	});
 	if (!restore) return;
+	const restoreOverlays = bindMainPaneOverlays(prototype, surface =>
+		!disposed && surface === current && rootOf(surface) === wrapper && panelVisible ? ASIDE_WIDTH : 0);
 	if (observed instanceof runtime.TuiAltScreen) observed.setLayoutRoot(rootOf(observed) as Component);
 	// Cached feature summaries can change without an input or model event.
 	// Compare only in a wide viewport; do not issue an otherwise idle paint.
@@ -275,6 +282,7 @@ function attachAside(runtime: Runtime, observed: TUI, ctx: ExtensionContext,
 			clearInterval(ticker);
 			clearPointer();
 			frame = emptyFrame;
+			restoreOverlays?.();
 			restore();
 			if (current && native && rootOf(current) === wrapper) original.call(current, native);
 			current = undefined;

@@ -32,7 +32,7 @@ export function registerHarmonyWelcome(pi: ExtensionAPI, chrome: SessionChromeHo
 				entry.type === "compaction" || entry.type === "custom_message")) return;
 		const [host, harmonyVersion] = await Promise.all([startupHost(), harmonyWelcomeVersion()]);
 		const key = host?.keys.getKeys("app.tools.expand").join("/");
-		const command = key ? "/ commands · " + key + " help" : "/ commands";
+		const command = "/ commands · @ reference · $ attach" + (key ? " · " + key + " help" : "");
 		const home = homedir();
 		const path = ctx.cwd === home ? "~" : basename(ctx.cwd) || ctx.cwd;
 		ctx.ui.setWidget(SPACER, (tui, theme) => {
