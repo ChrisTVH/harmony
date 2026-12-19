@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { armAttachmentTitle, clearAttachmentTitle, takeAttachmentTitle } from "../../src/attachments/title-proof.ts";
 import { physicalDestination, sameDestination } from "../../src/interaction/delivery.ts";
 import { confirmedTitleInput, generateSessionTitle, newTitleTools, titleInput, titleObservers, titleToolContinuation, watchTitleTransport } from "../../src/sessions/title.ts";
 import { hasHarmonyLauncherPresentation } from "../../src/tui/host/launch.ts";
@@ -19,7 +20,8 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 	let release: (() => void) | undefined;
 	let owner: ExtensionContext["sessionManager"] | undefined;
 	let running: AbortController | undefined;
-	const invalidate = () => {
+	const invalidate = (_event?: unknown, ctx?: ExtensionContext) => {
+		if (ctx) clearAttachmentTitle(ctx);
 		input = undefined;
 		release?.();
 		release = undefined;
@@ -30,21 +32,23 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 		running = undefined;
 	};
 	pi.on("session_start", async (event, ctx) => {
-		invalidate();
+		invalidate(event, ctx);
 		observers = await observe();
 		fresh = ctx.mode === "tui" && (event.reason === "new" || event.reason === "startup") &&
 			!ctx.sessionManager.getHeader()?.parentSession && !hasNameHistory(ctx) &&
 			!ctx.sessionManager.getEntries().some(entry => entry.type === "message") ?
 			ctx.sessionManager.getSessionId() : undefined;
 	});
-	pi.on("session_shutdown", () => { fresh = undefined; invalidate(); });
+	pi.on("session_shutdown", (event, ctx) => { fresh = undefined; invalidate(event, ctx); });
 	pi.on("session_tree", invalidate);
 	pi.on("model_select", invalidate);
 	pi.on("session_info_changed", invalidate);
 	pi.on("input", (event, ctx) => {
+		clearAttachmentTitle(ctx);
 		if (ctx.mode === "tui" && ctx.isIdle() && event.source === "interactive" &&
 			fresh === ctx.sessionManager.getSessionId() && !event.images?.length) {
 			input = titleInput(event.text) ? event.text : undefined;
+			if (input) armAttachmentTitle(ctx, input);
 		}
 	});
 	pi.on("before_agent_start", (event, ctx) => {
@@ -53,8 +57,14 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 		if (ctx.mode !== "tui" || event.messageType !== "user") return;
 		const id = ctx.sessionManager.getSessionId();
 		if (fresh !== id) return;
+		const attachment = raw === undefined ? undefined : takeAttachmentTitle(ctx, raw, event.prompt);
+		// For a real attachment or a reference without prose, defer to the next
+		// interactive text turn. Don't send paths, names or bytes to the title model.
+		if (attachment && !attachment.prose?.trim()) return;
 		fresh = undefined;
-		const prompt = raw === event.prompt ? titleInput(raw) : undefined;
+		if (attachment === null) return;
+		if (attachment) raw = event.prompt;
+		const prompt = raw === event.prompt ? titleInput(attachment?.prose ?? raw) : undefined;
 		const destination = physicalDestination(ctx.model);
 		if (!observers || !prompt || !destination || event.images?.length || hasNameHistory(ctx)) return;
 		candidate = { id, prompt, destination, physicalTools: new Set(), observedTools: new Set() };

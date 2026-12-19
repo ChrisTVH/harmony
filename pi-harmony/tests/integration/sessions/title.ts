@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
 import { piCli } from "../../fixtures/paths.ts";
 
-for (const { redacted, useTool, codex, setupOnly } of [{ redacted: false, useTool: false }, { redacted: false, useTool: true },
-	{ redacted: true, useTool: true }, { redacted: false, useTool: false, setupOnly: true }, { redacted: false, useTool: true, codex: true }]) test.skipIf(!piCli || process.platform !== "linux")(
+for (const { redacted, useTool, codex, setupOnly, reference } of [{ redacted: false, useTool: false }, { redacted: false, useTool: true },
+	{ redacted: true, useTool: true }, { redacted: false, useTool: false, setupOnly: true }, { redacted: false, useTool: false, reference: true }, { redacted: false, useTool: true, codex: true }]) test.skipIf(!piCli || process.platform !== "linux")(
 	codex ? "Pi names a Codex session with native MCP after parallel tool rounds" :
+		reference ? "Pi titles the first reference turn using prose only" :
 		setupOnly ? "An external before-agent setup hook prevents a separate title request" :
 		redacted ? "A native provider filter never leaks removed text to a title request" : useTool ? "Pi names a session after the first turn calls a tool" : "Pi saves a new session opening time and title after its first prompt", async () => {
 	assert.ok(piCli);
@@ -84,6 +85,7 @@ for (const { redacted, useTool, codex, setupOnly } of [{ redacted: false, useToo
 			HOME: home, PATH: process.env.PATH, TERM: "xterm-256color", PI_OFFLINE: "1",
 			HARMONY_REQUIRE_READ_ROOT: "1", HARMONY_PRIMARY_AGENT: "harmony", TITLE_FIXTURE_URL: server.url.href,
 			TITLE_FIXTURE_CODEX: codex ? "1" : "0", TITLE_FIXTURE_SETUP_ONLY: setupOnly ? "1" : "0",
+			TITLE_FIXTURE_REFERENCE: reference ? "1" : "0",
 		},
 	});
 	try {
@@ -97,7 +99,7 @@ for (const { redacted, useTool, codex, setupOnly } of [{ redacted: false, useToo
 		assert.deepEqual(await readdir(sessions), []);
 		await Bun.sleep(40);
 		const sentAt = Date.now();
-		terminal.write(prompt + "\r");
+		terminal.write(prompt + (reference ? " ⟦synthetic-reference⟧" : "") + "\r");
 		if (redacted || setupOnly) {
 			await waitFor(() => screen.includes("Respuesta de prueba"));
 			await Bun.sleep(100);
@@ -125,6 +127,10 @@ for (const { redacted, useTool, codex, setupOnly } of [{ redacted: false, useToo
 		} else {
 			assert.deepEqual(titleRequest.messages.map(message => message.role), ["system", "user"]);
 			assert.equal(titleRequest.messages[1]!.content, JSON.stringify({ request: prompt }));
+		}
+		if (reference) {
+			assert.match(JSON.stringify(requests[0]!.messages.at(-1)), /private\/synthetic-reference\.md/u);
+			assert.doesNotMatch(JSON.stringify(titleRequest), /synthetic-reference/u);
 		}
 		assert.ok(!titleRequest.tools?.length);
 		assert.doesNotMatch(JSON.stringify(titleRequest), /SYNTHETIC_TOOL_OUTPUT|data:image/u);

@@ -1,13 +1,21 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { physicalDestination, restrictedDelivery, sameDestination } from "../interaction/delivery.ts";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { randomUUID } from "node:crypto";
+import { attachmentTransportSupported, bindAttachmentTransport } from "../attachments/transport.ts";
+import { readAuthority } from "../read/delivery.ts";
+import { pageScratchText, type ScratchReadRange } from "./query.ts";
+import { physicalDestination, restrictedDelivery, sameDestination, type Content, type Destination } from "../interaction/delivery.ts";
 import { isScratchReceipt, SCRATCH_MARKER, SCRATCH_RECEIPT } from "./route.ts";
 import { renderDiscovery } from "../discovery/search.ts";
 import { isScratchInput, ScratchParameters, useScratch } from "./operations.ts";
-import { ScratchStore } from "./store.ts";
+import { isScratchAttachmentPath, ScratchStore, type ScratchAttachment, type RetainedAttachments } from "./store.ts";
 import { safeScratchDiagnostic, sanitizeScratchError, SCRATCH_TOOL, ScratchError } from "./errors.ts";
 
 const MAX_AREAS = 8;
-interface Area { id: string; cwd: string; store: ScratchStore }
+interface AttachmentScope { recipient: Destination; validateWorkspace(): void }
+interface Area { id: string; cwd: string; store: ScratchStore; attachments: Map<string, AttachmentScope> }
+type RetainedRead = ScratchReadRange & { path: string };
+export type ScratchAttachmentView = (ctx: ExtensionContext, callId: string, path: string,
+	signal?: AbortSignal) => Promise<AgentToolResult<unknown>>;
 
 export type SelectScratch = (ctx: ExtensionContext, paths: readonly string[]) =>
 	Promise<{ items: { path: string; text: string }[]; assertCurrent(): void }>;
@@ -18,6 +26,9 @@ export type ScratchQuery = (ctx: ExtensionContext, tool: string, id: string, sig
 export interface ScratchAccess {
 	query: ScratchQuery;
 	select: SelectScratch;
+	retainAttachments(ctx: ExtensionContext, entries: readonly ScratchAttachment[], assertCurrent: () => void): Promise<RetainedAttachments>;
+	readAttachment(ctx: ExtensionContext, callId: string, input: RetainedRead, signal?: AbortSignal, limit?: number): Promise<AgentToolResult<unknown>>;
+	viewAttachment: ScratchAttachmentView;
 	reserveOutput(ctx: ExtensionContext, path: string): Promise<{
 		assertCurrent(): void;
 		save(text: string, assertTerminal: () => void): Promise<void>;
@@ -28,13 +39,18 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 	type Manager = ExtensionContext["sessionManager"];
 	const areas = new Map<Manager, Area>();
 	const outbound = new WeakMap<Manager, (ctx: ExtensionContext) => boolean>();
+	const transports = new WeakMap<Manager, () => void>();
+	const releaseTransport = (owner: Manager) => {
+		transports.get(owner)?.();
+		transports.delete(owner);
+	};
 	const areaFor = async (ctx: ExtensionContext): Promise<Area> => {
 		const owner = ctx.sessionManager;
 		const id = owner.getSessionId();
 		const existing = areas.get(owner);
 		if (existing && existing.id === id && existing.cwd === ctx.cwd) return existing;
 		if (!existing && areas.size >= MAX_AREAS) throw new ScratchError("slots");
-		const area = { id, cwd: ctx.cwd, store: new ScratchStore(backingRoot) };
+		const area: Area = { id, cwd: ctx.cwd, store: new ScratchStore(backingRoot), attachments: new Map() };
 		areas.set(owner, area);
 		await existing?.store.close();
 		return area;
@@ -45,6 +61,9 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 	const clear = async (ctx: ExtensionContext): Promise<void> => {
 		const area = areas.get(ctx.sessionManager);
 		areas.delete(ctx.sessionManager);
+		area?.attachments.clear();
+		releaseTransport(ctx.sessionManager);
+		outbound.delete(ctx.sessionManager);
 		delivery.clear(ctx);
 		await area?.store.close();
 	};
@@ -52,7 +71,7 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 	pi.on("session_shutdown", (_event, ctx) => clear(ctx));
 	pi.on("session_tree", (_event, ctx) => clear(ctx));
 	pi.on("model_select", (_event, ctx) => clear(ctx));
-	pi.on("agent_end", (_event, ctx) => { delivery.clear(ctx); });
+	pi.on("agent_end", (_event, ctx) => { releaseTransport(ctx.sessionManager); delivery.clear(ctx); });
 	pi.on("cache_warming_decision", (_event, ctx) => {
 		if (delivery.used(ctx) || ctx.sessionManager.getEntries().some(
 			entry => entry.type === "message" && entry.message.role === "toolResult" && (entry.message.toolName === SCRATCH_TOOL || isScratchReceipt(entry.message)),
@@ -65,6 +84,7 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 		return {};
 	});
 	pi.on("context", async ({ messages }, ctx) => {
+		releaseTransport(ctx.sessionManager);
 		outbound.delete(ctx.sessionManager);
 		const projected = await delivery.projectChecked(messages, ctx);
 		if (projected) return { messages: projected };
@@ -114,7 +134,92 @@ export function registerScratch(pi: ExtensionAPI, backingRoot?: string): Scratch
 		};
 	}
 
+	async function retainedResult(ctx: ExtensionContext, tool: "harmony_read" | "harmony_view", callId: string,
+		input: RetainedRead, signal?: AbortSignal, limit = 2000): Promise<AgentToolResult<unknown>> {
+		const owner = ctx.sessionManager;
+		const area = areas.get(owner);
+		const scope = area?.attachments.get(input.path);
+		if (!isScratchAttachmentPath(input.path) || !area || !scope) throw new ScratchError("missing");
+		const { recipient } = scope;
+		if (!attachmentTransportSupported(recipient)) throw new ScratchError("destination");
+		const vision = tool === "harmony_view";
+		const allowed = (current: ExtensionContext) => {
+			if (current.mode !== "tui" || !current.hasUI || current.sessionManager !== owner ||
+				current.cwd !== area.cwd || owner.getSessionId() !== area.id || areas.get(owner) !== area ||
+				area.attachments.get(input.path) !== scope || !sameDestination(current.model, recipient) ||
+				signal?.aborted || current.signal?.aborted || (vision && (!current.model?.input.includes("image") ||
+					(pi.getSettings() as { images?: { blockImages?: boolean } }).images?.blockImages))) {
+				throw new ScratchError("scope");
+			}
+			scope.validateWorkspace();
+		};
+		const initial = delivery.fence(ctx);
+		allowed(ctx);
+		const captured = await area.store.readAttachment(input.path, vision ? "image" : "text");
+		const assertCurrent = (current: ExtensionContext) => { allowed(current); captured.assertCurrent(); };
+		assertCurrent(ctx);
+		if (!initial()) throw new ScratchError("scope");
+		const marker = "Harmony retained attachment transport " + randomUUID();
+		const content: Content[] = vision ? [
+			{ type: "text", text: "Retained image at " + input.path + " (stored quality; the original was not reopened)." },
+			{ type: "image", mimeType: captured.mimeType, data: captured.bytes.toString("base64") },
+		] : [{ type: "text", text: renderDiscovery(pageScratchText(input.path, captured.bytes.toString("utf8"), input, limit)) }];
+		return delivery.stageChecked(ctx, tool, callId, recipient, [...content, { type: "text", text: marker }],
+			async () => assertCurrent(ctx), undefined, () => {
+				const fence = delivery.fence(ctx);
+				const verify = (current: ExtensionContext) => {
+					if (!fence()) throw new ScratchError("scope");
+					assertCurrent(current);
+				};
+				const release = bindAttachmentTransport(ctx.modelRegistry, area.id, marker, recipient, () => verify(ctx), { callId, name: tool });
+				// Do not return a projected message without its physical gate. The
+				// persistent transcript already contains only the standard receipt.
+				if (!release) throw new ScratchError("destination");
+				transports.set(owner, release);
+				outbound.set(owner, current => {
+					try { verify(current); return true; } catch { return false; }
+				});
+			});
+	}
+
 	return {
+		async retainAttachments(ctx, entries, assertCurrent) {
+			const recipient = physicalDestination(ctx.model);
+			if (ctx.mode !== "tui" || !ctx.hasUI || !recipient || !attachmentTransportSupported(recipient)) {
+				throw new ScratchError("destination");
+			}
+			assertCurrent();
+			const owner = ctx.sessionManager;
+			const area = await areaFor(ctx);
+			const current = bound(ctx, area, recipient);
+			const scope: AttachmentScope = { recipient, validateWorkspace: readAuthority(ctx) };
+			const installed = await area.store.retainAttachments(entries, () => {
+				current();
+				scope.validateWorkspace();
+				assertCurrent();
+			});
+			try {
+				current();
+				scope.validateWorkspace();
+				assertCurrent();
+			} catch (error) {
+				await installed.discard();
+				throw error;
+			}
+			for (const path of installed.paths) area.attachments.set(path, scope);
+			return {
+				paths: installed.paths.slice(),
+				assertCurrent: () => { current(); scope.validateWorkspace(); installed.assertCurrent(); },
+				discard: async () => {
+					for (const path of installed.paths) {
+						if (area.attachments.get(path) === scope) area.attachments.delete(path);
+					}
+					await installed.discard();
+				},
+			};
+		},
+		readAttachment: (ctx, id, input, signal, limit) => retainedResult(ctx, "harmony_read", id, input, signal, limit),
+		viewAttachment: (ctx, id, path, signal) => retainedResult(ctx, "harmony_view", id, { path }, signal),
 		async query(ctx, tool, callId, signal, work) {
 			signal?.throwIfAborted();
 			ctx.signal?.throwIfAborted();

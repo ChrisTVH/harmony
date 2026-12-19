@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { ScratchError } from "./errors.ts";
 import { scratchDirectory, type ScratchStore } from "./store.ts";
 
-type Range = { offset?: number; limit?: number; page?: number; line_byte_offset?: number };
+export type ScratchReadRange = { offset?: number; limit?: number; page?: number; line_byte_offset?: number };
 type Listing = { after?: string; limit?: number };
 type Search = { pattern: string; limit?: number };
 type Grep = Search & { include?: string; literal?: boolean; ignore_case?: boolean; context?: number };
@@ -11,9 +11,19 @@ const lines = (text: string) => text ? text.replace(/\r?\n$/u, "").split(/\r?\n/
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const MAX_MATCH_BYTES = 8192;
 
-export async function readScratch(store: ScratchStore, path: string, input: Range, limit: number) {
-	if (input.page !== undefined || input.line_byte_offset !== undefined || input.offset === 0) throw new ScratchError("invalid");
-	const content = lines(await store.read(path));
+export async function readScratch(store: ScratchStore, path: string, input: ScratchReadRange, limit: number) {
+	checkRange(input, limit);
+	return pageScratchText(path, await store.read(path), input, limit);
+}
+
+function checkRange(input: ScratchReadRange, limit: number) {
+	if (input.page !== undefined || input.line_byte_offset !== undefined || input.offset === 0 ||
+		!Number.isSafeInteger(limit) || limit < 1 || limit > 2000) throw new ScratchError("invalid");
+}
+
+export function pageScratchText(path: string, text: string, input: ScratchReadRange, limit: number) {
+	checkRange(input, limit);
+	const content = lines(text);
 	const start = input.offset === undefined ? 0 : input.offset > 0 ? input.offset - 1 : Math.max(0, content.length + input.offset);
 	const selected = content.slice(start, start + limit);
 	return { kind: "untrusted_scratch_text", path, offset: start + 1,

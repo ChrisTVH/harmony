@@ -1,5 +1,7 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { bindDraft } from "../../../src/attachments/draft.ts";
+import { stageAttachmentTitle } from "../../../src/attachments/title-proof.ts";
 import { registerSessionDashboard } from "../../../extensions/host/session-dashboard.ts";
 import { registerSessionTitles } from "../../../extensions/host/session-titles.ts";
 import { registerHarmonyStartupHeader } from "../../../extensions/host/startup-header.ts";
@@ -27,6 +29,17 @@ export default async function (pi: ExtensionAPI) {
 	registerHarmonyStartupHeader(pi, () => false, {});
 	await registerSessionDashboard(pi);
 	registerSessionTitles(pi);
+	if (process.env.TITLE_FIXTURE_REFERENCE === "1") {
+		pi.on("input", (event, ctx) => {
+			const bound = bindDraft(event.text, new Map([["⟦synthetic-reference⟧", {
+				selection: { mode: "reference", path: "private/synthetic-reference.md", kind: "file" },
+			}]]));
+			if (bound) {
+				stageAttachmentTitle(ctx, event.text, bound.text, bound.titleProse);
+				return { action: "transform", text: bound.text };
+			}
+		});
+	}
 	pi.on("session_start", (_event, ctx) => {
 		const mcp = codex && pi.getCommands().some(command => command.name === "mcp");
 		ctx.ui.notify(`TITLE_FIXTURE_READY${mcp ? " TITLE_FIXTURE_MCP" : ""}`, "info");

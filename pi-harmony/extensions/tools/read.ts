@@ -2,8 +2,8 @@ import { isAbsolute } from "node:path";
 import { relativeWorkspacePath } from "../../src/permissions/workspace-path.ts";
 import { launchProfile, primaryScope } from "../../src/permissions/primary-context.ts";
 import { readExternalOnce } from "../../src/read/external-once.ts";
-import type { ScratchQuery } from "../../src/scratch/runtime.ts";
-import { isScratchPath } from "../../src/scratch/route.ts";
+import type { ScratchAccess, ScratchQuery } from "../../src/scratch/runtime.ts";
+import { isScratchAttachmentPath, isScratchPath } from "../../src/scratch/route.ts";
 import { readScratch } from "../../src/scratch/query.ts";
 import { Value } from "typebox/value";
 import { notifyOperator } from "../../src/tui/host/operator.ts";
@@ -116,7 +116,8 @@ async function executeTextRead(id: string, params: Static<typeof TextParameters>
 	return { content, details: { ...details, harmony_read_unreviewed: true } };
 }
 
-export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup): void {
+export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: WorkspaceQueryGroup,
+	attachments?: Pick<ScratchAccess, "readAttachment" | "viewAttachment">): void {
 	if (process.platform !== "linux") return;
 	const rules = process.env.HARMONY_PERMISSION_RULES;
 	const profile = launchProfile(rules);
@@ -153,6 +154,10 @@ export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: Wor
 		description: "Read text or cached cell values from PDF, DOC/DOCX, RTF, ODT, PPT/PPTX, CSV, XLS/XLSX, UTF-8 text, or SVG. Negative offset counts from the end. Follow line_byte_offset to read a long line completely. Group only workspace queries; retry alone when approval is needed. A standalone call can also read private /tmp/harmony/ text; use line offset and limit only. For one external text file, make a standalone call with its exact absolute path and no other options; wait for operator review before using it.",
 		parameters: TextParameters,
 		execute: (id, params, signal, _update, ctx) => {
+			if (Value.Check(TextParameters, params) && isScratchAttachmentPath(params.path)) {
+				if (!attachments || queries?.has(id)) throw new Error(GROUP_READ_RETRY);
+				return attachments.readAttachment(ctx, id, params, signal, params.limit ?? toolPreferences(ctx).read.default_lines);
+			}
 			if (Value.Check(TextParameters, params) && !isScratchPath(params.path)) {
 				const path = relativeWorkspacePath(ctx.cwd, params.path);
 				if (path !== params.path) return executeTextRead(id, { ...params, path }, signal, ctx, true, scratch, queries?.has(id));
@@ -174,5 +179,5 @@ export default function (pi: ExtensionAPI, scratch?: ScratchQuery, queries?: Wor
 		parameters: TextParameters,
 		execute: (id, params, signal, _update, ctx) => executeTextRead(id, params, signal, ctx, false),
 	});
-	registerVisualRead(pi);
+	registerVisualRead(pi, attachments?.viewAttachment);
 }

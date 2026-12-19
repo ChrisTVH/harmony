@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyThemeDefault } from "./src/tui/themes/default.ts";
+import { installUserPromptMarkdown } from "./src/tui/host/user-prompt-markdown.ts";
 import { installStartupPresentation } from "./src/tui/host/startup-presentation.ts";
 import { registerSkillCommand } from "./src/skills/command.ts";
 import { bindSkillsAside } from "./src/skills/aside.ts";
@@ -43,6 +44,7 @@ import { workspaceQueryGroup } from "./src/interaction/workspace-query-group.ts"
 import { registerSessionUndo } from "./src/sessions/undo.ts";
 import { bindSecondarySessionsAside } from "./src/sessions/children/aside.ts";
 import { registerGoals } from "./src/goals/operator.ts";
+import { registerHarmonyAttachments } from "./extensions/host/attachments.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
 	const asideData = createAsideData(pi);
@@ -76,7 +78,10 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	const knowledge = registerProjectKnowledge(pi);
 	question(pi);
 	const ssh = registerSecret(pi);
-	read(broker.host, scratchQuery, queries);
+	read(broker.host, scratchQuery, queries, {
+		readAttachment: (...args) => scratch.readAttachment(...args),
+		viewAttachment: (...args) => scratch.viewAttachment(...args),
+	});
 	const scratch = registerScratch(pi);
 	const delegation = secondary(pi);
 	status(broker.host);
@@ -87,6 +92,6 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	websearch(pi);
 	const aside = registerHarmonyAside(pi, asideData.read, sidebarEnabled, (ctx, visible) => setAsideVisible(pi, ctx, visible));
 	registerHarmonyCommands(pi, [...preferences, ...permissions, ...sources, ...retention.routes, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge, ...aside.routes]);
-	await asideData.ready;
+	await Promise.all([asideData.ready, registerHarmonyAttachments(pi, welcomeVisible, scratch), installUserPromptMarkdown()]);
 	await installStartupPresentation();
 }

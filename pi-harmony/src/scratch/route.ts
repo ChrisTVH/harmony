@@ -1,9 +1,10 @@
-import { SCRATCH_ROOT } from "./store.ts";
+import { SCRATCH_ROOT, isScratchAttachmentPath } from "./store.ts";
+export { isScratchAttachmentPath };
 import type { Transcript } from "../interaction/delivery.ts";
 
 export const SCRATCH_MARKER = "harmonyScratch";
 export const SCRATCH_RECEIPT = "[Harmony: scratch tool output not retained.]";
-const readers = new Set(["harmony_read", "harmony_ls", "harmony_find", "harmony_grep"]);
+const readers = new Set(["harmony_read", "harmony_view", "harmony_ls", "harmony_find", "harmony_grep"]);
 
 export function isScratchPath(path: unknown): path is string {
 	return typeof path === "string" && (path === SCRATCH_ROOT || path.startsWith(SCRATCH_ROOT + "/"));

@@ -6,6 +6,9 @@ import { Value } from "typebox/value";
 import { rulesWithoutSavedGrants } from "../codemode/authority.ts";
 import { quotedField } from "../interaction/quote.ts";
 import { directReview } from "../interaction/review.ts";
+import { assembleImage } from "./image.ts";
+import { parseImagePage } from "./schema.ts";
+import type { Content } from "../interaction/delivery.ts";
 import { HarmonyError } from "../transport/frame.ts";
 import { JsonlSessionClient } from "../transport/session.ts";
 import { readAuthority, readDeliveryFence, readDestination, recipientLabel, sameDestination, transientExternalRead } from "./delivery.ts";
@@ -49,12 +52,8 @@ export function externalOnceTarget(path: string, home: string, project: string, 
 	return { root, file: basename(path) };
 }
 
-export async function readExternalOnce(
-	ctx: ExtensionContext, id: string, path: string, signal: AbortSignal | undefined,
-	primaryCurrent: () => boolean,
-): Promise<AgentToolResult<unknown>> {
-	// This is not the older directory approval route. Never remember this
-	// action, and never expose it to Code Mode, child agents or unattended runs.
+function externalOnceScope(ctx: ExtensionContext, path: string, signal: AbortSignal | undefined, primaryCurrent: () => boolean) {
+	// Never remember this action or expose the exact external route to unattended runs.
 	const configured = process.env.HARMONY_EXTERNAL_READ_ROOT;
 	const project = process.env.HARMONY_READ_ROOT;
 	const profile = process.env.HARMONY_PERMISSION_RULES;
@@ -72,11 +71,21 @@ export async function readExternalOnce(
 		if ((checkLeaf && !fence()) || !primaryCurrent() || !sameDestination(ctx.model, model) ||
 			launch.some(([key, value]) => process.env[key] !== value)) throw new Error(EXTERNAL_CHANGED);
 	};
-	const client = new JsonlSessionClient(ctx.cwd, {
-		HARMONY_EXTERNAL_READ_ROOT: target.root,
-		HARMONY_EXTERNAL_DIRECTORY_PILOT: "0",
-		HARMONY_PERMISSION_RULES: rulesWithoutSavedGrants(profile),
-	}, "Harmony exact external read", true);
+	return {
+		target, model, current,
+		env: {
+			HARMONY_EXTERNAL_READ_ROOT: target.root,
+			HARMONY_EXTERNAL_DIRECTORY_PILOT: "0",
+			HARMONY_PERMISSION_RULES: rulesWithoutSavedGrants(profile),
+		},
+	};
+}
+
+export async function loadExternalOnce(
+	ctx: ExtensionContext, path: string, signal: AbortSignal | undefined, primaryCurrent: () => boolean,
+): Promise<{ text: string; assertPrepared: () => void; assertDelivery: () => void }> {
+	const { target, model, current, env } = externalOnceScope(ctx, path, signal, primaryCurrent);
+	const client = new JsonlSessionClient(ctx.cwd, env, "Harmony exact external read", true);
 	try {
 		let preview: unknown;
 		try { preview = await client.request("external.prepare", { path: target.file }, signal, current); }
@@ -100,8 +109,75 @@ export async function readExternalOnce(
 		}
 		if (!Value.Check(Text, result) || result.path !== path || Buffer.byteLength(result.text) > LENGTH) throw new Error(EXTERNAL_UNAVAILABLE);
 		current();
-		return transientExternalRead(ctx, id, model, result.text, () => current(false));
+		return { text: result.text, assertPrepared: () => current(), assertDelivery: () => current(false) };
 	} finally {
 		await client.close(true);
 	}
+}
+
+/** Operator-attached exact raster, never a model-facing Read target. */
+export async function loadExternalImageOnce(
+	ctx: ExtensionContext, path: string, signal: AbortSignal, primaryCurrent: () => boolean,
+): Promise<{ image: Extract<Content, { type: "image" }>; validate(): Promise<void> }> {
+	if (ctx.mode !== "tui" || !ctx.model?.input.includes("image")) throw new Error(EXTERNAL_NOT_AVAILABLE);
+	const { target, model, current, env } = externalOnceScope(ctx, path, signal, primaryCurrent);
+	const client = new JsonlSessionClient(ctx.cwd, env, "Harmony exact external raster", true, 20_000, ["--operator-external-raster"]);
+	const onAbort = () => { void close(); };
+	const close = async () => {
+		signal.removeEventListener("abort", onAbort);
+		await client.close(true);
+	};
+	signal.addEventListener("abort", onAbort, { once: true });
+	const request = (params: Record<string, unknown>, checkLeaf: boolean) =>
+		client.request("attachment.external_raster", { ...params, path: target.file }, signal, () => current(checkLeaf));
+	try {
+		const preview = await request({ action: "prepare" }, true);
+		if (!Value.Check(Preview, preview) || preview.path !== path || preview.root !== target.root ||
+			Object.keys(preview).length !== 3) throw new Error(EXTERNAL_UNAVAILABLE);
+		current();
+		const choice = await reviewExternal(ctx, "Attach this image outside the project?", [
+			"File: " + quotedField(path),
+			"Recipient: " + quotedField(recipientLabel(model)),
+			"Only this image, once. Harmony keeps a private temporary copy for this session; the transcript does not store the image.",
+		].join("\n"), "Attach this image once", signal);
+		current();
+		if (!choice) throw new Error(EXTERNAL_DECLINED);
+		const approval = preview.approval;
+		const first = parseImagePage(await request({ action: "read", approval }, true), undefined, "standard");
+		const image = await assembleImage(first, { request: (op, params) => {
+			if (op !== "read.continue" || typeof params !== "object" || !params || !("offset" in params) ||
+				!Number.isSafeInteger(params.offset)) throw new Error(EXTERNAL_UNAVAILABLE);
+			return request({ action: "next", approval, offset: params.offset }, true);
+		} }, target.file, signal, approval);
+		current();
+		return { image, async validate() {
+			try {
+				const result = await request({ action: "check", approval }, false);
+				if (!Value.Check(Type.Object({ checked: Type.Literal(true) }, { additionalProperties: false }), result)) {
+					throw new Error(EXTERNAL_CHANGED);
+				}
+				current(false);
+			} finally { await close(); }
+		} };
+	} catch (error) {
+		await close();
+		if (error instanceof HarmonyError && error.code === "external_image_required") {
+			throw new Error("Only supported PNG, JPEG, GIF or WebP images can be attached outside the project.");
+		}
+		if (error instanceof HarmonyError && (error.code === "external_scope" || error.code === "permission_denied")) {
+			throw new Error("Harmony could not authorize this external image.");
+		}
+		throw error;
+	}
+}
+
+export async function readExternalOnce(
+	ctx: ExtensionContext, id: string, path: string, signal: AbortSignal | undefined,
+	primaryCurrent: () => boolean,
+): Promise<AgentToolResult<unknown>> {
+	const model = readDestination(ctx.model);
+	if (!model) throw new Error(EXTERNAL_NOT_AVAILABLE);
+	const loaded = await loadExternalOnce(ctx, path, signal, primaryCurrent);
+	loaded.assertPrepared();
+	return transientExternalRead(ctx, id, model, loaded.text, loaded.assertDelivery);
 }

@@ -32,7 +32,7 @@ export class JsonlSessionClient {
 	private tail: Promise<unknown> = Promise.resolve();
 	private exit?: Promise<void>;
 
-	constructor(private readonly cwd: string, private readonly envOverrides: NodeJS.ProcessEnv = {}, private readonly label = "Harmony", private readonly abortInFlight = false, private readonly timeoutMs = 5000) {}
+	constructor(private readonly cwd: string, private readonly envOverrides: NodeJS.ProcessEnv = {}, private readonly label = "Harmony", private readonly abortInFlight = false, private readonly timeoutMs = 5000, private readonly args: readonly string[] = []) {}
 
 	public get isClosed(): boolean {
 		return this.closed;
@@ -79,7 +79,7 @@ export class JsonlSessionClient {
 	}
 
 	private start(): Child {
-		const child = spawn(process.env.HARMONY_BIN || "harmony", [], {
+		const child = spawn(process.env.HARMONY_BIN || "harmony", [...this.args], {
 			cwd: this.cwd,
 			env: { ...process.env, HARMONY_SECONDARY_TOKEN: undefined, HARMONY_TERMINAL_MODE: "disabled",
 				HARMONY_TERMINAL_TRUSTED: "0", ...this.envOverrides,

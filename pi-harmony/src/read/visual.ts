@@ -7,6 +7,9 @@ import { readAuthority, readDestination, readDeliveryFence, recipientLabel, same
 import { quotedReadField, readWithApproval } from "./approval.ts";
 import { assembleImage } from "./image.ts";
 import { parseImageCatalog, parseImagePage, RasterDetail } from "./schema.ts";
+import { isScratchAttachmentPath } from "../scratch/route.ts";
+import { ScratchError } from "../scratch/errors.ts";
+import type { ScratchAttachmentView } from "../scratch/runtime.ts";
 
 const NAME = "harmony_view";
 // A virtual selection can route follow-up requests to a physical text-only model.
@@ -16,7 +19,7 @@ function hasVision(model: ExtensionContext["model"]): boolean {
 	return !!model && model.api !== VIRTUAL_API && model.input.includes("image");
 }
 
-export function registerVisualRead(pi: ExtensionAPI): void {
+export function registerVisualRead(pi: ExtensionAPI, viewAttachment?: ScratchAttachmentView): void {
 	let model: ExtensionContext["model"];
 	const refresh = (_event: unknown, ctx: ExtensionContext) => { model = ctx.model; };
 	pi.on("session_start", refresh);
@@ -31,7 +34,7 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 		// Hide the model-facing declaration, not the configured loadout. Pi
 		// rebuilds the projection for requests without dropping pending tools.
 		prepareLoadout: () => hasVision(model) ? undefined : { hiddenDeclarations: [NAME] },
-		description: "View a PNG, JPEG, GIF, WebP, rasterized SVG, or one PDF page from the workspace. For raster images, detail high retains a larger preview. For PDF, use page to choose a one-based page (default 1). On DOCX, ODT, PPTX or XLSX, omit image_index to list packaged raster assets, then select one by index. Use harmony_read for text.",
+		description: "View a PNG, JPEG, GIF, WebP, rasterized SVG, or one PDF page from the workspace; also accepts an exact retained image path under /tmp/harmony/operator-attachments/ at its stored quality, regardless of detail. For workspace raster images, detail high retains a larger preview. For PDF, use page to choose a one-based page (default 1). On DOCX, ODT, PPTX or XLSX, omit image_index to list packaged raster assets, then select one by index. Use harmony_read for text.",
 		parameters: Type.Object({
 			path: Type.String({ minLength: 1, maxLength: 4096, description: "Workspace-relative path or an absolute path inside the working directory." }),
 			detail: Type.Optional(RasterDetail),
@@ -39,6 +42,12 @@ export function registerVisualRead(pi: ExtensionAPI): void {
 			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: "PDF only: one-based page number (default 1)." })),
 		}, { additionalProperties: false }),
 		async execute(id, requested, signal, _onUpdate, ctx) {
+			if (isScratchAttachmentPath(requested.path)) {
+				if (!viewAttachment || requested.page !== undefined || requested.image_index !== undefined) {
+					throw new ScratchError("attachment_format");
+				}
+				return viewAttachment(ctx, id, requested.path, signal);
+			}
 			const params = workspaceLookup(ctx.cwd, requested);
 			const selected = ctx.model;
 			if (!selected || !hasVision(selected)) throw new Error("The selected model does not accept image input.");

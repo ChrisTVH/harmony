@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { cleanSessionTitle, confirmedTitleInput, generateSessionTitle, newTitleTools, titleInput, titleObservers, titleToolContinuation } from "../../../src/sessions/title.ts";
+import { stageAttachmentTitle } from "../../../src/attachments/title-proof.ts";
 import { registerSessionTitles } from "../../../extensions/host/session-titles.ts";
 
 test("title input and display are bounded and plain", () => {
@@ -61,9 +62,10 @@ test("title scheduling honors source, session and a manual rename during the req
 		sessionManager: manager, isIdle: () => true,
 	} as unknown as ExtensionContext;
 	const emit = (name: string, event = {}) => hooks.get(name)?.(event, ctx);
-	const turn = (source: string, beforeEnd?: () => void) => {
+	const turn = (source: string, beforeEnd?: () => void, submitted = raw, stage?: () => void) => {
 		emit("input", { source, text: raw });
-		emit("before_agent_start", { messageType: "user", prompt: raw });
+		stage?.();
+		emit("before_agent_start", { messageType: "user", prompt: submitted });
 		observers.get(manager)?.record({ model: "fixture", messages: [{ role: "user", content: observedText }] }, () => true);
 		beforeEnd?.();
 		emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop", provider: "fixture", api: "openai-completions", model: "fixture" }] });
@@ -136,6 +138,33 @@ test("title scheduling honors source, session and a manual rename during the req
 	resolve("Long input");
 	await Bun.sleep(0);
 	assert.equal(names.at(-1), "Long input");
+
+	const reference = 'Reference: "path/private-attachment.md"';
+	raw = "Summarize ⟦private-attachment.md⟧ for a beginner";
+	physicalText = observedText = "Summarize " + reference + " for a beginner";
+	id = "reference-title";
+	await emit("session_start", { reason: "new" });
+	turn("interactive", undefined, physicalText, () => stageAttachmentTitle(ctx, raw, physicalText, "Summarize for a beginner"));
+	assert.equal(titlePrompts.at(-1), "Summarize for a beginner");
+	resolve("Beginner summary");
+	await Bun.sleep(0);
+	assert.equal(names.at(-1), "Beginner summary");
+
+	id = "ref-mismatch";
+	await emit("session_start", { reason: "new" });
+	turn("interactive", undefined, physicalText, () => stageAttachmentTitle(ctx, raw, reference, "An unproven transformation"));
+	assert.equal(signals.length, 4);
+
+	id = "actual-attachment";
+	await emit("session_start", { reason: "new" });
+	turn("interactive", undefined, physicalText, () => stageAttachmentTitle(ctx, raw, physicalText, undefined));
+	assert.equal(signals.length, 4);
+	raw = physicalText = observedText = "Add one more detail";
+	turn("interactive");
+	assert.equal(signals.length, 5);
+	assert.equal(titlePrompts.at(-1), raw);
+	resolve("Additional detail");
+	await Bun.sleep(0);
 });
 
 

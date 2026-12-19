@@ -1,16 +1,68 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, statfs, unlink, type FileHandle } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 import { anchored } from "../agents/operator-files.ts";
 
 import { ScratchError } from "./errors.ts";
 export const FILE_BYTES = 16 * 1024;
 export const SCRATCH_ROOT = "/tmp/harmony";
+export const SCRATCH_ATTACHMENTS = SCRATCH_ROOT + "/operator-attachments";
+export const ATTACHMENT_BYTES = 16 * 1024 * 1024;
+const ATTACHMENT_IMAGE_BYTES = 4 * 1024 * 1024;
+export type ScratchAttachmentMime = "text/plain" | "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+export interface ScratchAttachment { name: string; mimeType: ScratchAttachmentMime; bytes: Uint8Array }
+export interface RetainedAttachments { paths: string[]; assertCurrent(): void; discard(): Promise<void> }
+export function isScratchAttachmentPath(path: unknown): boolean {
+	return typeof path === "string" && (path === SCRATCH_ATTACHMENTS || path.startsWith(SCRATCH_ATTACHMENTS + "/"));
+}
 export const IMPORT_BYTES = 8192;
 export const IMPORT_FILES = 4;
 export type ScratchImage = { path: string; text: string | null };
 type ScratchFile = { handle: FileHandle; bytes: number; revision: string };
+type AttachmentFile = ScratchFile & { mimeType: ScratchAttachmentMime };
+const attachmentExt: Record<ScratchAttachmentMime, string> = {
+	"text/plain": ".txt", "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+};
+function reserved(path: string): void {
+	if (isScratchAttachmentPath(path)) throw new ScratchError("attachment_private");
+}
+function checkAttachment(entry: ScratchAttachment): void {
+	if (typeof entry.name !== "string" || !entry.name || entry.name.length > 4096 ||
+		!Object.hasOwn(attachmentExt, entry.mimeType) || !(entry.bytes instanceof Uint8Array) ||
+		entry.bytes.byteLength > (entry.mimeType === "text/plain" ? FILE_BYTES : ATTACHMENT_IMAGE_BYTES)) {
+		throw new ScratchError("attachment_limit");
+	}
+	const head = Buffer.from(entry.bytes.subarray(0, 16));
+	switch (entry.mimeType) {
+		case "text/plain":
+			try {
+				if (entry.bytes.includes(0)) throw new Error();
+				new TextDecoder("utf8", { fatal: true }).decode(entry.bytes);
+				return;
+			} catch { throw new ScratchError("attachment_format"); }
+		case "image/png":
+			if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return;
+			break;
+		case "image/jpeg":
+			if (head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return;
+			break;
+		case "image/gif":
+			if (["GIF87a", "GIF89a"].includes(head.toString("ascii", 0, 6))) return;
+			break;
+		case "image/webp":
+			if (head.toString("ascii", 0, 4) === "RIFF" && head.toString("ascii", 8, 12) === "WEBP") return;
+			break;
+	}
+	throw new ScratchError("attachment_format");
+}
+function attachmentPath(batch: string, index: number, name: string, mime: ScratchAttachmentMime): string {
+	const file = basename(name);
+	const extension = attachmentExt[mime];
+	const basenameWithNoExtension = extname(file) ? file.slice(0, -extname(file).length) : file;
+	const safe = basenameWithNoExtension.replace(/[^a-zA-Z0-9_.-]+/gu, "-").replace(/^[.-]+|[.-]+$/gu, "").slice(0, 48) || "attachment";
+	return scratchFilePath(`${SCRATCH_ATTACHMENTS}/${batch}/${index + 1}-${safe}${extension}`);
+}
 const MAX_FILES = 32;
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
@@ -67,6 +119,8 @@ async function openRoot(root: string): Promise<FileHandle> {
 export class ScratchStore {
 	private readonly files = new Map<string, ScratchFile>();
 	private readonly revisionKey = randomBytes(32);
+	private readonly attachments = new Map<string, AttachmentFile>();
+	private attachmentBytes = 0;
 	private root?: FileHandle;
 	private tail = Promise.resolve();
 	private retired = false;
@@ -86,9 +140,11 @@ export class ScratchStore {
 		this.retired = true;
 		await this.tail;
 		// Clear the references before awaiting, so repeated shutdown events cannot close twice.
-		const handles = [...this.files.values()].map(file => file.handle);
+		const handles = [...this.files.values(), ...this.attachments.values()].map(file => file.handle);
 		if (this.root) handles.push(this.root);
 		this.files.clear();
+		this.attachments.clear();
+		this.attachmentBytes = 0;
 		this.root = undefined;
 		await Promise.allSettled(handles.map(handle => handle.close()));
 	}
@@ -96,7 +152,7 @@ export class ScratchStore {
 	capacity() {
 		return this.run(async () => {
 			const dir = this.root ??= await openRoot(this.location);
-			const base = { files: this.files.size, maxFiles: MAX_FILES };
+			const base = { files: this.files.size + this.attachments.size, maxFiles: MAX_FILES };
 			try {
 				const fs = await statfs("/proc/self/fd/" + dir.fd, { bigint: true });
 				return { ...base, ...scratchCapacity(fs) };
@@ -111,7 +167,7 @@ export class ScratchStore {
 			.map(([path, file]) => ({ path, bytes: file.bytes })));
 	}
 
-	private async readFile(file: ScratchFile): Promise<string> {
+	private async readBytes(file: ScratchFile): Promise<Buffer> {
 		const bytes = Buffer.alloc(file.bytes);
 		let offset = 0;
 		while (offset < bytes.length) {
@@ -119,11 +175,81 @@ export class ScratchStore {
 			if (bytesRead === 0) throw new ScratchError("failed");
 			offset += bytesRead;
 		}
-		return bytes.toString("utf8");
+		return bytes;
+	}
+
+	private async readFile(file: ScratchFile): Promise<string> {
+		return (await this.readBytes(file)).toString("utf8");
+	}
+
+	readAttachment(path: string, mode: "text" | "image") {
+		return this.run(async () => {
+			const file = this.attachments.get(scratchFilePath(path));
+			if (!file) throw new ScratchError("missing");
+			if ((mode === "text") !== (file.mimeType === "text/plain")) throw new ScratchError("attachment_format");
+			const assertCurrent = () => {
+				if (this.retired || this.attachments.get(path) !== file) throw new ScratchError("scope");
+			};
+			const bytes = await this.readBytes(file);
+			assertCurrent();
+			return { bytes, mimeType: file.mimeType, assertCurrent };
+		});
+	}
+
+	async retainAttachments(entries: readonly ScratchAttachment[], assertCurrent: () => void): Promise<RetainedAttachments> {
+		if (entries.length < 1 || entries.length > MAX_FILES ||
+			entries.reduce((sum, item) => sum + item.bytes.byteLength, 0) > ATTACHMENT_BYTES) throw new ScratchError("attachment_limit");
+		assertCurrent();
+		// Capture stable inputs before the queued storage operation; callers
+		// cannot change the approved bytes or path while descriptors open.
+		const parts = entries.map(item => {
+			checkAttachment(item);
+			return { name: item.name, mimeType: item.mimeType, bytes: Buffer.from(item.bytes) };
+		});
+		return this.run(async () => {
+			const size = parts.reduce((sum, item) => sum + item.bytes.byteLength, 0);
+			if (this.attachmentBytes + size > ATTACHMENT_BYTES) throw new ScratchError("attachment_limit");
+			if (this.files.size + this.attachments.size + parts.length > MAX_FILES) throw new ScratchError("count");
+			const batch = randomUUID();
+			const paths = parts.map(({ name, mimeType }, index) => attachmentPath(batch, index, name, mimeType));
+			if (paths.some(path => this.attachments.has(path))) throw new ScratchError("conflict");
+			const staged = new Map<string, AttachmentFile>();
+			try {
+				for (const [i, { bytes, mimeType }] of parts.entries()) {
+					assertCurrent();
+					staged.set(paths[i]!, { ...await this.allocateBytes(bytes, true), mimeType });
+				}
+				if (this.retired) throw new ScratchError("closed");
+				assertCurrent();
+				for (const [path, file] of staged) this.attachments.set(path, file);
+				this.attachmentBytes += size;
+			} catch (error) {
+				await Promise.allSettled([...staged.values()].map(file => file.handle.close()));
+				throw error;
+			}
+			const discard = async () => {
+				if (this.retired) return; // close() owns teardown once retirement starts.
+				const handles: FileHandle[] = [];
+				// Revoke immediately. An already-started read must pass its identity
+				// check again; only close its descriptor after in-flight work settles.
+				for (const [path, file] of staged) {
+					if (this.attachments.get(path) !== file) continue;
+					this.attachments.delete(path);
+					this.attachmentBytes -= file.bytes;
+					handles.push(file.handle);
+				}
+				await this.tail;
+				await Promise.allSettled(handles.map(handle => handle.close()));
+			};
+			return { paths, assertCurrent: () => {
+				if (this.retired || [...staged].some(([path, file]) => this.attachments.get(path) !== file)) throw new ScratchError("scope");
+			}, discard };
+		});
 	}
 
 	read(path: string): Promise<string> {
 		return this.run(async () => {
+			reserved(path);
 			const file = this.files.get(scratchFilePath(path));
 			if (!file) throw new ScratchError("missing");
 			return this.readFile(file);
@@ -148,6 +274,7 @@ export class ScratchStore {
 				throw new Error("Select 1 to 4 distinct scratch input files.");
 			}
 			const selected = paths.map(path => {
+				reserved(path);
 				const file = this.files.get(scratchFilePath(path));
 				if (!file) throw new ScratchError("missing");
 				return { path, file };
@@ -171,16 +298,21 @@ export class ScratchStore {
 
 	assertAvailable(path: string): void {
 		path = scratchFilePath(path);
+		reserved(path);
 		if (this.retired || this.files.has(path) || [...this.files.keys()].some(
 			file => file.startsWith(path + "/") || path.startsWith(file + "/"),
 		)) throw new Error("Choose a new, unused scratch destination.");
-		if (this.files.size >= MAX_FILES) throw new ScratchError("count");
+		if (this.files.size + this.attachments.size >= MAX_FILES) throw new ScratchError("count");
 	}
 
-	private async allocate(text: string): Promise<ScratchFile> {
-		const bytes = Buffer.byteLength(text);
-		if (bytes > FILE_BYTES || /[\0\p{Surrogate}]/u.test(text)) throw new ScratchError("text");
+	private allocate(text: string): Promise<ScratchFile> {
+		if (Buffer.byteLength(text) > FILE_BYTES || /[\0\p{Surrogate}]/u.test(text)) throw new ScratchError("text");
+		return this.allocateBytes(Buffer.from(text));
+	}
+
+	private async allocateBytes(bytes: Uint8Array, readOnly = false): Promise<ScratchFile> {
 		let handle: FileHandle | undefined;
+		let readonlyHandle: FileHandle | undefined;
 		try {
 			const dir = this.root ??= await openRoot(this.location);
 			const temp = anchored(dir, "empty-" + randomUUID());
@@ -188,17 +320,30 @@ export class ScratchStore {
 			await unlink(temp);
 			const info = await handle.stat();
 			if (!info.isFile() || info.nlink !== 0 || info.size !== 0) throw new ScratchError("failed");
-			await handle.writeFile(text, "utf8");
+			await handle.writeFile(bytes);
 			// A delayed allocation failure must not replace the old file.
 			await handle.datasync();
-			const file = { handle, bytes, revision: randomUUID() };
+			if (readOnly) {
+				// Reopen precisely this unlinked inode through its own descriptor;
+				// no public name can be substituted for it.
+				await handle.chmod(0o400);
+				readonlyHandle = await open("/proc/self/fd/" + handle.fd, constants.O_RDONLY);
+				const stat = await readonlyHandle.stat();
+				if (stat.ino !== info.ino || stat.dev !== info.dev || stat.nlink !== 0 || stat.size !== bytes.byteLength) {
+					throw new ScratchError("failed");
+				}
+				await handle.close();
+				handle = readonlyHandle;
+				readonlyHandle = undefined;
+			}
+			const file = { handle, bytes: bytes.byteLength, revision: randomUUID() };
 			handle = undefined;
 			return file;
 		} catch (error) {
 			if (hasCode(error, "ENOSPC") || hasCode(error, "EDQUOT")) throw new ScratchError("full");
 			throw error;
 		} finally {
-			if (handle) await handle.close();
+			await Promise.allSettled([handle, readonlyHandle].flatMap(item => item ? [item.close()] : []));
 		}
 	}
 
@@ -206,10 +351,11 @@ export class ScratchStore {
 		const names = new Set(this.files.keys());
 		for (const { path, text } of updates) {
 			scratchFilePath(path);
+			reserved(path);
 			if (text === null) names.delete(path);
 			else names.add(path);
 		}
-		if (names.size > MAX_FILES) throw new ScratchError("count");
+		if (names.size + this.attachments.size > MAX_FILES) throw new ScratchError("count");
 		for (const name of names) {
 			if ([...names].some(other => other.startsWith(name + "/"))) throw new ScratchError("conflict");
 		}
@@ -250,6 +396,7 @@ export class ScratchStore {
 			const before: ScratchImage[] = [];
 			let bytes = 0;
 			for (const path of paths) {
+				reserved(path);
 				const file = this.files.get(scratchFilePath(path));
 				bytes += file?.bytes ?? 0;
 				if (bytes > IMPORT_BYTES) throw new ScratchError("patch_size");
@@ -270,6 +417,7 @@ export class ScratchStore {
 		return this.run(async () => {
 			assertCurrent();
 			path = scratchFilePath(path);
+			reserved(path);
 			const old = this.files.get(path);
 			if (!old) return false;
 			this.files.delete(path);
