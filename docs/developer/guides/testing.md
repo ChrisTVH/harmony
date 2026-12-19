@@ -19,6 +19,25 @@ cargo test --offline --workspace
 cargo test --offline -p harmony --test read
 ~~~
 
+## Check the Pi package
+
+With Bun 1.5 or newer and the locked dependencies installed, run:
+
+~~~sh
+cd pi-harmony
+bun fmt --check
+bun check
+bun lint
+~~~
+
+Use `bun fmt` (or `bun run format`) to apply the standard Pi package
+format. Pass a path to format only the files you intend to change.
+`bun fmt --check` (or `bun run format:check`) checks without writing;
+the Pi CI script checks format, types, and lint before running the integration
+suite. Any lint warning fails CI.
+Types and lint also work as package scripts: `bun run check:bun` and
+`bun run lint:bun`. Rust still uses `cargo fmt`.
+
 ## Check a saved child through Pi
 
 With the project's locked Bun dependencies already installed, set

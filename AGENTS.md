@@ -52,6 +52,11 @@ Pi guidance in `pi-harmony/assets/guidance/`. See
 
 ## Refactors and verification
 
+- Use `bun fmt` as the standard formatter for `pi-harmony/`. Format only the
+  files changed for the task unless a broader formatting pass was requested.
+  From `pi-harmony/`, verify with `bun fmt --check`, `bun lint`, and `bun check`.
+  The Pi CI format check must not rewrite files, and builds must not reformat
+  sources. Use `cargo fmt` for Rust.
 - Separate mechanical moves from logic extraction. Update imports, fixtures,
   docs and bundling references; keep public entry points and wire behavior
   stable unless an intentional contract change is requested.

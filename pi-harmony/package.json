@@ -18,7 +18,11 @@
     ]
   },
   "scripts": {
-    "test": "bun test tests/suite.test.ts"
+    "test": "bun test tests/suite.test.ts",
+    "check:bun": "bun check --no-script",
+    "lint:bun": "bun lint --no-script --max-warnings=0",
+    "format": "bun fmt --no-script",
+    "format:check": "bun fmt --no-script --check"
   },
   "devDependencies": {
     "@types/bun": "1.4.3",
