@@ -4,6 +4,6 @@ import { registerApplyPatch } from "../../src/patch/apply.ts";
 import { registerPatchSyntax } from "../../src/patch/syntax.ts";
 
 export default function (pi: ExtensionAPI, scratch?: ScratchQuery): void {
-	registerPatchSyntax(pi);
-	registerApplyPatch(pi, undefined, scratch);
+  registerPatchSyntax(pi);
+  registerApplyPatch(pi, undefined, scratch);
 }

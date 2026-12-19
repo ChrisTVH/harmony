@@ -7,6 +7,9 @@ export const QUESTION_RESOURCE = "operator";
 
 // The secondary only gets one free-text question. The primary's form
 // schema is deliberately not available on this route.
-export const SecondaryQuestionParameters = Type.Object({
-	question: Type.String({ minLength: 1, maxLength: 400 }),
-}, { additionalProperties: false });
+export const SecondaryQuestionParameters = Type.Object(
+  {
+    question: Type.String({ minLength: 1, maxLength: 400 }),
+  },
+  { additionalProperties: false },
+);

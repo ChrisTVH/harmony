@@ -8,16 +8,25 @@ import scratch from "../../../extensions/tools/scratch.ts";
 import status from "../../../extensions/tools/status.ts";
 
 export default function (pi: ExtensionAPI): void {
-	const permissions = registerInteraction(pi);
-	registerHarmonyCommands(pi, [...permissions, ...planCommands(pi)]);
-	read(pi);
-	status(pi);
-	scratch(pi, join(process.env.HOME!, "scratch"));
-	pi.registerProvider("harmony-primary-fixture", {
-		baseUrl: process.env.HARMONY_FIXTURE_ORIGIN ?? "",
-		apiKey: "offline-fixture",
-		api: "openai-completions",
-		models: [{ id: "local", name: "Fixture", reasoning: false, input: ["text"],
-			cost: { input:0, output:0, cacheRead:0, cacheWrite:0 }, contextWindow:8192, maxTokens:1024 }],
-	});
+  const permissions = registerInteraction(pi);
+  registerHarmonyCommands(pi, [...permissions, ...planCommands(pi)]);
+  read(pi);
+  status(pi);
+  scratch(pi, join(process.env.HOME!, "scratch"));
+  pi.registerProvider("harmony-primary-fixture", {
+    baseUrl: process.env.HARMONY_FIXTURE_ORIGIN ?? "",
+    apiKey: "offline-fixture",
+    api: "openai-completions",
+    models: [
+      {
+        id: "local",
+        name: "Fixture",
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 8192,
+        maxTokens: 1024,
+      },
+    ],
+  });
 }
