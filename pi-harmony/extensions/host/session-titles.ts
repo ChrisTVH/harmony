@@ -43,12 +43,12 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 	pi.on("session_info_changed", invalidate);
 	pi.on("input", (event, ctx) => {
 		if (ctx.mode === "tui" && ctx.isIdle() && event.source === "interactive" &&
-			fresh === ctx.sessionManager.getSessionId() && !event.images?.length && titleInput(event.text)) {
-			input = event.text;
+			fresh === ctx.sessionManager.getSessionId() && !event.images?.length) {
+			input = titleInput(event.text) ? event.text : undefined;
 		}
 	});
 	pi.on("before_agent_start", (event, ctx) => {
-		const raw = input;
+		let raw = input;
 		input = undefined;
 		if (ctx.mode !== "tui" || event.messageType !== "user") return;
 		const id = ctx.sessionManager.getSessionId();
@@ -59,11 +59,19 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 		if (!observers || !prompt || !destination || event.images?.length || hasNameHistory(ctx)) return;
 		candidate = { id, prompt, destination, physicalTools: new Set(), observedTools: new Set() };
 		const next = candidate;
+		// Both observers must see the entire original text, not just the title excerpt.
+		// Drop our reference to the full input as soon as both have checked it.
+		let checks = 0;
+		const matchesFirstRequest = (payload: unknown) => {
+			const matches = raw !== undefined && confirmedTitleInput(payload, destination.id, raw);
+			if (!matches || ++checks === 2) raw = undefined;
+			return matches;
+		};
 		release = watch(ctx.modelRegistry, id, (payload, actual, nativeTools) => {
 			if (candidate !== next || next.physical === false) return;
-			if (!sameDestination(actual, destination)) { next.physical = false; return; }
+			if (!sameDestination(actual, destination)) { raw = undefined; next.physical = false; return; }
 			if (next.physical === undefined) {
-				next.physical = confirmedTitleInput(payload, destination.id, prompt);
+				next.physical = matchesFirstRequest(payload);
 			} else {
 				const tools = titleToolContinuation(payload, destination.id);
 				next.physical = Boolean(tools && tools.length === nativeTools.length &&
@@ -78,7 +86,7 @@ export function registerSessionTitles(pi: ExtensionAPI, generate = generateSessi
 			// may continue the turn, but cannot revive a rejected first request.
 			if (!next.seen) {
 				next.seen = true;
-				if (confirmedTitleInput(payload, destination.id, prompt)) next.safe = permitted;
+				if (matchesFirstRequest(payload)) next.safe = permitted;
 			} else if (next.safe) {
 				const tools = titleToolContinuation(payload, destination.id);
 				if (!newTitleTools(next.observedTools, tools) || !permitted()) next.safe = undefined;

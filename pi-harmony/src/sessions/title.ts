@@ -11,7 +11,8 @@ const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 /** The raw typed request is used only if Pi will send it without expansion. */
 export function titleInput(prompt: string): string | undefined {
 	if (!prompt.trim() || /^\s*[!/@]/u.test(prompt)) return;
-	return [...prompt].slice(0, MAX_PROMPT).join("");
+	// Only inspect at most two UTF-16 code units per requested code point.
+	return [...prompt.slice(0, MAX_PROMPT * 2)].slice(0, MAX_PROMPT).join("");
 }
 
 export function cleanSessionTitle(value: string | undefined): string | undefined {
@@ -27,13 +28,30 @@ export function cleanSessionTitle(value: string | undefined): string | undefined
  * re-run extension handlers or retain their payload, headers or history. */
 type Observer = { markerRan: () => boolean; record: (payload: unknown, safe: () => boolean) => void };
 type Observers = WeakMap<object, Observer>;
+interface TitleExtension {
+	path: string;
+	resolvedPath: string;
+	hidden?: boolean;
+	replaceable?: boolean;
+	sourceInfo?: { source: string; path: string };
+	handlers: Map<string, unknown[]>;
+}
 interface Runner {
-	extensions: { handlers: Map<string, unknown[]> }[];
+	extensions: TitleExtension[];
 	createContext(): ExtensionContext;
 	emitBeforeProviderRequest(payload: unknown): Promise<unknown>;
 }
 const binding = Symbol.for("harmony.sessions.title.payload.v1");
 const filters = ["input", "before_agent_start", "context", "context_with_system", "before_provider_request"];
+// These two pinned Pi builtins register one before_agent_start hook to change
+// only system-prompt sections/available tools. The text/recipient checks still
+// run after every native transformation; a replacement extension is not a builtin.
+function nativeTitleSetup(ext: TitleExtension): boolean {
+	return (ext.path === "builtin:mcp" || ext.path === "builtin:codemode") &&
+		ext.resolvedPath === ext.path && ext.sourceInfo?.path === ext.path &&
+		ext.sourceInfo.source === "builtin" && ext.hidden === true && ext.replaceable === true &&
+		ext.handlers.get("before_agent_start")?.length === 1;
+}
 
 export async function titleObservers(entry = process.argv[1]): Promise<Observers | undefined> {
 	try {
@@ -59,7 +77,8 @@ export async function titleObservers(entry = process.argv[1]): Promise<Observers
 					for (const ext of this.extensions) {
 						if (!(ext.handlers instanceof Map) || ext.handlers.get("before_provider_headers")?.length) return false;
 						if (ext.handlers.get("before_provider_request")?.length) owners++;
-						else if (filters.some(event => ext.handlers.get(event)?.length)) return false;
+						else if (filters.some(event => ext.handlers.get(event)?.length &&
+							(event !== "before_agent_start" || !nativeTitleSetup(ext)))) return false;
 					}
 					return owners === 1;
 				} catch { return false; }

@@ -7,8 +7,12 @@ import { registerHarmonyStartupHeader } from "../../../extensions/host/startup-h
 export default async function (pi: ExtensionAPI) {
 	const baseUrl = process.env.TITLE_FIXTURE_URL;
 	if (!baseUrl) throw new Error("Missing fixture URL");
+	const codex = process.env.TITLE_FIXTURE_CODEX === "1";
+	// Local fake account selector; this is not a credential for any service.
+	const account = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "fixture" } })).toString("base64url");
 	pi.registerProvider("title-fixture", {
-		api: "openai-completions", baseUrl, apiKey: "fixture",
+		api: codex ? "openai-codex-responses" : "openai-completions",
+		baseUrl, apiKey: codex ? `fixture.${account}.fixture` : "fixture",
 		models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text", "image"],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 }],
 	});
@@ -23,5 +27,8 @@ export default async function (pi: ExtensionAPI) {
 	registerHarmonyStartupHeader(pi, () => false, {});
 	await registerSessionDashboard(pi);
 	registerSessionTitles(pi);
-	pi.on("session_start", (_event, ctx) => ctx.ui.notify("TITLE_FIXTURE_READY", "info"));
+	pi.on("session_start", (_event, ctx) => {
+		const mcp = codex && pi.getCommands().some(command => command.name === "mcp");
+		ctx.ui.notify(`TITLE_FIXTURE_READY${mcp ? " TITLE_FIXTURE_MCP" : ""}`, "info");
+	});
 }

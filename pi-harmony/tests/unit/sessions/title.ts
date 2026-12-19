@@ -24,18 +24,22 @@ test("title scheduling honors source, session and a manual rename during the req
 	const previous = keys.map(key => process.env[key]);
 	const observers: NonNullable<Awaited<ReturnType<typeof titleObservers>>> = new WeakMap();
 	const signals: AbortSignal[] = [];
+	const titlePrompts: string[] = [];
+	let raw = "Name a safe fixture";
+	let physicalText = raw, observedText = raw;
 	let resolve: (name: string) => void = () => {};
 	let inspect: Parameters<NonNullable<Parameters<typeof registerSessionTitles>[3]>>[2];
 	try {
 		process.env.HARMONY_REQUIRE_READ_ROOT = "1";
 		process.env.HARMONY_PRIMARY_AGENT = "harmony";
 		delete process.env.HARMONY_MCP_ONLY;
-		registerSessionTitles(pi, async (_registry, _model, _prompt, signal) => {
+		registerSessionTitles(pi, async (_registry, _model, prompt, signal) => {
+			titlePrompts.push(prompt);
 			signals.push(signal);
 			return await new Promise<string>(done => { resolve = done; });
 		}, async () => observers, (_registry, _id, record) => {
 			inspect = record;
-			record({ model: "fixture", messages: [{ role: "user", content: "Name a safe fixture" }] },
+			record({ model: "fixture", messages: [{ role: "user", content: physicalText }] },
 				{ provider: "fixture", id: "fixture", api: "openai-completions", baseUrl: "https://example.invalid" }, []);
 			return () => {};
 		});
@@ -58,9 +62,9 @@ test("title scheduling honors source, session and a manual rename during the req
 	} as unknown as ExtensionContext;
 	const emit = (name: string, event = {}) => hooks.get(name)?.(event, ctx);
 	const turn = (source: string, beforeEnd?: () => void) => {
-		emit("input", { source, text: "Name a safe fixture" });
-		emit("before_agent_start", { messageType: "user", prompt: "Name a safe fixture" });
-		observers.get(manager)?.record({ model: "fixture", messages: [{ role: "user", content: "Name a safe fixture" }] }, () => true);
+		emit("input", { source, text: raw });
+		emit("before_agent_start", { messageType: "user", prompt: raw });
+		observers.get(manager)?.record({ model: "fixture", messages: [{ role: "user", content: observedText }] }, () => true);
 		beforeEnd?.();
 		emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop", provider: "fixture", api: "openai-completions", model: "fixture" }] });
 	};
@@ -117,6 +121,21 @@ test("title scheduling honors source, session and a manual rename during the req
 	await emit("session_start", { reason: "new" });
 	turn("interactive", () => emitRound(batch("a", "b"), ["a"]));
 	assert.equal(signals.length, 2, "the transformed tool batch must match the native tool IDs");
+
+	const excerpt = "😀".repeat(2_000);
+	raw = excerpt + " original suffix";
+	for (const [index, [physical, observed]] of [[excerpt, raw], [raw, excerpt], [raw, raw]].entries()) {
+		id = `long-input-${index}`;
+		physicalText = physical!;
+		observedText = observed!;
+		await emit("session_start", { reason: "new" });
+		turn("interactive");
+		assert.equal(signals.length, index === 2 ? 3 : 2, "both observers must verify the entire suffix");
+	}
+	assert.equal(titlePrompts.at(-1), excerpt);
+	resolve("Long input");
+	await Bun.sleep(0);
+	assert.equal(names.at(-1), "Long input");
 });
 
 
