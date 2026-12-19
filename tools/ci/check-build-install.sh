@@ -6,9 +6,14 @@ box=$(mktemp -d)
 trap 'rm -rf -- "$box"' EXIT
 trap 'exit 1' HUP INT TERM
 repo="$box/checkout"
-mkdir -p "$repo/tools" "$repo/pi-harmony/launcher" "$box/stubs"
+mkdir -p "$repo/tools/utils" "$repo/pi-harmony/launcher" "$box/stubs"
 cp "$root/tools/build.sh" "$repo/tools/build.sh"
 cp "$root/pi-harmony/launcher/pi" "$repo/pi-harmony/launcher/pi"
+cat > "$repo/tools/utils/pi-aot" <<'EOF'
+#!/bin/sh
+test "${FAIL_AOT:-0}" = 0
+EOF
+chmod +x "$repo/tools/utils/pi-aot"
 source_launcher="$repo/pi-harmony/launcher/pi"
 export PATH="$box/stubs:$PATH"
 export CARGO_TARGET_DIR="$box/target"
@@ -131,6 +136,22 @@ build
 test -x "$install_dir/pi"
 test "$("$install_dir/pi" list)" = "$repo/pi-harmony"
 
+# Refresh must not rebuild or register; an AOT failure leaves the launcher intact.
+cp "$install_dir/pi" "$box/before-refresh"
+cp "$install_dir/.harmony-launcher.sha256" "$box/receipt-before-refresh"
+cp "$HOME/registrations" "$box/registrations-before-refresh"
+GEN=99
+advance
+if FAIL_AOT=1 sh "$repo/tools/build.sh" --refresh-pi-launcher >"$box/output" 2>&1; then
+    echo 'Expected failed AOT preparation to stop refresh' >&2; exit 1
+fi
+cmp "$box/before-refresh" "$install_dir/pi"
+cmp "$box/receipt-before-refresh" "$install_dir/.harmony-launcher.sha256"
+sh "$repo/tools/build.sh" --refresh-pi-launcher >"$box/output" 2>&1
+cmp "$source_launcher" "$install_dir/pi"
+cmp "$box/registrations-before-refresh" "$HOME/registrations"
+test "$(cat "$install_dir/harmony")" = backend-4
+
 # A native entry that aliases the managed file must not be executed as Pi.
 ln -sfn "$install_dir/pi" "$HOME/.bun/bin/pi"
 if build; then echo 'Expected aliased runtime to be refused' >&2; exit 1; fi
@@ -144,4 +165,29 @@ test ! -e "$HOME/.local/bin/pi"
 test ! -e "$HOME/.local/bin/.harmony-launcher.sha256"
 test "$(cat "$HOME/registrations")" = 5
 grep -q 'Skipped the managed launcher' "$box/output"
+# Cache identity is stable across timezones but follows dependency-only upgrades.
+export HOME="$box/key-home"
+global="$HOME/.bun/install/global"
+dist="$global/node_modules/@earendil-works/pi-coding-agent/dist"
+mkdir -p "$HOME/.bun/bin" "$dist"
+printf '%s\n' '#!/bin/sh' 'echo fixture-revision' > "$HOME/.bun/bin/bun"
+printf '%s\n' '// fixture CLI' > "$dist/cli.js"
+chmod +x "$HOME/.bun/bin/bun" "$dist/cli.js"
+ln -s "$dist/cli.js" "$HOME/.bun/bin/pi"
+printf '{}\n' > "$dist/../package.json"
+printf 'first\n' > "$global/bun.lock"
+key=$(TZ=UTC0 sh "$source_launcher" --operator-aot-key)
+test "${#key}" -eq 64
+test "$key" = "$(TZ=JST-9 sh "$source_launcher" --operator-aot-key)"
+printf 'second\n' > "$global/bun.lock"
+next=$(sh "$source_launcher" --operator-aot-key)
+test "${#next}" -eq 64 && test "$next" != "$key"
+chmod 666 "$global/bun.lock"
+if sh "$source_launcher" --operator-aot-key >/dev/null; then
+    echo 'Expected a writable dependency lock to disable AOT' >&2; exit 1
+fi
+rm -- "$global/bun.lock"
+unlocked=$(sh "$source_launcher" --operator-aot-key)
+test "${#unlocked}" -eq 64 && test "$unlocked" != "$next"
+printf '%s\n' 'Pass: refresh success and rollback, dependency and timezone cache keys.'
 printf '%s\n' 'Pass: new install, managed update and backup, registration and publication failures, custom file and symlink, manual adoption.'

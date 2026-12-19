@@ -1,0 +1,94 @@
+#!/bin/sh
+# Prepare the managed launcher's machine-local, untrimmed Pi AOT cache.
+set -eu
+[ "$#" -eq 0 ] || { printf 'Usage: %s\n' "$0" >&2; exit 2; }
+fail() { printf 'pi-aot: %s\n' "$*" >&2; exit 1; }
+[ "$(command -p uname -s)" = Linux ] || fail "Linux is required"
+: "${HOME:?HOME must be set}"
+
+script=$(command -p realpath -e -- "$0")
+launcher="${script%/tools/utils/pi-aot}/pi-harmony/launcher/pi"
+key=$(command -p sh "$launcher" --operator-aot-key) ||
+    fail "a trusted Bun and native Pi installation in ~/.bun is required"
+case "$key" in ''|*[!0123456789abcdef]*) fail "could not identify installed Pi" ;; esac
+[ "${#key}" -eq 64 ] || fail "could not identify installed Pi"
+
+bun=$(command -p realpath -e -- "$HOME/.bun/bin/bun")
+pi=$(command -p realpath -e -- "$HOME/.bun/bin/pi")
+version=$("$bun" --version)
+major=${version%%.*}
+rest=${version#*.}
+minor=${rest%%.*}
+case "$major:$minor" in *[!0123456789:]*|:*|*:) fail "unrecognized Bun version: $version" ;; esac
+if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 5 ]; }; then
+    fail "Bun 1.5 or later is required (found $version)"
+fi
+
+cache="$HOME/.cache/harmony/pi-aot"
+owner=$(command -p id -u)
+for dir in "$HOME/.cache" "$HOME/.cache/harmony" "$cache"; do
+    [ -d "$dir" ] || command -p mkdir -m 700 -- "$dir" 2>/dev/null || :
+    [ -d "$dir" ] && [ ! -L "$dir" ] || fail "unsafe cache directory: $dir"
+    case "$(command -p stat -c '%u:%a' -- "$dir")" in
+        "$owner":*[0145][0145]) ;;
+        *) fail "unsafe cache directory: $dir" ;;
+    esac
+done
+[ "$(command -p stat -c '%a' -- "$cache")" = 700 ] || fail "cache must be private: $cache"
+program="$cache/$key.aot"
+valid_program() {
+    [ -f "$program" ] && [ -s "$program" ] && [ ! -L "$program" ] &&
+        [ "$(command -p stat -c '%u:%a:%h' -- "$program")" = "$owner:600:1" ]
+}
+if valid_program; then exit 0; fi
+if [ -e "$program" ] || [ -L "$program" ]; then fail "refusing to replace unsafe cache file: $program"; fi
+
+stage=$(command -p mktemp -d "$cache/.build.XXXXXXXX")
+trap 'command -p rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+command -p mkdir -m 700 -- "$stage/home" "$stage/workspace"
+cd "$stage/workspace"
+isolated_bun() {
+    command -p env -i HOME="$stage/home" PATH=/usr/bin:/bin PI_OFFLINE=1 \
+        "$bun" --config=/dev/null --no-env-file "$@"
+}
+dist=${pi%/*}
+package=${dist%/*}/package.json
+isolated_bun -e 'const m=await Bun.file(process.argv[1]).json(); if(m.name!=="@earendil-works/pi-coding-agent") process.exit(1)' "$package" ||
+    fail "not an installed @earendil-works/pi-coding-agent distribution"
+tui=$(isolated_bun -e 'import { createRequire } from "node:module"; console.log(createRequire(process.argv[1]).resolve("@earendil-works/pi-tui"))' "$pi") ||
+    fail "could not resolve the installed Pi TUI"
+oauth=$(isolated_bun -e 'import { dirname } from "node:path"; console.log(Bun.resolveSync("@earendil-works/pi-ai/oauth", dirname(process.argv[1])))' "$pi") ||
+    fail "could not resolve the installed Pi OAuth module"
+oauth_dir=${oauth%/*}/auth/oauth
+[ -f "$oauth_dir/openai-codex.js" ] || fail "required Pi OAuth modules not found: $oauth_dir"
+
+# Like Pi itself, dynamic extensions and workers use paths from the installed
+# distribution. Keep those entries explicit so Bun can import them at runtime.
+# Pi AI also resolves OAuth flows by runtime URL. Loading a flow from disk
+# would fail when it tries to import shared modules compiled into the program.
+set -- "$pi" "$tui" \
+    "$dist/utils/image-resize-worker.js" "$dist/extensions/codemode/worker.js" \
+    "$dist/modes/interactive/interactive-mode.js" "$dist/modes/interactive/components/user-message.js" \
+    "$dist/core/settings-manager.js" "$dist/core/extensions/runner.js" "$dist/extensions/mcp/runtime.js" \
+    "$dist/utils/clipboard.js" "$dist/utils/clipboard-image.js" "$dist/utils/image-process.js" \
+    "$oauth_dir"/*.js
+for file do [ -f "$file" ] || fail "required AOT entry not found: $file"; done
+if ! isolated_bun build --compile --aot --compile-in-place --no-compile-runtime \
+    --aot-allow-code-from-disk --no-compile-autoload-bunfig --no-compile-autoload-dotenv \
+    "$@" --outfile "$stage/pi.aot" >"$stage/build.log" 2>&1; then
+    command -p tail -n 30 -- "$stage/build.log" >&2
+    fail "Bun could not build the installed Pi with AOT"
+fi
+[ -s "$stage/pi.aot" ] || fail "Bun did not produce an AOT program"
+# Check the artifact without registration, providers, user configuration or sessions.
+if ! command -p env -i HOME="$stage/home" PATH=/usr/bin:/bin PI_OFFLINE=1 \
+    "$bun" --aot-program-file="$stage/pi.aot" --no-session --no-extensions --no-mcp \
+    --no-skills --no-prompt-templates --no-themes --list-models >"$stage/smoke.log" 2>&1; then
+    command -p tail -n 20 -- "$stage/smoke.log" >&2
+    fail "the compiled Pi could not start"
+fi
+[ "$(command -p sh "$launcher" --operator-aot-key)" = "$key" ] || fail "installed Pi or Bun changed during compilation"
+command -p chmod 600 -- "$stage/pi.aot"
+# Only publish completed files. Concurrent builds of the same key are equivalent.
+command -p mv -fT -- "$stage/pi.aot" "$program"

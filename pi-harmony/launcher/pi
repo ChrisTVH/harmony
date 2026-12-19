@@ -3,7 +3,97 @@
 bun="$HOME/.bun/bin/bun"
 entry="$HOME/.bun/bin/pi"
 mcp_only=0
+allow_aot=yes
 unset HARMONY_RETENTION_LEASE HARMONY_MEMORY_PROJECT_BINDING
+
+# Cache identity is derived only from the operator's own installed runtime.
+# The preparer calls this branch without starting Pi or touching its state.
+aot_key() (
+    # stat timestamps in the key must not depend on the caller’s locale or zone.
+    export TZ=UTC0 LC_ALL=C
+    owner=$(command -p id -u) || exit 1
+    [ "$(command -p realpath -e -- "$HOME")" = "$HOME" ] || exit 1
+    for path in "$bun" "$entry"; do
+        physical=$(command -p realpath -e -- "$path") || exit 1
+        case "$physical" in "$HOME"/.bun/*) ;; *) exit 1 ;; esac
+        [ -f "$physical" ] && [ -x "$physical" ] || exit 1
+        case "$(command -p stat -c '%u:%a' -- "$physical")" in
+            "$owner":*[0145][0145]) ;;
+            *) exit 1 ;;
+        esac
+        for dir in "${path%/*}" "${physical%/*}"; do
+            while [ "$dir" != "$HOME" ]; do
+                [ ! -L "$dir" ] && [ -d "$dir" ] || exit 1
+                case "$(command -p stat -c '%u:%a' -- "$dir")" in
+                    "$owner":*[0145][0145]) ;;
+                    *) exit 1 ;;
+                esac
+                dir=${dir%/*}
+            done
+        done
+    done
+    case "$physical" in */dist/cli.js) ;; *) exit 1 ;; esac
+    package=${physical%/dist/cli.js}/package.json
+    [ ! -L "$package" ] && [ -f "$package" ] || exit 1
+    case "$(command -p stat -c '%u:%a' -- "$package")" in
+        "$owner":*[0145][0145]) ;;
+        *) exit 1 ;;
+    esac
+    dir=$HOME
+    while [ -n "$dir" ]; do
+        metadata=$(command -p stat -c '%u:%a' -- "$dir") || exit 1
+        if [ "$dir" = "$HOME" ]; then
+            case "$metadata" in "$owner":*[0145][0145]) ;; *) exit 1 ;; esac
+        else
+            case "$metadata" in
+                "$owner":*[0145][0145]|0:*[0145][0145]|0:1777) ;;
+                *) exit 1 ;;
+            esac
+        fi
+        dir=${dir%/*}
+    done
+    revision=$("$bun" --revision) || exit 1
+    [ -n "$revision" ] || exit 1
+    metadata=$(command -p stat -Lc '%d:%i:%s:%y:%z' -- "$bun" "$entry" "$package") || exit 1
+    content=$(command -p sha256sum < "$entry") || exit 1
+    manifest=$(command -p sha256sum < "$package") || exit 1
+    # Installed dependencies (including Pi AI OAuth providers) can change
+    # without replacing the coding-agent manifest or its CLI entry point.
+    dependency_lock=none
+    for lock in "$HOME/.bun/install/global/bun.lock" "$HOME/.bun/install/global/bun.lockb"; do
+        if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then continue; fi
+        [ -f "$lock" ] && [ ! -L "$lock" ] || exit 1
+        case "$(command -p stat -c '%u:%a' -- "$lock")" in
+            "$owner":*[0145][0145]) ;;
+            *) exit 1 ;;
+        esac
+        dependency_lock=$(command -p sha256sum < "$lock") || exit 1
+        break
+    done
+    hash=$(printf '%s\n' 'harmony-pi-aot-v3' "$revision" "$physical" "$metadata" "$content" "$manifest" "$dependency_lock" |
+        command -p sha256sum) || exit 1
+    printf '%s\n' "${hash%% *}"
+)
+
+if [ "${1-}" = --operator-aot-key ] && [ "$#" -eq 1 ]; then aot_key; exit; fi
+
+aot_program() (
+    owner=$(command -p id -u) || exit 1
+    cache="$HOME/.cache/harmony/pi-aot"
+    for dir in "$HOME/.cache" "$HOME/.cache/harmony" "$cache"; do
+        [ -d "$dir" ] && [ ! -L "$dir" ] || exit 1
+        case "$(command -p stat -c '%u:%a' -- "$dir")" in
+            "$owner":*[0145][0145]) ;;
+            *) exit 1 ;;
+        esac
+    done
+    [ "$(command -p stat -c '%a' -- "$cache")" = 700 ] || exit 1
+    key=$(aot_key) || exit 1
+    program="$cache/$key.aot"
+    [ -f "$program" ] && [ -s "$program" ] && [ ! -L "$program" ] || exit 1
+    [ "$(command -p stat -c '%u:%a:%h' -- "$program")" = "$owner:600:1" ] || exit 1
+    printf '%s\n' "$program"
+)
 # Cooperating launchers always take a shared guard before native Pi can open
 # or repair a journal. Strict single-writer mode takes that same guard
 # exclusively. This is operator-home-wide, not a lock on an individual journal.
@@ -122,6 +212,10 @@ while [ "$pending" -gt 0 ]; do
     shift
     pending=$((pending - 1))
     case "$options:$arg" in
+        yes:--help|yes:-h|yes:--version|yes:-v)
+            allow_aot=no
+            set -- "$@" "$arg"
+            ;;
         yes:--exclude-tools|yes:-xt)
             if [ "$pending" -eq 0 ] || [ "$1" = -- ]; then
                 printf '%s\n' 'pi: --exclude-tools needs a comma-separated argument' >&2
@@ -345,4 +439,8 @@ fi
 if [ "$mcp_only" -eq 1 ]; then
     set -- --tools 'mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource' "$@"
 fi
-exec "$bun" run --bun "$entry" --no-builtin-tools --exclude-tools "$excluded" "$@"
+set -- --no-builtin-tools --exclude-tools "$excluded" "$@"
+if [ "$allow_aot" = yes ] && program=$(aot_program 2>/dev/null); then
+    exec "$bun" --aot-program-file="$program" "$@"
+fi
+exec "$bun" run --bun "$entry" "$@"

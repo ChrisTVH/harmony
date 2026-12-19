@@ -1,15 +1,19 @@
 #!/bin/sh
-# Build and install a matching Harmony backend and managed Pi launcher.
+# Build and install Harmony, or refresh its managed Pi launcher and AOT cache.
 set -eu
 
-if [ "$#" -ne 0 ]; then
-    printf 'Usage: %s\n' "$0" >&2
-    exit 2
-fi
+refresh=no
+case "$#:${1-}" in
+    0:) ;;
+    1:--refresh-pi-launcher) refresh=yes ;;
+    *) printf 'Usage: %s [--refresh-pi-launcher]\n' "$0" >&2; exit 2 ;;
+esac
 
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$repo"
-for tool in rustup bun pi flock sha256sum; do
+required="flock sha256sum"
+if [ "$refresh" = no ]; then required="$required rustup bun pi"; fi
+for tool in $required; do
     command -v "$tool" >/dev/null 2>&1 || {
         printf 'Missing required command: %s\n' "$tool" >&2
         exit 1
@@ -45,10 +49,24 @@ fingerprint() {
 refuse_nonregular "$destination"
 sh -n "$source_launcher"
 target_dir=${CARGO_TARGET_DIR:-"$repo/target"}
-host=$(rustup run stable rustc --print host-tuple)
-rustup run stable cargo build --release --locked --target "$host" \
-    --target-dir "$target_dir" -p harmony --bin harmony
-(cd "$repo/pi-harmony" && bun install --frozen-lockfile --ignore-scripts)
+if [ "$refresh" = no ]; then
+    host=$(rustup run stable rustc --print host-tuple)
+    rustup run stable cargo build --release --locked --target "$host" \
+        --target-dir "$target_dir" -p harmony --bin harmony
+    (cd "$repo/pi-harmony" && bun install --frozen-lockfile --ignore-scripts)
+else
+    if ! owned_regular "$destination" || [ ! -x "$destination" ]; then
+        printf '%s\n' 'Refresh requires the existing Harmony backend; run the full build first.' >&2
+        exit 1
+    fi
+    for dir in "$HOME" "$HOME/.local" "$bin_dir"; do
+        case "$(stat -c '%u:%a' -- "$dir")" in
+            "$operator":*[0145][0145]) [ ! -L "$dir" ] && continue ;;
+        esac
+        printf 'Refusing to refresh the launcher in an unsafe directory: %s\n' "$dir" >&2
+        exit 1
+    done
+fi
 
 # Prepare and publish on the same filesystem. Do not claim a launcher with
 # custom bytes or a symlink, even if it points to a valid copy of Harmony.
@@ -116,7 +134,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 stage=$(mktemp -d "$bin_dir/.harmony-build.XXXXXXXX")
-install -m 755 -- "$target_dir/$host/release/harmony" "$stage/backend"
+if [ "$refresh" = no ]; then
+    install -m 755 -- "$target_dir/$host/release/harmony" "$stage/backend"
+fi
 install -m 755 -- "$source_launcher" "$stage/launcher"
 sh -n "$stage/launcher"
 new_digest=$(fingerprint "$stage/launcher")
@@ -140,14 +160,14 @@ fi
 # its own runtime. A PATH-only native installation can still use the extension.
 native_bun="$HOME/.bun/bin/bun"
 native_pi="$HOME/.bun/bin/pi"
-registration=$(command -v pi)
+if [ "$refresh" = no ]; then registration=$(command -v pi); fi
 native_layout=no
 if [ -f "$native_bun" ] && [ -x "$native_bun" ] &&
     [ -f "$native_pi" ] && [ -x "$native_pi" ] &&
     ! [ "$native_pi" -ef "$native_bun" ] &&
     ! [ "$native_pi" -ef "$launcher" ] && ! [ "$native_bun" -ef "$launcher" ] &&
     ! cmp -s -- "$native_pi" "$stage/launcher" &&
-    "$native_bun" run --bun "$native_pi" --version >/dev/null; then
+    { [ "$refresh" = yes ] || "$native_bun" run --bun "$native_pi" --version >/dev/null; }; then
     native_layout=yes
 else
     case "$mode" in
@@ -158,6 +178,24 @@ else
     esac
 fi
 
+if [ "$refresh" = yes ]; then
+    case "$mode" in
+        custom|unsupported)
+            printf 'Cannot refresh the managed launcher: %s is not recognized or native Bun/Pi is missing.\n' "$launcher" >&2
+            exit 1 ;;
+    esac
+fi
+if [ "$native_layout" = yes ] && [ "$mode" != custom ]; then
+    if "$repo/tools/utils/pi-aot"; then
+        printf '%s\n' 'Prepared the managed Pi AOT cache.'
+    elif [ "$refresh" = yes ]; then
+        printf '%s\n' 'Could not prepare Pi AOT; the installed launcher was not changed.' >&2
+        exit 1
+    else
+        printf '%s\n' 'Pi AOT is unavailable; the managed launcher will use Bun JIT.' >&2
+    fi
+fi
+
 case "$mode" in
 new|current|replace)
     refuse_nonregular "$receipt"
@@ -165,14 +203,16 @@ new|current|replace)
     (umask 077; printf '%s\n' "$new_digest" > "$stage/receipt")
     ;;
 esac
-if [ -f "$destination" ]; then cp -p -- "$destination" "$stage/old-backend"; fi
-refuse_nonregular "$backend_receipt"
-if [ -f "$backend_receipt" ]; then
-    cp -p -- "$backend_receipt" "$stage/old-backend-receipt"
+if [ "$refresh" = no ]; then
+    if [ -f "$destination" ]; then cp -p -- "$destination" "$stage/old-backend"; fi
+    refuse_nonregular "$backend_receipt"
+    if [ -f "$backend_receipt" ]; then
+        cp -p -- "$backend_receipt" "$stage/old-backend-receipt"
+    fi
+    backend_digest=$(fingerprint "$stage/backend")
+    (umask 077; printf '%s\n%s\n%s\n' "$backend_digest" "$repo/pi-harmony" \
+        "${PI_CODING_AGENT_DIR:-"$HOME/.pi/agent"}" > "$stage/backend-receipt")
 fi
-backend_digest=$(fingerprint "$stage/backend")
-(umask 077; printf '%s\n%s\n%s\n' "$backend_digest" "$repo/pi-harmony" \
-    "${PI_CODING_AGENT_DIR:-"$HOME/.pi/agent"}" > "$stage/backend-receipt")
 
 case "$mode" in
     new)
@@ -197,10 +237,12 @@ fi
 # Defer signals across the short publication sequence. Each destination
 # is replaced by rename, and a later failure restores the preceding files.
 trap ':' HUP INT TERM
-mv -fT -- "$stage/backend" "$destination"
-backend_changed=yes
-mv -fT -- "$stage/backend-receipt" "$backend_receipt"
-backend_receipt_changed=yes
+if [ "$refresh" = no ]; then
+    mv -fT -- "$stage/backend" "$destination"
+    backend_changed=yes
+    mv -fT -- "$stage/backend-receipt" "$backend_receipt"
+    backend_receipt_changed=yes
+fi
 case "$mode" in
     new|replace)
         mv -fT -- "$stage/launcher" "$launcher"
@@ -212,6 +254,12 @@ case "$mode" in
         mv -fT -- "$stage/receipt" "$receipt"
         receipt_changed=yes ;;
 esac
+
+if [ "$refresh" = yes ]; then
+    committed=yes
+    printf 'Refreshed the managed Pi launcher at %s. Start a new Pi process to apply it.\n' "$launcher"
+    exit 0
+fi
 
 # Registration is the final effect. Pi owns its settings: roll back our own
 # files on failure, without claiming to undo writes Pi may already have made.
