@@ -12,7 +12,7 @@ use crate::{media, render::Image};
 
 mod worker;
 
-const SOURCE_CAP: u64 = 8 * 1024 * 1024;
+pub(crate) const SOURCE_CAP: u64 = 8 * 1024 * 1024;
 const MAX_PIXELS: u64 = 12_000_000;
 const MAX_AXIS: u32 = 8_192;
 

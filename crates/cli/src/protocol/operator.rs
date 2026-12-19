@@ -27,3 +27,41 @@ pub(crate) fn serve(
     };
     write_response(&mut output, response)
 }
+
+/// Bounded private connection for one-shot, stateful operator reviews.
+#[cfg(target_os = "linux")]
+pub(crate) fn serve_review<S>(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    mut state: S,
+    mut dispatch: impl FnMut(&mut S, harmony_core::Request) -> Result<Value, Error>,
+    reset: impl Fn(&mut S),
+) -> io::Result<()> {
+    let mut line = Vec::new();
+    while let Some(oversized) = read_frame(&mut input, &mut line)? {
+        let parsed = (!oversized)
+            .then(|| serde_json::from_slice::<harmony_core::Request>(&line).ok())
+            .flatten();
+        let response = match parsed {
+            Some(request)
+                if request.id.len() <= 256 && request.version == harmony_core::PROTOCOL_VERSION =>
+            {
+                let id = Some(request.id.clone());
+                let outcome = match dispatch(&mut state, request) {
+                    Ok(result) => Outcome::Ok { result },
+                    Err(error) => {
+                        reset(&mut state);
+                        Outcome::Error { error }
+                    }
+                };
+                Response { id, outcome }
+            }
+            _ => {
+                reset(&mut state);
+                invalid("Invalid operator review request.")
+            }
+        };
+        write_response(&mut output, response)?;
+    }
+    Ok(())
+}

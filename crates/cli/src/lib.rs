@@ -125,3 +125,31 @@ pub fn serve_operator_patch_snapshots(
         )
     })
 }
+
+/// Private operator stream. No model-facing operation can dispatch this route.
+#[cfg(target_os = "linux")]
+pub fn serve_operator_external_raster(input: impl BufRead, output: impl Write) -> io::Result<()> {
+    use harmony_core::Error;
+    use harmony_read::external::ExternalRasterReviews;
+    protocol::operator::serve_review(
+        input,
+        output,
+        ExternalRasterReviews::default(),
+        |reviews, request| {
+            if request.operation != "attachment.external_raster" {
+                return Err(Error::new(
+                    "invalid_request",
+                    "Expected the external raster review operation.",
+                ));
+            }
+            let (project, _) = project_scope::project_read_scope().ok_or_else(|| {
+                Error::new(
+                    "workspace_required",
+                    "An explicit project is required for external attachments.",
+                )
+            })?;
+            reviews.request(&project, request.params)
+        },
+        ExternalRasterReviews::clear,
+    )
+}

@@ -12,6 +12,9 @@ use std::{
 
 const LIMIT: usize = 8192;
 
+mod attachment;
+pub use attachment::ExternalRasterReviews;
+
 #[derive(Default)]
 pub struct ExternalReviews(Option<Review>);
 
@@ -50,13 +53,13 @@ impl ExternalReviews {
         expected: Option<&CheckedDirectory>,
     ) -> Result<(Value, usize), Error> {
         self.clear();
-        let (file, root, descriptor) = resolve(project, input, None)?;
+        let (file, root, descriptor) = resolve(project, input, None, false)?;
         if expected.is_some_and(|directory| {
             root != directory.root() || descriptor.directory_identity() != directory.identity()
         }) {
             return Err(stale());
         }
-        let (identity, size) = descriptor.snapshot()?;
+        let (identity, size) = descriptor.snapshot(LIMIT)?;
         let mut bytes = [0u8; 16];
         SystemRandom::new().fill(&mut bytes).map_err(|_| denied())?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -86,15 +89,15 @@ impl ExternalReviews {
         if review.project != project {
             return Err(stale());
         }
-        let (file, _, descriptor) = resolve(project, input, Some(&review))?;
-        if descriptor.identity()? != review.identity {
+        let (file, _, descriptor) = resolve(project, input, Some(&review), false)?;
+        if descriptor.identity(LIMIT)? != review.identity {
             return Err(stale());
         }
         let fd = harmony_generic::linux::descriptor::reopen_readable(&descriptor.file, false)
             .map_err(|_| denied())?;
         let input =
             harmony_generic::io::read_bounded(File::from(fd), LIMIT).map_err(|_| denied())?;
-        if descriptor.identity()? != review.identity {
+        if descriptor.identity(LIMIT)? != review.identity {
             return Err(stale());
         }
         if input.exceeded || input.bytes.contains(&0) {
@@ -123,15 +126,15 @@ impl Descriptor {
         ]
     }
 
-    fn identity(&self) -> Result<String, Error> {
-        self.snapshot().map(|(identity, _)| identity)
+    fn identity(&self, limit: usize) -> Result<String, Error> {
+        self.snapshot(limit).map(|(identity, _)| identity)
     }
 
-    fn snapshot(&self) -> Result<(String, usize), Error> {
+    fn snapshot(&self, limit: usize) -> Result<(String, usize), Error> {
         let stat = fs::fstat(&self.file).map_err(|_| stale())?;
         let size = usize::try_from(stat.st_size).map_err(|_| text_required())?;
-        if size > LIMIT {
-            return Err(text_required());
+        if size > limit {
+            return Err(stale());
         }
         Ok((
             format!(
@@ -170,7 +173,7 @@ struct Input {
 fn denied() -> Error {
     Error::new(
         "external_scope",
-        "The external text scope is unavailable or not authorized.",
+        "The external file scope is unavailable or not authorized.",
     )
 }
 
@@ -192,6 +195,7 @@ fn resolve(
     project: &Path,
     input: Option<Value>,
     review: Option<&Review>,
+    raster: bool,
 ) -> Result<(PathBuf, PathBuf, Descriptor), Error> {
     let params: Input = serde_json::from_value(input.unwrap_or_default()).map_err(|_| denied())?;
     if params.approval.as_deref() != review.map(|entry| entry.token.as_str()) {
@@ -216,6 +220,14 @@ fn resolve(
     let scope = checked_directory(project)?;
     let root = scope.root;
     let absolute = root.join(relative);
+    if raster {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or_else(denied)?)
+            .canonicalize()
+            .map_err(|_| denied())?;
+        if !root.starts_with(home) {
+            return Err(denied());
+        }
+    }
     if review.is_some_and(|entry| entry.file != absolute) {
         return Err(stale());
     }
@@ -224,9 +236,14 @@ fn resolve(
         paths.push(path.to_str().ok_or_else(denied)?);
     }
     scope.policy.reviewed("read", &paths)?;
-    let standing = scope
-        .policy
-        .external_standing_scope(project, paths[0], &paths);
+    let standing = if raster {
+        scope.policy.reviewed("view", &paths)?;
+        None
+    } else {
+        scope
+            .policy
+            .external_standing_scope(project, paths[0], &paths)
+    };
     let descriptor = fs::openat2(
         &scope.parent,
         relative,
@@ -239,7 +256,12 @@ fn resolve(
     if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
         || info.st_nlink != 1
         || info.st_size < 0
-        || info.st_size as u64 > LIMIT as u64
+        || info.st_size as u64
+            > if raster {
+                crate::raster::SOURCE_CAP
+            } else {
+                LIMIT as u64
+            }
     {
         return Err(denied());
     }

@@ -33,6 +33,17 @@ pub(super) fn dispatch(
         #[cfg(target_os = "linux")]
         "--operator-memory-project-preferences" => memory_project::preferences(args),
         #[cfg(target_os = "linux")]
+        "--operator-external-raster" => {
+            if args.into_iter().next().is_some() {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "External raster attachment accepts no arguments.",
+                ))
+            } else {
+                harmony::serve_operator_external_raster(io::stdin().lock(), io::stdout().lock())
+            }
+        }
+        #[cfg(target_os = "linux")]
         "--operator-knowledge" => {
             if args.into_iter().next().is_some() {
                 Err(io::Error::new(

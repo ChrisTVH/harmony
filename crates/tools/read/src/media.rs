@@ -5,7 +5,7 @@ use std::{fs::Metadata, os::unix::fs::MetadataExt};
 
 use super::{Params, invalid};
 
-const CHUNK: u64 = 45 * 1024;
+pub(super) const CHUNK: u64 = 45 * 1024;
 pub(super) const MAX_IMAGE: u64 = 2 * 1024 * 1024;
 
 pub(super) fn sniff(head: &[u8]) -> Option<&'static str> {
