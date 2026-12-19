@@ -13,6 +13,7 @@ import { READ_INTERRUPTED } from "../../src/read/external-diagnostics.ts";
 import { checkPolicy, type Action } from "../../src/permissions/policy.ts";
 import { launchProfile, primaryScope } from "../../src/permissions/primary-context.ts";
 import { loadSkill } from "../../src/skills/store.ts";
+import { noteAsideSkillUse } from "../../src/skills/aside.ts";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { EXTERNAL_TERMINAL_TOOL, registerExternalEffects } from "../../src/permissions/external-effects.ts";
 import { ExternalDirectoryConsent, directoryKey } from "../../src/permissions/external-directory.ts";
@@ -126,7 +127,10 @@ export default function (pi: ExtensionAPI): CommandRoute[] {
 					!sameLaunch() || !primary.check(ctx)) {
 					throw new Error("The skill or its permission scope changed; request it again.");
 				}
-			}, undefined, () => recordSkillReload(ctx, params.id, instructions));
+			}, undefined, () => {
+				recordSkillReload(ctx, params.id, instructions);
+				noteAsideSkillUse(pi, ctx, params.id);
+			});
 		},
 	});
 

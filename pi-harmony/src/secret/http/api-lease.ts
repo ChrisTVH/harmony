@@ -9,6 +9,12 @@ export class ApiKeyLease {
 	private approvalGeneration = 0;
 	private authority: string | undefined;
 
+	activeCount(): number {
+		let count = 0;
+		for (const entry of this.entries.values()) if (entry.pipe.isOpen()) count++;
+		return count;
+	}
+
 	bindAuthority(authority: string): void {
 		if (this.authority === authority) return;
 		this.forget();

@@ -90,6 +90,11 @@ export function harnessPreferences(ctx: PreferenceContext): HarnessPreferences {
 	return preferences(ctx).harness;
 }
 
+export function sidebarEnabled(ctx: PreferenceContext): boolean {
+	const snapshot = preferences(ctx);
+	return snapshot.source !== "invalid" && snapshot.harness.show_sidebar !== false;
+}
+
 export function observePreferences(pi: ExtensionAPI, observer: Observer): void {
 	const current = observers.get(pi) ?? [];
 	current.push(observer);

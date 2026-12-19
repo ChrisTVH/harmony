@@ -1,3 +1,4 @@
+import type { DescendantPhase } from "../../sessions/children/aside-activity.ts";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { recipientLabel } from "../../interaction/delivery.ts";
@@ -30,6 +31,7 @@ const secondaryTool = (knowledge: boolean, patchSyntax: boolean) => [{ type: "fu
 export interface SecondaryBranch {
 	config: WorkerConfig;
 	instructions: string;
+	activity?(preview: ApprovalPreview, phase: DescendantPhase): void;
 	checkPatchSyntax?: ReportPatchSyntax["check"];
 	verify(preview: ApprovalPreview, signal: AbortSignal): Promise<boolean>;
 	review(preview: ApprovalPreview, text: string, signal: AbortSignal): Promise<boolean>;
@@ -74,32 +76,46 @@ export async function runChildSecondary(endpoint: Endpoint, messages: Message[],
 	await verify();
 	if (first.kind === "report") return first.text;
 
+	const phase = (value: DescendantPhase) => {
+		try { branch.activity?.(preview, value); } catch { /* Optional operator display only. */ }
+	};
+	phase("review");
 	let result = { status: "not_approved", text: "" };
-	if (await branch.review(preview, [
-		"Secondary destination: " + quote(label),
-		"Secondary instructions: " + quote(branch.instructions),
-		"Exact task: " + quote(first.task),
-		"No parent evidence or history is forwarded.",
-		...(branch.checkPatchSyntax ? ["The secondary may check the grammar of one patch. It has no access to files and cannot apply changes."] : []),
-		...(knowledge ? ["The secondary also receives this previously reviewed Knowledge scope:", knowledge.overview] : []),
-	].join("\n"), signal)) {
-		await verify();
-		const input: Message[] = [
-			{ role: "system", content: (knowledge ?
-				"You are a Harmony secondary with only the exact reviewed Knowledge scope. Open every pinned record before working. No other tools.\n" :
-				branch.checkPatchSyntax ? "You are a Harmony secondary. You may check the grammar of one patch, then report. No files, edits or other tools or agents are available.\n" :
-					"You are a text-only Harmony secondary. No tools, files, or other agents are available.\n") + branch.instructions },
-			{ role: "user", content: JSON.stringify({ task: first.task }) },
-		];
-		const text = knowledge ? await knowledge.run(preview, worker, input, signal) :
-			await runReportOnly(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]), askReportOnly,
-				branch.checkPatchSyntax ? { verify: async active => { await verify(active); return true; }, check: branch.checkPatchSyntax } : undefined);
-		await verify();
-		if (text.includes("\0") || Buffer.byteLength(text) > 4096) throw new Error("Invalid secondary report.");
+	try {
 		if (await branch.review(preview, [
-			"Return only this untrusted report to: " + quote(preview.assignment.recipient),
-			"Exact report: " + quote(text),
-		].join("\n"), signal)) result = { status: "untrusted_report", text };
+			"Secondary destination: " + quote(label),
+			"Secondary instructions: " + quote(branch.instructions),
+			"Exact task: " + quote(first.task),
+			"No parent evidence or history is forwarded.",
+			...(branch.checkPatchSyntax ? ["The secondary may check the grammar of one patch. It has no access to files and cannot apply changes."] : []),
+			...(knowledge ? ["The secondary also receives this previously reviewed Knowledge scope:", knowledge.overview] : []),
+		].join("\n"), signal)) {
+			await verify();
+			phase("running");
+			const input: Message[] = [
+				{ role: "system", content: (knowledge ?
+					"You are a Harmony secondary with only the exact reviewed Knowledge scope. Open every pinned record before working. No other tools.\n" :
+					branch.checkPatchSyntax ? "You are a Harmony secondary. You may check the grammar of one patch, then report. No files, edits or other tools or agents are available.\n" :
+						"You are a text-only Harmony secondary. No tools, files, or other agents are available.\n") + branch.instructions },
+				{ role: "user", content: JSON.stringify({ task: first.task }) },
+			];
+			const text = knowledge ? await knowledge.run(preview, worker, input, signal) :
+				await runReportOnly(worker, input, AbortSignal.any([signal, AbortSignal.timeout(25_000)]), askReportOnly,
+					branch.checkPatchSyntax ? { verify: async active => { await verify(active); return true; }, check: branch.checkPatchSyntax } : undefined);
+			await verify();
+			if (text.includes("\0") || Buffer.byteLength(text) > 4096) throw new Error("Invalid secondary report.");
+			phase("ready");
+			if (await branch.review(preview, [
+				"Return only this untrusted report to: " + quote(preview.assignment.recipient),
+				"Exact report: " + quote(text),
+			].join("\n"), signal)) {
+				result = { status: "untrusted_report", text };
+				phase("done");
+			} else phase("stopped");
+		} else phase("stopped");
+	} catch (error) {
+		phase(signal.aborted ? "stopped" : "failed");
+		throw error;
 	}
 	await verify();
 	const final = analyze(await ask([...messages,

@@ -29,6 +29,7 @@ export interface SshCommandGrant {
 	pipe: CommandPipe;
 	model: Destination;
 	cwd: string;
+	session: string;
 	leaf: string | null | undefined;
 	rules: string;
 	config: string | undefined;
@@ -58,11 +59,20 @@ export function commandLaunch(): string {
 		process.env.HARMONY_SECRET_SSH_SHA256, process.env.HARMONY_BIN, process.env.HARMONY_SECRET_BROKER_SHA256]);
 }
 
-function scopeMatches(ctx: ExtensionContext, grant: SshCommandGrant): boolean {
+function launchMatches(ctx: ExtensionContext, grant: SshCommandGrant): boolean {
 	return ctx.mode === "tui" && ctx.cwd === grant.cwd && commandLaunch() === grant.launch &&
 		process.env.HARMONY_PERMISSION_RULES === grant.rules && process.env.HARMONY_SECRET_SSH_COMMANDS === grant.config &&
-		process.env.HARMONY_SECRET_SSH === "1" && sameDestination(ctx.model, grant.model) &&
-		Boolean(grant.leaf && ctx.sessionManager.getBranch().some(entry => entry.id === grant.leaf));
+		process.env.HARMONY_SECRET_SSH === "1" && sameDestination(ctx.model, grant.model);
+}
+
+function scopeMatches(ctx: ExtensionContext, grant: SshCommandGrant): boolean {
+	return launchMatches(ctx, grant) && Boolean(grant.leaf && ctx.sessionManager.getBranch().some(entry => entry.id === grant.leaf));
+}
+
+/** Display only. The Secret adapter retires grants on tree/model changes and session shutdown.
+ * Operations still require grantCurrent(), including its full branch and transport checks. */
+export function grantDisplayCurrent(ctx: ExtensionContext, grant: SshCommandGrant): boolean {
+	return ctx.hasUI && grant.pipe.isOpen() && ctx.sessionManager.getSessionId() === grant.session && launchMatches(ctx, grant);
 }
 
 export function grantCurrent(ctx: ExtensionContext, grant: SshCommandGrant): boolean {

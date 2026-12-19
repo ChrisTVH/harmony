@@ -129,7 +129,7 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 		const cli = piCli;
 		assert.ok(cli);
 		const fixturePath = fileURLToPath(new URL("./wire-pi.ts", import.meta.url));
-		interface Action { text: string; input?: string[]; choose?: string; note?: string; switchBranch?: true }
+		interface Action { text: string; input?: string[]; choose?: string; note?: string; switchBranch?: true; before?: () => Promise<void> }
 		async function session(actions: Action[]): Promise<void> {
 			assert.ok(cli);
 			const child = spawn(process.execPath, [cli, "--mode", "rpc", "--no-extensions", "--no-builtin-tools",
@@ -147,14 +147,15 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 			let abandonedDialog: string | undefined;
 			let branchDone = false;
 			let commandDone = false;
-			function next(): void {
+			async function next(): Promise<void> {
 				const action = actions[index];
 				assert.ok(action);
+				await action.before?.();
 				send({ type: action.text === "switch" ? "set_model" : "prompt", id: String(index),
 					...(action.text === "switch" ? { provider: "harmony-goal-fixture", modelId: "second" } : { message: action.text }) });
 			}
 			try {
-				next();
+				await next();
 				for await (const line of lines) {
 					if (line === "HARMONY_GOAL_PROVIDER_CALLED") { providerCalls++; continue; }
 					let raw: unknown;
@@ -200,7 +201,7 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 					notes = [];
 					index++;
 					if (index === actions.length) break;
-					next();
+					await next();
 				}
 				assert.equal(index, actions.length);
 				assert.equal(providerCalls, actions.filter(a => a.text === "Check local isolation.").length);
@@ -245,12 +246,26 @@ test.skipIf(!piCli)("Pi goals survive separate interactive sessions without send
 			{ text: "/goal new", switchBranch: true },
 			{ text: "/goal list", note: "No local goals" },
 		]);
+		const outsideUpdate = (kind: "pause" | "abandon", revision: number) => async () => {
+			const runtime = env(home, cwd);
+			const scope = await backend(runtime, cwd, "goal.scope");
+			assert.ok(scope.status === "ok");
+			const result = await backend(runtime, cwd, "goal", { scope: scope.result, input: {
+				command: "update", id: 2, revision, change: kind === "pause" ? { kind } : { kind, confirm: true },
+			} });
+			assert.equal(result.status, "ok");
+		};
 		await session([
 			{ text: '/goal "Objective from the command"', input: ["Synthetic local criterion", ""], note: "Created and attached goal #2" },
 			{ text: "/goal PAUSE", note: "paused, revision 2" },
 			{ text: "/goal resume", note: "open, revision 3" },
-			{ text: "/goal", choose: "Done" },
-			{ text: "/goal clear", note: "Its local record was kept" },
+			{ text: "/goal show 1", choose: "Done" },
+			{ text: "/goal-fixture-aside Open", note: "Verified goal card." },
+			{ text: "/goal", choose: "Done", before: outsideUpdate("pause", 3) },
+			{ text: "/goal-fixture-aside Paused", note: "Verified goal card." },
+			{ text: "/goal", choose: "Done", before: outsideUpdate("abandon", 4) },
+			{ text: "/goal-fixture-aside empty", note: "Verified goal card." },
+			{ text: "/goal clear", note: "No goal is attached" },
 			{ text: "/goal show 2", choose: "Done" },
 		]);
 		const scope = await backend(env(home, cwd), cwd, "goal.scope");

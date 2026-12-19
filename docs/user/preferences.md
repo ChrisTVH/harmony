@@ -3,6 +3,10 @@
 Harmony preferences control reviews, optional features, and retention.
 In Pi, use `/model` to choose a model, `/thinking` to change its effort, and
 `/settings` to select a theme.
+In fullscreen mode, the sidebar appears when the terminal is wide and there is
+something to show.
+To hide it, turn off **Show sidebar on wide terminals** under **Harness** in
+`/harmony preferences`.
 
 ```text
 /harmony preferences show

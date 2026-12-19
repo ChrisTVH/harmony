@@ -41,6 +41,7 @@ const Tools = Type.Object({
 const Harness = Type.Object({
 	announce_instruction_reload: Type.Boolean(),
 	announce_terminal_job_start: Type.Boolean(),
+	show_sidebar: Type.Optional(Type.Boolean()),
 }, closed);
 
 const Features = Type.Object({ memory: Type.Boolean(), knowledge: Type.Boolean() }, closed);
@@ -79,7 +80,7 @@ export type ApprovalPreferences = Static<typeof Approvals>;
 export type ToolPreferences = Static<typeof Tools>;
 export type HarnessPreferences = Static<typeof Harness>;
 const defaultTools: ToolPreferences = { read: { default_lines: 2000 }, terminal: { foreground_wait_ms: 5000 } };
-const defaultHarness: HarnessPreferences = { announce_instruction_reload: true, announce_terminal_job_start: true };
+const defaultHarness: HarnessPreferences = { announce_instruction_reload: true, announce_terminal_job_start: true, show_sidebar: true };
 export type FeaturePreferences = Static<typeof Features>;
 export const disabledFeatures: FeaturePreferences = { memory: false, knowledge: false };
 const defaultFeatures: FeaturePreferences = { memory: true, knowledge: true };
@@ -117,5 +118,6 @@ export function parsePreferences(value: unknown): PreferenceSnapshot {
 		const diagnosis = Value.Check(Preferences, value) ? value.diagnostic : null;
 		return { ...defaultSnapshot, source: "invalid", approvals: strictApprovals, features: disabledFeatures, diagnostic: diagnosis ?? { code: "backend" } };
 	}
-	return value.source === "defaults" ? defaultSnapshot : { ...value, features: value.features ?? defaultFeatures };
+	return value.source === "defaults" ? defaultSnapshot : { ...value,
+		harness: { ...defaultHarness, ...value.harness }, features: value.features ?? defaultFeatures };
 }

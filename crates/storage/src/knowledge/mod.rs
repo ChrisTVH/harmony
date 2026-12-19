@@ -1,6 +1,7 @@
 //! Project-scoped Knowledge database, separated from operator Memory.
 mod archive;
 mod location;
+mod overview;
 mod search;
 pub use archive::{ActiveArchiveHeader, ArchivedDetails, ArchivedEntry, LifecycleFact};
 

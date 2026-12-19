@@ -228,6 +228,7 @@ impl Default for TerminalBehavior {
 pub struct Harness {
     pub announce_instruction_reload: bool,
     pub announce_terminal_job_start: bool,
+    pub show_sidebar: bool,
 }
 
 impl Default for Harness {
@@ -235,6 +236,7 @@ impl Default for Harness {
         Self {
             announce_instruction_reload: true,
             announce_terminal_job_start: true,
+            show_sidebar: true,
         }
     }
 }

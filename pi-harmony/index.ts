@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyThemeDefault } from "./src/tui/themes/default.ts";
 import { installStartupPresentation } from "./src/tui/host/startup-presentation.ts";
 import { registerSkillCommand } from "./src/skills/command.ts";
+import { bindSkillsAside } from "./src/skills/aside.ts";
 import type { SessionChromeHost } from "./src/tui/host/welcome-banner.ts";
 import { registerHarmonyFooter } from "./extensions/host/footer.ts";
 import { registerHarmonyResultRenderers } from "./extensions/host/tool-results.ts";
@@ -34,12 +35,17 @@ import webfetch from "./extensions/tools/web/webfetch.ts";
 import websearch from "./extensions/tools/web/websearch.ts";
 import { scriptBroker } from "./src/codemode/broker.ts";
 import { registerHarmonyCommands, type CommandRoute } from "./src/commands/router.ts";
-import { registerPreferences } from "./src/preferences/operator.ts";
+import { registerPreferences, sidebarEnabled } from "./src/preferences/operator.ts";
+import { registerHarmonyAside } from "./extensions/host/aside.ts";
+import { createAsideData } from "./src/tui/aside/data.ts";
+import { setAsideVisible } from "./src/tui/aside/sources.ts";
 import { workspaceQueryGroup } from "./src/interaction/workspace-query-group.ts";
 import { registerSessionUndo } from "./src/sessions/undo.ts";
+import { bindSecondarySessionsAside } from "./src/sessions/children/aside.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
+	const asideData = await createAsideData(pi);
 	registerHarmonyThemeDefault(pi);
 	registerHarmonySessionExit(pi);
 	const sessionChrome: SessionChromeHost = {};
@@ -55,6 +61,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	const broker = scriptBroker(pi);
 	const sources = authorizedSources(pi);
 	registerSkillCommand(pi);
+	bindSkillsAside(pi);
+	bindSecondarySessionsAside(pi);
 	const scratchQuery: ScratchQuery = (...args) => scratch.query(...args);
 	const queries = workspaceQueryGroup();
 	discovery(broker.host, scratchQuery, queries);
@@ -77,6 +85,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	registerHarmonyCommands(pi, [...preferences, ...permissions, ...sources, ...retention.routes, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge]);
+	const aside = registerHarmonyAside(pi, asideData, sidebarEnabled, (ctx, visible) => setAsideVisible(pi, ctx, visible));
+	registerHarmonyCommands(pi, [...preferences, ...permissions, ...sources, ...retention.routes, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge, ...aside.routes]);
 	await installStartupPresentation();
 }

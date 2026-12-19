@@ -32,6 +32,7 @@ const groups: ReadonlyArray<readonly [string, readonly Setting[]]> = [
 	["Harness", [
 		bool("harness.announce_instruction_reload", "Announce instruction reloads"),
 		bool("harness.announce_terminal_job_start", "Announce terminal jobs"),
+		bool("harness.show_sidebar", "Show sidebar on wide terminals"),
 	]],
 	["Features", [bool("features.memory", "Memory availability"), bool("features.knowledge", "Knowledge availability")]],
 	["Session retention", [

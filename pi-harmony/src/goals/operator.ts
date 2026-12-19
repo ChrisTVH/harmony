@@ -1,3 +1,4 @@
+import { bindAsideSource } from "../tui/aside/sources.ts";
 import { inputText, notifyOperator, selectOption } from "../tui/host/operator.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewChoice } from "../interaction/review.ts";
@@ -73,14 +74,23 @@ export function registerGoals(pi: ExtensionAPI): void {
 	protectLocalCommand(pi, "goal");
 	const launcher = LOCKED_ENV.map(name => process.env[name]);
 	let attached: number | undefined;
+	let preview: Goal | undefined;
 	let scope: string | undefined;
 	let generation = 0;
 	let pending: AbortController | undefined;
 	let workspace: ExtensionContext | undefined;
 	let listing: { controller: AbortController; result: Promise<ReturnType<typeof parseGoals>> } | undefined;
 	const sameLauncher = (): boolean => LOCKED_ENV.every((name, index) => process.env[name] === launcher[index]);
+	function refreshAttached(goal: Goal): void {
+		if (attached !== goal.id) return;
+		if (goal.state === "completed" || goal.state === "abandoned" || goal.archived) {
+			attached = undefined;
+			preview = undefined;
+		} else preview = goal;
+	}
 	function clear(): void {
 		attached = undefined;
+		preview = undefined;
 		scope = undefined;
 		generation++;
 		pending?.abort();
@@ -90,6 +100,17 @@ export function registerGoals(pi: ExtensionAPI): void {
 	pi.on("session_start", (_event, ctx) => { clear(); workspace = ctx; });
 	pi.on("session_tree", clear);
 	pi.on("session_shutdown", () => { clear(); workspace = undefined; });
+	bindAsideSource(pi, "Goals", ctx => {
+		const goal = preview;
+		if (!goal || attached !== goal.id || !sameLauncher() ||
+			workspace?.sessionManager !== ctx.sessionManager || workspace.cwd !== ctx.cwd) return [];
+		const verified = goal.criteria.filter(row => row.current).length;
+		const stale = goal.criteria.filter(row => !row.current && row.evidence !== null).length;
+		const missing = goal.criteria.length - verified - stale;
+		const remaining = [stale ? stale + " stale" : "", missing ? missing + " missing" : ""].filter(Boolean).join(" · ");
+		return [(goal.state === "paused" ? "Paused" : "Open") + " · " + verified + "/" + goal.criteria.length + " verified",
+			...(remaining ? [remaining] : []), goal.objective, "Last checked: rev " + goal.revision];
+	});
 
 	async function goalChoices(command: IdCommand): Promise<CommandChoice[]> {
 		const ctx = workspace;
@@ -147,6 +168,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 			case "clear":
 				if (attached === undefined) { notify("No goal is attached to this session."); return; }
 				attached = undefined;
+				preview = undefined;
 				notify("Goal cleared from this session. Its local record was kept.");
 				return;
 			case "list": {
@@ -174,6 +196,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 				const goal = parseGoal(await invoke({ command: "new", objective, criteria }, true));
 				if (!current()) return;
 				attached = goal.id;
+				preview = goal;
 				notify(`Created and attached goal #${goal.id}.`);
 				return;
 			}
@@ -182,6 +205,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 				const goal = parseGoal(await invoke({ command: "attach", id }));
 				if (!current()) return;
 				attached = goal.id;
+				preview = goal;
 				notify(`Attached goal #${goal.id} locally. No work was started.`);
 				return;
 			}
@@ -189,13 +213,16 @@ export function registerGoals(pi: ExtensionAPI): void {
 				const selected = id ?? attached;
 				if (selected === undefined) { notify("Attach a goal first or specify its ID."); return; }
 				const goal = parseGoal(await invoke({ command: "inspect", id: selected }));
-				if (current()) await reviewChoice(ctx, "Local goal", detail(goal), "Done", signal);
+				if (!current()) return;
+				refreshAttached(goal);
+				await reviewChoice(ctx, "Local goal", detail(goal), "Done", signal);
 				return;
 			}
 			case "archive": {
 				if (id === undefined) return;
 				const goal = parseGoal(await invoke({ command: "inspect", id }));
 				if (!current()) return;
+				refreshAttached(goal);
 				if (goal.archived) { notify("This goal is already archived."); return; }
 				if (goal.state === "open" || goal.state === "paused") {
 					notify("Close the goal before archiving it."); return;
@@ -212,6 +239,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 				if (attached === undefined) { notify("Attach a goal first."); return; }
 				const goal = parseGoal(await invoke({ command: "attach", id: attached }));
 				if (!current()) return;
+				refreshAttached(goal);
 				let change: Change;
 				if (command === "pause" && goal.state !== "open") { notify("No active goal to pause."); return; }
 				if (command === "resume" && goal.state !== "paused") { notify("No paused goal to resume."); return; }
@@ -238,7 +266,7 @@ export function registerGoals(pi: ExtensionAPI): void {
 				}
 				const updated = parseGoal(await invoke({ command: "update", id: goal.id, revision: goal.revision, change }, true));
 				if (!current()) return;
-				if (updated.state === "completed" || updated.state === "abandoned") attached = undefined;
+				refreshAttached(updated);
 				notify(`Goal #${updated.id}: ${updated.state}, revision ${updated.revision}.`);
 				return;
 			}

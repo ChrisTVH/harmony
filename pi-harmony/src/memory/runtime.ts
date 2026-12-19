@@ -1,3 +1,4 @@
+import { bindAsideSource } from "../tui/aside/sources.ts";
 import { inputText, notifyOperator } from "../tui/host/operator.ts";
 import type { AgentEndEvent, BeforeAgentStartEvent, BeforeProviderRequestEvent,
 	CacheWarmingDecisionEvent, ContextWithSystemEvent, ExtensionAPI, ExtensionCommandContext, ExtensionContext,
@@ -46,6 +47,7 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	const profile = launchProfile(rules);
 	const primary = primaryScope(pi, profile, rules);
 	const grants = new WeakMap<object, Grant>();
+	const asideCounts = new WeakMap<Grant, { topics: number; base: number }>();
 	const project = projectMemoryAccess(binary, home, rules);
 	const projectGrants = new WeakMap<object, Map<ProjectSlot, ProjectGrant>>();
 	const projectDisclosure = new MemoryDisclosure<readonly ProjectGrant[]>();
@@ -79,6 +81,24 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 	const currentGrant = <G extends Grant>(ctx: ExtensionContext, current: G | undefined): G | undefined =>
 		forced.has(ctx.sessionManager) || skipped.has(ctx.sessionManager) ? undefined : matchingGrant(ctx, current);
 	const sharing = (ctx: ExtensionContext) => !!matchingGrant(ctx, grants.get(ctx.sessionManager));
+	bindAsideSource(pi, "Memory", ctx => {
+		const owner = ctx.sessionManager;
+		if (!sameLaunch() || !featurePreferences(ctx).memory || forced.has(owner) || skipped.has(owner)) return [];
+		// The feature owns grant retirement on session, branch, model and preference changes.
+		const matches = (entry: Grant | undefined) => entry?.session === owner.getSessionId() &&
+			entry.cwd === ctx.cwd && sameDestination(ctx.model, entry.recipient);
+		const shared = grants.get(owner);
+		const global = shared && matches(shared) ? shared : undefined;
+		const project = [...(projectGrants.get(owner)?.values() ?? [])].filter(matches).length;
+		const counts = global && asideCounts.get(global);
+		const eligibleTopics = global ? turns.get(owner)?.indexed.size ?? 0 : 0;
+		return [
+			...(counts ? [counts.topics + (counts.topics === 1 ? " topic" : " topics") + " · " +
+				counts.base + " base (last read)"] : global ? ["1 global sharing grant"] : []),
+			...(eligibleTopics ? [eligibleTopics + " matched this turn"] : []),
+			...(project ? [project + (project === 1 ? " project grant" : " project grants")] : []),
+		];
+	});
 	const grant = (ctx: ExtensionContext) => currentGrant(ctx, grants.get(ctx.sessionManager));
 	const forgetProjectGrant = (owner: object, expected: ProjectGrant) => {
 		const current = projectGrants.get(owner);
@@ -239,8 +259,10 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 		let memory: string | undefined;
 		if (current && messages[0]?.role === "system") {
 			try {
+				asideCounts.delete(current);
 				const snapshot = await client.snapshot(ctx.signal);
 				if (grant(ctx) === current && turns.get(owner) === turn) {
+					if (!snapshot.degraded) asideCounts.set(current, { topics: snapshot.index.length, base: snapshot.base.length });
 					if (snapshot.degraded && !warnedDegraded.has(owner)) {
 						warnedDegraded.add(owner);
 						notifyOperator(ctx.ui, degradedNotice, "warning");
@@ -380,7 +402,9 @@ export function createMemoryRuntime(pi: ExtensionAPI) {
 				"Relevant topics can be loaded on demand. This does not authorize writes or delegation.", "Enable for this session", ctx.signal);
 			if (accepted && ctx.sessionManager === owner && epochs.get(owner) === epoch &&
 				eligible(ctx) && sameDestination(ctx.model, model) && owner.getSessionId() === session) {
-				grants.set(owner, { session, recipient: model, cwd: ctx.cwd });
+				const acceptedGrant = { session, recipient: model, cwd: ctx.cwd };
+				grants.set(owner, acceptedGrant);
+				if (!snapshot.degraded) asideCounts.set(acceptedGrant, { topics: snapshot.index.length, base: snapshot.base.length });
 				notifyOperator(ctx.ui, "Harmony Memory enabled for this primary session.", "info");
 			}
 		} catch (error) { failure(ctx, error); }

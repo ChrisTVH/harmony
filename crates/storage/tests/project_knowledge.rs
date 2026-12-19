@@ -182,3 +182,87 @@ fn concurrent_writers_cannot_both_replace_the_same_revision() {
         1
     );
 }
+
+#[test]
+fn overview_counts_all_readable_records_and_separates_archives() {
+    let home = Home::new();
+    let project = home.path().join("project");
+    fs::create_dir(&project).unwrap();
+    assert!(
+        ProjectKnowledge::open_existing(&project, true)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!project.join(".harmony").exists());
+
+    let db = ProjectKnowledge::open(&project).unwrap();
+    for id in 0..40 {
+        let key = Key::parse(&format!("note-{id}")).unwrap();
+        db.records()
+            .put(
+                &key,
+                r#"{"content":{"title":"private","body":"not for the sidebar"}}"#,
+                None,
+            )
+            .unwrap();
+    }
+    let archived = Key::parse("note-archive").unwrap();
+    let revision = db
+        .records()
+        .put(
+            &archived,
+            r#"{"content":{"title":"archive","body":"private"}}"#,
+            None,
+        )
+        .unwrap();
+    db.archive(&archived, &revision).unwrap();
+    for (key, value) in [
+        ("plan-absent", r#"{"content":{"title":"Legacy draft"}}"#),
+        (
+            "plan-ready",
+            r#"{"native":{"approved_revision":"fixture","pending_review":false}}"#,
+        ),
+        (
+            "plan-review",
+            r#"{"native":{"approved_revision":"fixture","pending_review":true}}"#,
+        ),
+        (
+            "task-a",
+            r#"{"content":{"state":"in_progress","plan":"ready"}}"#,
+        ),
+        ("task-b", r#"{"content":{"state":"completed"}}"#),
+        (
+            "task-c",
+            r#"{"content":{"state":"pending","plan":"hidden"}}"#,
+        ),
+    ] {
+        db.records()
+            .put(&Key::parse(key).unwrap(), value, None)
+            .unwrap();
+    }
+    let read = ProjectKnowledge::open_existing(&project, true)
+        .unwrap()
+        .unwrap();
+    let allow = |family: &str, id: &str, plan: Option<&str>, _| {
+        !(family == "note" && id == "17") && plan != Some("hidden")
+    };
+    let overview = read.overview(true, allow).unwrap();
+    assert_eq!((overview.notes, overview.archived_notes), (39, 1));
+    assert_eq!(
+        (
+            overview.plans_draft,
+            overview.plans_approved,
+            overview.plans_revision_pending
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        (
+            overview.tasks_pending,
+            overview.tasks_in_progress,
+            overview.tasks_completed
+        ),
+        (0, 1, 1)
+    );
+    assert_eq!(read.overview(false, allow).unwrap().archived_notes, 0);
+}

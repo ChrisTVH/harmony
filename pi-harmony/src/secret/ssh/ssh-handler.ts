@@ -9,12 +9,13 @@ import { brokerTarget } from "../broker.ts";
 import { automaticReview } from "../../permissions/policy.ts";
 import { reviewSecret, reviewSecretApproval } from "../review.ts";
 import { authenticateSsh, configuredSsh, sshEndpointKey, sshLabel, sshProposalEnabled, sshTarget, validSshDestination } from "./ssh.ts";
-import { commandLaunch, commandResource, directoryPath, eligibleCommands, grantCurrent, listGrantedDirectories, runGrantedCommand, type SshCommandGrant } from "./session.ts";
+import { commandLaunch, commandResource, directoryPath, eligibleCommands, grantCurrent, grantDisplayCurrent, listGrantedDirectories, runGrantedCommand, type SshCommandGrant } from "./session.ts";
 import type { SecretDetails } from "../outcome.ts";
 
 export function sshHandlers(declined: WeakSet<object>, approvals: SecretApprovals): {
 	run(ctx: ExtensionContext, params: SecretInput, signal?: AbortSignal): Promise<SecretResult>;
 	close(owner: object): boolean;
+	active(ctx: ExtensionContext): boolean;
 	shutdown(owner: object): void;
 } {
 	const trusted = new WeakMap<object, Map<string, string>>();
@@ -138,7 +139,7 @@ export function sshHandlers(declined: WeakSet<object>, approvals: SecretApproval
 					pin => sessionPins.set(endpoint, pin),
 					keepConnection && rules ? {
 						commands: commands ?? [], listDirectories, flexible,
-						take(pipe, pin) { candidate.grant = { pipe, model, cwd: ctx.cwd, leaf, rules,
+						take(pipe, pin) { candidate.grant = { pipe, model, cwd: ctx.cwd, session: manager.getSessionId(), leaf, rules,
 							config: commandConfig, launch, commands: commands ?? [], listDirectories, flexible, destination: display, resource: resource(pin) }; },
 					} : undefined,
 				);
@@ -162,5 +163,8 @@ export function sshHandlers(declined: WeakSet<object>, approvals: SecretApproval
 			return result({ status: "unavailable", consumer: SSH_DESTINATION });
 		} finally { candidate.grant?.pipe.close(); }
 	}
-	return { run, close, shutdown(owner) { trusted.delete(owner); close(owner); } };
+	return { run, close, active(ctx) {
+		const grant = connections.get(ctx.sessionManager);
+		return !!grant && grantDisplayCurrent(ctx, grant);
+	}, shutdown(owner) { trusted.delete(owner); close(owner); } };
 }

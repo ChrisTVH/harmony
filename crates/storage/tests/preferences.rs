@@ -27,6 +27,7 @@ fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
     assert_eq!(defaults.tools.terminal.foreground_wait_ms, 5_000);
     assert!(defaults.harness.announce_instruction_reload);
     assert!(defaults.harness.announce_terminal_job_start);
+    assert!(defaults.harness.show_sidebar);
     assert!(!root.exists());
 
     fs::create_dir_all(&root).unwrap();
@@ -46,6 +47,7 @@ fn approval_preferences_default_to_permissive_and_invalid_is_strict() {
     assert_eq!(settings.tools.terminal.foreground_wait_ms, 0);
     assert!(!settings.harness.announce_instruction_reload);
     assert!(settings.harness.announce_terminal_job_start);
+    assert!(settings.harness.show_sidebar);
     assert_eq!(fs::read(&file).unwrap(), fixture);
     assert!(!root.join("storage").exists());
     assert!(!settings.approvals.high_risk.reuse_http_batch_review);

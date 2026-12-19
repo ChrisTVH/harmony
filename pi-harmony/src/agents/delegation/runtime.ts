@@ -1,3 +1,4 @@
+import { bindChildAsideActivity } from "../../sessions/children/aside-activity.ts";
 import { inputText, notifyOperator } from "../../tui/host/operator.ts";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
@@ -107,6 +108,11 @@ export function createSecondaryRuntime(pi: ExtensionAPI, scratchRoot?: string) {
 	let jobAuthority: JobAuthority | undefined;
 	let candidate: HeldCandidate | undefined;
 	let generation = 0;
+	bindChildAsideActivity(pi, "direct", ctx => {
+		const current = job;
+		return !!current && current.owner.manager === ctx.sessionManager && current.owner.cwd === ctx.cwd &&
+			sameLaunch() && sameDestination(ctx.model, current.owner.model) && current.isRunning();
+	});
 
 	function notifyInterruptedWrites(ctx: ExtensionContext, interrupted: SecondaryJob | undefined): void {
 		const effects = interrupted?.writeEffects();

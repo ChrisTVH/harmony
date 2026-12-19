@@ -2,16 +2,25 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyCommands } from "../../../src/commands/router.ts";
+import { readAsideSources } from "../../../src/tui/aside/sources.ts";
 import goals from "../../../extensions/tools/goals.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
 	registerHarmonyCommands(pi, [{ group: "fixture", action: "test", description: "Fixture", async run() {} }]);
 	let complete: Parameters<ExtensionAPI["registerCommand"]>[1]["getArgumentCompletions"];
-	goals({
+	const host: ExtensionAPI = {
 		...pi,
 		registerCommand(name, options) {
 			if (name === "goal") complete = options.getArgumentCompletions;
 			pi.registerCommand(name, options);
+		},
+	};
+	goals(host);
+	pi.registerCommand("goal-fixture-aside", {
+		async handler(expected, ctx) {
+			const rows = readAsideSources(host, { ...ctx, mode: "tui" }).find(section => section.label === "Goals")?.rows ?? [];
+			const ok = expected === "empty" ? !rows.length : rows[0]?.startsWith(expected + " · ");
+			ctx.ui.notify(ok ? "Verified goal card." : "Unexpected goal card.", ok ? "info" : "error");
 		},
 	});
 	pi.registerCommand("goal-fixture-suggestions", {

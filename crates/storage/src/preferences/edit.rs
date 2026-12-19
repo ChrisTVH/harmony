@@ -126,6 +126,15 @@ mod tests {
             .is_err()
         );
         assert!(update(from, "harness.fake", PreferenceValue::Boolean(true)).is_err());
+        let aside = update(
+            from,
+            "harness.show_sidebar",
+            PreferenceValue::Boolean(false),
+        )
+        .unwrap();
+        let aside = parse(&aside).unwrap();
+        assert!(!aside.harness.show_sidebar);
+        assert!(!aside.harness.announce_instruction_reload);
         assert!(update(from, "projects.root", PreferenceValue::Text("/".into())).is_err());
         let inline = "version=1\ntools = {read = {default_lines = 120}}\n";
         let result = update(

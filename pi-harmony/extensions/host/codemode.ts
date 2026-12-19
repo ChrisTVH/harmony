@@ -1,3 +1,4 @@
+import { bindAsideSource } from "../../src/tui/aside/sources.ts";
 import { WEB_BATCH_GUIDANCE } from "../../src/codemode/effects/web/batch-guidance.ts";
 import { validateWebScriptSyntax } from "../../src/codemode/effects/web/web-script-syntax.ts";
 import { CODEMODE_SOURCE_GRAMMAR } from "@earendil-works/pi-codemode";
@@ -40,6 +41,17 @@ export default function (pi: ExtensionAPI, permits: (tool: string) => boolean, b
 	const replEnabled = process.env.HARMONY_CODEMODE_REPL === "1";
 	const scope = primaryScope(pi, launchProfile(rules), rules);
 	const jobs = new CodeModeJobs();
+	bindAsideSource(pi, "Code Mode", ctx => {
+		if (!codeModeEnabled() || process.env.HARMONY_PERMISSION_RULES !== rules ||
+			!permits(CODE_TOOL) || !pi.getActiveTools().includes(CODE_TOOL)) return [];
+		const { running, completed, failed, cancelled } = jobs.summary(ctx.sessionManager);
+		return [
+			...(running ? [running + " running"] : []),
+			...(completed ? [completed + " ready to retrieve"] : []),
+			...(failed || cancelled ? [[failed ? failed + " failed" : "", cancelled ? cancelled + " cancelled" : ""]
+				.filter(Boolean).join(" · ")] : []),
+		];
+	});
 	const invalidate = (): void => jobs.clear();
 	pi.on("session_start", invalidate);
 	pi.on("session_shutdown", invalidate);

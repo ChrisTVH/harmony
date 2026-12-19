@@ -1786,3 +1786,45 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi saves reviewed free-text
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 20_000);
+
+test("private Knowledge overview does not create storage or count denied records", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "harmony-knowledge-overview-"));
+	try {
+		const home = join(dir, "home"), cwd = join(dir, "project");
+		await Promise.all([mkdir(home), mkdir(cwd)]);
+		const environment = env(home, cwd);
+		environment.HARMONY_KNOWLEDGE_SCOPE = await scope(environment, cwd);
+		const overview = (context = environment, params = { action: "overview" }) =>
+			privateCall(context, cwd, "overview", params);
+		const zero = {
+			plans: { draft: 0, approved: 0, revision_pending: 0 },
+			tasks: { pending: 0, in_progress: 0, completed: 0, cancelled: 0 },
+			notes: 0,
+			archived: { plans: 0, tasks: 0, notes: 0 },
+		};
+		assert.deepEqual(await overview(), { ok: zero });
+		assert.deepEqual(await readdir(cwd), []);
+		const draft = { title: "Fixture", body: "PRIVATE_NOT_FOR_OVERVIEW" };
+		for (const id of ["visible", "hidden"]) {
+			assert.ok((await privateCall(environment, cwd, "notepad", { action: "create", id, draft })).ok);
+		}
+		assert.ok((await privateCall(environment, cwd, "plan", { action: "create", id: "draft", draft })).ok);
+		assert.ok((await privateCall(environment, cwd, "todo", { action: "create", id: "active",
+			draft: { ...draft, state: "in_progress" } })).ok);
+		const allowed = JSON.parse(environment.HARMONY_PERMISSION_RULES!);
+		allowed.profiles.test.push(
+			{ action: "knowledge.read", resource: "note:hidden", effect: "deny" },
+			{ action: "knowledge.read", resource: "list:plan", effect: "deny" },
+		);
+		const restricted = { ...environment, HARMONY_PERMISSION_RULES: JSON.stringify(allowed) };
+		const counted = await overview(restricted);
+		assert.deepEqual(counted, { ok: { ...zero, notes: 1, tasks: { ...zero.tasks, in_progress: 1 } } });
+		assert.doesNotMatch(JSON.stringify(counted), /PRIVATE_NOT_FOR_OVERVIEW|visible|hidden/u);
+		const delegated = { ...environment, HARMONY_KNOWLEDGE_DELEGATION: JSON.stringify({
+			agent: "fixture", limits: { deny: [] }, read: ["note:visible"], write: [],
+		}) };
+		assert.equal((await overview(delegated)).error?.code, "knowledge_denied");
+		assert.equal((await overview({ ...environment, HARMONY_KNOWLEDGE_SCOPE: "{}" })).error?.code, "knowledge_denied");
+		assert.ok((await overview(environment, { action: "invalid" })).error);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});

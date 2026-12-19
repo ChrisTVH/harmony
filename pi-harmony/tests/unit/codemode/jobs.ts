@@ -18,12 +18,16 @@ test("Code Mode detaches on foreground expiry and consumes the result once", asy
 	assert.equal(started.kind, "background");
 	if (started.kind !== "background") throw new Error("Expected a background ticket.");
 	assert.equal(jobs.read(started.job.id, owner).job.state, "running");
+	assert.deepEqual(jobs.summary(owner), { running: 1, completed: 0, failed: 0, cancelled: 0 });
+	assert.deepEqual(jobs.summary({}), { running: 0, completed: 0, failed: 0, cancelled: 0 });
 	assert.throws(() => jobs.read(started.job.id, {}), /No matching/u);
 	assert.throws(() => jobs.cancel(started.job.id, {}), /No matching/u);
 	turn.abort();
 	finish.resolve();
 	assert.equal((await notice.promise).state, "completed");
+	assert.deepEqual(jobs.summary(owner), { running: 0, completed: 1, failed: 0, cancelled: 0 });
 	assert.equal(jobs.read(started.job.id, owner).result, "response");
+	assert.deepEqual(jobs.summary(owner), { running: 0, completed: 0, failed: 0, cancelled: 0 });
 	assert.throws(() => jobs.read(started.job.id, owner), /No matching/u);
 });
 
@@ -43,6 +47,7 @@ test("Code Mode cancels an explicit background job and clears old scope", async 
 	assert.equal(jobs.cancel(started.job.id, owner), true);
 	finish.resolve();
 	assert.equal((await notice.promise).state, "cancelled");
+	assert.deepEqual(jobs.summary(owner), { running: 0, completed: 0, failed: 0, cancelled: 1 });
 	current = false;
 	assert.deepEqual(jobs.choices(), []);
 	assert.throws(() => jobs.read(started.job.id, owner), /No matching/u);

@@ -92,6 +92,12 @@ export class PrimaryCoordinator {
 		return [...this.jobs.values()].map(job => this.progress(job));
 	}
 
+	/** UI-only phase projection. The host still scopes it to the live operator root.
+	 * It does not consult the project, mutate the coordinator, or expose reports. */
+	public operatorProgress(): readonly Progress[] {
+		return this.closed ? [] : [...this.jobs.values()].map(job => this.progress(job));
+	}
+
 	public async follow(id: string, handoff?: (text: string, recheck: (signal: AbortSignal) => Promise<void>, projected: () => void, discarded: () => void) => void): Promise<FollowResult> {
 		const job = this.get(id);
 		const preview = job.preview;

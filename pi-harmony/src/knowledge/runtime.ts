@@ -1,3 +1,4 @@
+import { bindKnowledgeAside } from "./aside.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
@@ -7,7 +8,7 @@ import { rulesWithoutSavedGrants } from "../codemode/authority.ts";
 import { physicalDestination, restrictedDelivery, sameDestination, type Transcript } from "../interaction/delivery.ts";
 import { checkPolicy } from "../permissions/policy.ts";
 import { reviewChoice } from "../interaction/review.ts";
-import { featurePreferences } from "../preferences/operator.ts";
+import { featurePreferences, observePreferences } from "../preferences/operator.ts";
 import { projectRequest, type Call, type Family, type Launch } from "./client.ts";
 
 import { reviewPlanArchive } from "./plan-archive.ts";
@@ -99,6 +100,12 @@ export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 		typeof msg.details === "object" && Object.hasOwn(msg.details, MARK);
 	const delivery = restrictedDelivery(MARK, RECEIPT, isKnowledgeReceipt, () => true);
 	const workspaces = new WeakMap<object, { session: string; scope: DelegationWorkspace }>();
+	const aside = bindKnowledgeAside(pi, launch, ctx => {
+		const project = workspaces.get(ctx.sessionManager);
+		return project?.session === ctx.sessionManager.getSessionId() && project.scope.cwd === ctx.cwd &&
+			sameLaunch() && featurePreferences(ctx).knowledge ? project.scope : undefined;
+	}, verifyRole);
+	observePreferences(pi, () => aside.reset());
 	const outbound = new KnowledgeOutbound<ExtensionContext>();
 	async function start(ctx: ExtensionContext): Promise<void> {
 		const manager = ctx.sessionManager;
@@ -115,6 +122,7 @@ export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 			if (entries.length === 0) pi.appendEntry(ENTRY, stamp);
 			else if (entries.length !== 1 || entries[0] !== stamp) return;
 			workspaces.set(manager, { session, scope });
+			aside.refresh();
 		} catch { /* No verified project, no Knowledge. */ }
 	}
 	pi.on("session_start", async (event, ctx) => {
@@ -130,12 +138,12 @@ export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 		if (current()) {
 			try { await verifyRole(); }
 			catch { return; }
-			if (current()) await runStartupArchive(ctx, launch, bound.scope, current);
+			if (current()) { await runStartupArchive(ctx, launch, bound.scope, current); aside.refresh(); }
 		}
 	});
-	pi.on("session_shutdown", (_event, ctx) => { workspaces.delete(ctx.sessionManager); delivery.clear(ctx); });
-	pi.on("session_tree", (_event, ctx) => { delivery.clear(ctx); });
-	pi.on("model_select", (_event, ctx) => { delivery.clear(ctx); });
+	pi.on("session_shutdown", (_event, ctx) => { aside.stop(); workspaces.delete(ctx.sessionManager); delivery.clear(ctx); });
+	pi.on("session_tree", (_event, ctx) => { aside.reset(); delivery.clear(ctx); });
+	pi.on("model_select", (_event, ctx) => { aside.reset(); delivery.clear(ctx); });
 	pi.on("cache_warming_decision", (_event, ctx) => {
 		// A reload replaces the in-memory tracker, but Pi can still hold its previous request.
 		if (outbound.blocksWarming(ctx.sessionManager) || ctx.sessionManager.getEntries().some(
@@ -213,7 +221,10 @@ export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 			if (!read) throw new Error("Project or session changed after the write. Open the original record before retrying.");
 			throw error;
 		}
-		if (!read) return { content: [{ type: "text" as const, text }], details: {} };
+		if (!read) {
+			aside.refresh();
+			return { content: [{ type: "text" as const, text }], details: {} };
+		}
 		const name = tool === "search" ? "harmony_knowledge_search" : `harmony_${tool}`;
 		const confirm = async (destination: ExtensionContext) => {
 			if (destination.sessionManager !== manager || destination.cwd !== ctx.cwd ||
@@ -262,5 +273,11 @@ export function registerProjectKnowledge(pi: ExtensionAPI): CommandRoute[] {
 				workspaces.get(ctx.sessionManager) === project && ctx.sessionManager.getSessionId() === project.session,
 		};
 	};
-	return [observationRoute(launch, bind), cleanupRoute(launch, bind), ...archiveRoutes(launch, bind)];
+	const maintenance = [cleanupRoute(launch, bind), ...archiveRoutes(launch, bind)];
+	return [observationRoute(launch, bind), ...maintenance.map(route => ({
+		...route,
+		async run(ctx: Parameters<typeof route.run>[0], argument?: string) {
+			try { await route.run(ctx, argument); } finally { aside.refresh(); }
+		},
+	}))];
 }

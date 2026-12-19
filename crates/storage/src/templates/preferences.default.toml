@@ -66,6 +66,7 @@ foreground_wait_ms = 5000
 # Suppress only these notices by setting their values to false.
 announce_instruction_reload = true
 announce_terminal_job_start = true
+show_sidebar = true
 
 # Optional: keep strict-mode dialogs for individual tool families.
 [approvals.review]

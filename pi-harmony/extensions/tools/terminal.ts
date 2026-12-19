@@ -1,3 +1,4 @@
+import { bindAsideSource } from "../../src/tui/aside/sources.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerHarmonyCommands, type CommandRoute } from "../../src/commands/router.ts";
 import { registerTerminalHistory, terminalDelivery } from "../../src/terminal/delivery.ts";
@@ -9,6 +10,15 @@ export function registerTerminal(pi: ExtensionAPI, scratch?: ScratchAccess): Com
 	registerTerminalHistory(pi);
 	const terminal = createTerminalRuntime(pi, scratch);
 	if (!terminal) return [];
+	bindAsideSource(pi, "Background work", ctx => {
+		const jobs = terminal.activeJobs(ctx);
+		if (!jobs) return [];
+		return [
+			...(jobs.running ? [jobs.running + " Terminal running"] : []),
+			...(jobs.stopping ? [jobs.stopping + " Terminal stop pending"] : []),
+			...(jobs.finished ? [jobs.finished + " Terminal finished"] : []),
+		];
+	});
 	registerTerminalNotices(pi);
 	pi.on("session_shutdown", (_event, ctx) => terminal.retire(ctx, true));
 	pi.on("session_tree", (_event, ctx) => terminal.retire(ctx, false));

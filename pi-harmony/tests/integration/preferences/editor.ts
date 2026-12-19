@@ -99,13 +99,27 @@ test.skipIf(!piCli || process.platform !== "linux")("Pi Preferences and Permissi
 		assert.equal(await readFile(file, "utf8"), expected);
 		await press("\x1b");
 		await see("› Features");
+		await press("Harness");
+		await press("\r");
+		await wait(screen => /Show sidebar on wide terminals\s+On/u.test(screen));
+		await press("Show sidebar");
+		await press("\r");
+		await wait(screen => /Show sidebar on wide terminals\s+Off/u.test(screen));
+		assert.match(await readFile(file, "utf8"), /show_sidebar\s*=\s*false/u);
+		await press("\r");
+		await wait(screen => /Show sidebar on wide terminals\s+On/u.test(screen));
+		const restored = await readFile(file, "utf8");
+		assert.match(restored, /show_sidebar\s*=\s*true/u);
+		assert.ok(restored.includes(project));
+		await press("\x1b");
+		await see("› Harness");
 		await press("Approval mode");
 		await press("\r");
 		await see("permissive");
 		await press("\x1b[B");
 		await press("\r");
 		await see("Harmony approval mode: strict (this session)");
-		assert.equal(await readFile(file, "utf8"), expected);
+		assert.equal(await readFile(file, "utf8"), restored);
 	} finally {
 		if (child.exitCode === null) {
 			terminal.write("\x03");

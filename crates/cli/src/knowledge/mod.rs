@@ -2,6 +2,7 @@
 mod authority;
 mod cleanup;
 mod evidence;
+mod overview;
 mod records;
 
 pub(crate) use cleanup::serve_maintenance;
@@ -33,6 +34,7 @@ enum Tool {
     Search,
     Cleanup,
     Evidence,
+    Overview,
 }
 
 #[derive(Serialize)]
@@ -81,6 +83,7 @@ pub(crate) fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> 
             Tool::Search => search(&host, params),
             Tool::Cleanup => cleanup::run(&host, params),
             Tool::Evidence => evidence::verify(&host, params),
+            Tool::Overview => overview::run(&host, params),
         }
     })();
     let reply = match result {

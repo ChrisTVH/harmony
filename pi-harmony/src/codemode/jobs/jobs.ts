@@ -77,6 +77,17 @@ export class CodeModeJobs {
 		return this.records.get(id)?.owner === owner;
 	}
 
+	/** Bounded UI-only summary. Retrieval uses the original job's authority check. */
+	public summary(owner: object): Record<State, number> {
+		const now = Date.now();
+		const counts = { running: 0, completed: 0, failed: 0, cancelled: 0 };
+		for (const job of this.records.values()) {
+			if (job.owner !== owner || job.expiry <= now || (job.state === "running" && job.control.signal.aborted)) continue;
+			counts[job.state]++;
+		}
+		return counts;
+	}
+
 	public choices(): JobTicket[] {
 		this.prune();
 		return [...this.records.values()].flatMap(job => {

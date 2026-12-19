@@ -171,6 +171,11 @@ export interface ChildAcknowledgment {
 }
 
 /** Resolve current native rows only from the parent branch, never from a directory listing. */
+/** A positive hint is never authority: the caller must still verify the journal and each child. */
+export function hasChildMarker(ctx: SessionContext): boolean {
+	return ctx.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === MARK);
+}
+
 export async function childAcknowledgments(ctx: SessionContext, home: string, selectedId?: string): Promise<ChildAcknowledgment[]> {
 	const manager = ctx.sessionManager;
 	const head = manager.getLeafId(), entries = manager.getEntries();

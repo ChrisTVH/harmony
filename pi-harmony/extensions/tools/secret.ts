@@ -1,10 +1,11 @@
+import { bindAsideSource } from "../../src/tui/aside/sources.ts";
 import { notifyOperator } from "../../src/tui/host/operator.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 import type { CommandRoute } from "../../src/commands/router.ts";
 import { SecretApprovals } from "../../src/secret/approvals.ts";
 import type { ApiKeyLease } from "../../src/secret/http/api-lease.ts";
-import { observePreferences } from "../../src/preferences/operator.ts";
+import { approvalPreferences, observePreferences } from "../../src/preferences/operator.ts";
 import { apiEnabled } from "../../src/secret/http/api.ts";
 import { PROBE_DESTINATION, SECRET_TOOL, SecretParameters } from "../../src/secret/contract.ts";
 import { handleHttp } from "../../src/secret/http/http-handler.ts";
@@ -22,6 +23,17 @@ export function registerSecret(pi: ExtensionAPI): CommandRoute[] {
 	const apiLeases = new WeakMap<object, ApiKeyLease>();
 	const approvals = new SecretApprovals();
 	const ssh = sshHandlers(declined, approvals);
+	const secretEnvironment = ["HARMONY_PERMISSION_RULES", "HARMONY_SECRET_HTTP_PROFILES", "HARMONY_BIN"]
+		.map(name => ({ name, value: process.env[name] }));
+	bindAsideSource(pi, "Secrets", ctx => {
+		if (pi.getActiveTools().includes("bash") ||
+			secretEnvironment.some(({ name, value }) => process.env[name] !== value)) return [];
+		const http = apiEnabled() && approvalPreferences(ctx).high_risk.remember_http_credentials ?
+			apiLeases.get(ctx.sessionManager)?.activeCount() ?? 0 : 0;
+		const sshCount = Number(ssh.active(ctx));
+		return [[http ? http + (http === 1 ? " HTTP lease" : " HTTP leases") : "",
+			sshCount ? sshCount + " SSH session" : ""].filter(Boolean).join(" · ")].filter(Boolean);
+	});
 	observePreferences(pi, (owner, preferences) => {
 		const high = preferences.high_risk;
 		if (!high.remember_http_credentials) apiLeases.get(owner)?.forget();

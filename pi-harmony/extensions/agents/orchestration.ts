@@ -1,3 +1,4 @@
+import { bindChildAsideActivity, type DescendantPhase } from "../../src/sessions/children/aside-activity.ts";
 import { notifyOperator } from "../../src/tui/host/operator.ts";
 import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
@@ -32,11 +33,14 @@ const LOCKED = ["HARMONY_ORCHESTRATOR_PILOT", "HARMONY_ORCHESTRATOR_CHILD", "HAR
 interface Root {
 	manager: ExtensionContext["sessionManager"];
 	branch: string;
+	session: string;
 	cwd: string;
 	coordinator?: PrimaryCoordinator;
 	binding?: BranchBinding;
 	recipient?: Readonly<Destination>;
 	reviews: ChildReviews;
+	descendants: Map<string, { name: string; phase: DescendantPhase }>;
+	names: Map<string, string>;
 }
 
 function status(value: unknown): AgentToolResult {
@@ -89,6 +93,28 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 		catch { return false; }
 	}
 
+	bindChildAsideActivity(pi, "pyramid", ctx => {
+		const view = root;
+		if (!view?.coordinator || view.manager !== ctx.sessionManager || view.session !== ctx.sessionManager.getSessionId() ||
+			view.cwd !== ctx.cwd || !view.recipient || !sameDestination(ctx.model, view.recipient) ||
+			!LOCKED.every((name, index) => process.env[name] === configured[index]) || homedir() !== home) return [];
+		const progress = [...view.coordinator.operatorProgress()];
+		const seen = new Map<string, number>();
+		for (const job of progress) {
+			const name = view.names.get(job.id) ?? "Primary";
+			seen.set(name, (seen.get(name) ?? 0) + 1);
+		}
+		return progress.reverse().map((job, index) => {
+			const next = view.descendants.get(job.id);
+			const descendant = next && (job.phase === "failed" || job.phase === "cancelled") &&
+				(next.phase === "review" || next.phase === "running" || next.phase === "ready") ?
+				{ ...next, phase: (job.phase === "failed" ? "failed" : "stopped") as DescendantPhase } : next;
+			const name = view.names.get(job.id) ?? "Primary";
+			const label = (seen.get(name) ?? 0) > 1 ? (progress.length - index) + ". " + name : name;
+			return { name: label, phase: job.phase, ...(descendant && { descendant }) };
+		});
+	});
+
 	const delivery = primaryChildDelivery(pi, current);
 	function retire(ctx: ExtensionContext): void {
 		root?.coordinator?.close();
@@ -100,7 +126,8 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 		retire(ctx);
 		if ((event.reason !== "startup" && event.reason !== "new") || !ctx.hasUI ||
 			ctx.sessionManager.getBranch().some(entry => entry.type === "message" || entry.type === "compaction" || entry.type === "branch_summary")) return;
-		root = { manager: ctx.sessionManager, branch: randomUUID(), cwd: ctx.cwd, reviews: new ChildReviews() };
+		root = { manager: ctx.sessionManager, session: ctx.sessionManager.getSessionId(), branch: randomUUID(),
+			cwd: ctx.cwd, reviews: new ChildReviews(), descendants: new Map(), names: new Map() };
 	});
 	pi.on("session_tree", (_event, ctx) => retire(ctx));
 	pi.on("model_select", (_event, ctx) => {
@@ -198,6 +225,9 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 					config: worker, instructions: leaf.instructions,
 					...(leafPatchSyntax && { checkPatchSyntax: (text: string, signal: AbortSignal) => boundedPatchSyntax(workspace.cwd, text, signal) }),
 					verify: verifyLeaf,
+					activity(preview, phase) {
+						if (root === activeRoot) activeRoot.descendants.set(preview.id, { name: leaf.name, phase });
+					},
 					review(preview, text, abort) {
 						return activeRoot.reviews.request(preview.id, text, abort, signal => verifyLeaf(preview, signal));
 					},
@@ -294,6 +324,11 @@ export function registerOrchestration(pi: ExtensionAPI): CommandRoute[] {
 				activeRoot.recipient ??= Object.freeze({ ...model });
 				const coordinator = activeRoot.coordinator ??= new PrimaryCoordinator(binding, { current: ownerCurrent });
 				const started = coordinator.open(assignment, host);
+				activeRoot.names.set(started.id, def.name);
+				const currentJobs = new Set(coordinator.operatorProgress().map(job => job.id));
+				for (const names of [activeRoot.descendants, activeRoot.names]) {
+					for (const id of names.keys()) if (!currentJobs.has(id)) names.delete(id);
+				}
 				const ok = await approved.promise;
 				return status({ id: started.id, child: started.child, phase: ok ? "approved" : "cancelled" });
 			} catch { return status({ phase: "unavailable_or_denied" }); }

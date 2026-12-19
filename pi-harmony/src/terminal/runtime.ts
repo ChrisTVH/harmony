@@ -409,5 +409,5 @@ export function createTerminalRuntime(pi: Pick<ExtensionAPI, "appendEntry">, scr
 			else notifyOperator(ctx.ui, "No active Harmony terminal jobs in this session.", "info");
 		},
 	}];
-	return { retire, onModelSelect, exec, input, status, routes };
+	return { retire, onModelSelect, exec, input, status, routes, activeJobs: (ctx: ExtensionContext) => jobs?.summary(ctx) };
 }

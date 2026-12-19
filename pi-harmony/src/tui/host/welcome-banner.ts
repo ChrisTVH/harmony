@@ -1,6 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { HStack, isViewportTUI, VStack, type Component, type ScrollView, type TUI } from "@earendil-works/pi-tui";
 import { hasSessionGutter, SESSION_GUTTER, sessionTitle } from "../components/session-chrome.ts";
+import { containsLayoutLayer, registerLayoutLayer } from "./layout-roots.ts";
 import { welcomeGeometry } from "../components/welcome.ts";
 import { welcomeBanner } from "../components/welcome-wordmark.ts";
 
@@ -64,17 +65,19 @@ export function pinStartupBanner(tui: TUI, theme: Theme, visible: () => boolean,
 			{ component: insetDock, basis: "auto" as const, grow: 0, shrink: 1, minSize: 1, visible: normal },
 		] : []),
 	]);
+	registerLayoutLayer(root, original);
 	host.setLayoutRoot(root);
+	const installed = () => containsLayoutLayer(host.layoutRoot, root);
 	return {
-		installed: () => host.layoutRoot === root,
+		installed,
 		holdScrollPosition() {
-			if (host.layoutRoot !== root || !("scrollTo" in viewport) ||
+			if (!installed() || !("scrollTo" in viewport) ||
 				typeof viewport.scrollTo !== "function" || !("scrollTop" in viewport) ||
 				typeof viewport.scrollTop !== "number") return;
 			const scroll = viewport as Pick<ScrollView, "scrollTop" | "scrollTo">;
 			// Stop following the bottom before a click increases transcript height.
 			scroll.scrollTo(scroll.scrollTop, { disableFollow: true });
 		},
-		dispose() { if (host.layoutRoot === root) host.setLayoutRoot(original); },
+		dispose() { if (installed()) host.setLayoutRoot(original); },
 	};
 }

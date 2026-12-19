@@ -18,6 +18,7 @@ const RETENTION_MS = 60_000;
 const Notice = Type.String({ pattern: "^Harmony Terminal #[0-9]+: (exited( \\(code -?[0-9]+\\)| \\(signal [0-9]+\\))?|timed out|cancelled)\\.$" });
 
 interface Job {
+	owner: ExtensionContext["sessionManager"];
 	label: number;
 	expiresAt: number;
 	stopPending?: boolean;
@@ -93,7 +94,7 @@ export class TerminalJobs {
 		}
 		const label = this.nextLabel();
 		this.pending.set(result.session_id, {
-			label, expiresAt: performance.now() + timeoutMs + RETENTION_MS, state: { kind: "output_redacted" in result ? "unobserved" : "running" }, authorized,
+			owner: ctx.sessionManager, label, expiresAt: performance.now() + timeoutMs + RETENTION_MS, state: { kind: "output_redacted" in result ? "unobserved" : "running" }, authorized,
 		});
 		this.refreshWidget(ctx);
 		this.schedule(ctx);
@@ -108,6 +109,19 @@ export class TerminalJobs {
 
 	private observableLabels(): number[] {
 		return this.available().flatMap(([, job]) => job.state.kind === "running" || job.state.kind === "observation_failed" ? [job.label] : []);
+	}
+
+	/** Read only the existing authorized monitor state; no new observation. */
+	public summary(ctx: ExtensionContext): { running: number; stopping: number; finished: number } {
+		const counts = { running: 0, stopping: 0, finished: 0 };
+		if (this.client.isClosed || this.lifetime.signal.aborted || !this.hasCurrentPolicy()) return counts;
+		const now = performance.now();
+		for (const job of this.pending.values()) {
+			if (job.owner !== ctx.sessionManager || job.expiresAt <= now || !job.authorized()) continue;
+			if (job.state.kind === "running") counts[job.stopPending ? "stopping" : "running"]++;
+			else if (job.state.kind === "complete") counts.finished++;
+		}
+		return counts;
 	}
 
 	public stopChoices(): CommandChoice[] {
