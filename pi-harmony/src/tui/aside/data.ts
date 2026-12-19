@@ -6,9 +6,12 @@ import { hasHarmonyLauncherPresentation } from "../host/launch.ts";
 export type { AsideSection, AsideSnapshot } from "./sources.ts";
 
 /** Register per-session lifecycle tracking. Rendering reads bounded, local summaries only. */
-export async function createAsideData(pi: ExtensionAPI): Promise<(ctx: ExtensionContext) => AsideSnapshot> {
-	if (!hasHarmonyLauncherPresentation() || process.env.HARMONY_MCP_ONLY === "1") return () => [];
-	const observed = await nativeMcpAside();
+export function createAsideData(pi: ExtensionAPI): { read: (ctx: ExtensionContext) => AsideSnapshot; ready: Promise<void> } {
+	if (!hasHarmonyLauncherPresentation() || process.env.HARMONY_MCP_ONLY === "1") {
+		return { read: () => [], ready: Promise.resolve() };
+	}
+	let observed: Awaited<ReturnType<typeof nativeMcpAside>>;
+	const ready = nativeMcpAside().then(value => { observed = value; });
 	let active: { manager: ExtensionContext["sessionManager"]; id: string; cwd: string } | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui" || !ctx.hasUI) return;
@@ -31,6 +34,9 @@ export async function createAsideData(pi: ExtensionAPI): Promise<(ctx: Extension
 		const names = [...new Set(snapshot.servers.values())].sort().slice(0, 4);
 		return [count + " connected", ...names];
 	});
-	return ctx => active?.manager === ctx.sessionManager && active.id === ctx.sessionManager.getSessionId() &&
-		active.cwd === ctx.cwd ? readAsideSources(pi, ctx) : [];
+	return {
+		read: ctx => active?.manager === ctx.sessionManager && active.id === ctx.sessionManager.getSessionId() &&
+			active.cwd === ctx.cwd ? readAsideSources(pi, ctx) : [],
+		ready,
+	};
 }

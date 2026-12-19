@@ -45,7 +45,7 @@ import { bindSecondarySessionsAside } from "./src/sessions/children/aside.ts";
 import { registerGoals } from "./src/goals/operator.ts";
 
 export default async function (pi: ExtensionAPI): Promise<void> {
-	const asideData = await createAsideData(pi);
+	const asideData = createAsideData(pi);
 	registerHarmonyThemeDefault(pi);
 	registerHarmonySessionExit(pi);
 	const sessionChrome: SessionChromeHost = {};
@@ -85,7 +85,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 	webProvenance(pi);
 	webfetch(pi);
 	websearch(pi);
-	const aside = registerHarmonyAside(pi, asideData, sidebarEnabled, (ctx, visible) => setAsideVisible(pi, ctx, visible));
+	const aside = registerHarmonyAside(pi, asideData.read, sidebarEnabled, (ctx, visible) => setAsideVisible(pi, ctx, visible));
 	registerHarmonyCommands(pi, [...preferences, ...permissions, ...sources, ...retention.routes, ...sessions, ...plan, ...terminal, ...code, ...delegation, ...orchestration, ...ssh, ...memory, ...knowledge, ...aside.routes]);
+	await asideData.ready;
 	await installStartupPresentation();
 }

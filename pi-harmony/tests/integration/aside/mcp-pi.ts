@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAsideData } from "../../../src/tui/aside/data.ts";
 
 export default async function (pi: ExtensionAPI) {
-	const snapshot = await createAsideData(pi);
+	const { read: snapshot, ready } = createAsideData(pi);
 	pi.on("session_start", (_event, ctx) => {
 		const marker = process.env.HARMONY_FIXTURE_MCP_MODULE;
 		if (!marker) return;
@@ -19,4 +19,5 @@ export default async function (pi: ExtensionAPI) {
 			ctx.ui.notify("ASIDE_FIXTURE " + JSON.stringify(snapshot(ctx)), "info");
 		},
 	});
+	await ready;
 }

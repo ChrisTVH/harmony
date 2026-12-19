@@ -27,7 +27,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
-			assert.deepEqual(names, ["skills", "goal", "harmony"]);
+			assert.deepEqual(names, ["undo", "skills", "goal", "harmony"]);
 			assert.ok(skillsOptions?.getArgumentCompletions);
 			assert.ok(commandOptions?.getArgumentCompletions);
 			const native = new CombinedAutocompleteProvider([
